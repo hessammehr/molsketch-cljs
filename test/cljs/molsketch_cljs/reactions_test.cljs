@@ -324,7 +324,7 @@
         near? (fn [a b] (< (v/distance a b) 0.001))
         shifted (arrange/translate document move [10 -32])
         moved-arrow (get-in shifted [:objects 7])
-        snapped (arrange/translation document move [10 -32] true)
+        snapped (arrange/translation document move [10 -32] {:snap-reaction-angle? true})
         snapped-arrow (get-in snapped [:document :objects 7])
         separate (arrange/translate shifted #{[:objects 7]} [0 5])
         blocked (arrange/translation document move [-83 0])
@@ -339,7 +339,7 @@
     (is (= (:nodes shifted) (get-in snapped [:document :nodes])))
     (is (< (abs (- (v/angle (v/displacement (:from snapped-arrow) (:to snapped-arrow))) 15)) 1e-8))
     (doseq [dy [-36 36]
-            :let [far (arrange/translation document move [185 dy] true)
+            :let [far (arrange/translation document move [185 dy] {:snap-reaction-angle? true})
                   {:keys [from to]} (get-in far [:document :objects 7])]]
       (is (not (:blocked? far)))
       (is (< (abs (- (second from) (+ 80 (/ dy 2)))) 1e-8))
@@ -353,7 +353,7 @@
     (is (near? [96 59] (get-in all-molecules [:objects 8 :pos])))
     (let [delta [0.1 -0.07]
           items #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]}
-          moved (arrange/translation shifted items delta true)
+          moved (arrange/translation shifted items delta {:snap-reaction-angle? true})
           arrow (get-in moved [:document :objects 7])]
       (is (nil? (:angle-snap? moved)))
       (is (near? (v/translate (:from moved-arrow) delta) (:from arrow)))

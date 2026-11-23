@@ -26679,6 +26679,129 @@ test("draw a carbonyl mechanism past bonds on both sides of its preferred bend",
   }
 });
 
+test("move an attached molecule past an obstructed mechanism arrow", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const fixture = resolve(import.meta.dirname, "../fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml");
+  const status = page.getByRole("status");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const blocked = canvas.locator("[data-curve-bond] line");
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(6);
+    await shaft.waitFor();
+  };
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const geometry = () => lineGeometry(canvas);
+  const arrow = () => shaft.getAttribute("d");
+  const waitForArrow = data => page.waitForFunction(d =>
+    document.querySelector('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]')?.getAttribute("d") === d, data);
+
+  await open(fixture);
+  await status.getByText(/Opened mechanism-between-neighbouring-bonds/).waitFor();
+  await tool("Select");
+  const [x, y, zoom] = await canvas.locator("[data-canvas-layer]").evaluate(layer => {
+    const bond = layer.querySelectorAll("[data-bond] line")[0];
+    const matrix = layer.getScreenCTM();
+    const p = new DOMPoint(bond.x1.baseVal.value, bond.y1.baseVal.value).matrixTransform(matrix);
+    return [p.x, p.y, matrix.a];
+  });
+  const original = await arrow();
+  const bonds = await geometry();
+  await page.mouse.dblclick(x, y);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const start = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 140, { steps: 7 });
+    await blocked.waitFor({ state: "attached" });
+    await status.getByText(/The mechanism arrow would cross a bond.*allows overlap/).waitFor();
+  };
+  await start();
+  assert.equal(await blocked.getAttribute("stroke"), "#A86B00");
+  assert.equal(await arrow(), original);
+  assert.deepEqual(await geometry(), bonds);
+  await screenshot(page, "mechanism-molecule-move-blocked.png");
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  assert.notEqual(await arrow(), original);
+  assert.notDeepEqual(await geometry(), bonds);
+  await page.keyboard.up("Control");
+  await blocked.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.equal(await arrow(), original);
+  assert.deepEqual(await geometry(), bonds);
+
+  await start();
+  await page.mouse.move(x, y + 85, { steps: 8 });
+  await blocked.waitFor({ state: "detached" });
+  const preview = await arrow();
+  assert.notEqual(preview, original);
+  const moved = await geometry();
+  moved.forEach((line, index) => line.forEach((value, coordinate) =>
+    near(value - bonds[index][coordinate], index < 4 && coordinate % 2 ? 85 / zoom : 0, 0.00005)));
+  await page.mouse.up();
+  await waitForArrow(preview);
+  await canvas.press("ControlOrMeta+z");
+  await waitForArrow(original);
+  assert.deepEqual(await geometry(), bonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForArrow(preview);
+  await screenshot(page, "mechanism-molecule-move-clear.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await waitForArrow(original);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const before = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+  const planField = panel.getByLabel("Command plan");
+  const apply = panel.getByRole("button", { name: "Apply commands" });
+  const anchor = before.objects[0].anchors.to.item[1];
+  const atoms = new Set(before.bonds.filter(bond => bond.ends.includes(anchor)).flatMap(bond => bond.ends));
+  const items = [...atoms].map(id => ["nodes", id]);
+  const plan = (dy, options = {}) => ({
+    version: 1, base: before.revision, commands: [{ op: "translate", items, delta: [0, dy / zoom], ...options }],
+  });
+  const previewPlan = async commands => {
+    await planField.fill(JSON.stringify(commands));
+    await panel.getByRole("button", { name: "Preview commands" }).click();
+  };
+  await previewPlan(plan(-140));
+  await panel.getByRole("alert").getByText(/The mechanism arrow would cross a bond/).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await previewPlan(plan(-140, { "allow-overlap": true }));
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  assert.equal(await arrow(), original, "preview leaves the drawing untouched");
+  await previewPlan(plan(85));
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await apply.click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  (await geometry()).forEach((line, i) => line.forEach((value, j) => near(value, moved[i][j], 0.00005)));
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) {
+    for (const [name, data] of Object.entries({ blocked: plan(-140), allowed: plan(-140, { "allow-overlap": true }), clear: plan(85) })) {
+      await writeFile(resolve(folder, `move-mechanism-${name}.json`), JSON.stringify(data));
+    }
+  }
+
+  const identity = "CC.CC.CC(C)=O.C[O-]";
+  const originalLength = await shaft.evaluate(path => path.getTotalLength());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save("moved-mechanism-clear-of-bonds", format);
+    await open(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    near(await shaft.evaluate(path => path.getTotalLength()), originalLength, 0.05);
+    assert.equal((await save("moved-mechanism-clear-of-bonds", "smiles")).buffer.toString().trim(), identity);
+    const { buffer } = await save(`moved-mechanism-from-${format}`, "cdxml");
+    const [reopened] = Array.from(new DOMParser().parseFromString(buffer.toString(), "application/xml").getElementsByTagName("arrow"));
+    const tags = Array.from(reopened.getElementsByTagName("objecttag"), tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+  }
+});
+
 async function checkMechanismBend(t, obstacle) {
   const context = await drawing(t);
   const { page, canvas, tools, tool, point, drag, click, countBonds } = context;

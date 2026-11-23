@@ -2319,8 +2319,10 @@
         fixed-axis (when (:shift modifiers) (if (zero? (first delta)) 0 1))
         axes (if (some? fixed-axis) [(- 1 fixed-axis)] [0 1])
         zoom (get-in state [:view :zoom])
+        translation-options {:snap-reaction-angle? (not (or free? (:align modifiers)))
+                             :allow-overlap? (:align modifiers)}
         guided (when (and (:align modifiers) (not terminal) (not= [0 0] delta))
-                 (arrange/guided-translation working moving @alignment delta axes (/ 7 zoom)))
+                 (arrange/guided-translation working moving @alignment delta axes (/ 7 zoom) translation-options))
         pivot (when terminal (pivot-motion terminal delta))
         ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
         join (when-not (or (:align modifiers) free?)
@@ -2333,10 +2335,10 @@
                                                  (v/translate start delta) (pointer-radius (:view state))))
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta (v/translate start delta)))
         motion (or drop separator (when (:document join) join) guided
-                   (arrange/translation working moving (or (:delta pivot) delta)
-                                        (not (or free? (:align modifiers)))))
+                   (arrange/translation working moving (or (:delta pivot) delta) translation-options))
         spacing (reaction-spacing-message motion)
         mechanism-error (some-> (:mechanism-error motion) .-message)
+        arrow-obstacles (:obstacles (ex-data (:mechanism-error motion)))
         obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
                              (not= [0 0] (:delta pivot)))
                     (let [clearance @(:clearance terminal)]
@@ -2347,7 +2349,9 @@
             :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
             :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-obstacles obstacles
+            :curve-obstacles arrow-obstacles
             :drag-hint (or (when-let [error (:error separator)] (str error " · Shift moves just the sign"))
+                           (when arrow-obstacles (str mechanism-error " · ⌘/Ctrl allows overlap"))
                            clearance-error
                            (when spacing
                              (if (:angle-snap? motion) (str spacing " · ⌘/Ctrl frees the arrow angle") spacing))
@@ -2780,12 +2784,6 @@
 
 (def ^:private crowded-curve "Leave more space between the arrow ends")
 
-(defn- curve-obstacle-description [items]
-  (let [kinds (set (map first items))]
-    (str/join " and " (keep (fn [[kind name]] (when (kinds kind) name))
-                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"] [:molecule "a molecule"]
-                           [:objects "foreground artwork"]]))))
-
 (defn- fit-snapped-curve [document arrow {:keys [from to] :as contacts} bend bezier?]
   (let [source (:point from (:from arrow))
         target (:point to (:to arrow))]
@@ -2826,7 +2824,7 @@
                                    (when (empty? (mechanism-arrows/obstructions document candidate))
                                      candidate)))
                                (alternative-bends bend))
-                   description (curve-obstacle-description obstacles)]
+                   description (mechanism-arrows/obstruction-description obstacles)]
                (if clear
                  {:arrow clear :rerouted-around description}
                  {:error (str "Arrow would cross " description) :obstacles obstacles}))
@@ -3016,11 +3014,10 @@
         obstacles (or (when fixed-label #{fixed-label})
                       bend-obstacles
                       (when-not (:align modifiers)
-                        (when-let [hits (not-empty (mechanism-arrows/obstructions base updated))]
-                          (not-empty (set/difference hits (mechanism-arrows/obstructions base arrow))))))
+                        (mechanism-arrows/new-obstructions base arrow updated)))
         curve-error (cond (and contact (nil? attached)) crowded-curve
-                          bend-obstacles (str "The bend would cross " (curve-obstacle-description obstacles))
-                          obstacles (str "Arrow would cross " (curve-obstacle-description obstacles)))
+                          bend-obstacles (str "The bend would cross " (mechanism-arrows/obstruction-description obstacles))
+                          obstacles (str "Arrow would cross " (mechanism-arrows/obstruction-description obstacles)))
         linking? (and reaction-context (:align modifiers) (not (:alt modifiers))
                       (> (* (:zoom view) (v/len delta)) 3))
         new-link (when linking?

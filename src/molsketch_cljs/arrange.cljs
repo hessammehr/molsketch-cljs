@@ -183,20 +183,22 @@
     (reaction-geometry/with-conditions document (set selection) (set stationary))
     (m/all-items document)))
 
-(defn translation [document selection offset & [snap-reaction-angle?]]
+(defn translation [document selection offset & [{:keys [snap-reaction-angle? allow-overlap?]}]]
   (let [items (transform-items document selection)]
     (try
       (let [translated (m/transform-selection document items #(v/translate % offset))
             moved (abbreviations/follow-linker-attachments document translated (m/selection-nodes document items))
-            fitted (mechanism-arrows/refit-translated-anchors document moved)]
-        (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?))
+            fitted (mechanism-arrows/refit-translated-anchors document moved)
+            result (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?)]
+        (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document (:document result)))
+        result)
       (catch :default error
         (if (= :mechanism-clearance (:feature (ex-data error)))
           {:document document :mechanism-error error}
           (throw error))))))
 
-(defn translate [document selection offset]
-  (let [{:keys [document mechanism-error]} (translation document selection offset)]
+(defn translate [document selection offset & [options]]
+  (let [{:keys [document mechanism-error]} (translation document selection offset options)]
     (if mechanism-error (throw mechanism-error) document)))
 
 (defn- realized-spacing [document base {:keys [axis moving parts]} tolerance]
@@ -208,18 +210,18 @@
                (every? (fn [[part box]] (or (nil? part) (= (:box part) box))) (map vector parts boxes)))
       {:axis (if (zero? axis) :x :y) :guides (gap-guides boxes axis (* 2 tolerance))})))
 
-(defn guided-translation [document selection geometry delta axes tolerance]
+(defn guided-translation [document selection geometry delta axes tolerance & [options]]
   (let [{:keys [guides] aligned :delta} (alignment-snap geometry delta axes tolerance)
         aligned (or aligned delta)
         match (nearest-spacing geometry delta aligned axes tolerance)
         spaced (when-let [{:keys [axis shift]} match]
                  (let [offset (assoc aligned axis (+ (nth delta axis) shift))
-                       motion (translation document selection offset)]
+                       motion (translation document selection offset options)]
                    (when-not (:mechanism-error motion)
                      (when-let [spacing (realized-spacing (:document motion) document match tolerance)]
                        (assoc motion :spacing spacing
                               :guides (:guides (alignment-snap geometry offset (remove #{axis} axes) 1e-8)))))))]
-    (or spaced (assoc (translation document selection aligned) :guides guides))))
+    (or spaced (assoc (translation document selection aligned options) :guides guides))))
 
 (defn transform-artwork [document selection f & [stationary reflected?]]
   ;; Move the visible centre of a caption while keeping its own baseline angle.

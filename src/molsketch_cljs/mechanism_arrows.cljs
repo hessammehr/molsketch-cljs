@@ -1,6 +1,7 @@
 (ns molsketch-cljs.mechanism-arrows
   "Fit attached mechanism arrows around the marks they point to."
   (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
@@ -252,6 +253,29 @@
                         (map #(vector :charges %) (charge-obstructions document paint))
                         (map #(vector :bonds %) (drawing/bond-ink-contact document paint participants)))))))
 
+(defn obstruction-description [items]
+  (let [kinds (set (map first items))]
+    (str/join " and " (keep (fn [[kind name]] (when (kinds kind) name))
+                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"]
+                           [:molecule "a molecule"] [:objects "foreground artwork"]]))))
+
+(defn new-obstructions
+  ([document original updated] (new-obstructions document original document updated))
+  ([before original after updated]
+   (when-let [hits (not-empty (obstructions after updated))]
+     (not-empty (set/difference hits (obstructions before original))))))
+
+(defn check-moved-arrow-clearance [before after]
+  (when-let [[id blocked]
+             (first (for [[id original] (:objects before)
+                          :let [arrow (get-in after [:objects id])]
+                          :when (not= original arrow)
+                          :let [blocked (new-obstructions before original after arrow)]
+                          :when blocked]
+                      [id blocked]))]
+    (throw (ex-info (str "The mechanism arrow would cross " (obstruction-description blocked))
+                    {:feature :mechanism-clearance :arrow id :obstacles blocked}))))
+
 (defn- atom-label-box [document atom]
   (when atom
     (let [{[a b] :box :keys [runs]} (drawing/label-layout document atom)]
@@ -378,7 +402,7 @@
         (let [layout (arrows/layout fitted (drawing/style document fitted))]
           (when (or (new-label-overlap? document original fitted (vals contacts))
                     (some (fn [[end ink]] (head-overlap? layout (head-index fitted end) ink)) head-obstacles)
-                    (seq (set/difference (obstructions document fitted) (obstructions document original))))
+                    (new-obstructions document original fitted))
             (throw (ex-info "The arrow would cover its attachment, a nearby label, a bond, or artwork. Choose a smaller head or stroke."
                             {:feature :mechanism-clearance :arrow id})))
           fitted))
