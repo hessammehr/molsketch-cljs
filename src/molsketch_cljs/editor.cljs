@@ -11,6 +11,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
+            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
@@ -219,6 +220,32 @@
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
     (update state :structure-preview assoc :preview document :summary summary
             :reaction-spacing-message (reaction-spacing-message reflow))))
+
+(defn begin-circle-edit [state face]
+  (let [base (document state)]
+    (if-let [entry (circle-style/site base face)]
+      (let [{:keys [r stroke-width]} (second (:shape entry))
+            display #(.toFixed % 3)
+            fields {:radius (display r) :line-width (display stroke-width)}]
+        (assoc (cancel state) :hover nil :message nil
+               :structure-preview {:base base :selection (:selection state)
+                                   :title "Delocalisation circle" :apply-label "Apply"
+                                   :circle-edit {:face face :fields fields}}))
+      state)))
+
+(defn change-circle-edit [state fields]
+  (let [{:keys [base circle-edit]} (:structure-preview state)
+        state (-> state
+                  (update-in [:structure-preview :circle-edit]
+                             #(-> % (update :fields merge fields) (update :edited merge fields)))
+                  (update :structure-preview dissoc :before? :error :preview :summary))
+        edits (get-in state [:structure-preview :circle-edit :edited])]
+    (try
+      (let [dimensions (update-vals edits #(when-not (str/blank? %) (js/Number %)))
+            revised (circle-style/change-circle base (:face circle-edit) dimensions)]
+        (if (= revised base) state
+          (preview-structure state revised "Delocalisation circle updated")))
+      (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))
 
 (defn finish-structure-preview [state apply?]
   (let [{:keys [base selection preview summary insertion removal]} (:structure-preview state)]

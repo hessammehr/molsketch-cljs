@@ -1108,19 +1108,22 @@
       (aromatic/enclosed-faces (into outer joins) #(get-in document [:nodes % :pos])))
     [boundary]))
 
-(defn delocalized-shape [document {:keys [boundary bonds fused? circle-style] :as system}]
-  (let [faces (aromatic-faces document system)
+(defn aromatic-face-bonds [document system]
+  (let [edges (into {} (map (fn [id] [(get-in document [:bonds id :nodes]) id])) (:bonds system))]
+    (mapv (fn [face] {:face face :bonds (into #{} (map edges) (aromatic/edges face))})
+          (aromatic-faces document system))))
+
+(defn aromatic-circles [document {:keys [bonds fused? circle-style face-styles] :as system}]
+  (let [faces (aromatic-face-bonds document system)
         boxes (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box)))
-                    (into #{} cat faces))
+                    (into #{} (mapcat :face) faces))
         styles (map #(style document (get-in document [:bonds %])) (sort bonds))
-        widths (map :line-width styles)
-        width (or (:line-width circle-style) (apply max widths))
+        ring-width (apply max (map :line-width styles))
         s (style document {})
-        attrs {:stroke (m/aromatic-colour document system) :stroke-width width
-               :fill "none" :stroke-linecap "round"}
-        marker {:data-delocalized (first boundary)}
-        circles (mapv (fn [index face]
-                        (let [points (mapv #(get-in document [:nodes % :pos]) face)
+        circles (mapv (fn [index {:keys [face] face-bonds :bonds}]
+                        (let [circle-style (merge circle-style (get face-styles face-bonds))
+                              width (or (:line-width circle-style) ring-width)
+                              points (mapv #(get-in document [:nodes % :pos]) face)
                               edge-length (aromatic/mean-edge-length points)
                               inset (max (* 2 width) (or (:bond-spacing-abs s) (* (:bond-spacing s) edge-length)))
                               preferred (some-> (:radius-ratio circle-style) (* edge-length))
@@ -1136,13 +1139,22 @@
                               half-stroke (/ width 2)
                               label-gap (+ half-stroke (if pentagon? (min (/ width 4) (:margin s)) (:margin s)))]
                           (when-let [{[x y] :center radius :radius} (aromatic/circle points bond-gap label-gap boxes preferred proportions)]
-                            (with-meta [:circle (assoc attrs :cx x :cy y :r radius)] {:key index}))))
+                            {:face face :bonds face-bonds :edge-length edge-length :ring-width ring-width
+                             :shape (with-meta
+                                      [:circle {:stroke (m/aromatic-colour document system) :stroke-width width
+                                                :fill "none" :stroke-linecap "round" :cx x :cy y :r radius}]
+                                      {:key index})})))
                       (range) faces)]
     ;; Keep the bonds readable if any face is too crowded for its circle.
     (when (and (<= (if fused? 2 1) (count circles)) (every? some? circles))
+      circles)))
+
+(defn delocalized-shape [document {:keys [boundary fused?] :as system}]
+  (when-let [circles (aromatic-circles document system)]
+    (let [marker {:data-delocalized (first boundary)}]
       (if fused?
-        (into [:g marker] circles)
-        [:circle (merge (second (first circles)) marker)]))))
+        (into [:g marker] (map :shape) circles)
+        [:circle (merge (second (:shape (first circles))) marker)]))))
 
 (defn bond-depth [id bond]
   [(or (:z-order bond) id) id])

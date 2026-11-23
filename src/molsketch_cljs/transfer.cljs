@@ -32,15 +32,20 @@
         (.then #(cond-> % (nil? style) (m/with-import-style-mode nil))))))
 
 (defn- restore-native-aromatic [document]
-  (let [marked (aromatic/marked-bond-styles document)]
+  (let [marked (aromatic/marked-bond-styles document)
+        face-styles (aromatic/marked-face-styles document)]
     (if (seq marked)
       (-> (chemistry/aromatic-depiction document (into #{} (map #(vector :bonds %)) (keys marked)) :circle)
           (.then (fn [{perceived :document}]
                    (let [restore (fn [{:keys [bonds] :as system}]
-                                   (let [styles (map marked bonds)]
+                                   (let [styles (map marked bonds)
+                                         faces (when (seq face-styles)
+                                                 (select-keys face-styles
+                                                              (map :bonds (drawing/aromatic-face-bonds document system))))]
                                      ;; Recheck the chemistry and require a complete marked ring system.
                                      (when (and (seq styles) (every? some? styles) (apply = styles))
-                                       (cond-> system (seq (first styles)) (assoc :circle-style (first styles))))))
+                                       (cond-> system (seq (first styles)) (assoc :circle-style (first styles))
+                                         (seq faces) (assoc :face-styles faces)))))
                          entries (keep (fn [entry]
                                          (let [systems (into [] (keep restore) (:systems entry))]
                                            (when (seq systems) (assoc entry :systems systems))))

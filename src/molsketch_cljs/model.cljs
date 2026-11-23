@@ -1232,9 +1232,12 @@
 
 (defn- copy-aromatic-system [source document ids system]
   (let [node-id #(ids [:nodes %])
-        copied (-> system (update :boundary #(mapv node-id %))
-                   (update :seams #(into #{} (map node-id) %))
-                   (update :bonds #(into #{} (map (fn [id] (ids [:bonds id]))) %)))]
+        bond-ids #(into #{} (map (fn [id] (ids [:bonds id]))) %)
+        copied (cond-> (-> system (update :boundary #(mapv node-id %))
+                           (update :seams #(into #{} (map node-id) %))
+                           (update :bonds bond-ids))
+                 (:face-styles system)
+                 (update :face-styles #(into {} (map (fn [[face style]] [(bond-ids face) style])) %)))]
     (if (import-style-mode source)
       copied
       (with-aromatic-colour document copied (aromatic-colour source system)))))

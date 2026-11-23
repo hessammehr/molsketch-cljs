@@ -317,11 +317,11 @@
 :where(.molsketch-editor) .reaction-scheme .scheme-apply:hover:enabled { background: #284d4b; }
 :where(.molsketch-editor) .spacing-gap { display: flex; align-items: center; gap: 7px; }
 :where(.molsketch-editor) .spacing-gap input { font: inherit; width: 6em; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }
-:where(.molsketch-editor) .selected-atom-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 5px 8px; }
-:where(.molsketch-editor) .selected-atom-fields label { display: grid; gap: 3px; font-size: 12px; }
-:where(.molsketch-editor) .selected-atom-fields input { font: inherit; color: inherit; width: 7.5em; padding: 5px; border: 1px solid #cdd6d2; border-radius: 4px; }
+:where(.molsketch-editor) .preview-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 5px 8px; }
+:where(.molsketch-editor) .preview-fields label { display: grid; gap: 3px; font-size: 12px; }
+:where(.molsketch-editor) .preview-fields input { font: inherit; color: inherit; width: 7.5em; padding: 5px; border: 1px solid #cdd6d2; border-radius: 4px; }
 :where(.molsketch-editor) .selected-isotope { display: flex; align-items: flex-end; gap: 4px; }
-:where(.molsketch-editor) .selected-atom-error { flex-basis: 100%; color: #8f3529; }
+:where(.molsketch-editor) .preview-error { flex-basis: 100%; color: #8f3529; }
 :where(.molsketch-editor) .reaction-actions { margin-left: auto; }
 :where(.molsketch-editor) .reaction-panel p { margin: 5px 0 0; font-size: 13px; color: #52605c; }
 :where(.molsketch-editor) .reaction-prompt { position: relative; }

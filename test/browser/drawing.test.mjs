@@ -16150,6 +16150,101 @@ test("review and restore both rings of a ChemDraw aromatic system", async t => {
   }
 });
 
+test("adjust a single aromatic circle on a fused system from the ring menu", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const centre = [480, 300];
+  await tool("Benzene");
+  await click(...centre);
+  await countBonds(6);
+  await click(507, 316);
+  await countBonds(11);
+  await tool("Select");
+  await page.mouse.move(...await point(centre));
+  await canvas.press("m");
+  const circles = canvas.locator("[data-delocalized] circle");
+  await circles.nth(1).waitFor();
+  const geometry = () => circles.evaluateAll(marks => marks.map(circle => [
+    circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value,
+    Number(circle.getAttribute("stroke-width")),
+  ]).sort(([a], [b]) => a - b));
+  const before = await geometry();
+  const preview = page.getByRole("region", { name: "Delocalisation circle preview" });
+  const radius = preview.getByRole("spinbutton", { name: "Radius (pt)" });
+  const width = preview.getByRole("spinbutton", { name: "Stroke width (pt)" });
+  const apply = preview.getByRole("button", { name: "Apply", exact: true });
+  const begin = async () => {
+    await page.mouse.click(...await point(centre), { button: "right" });
+    await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
+    await radius.waitFor();
+    assert.equal(await canvas.locator("[data-transform-frame]").count(), 0);
+  };
+  const waitRadius = value => page.waitForFunction(expected => {
+    const marks = [...document.querySelectorAll("svg.canvas [data-delocalized] circle")];
+    const first = marks.sort((a, b) => a.cx.baseVal.value - b.cx.baseVal.value)[0];
+    return first && Math.abs(first.r.baseVal.value - expected) < 1e-5;
+  }, value);
+
+  await begin();
+  await radius.fill("30");
+  await preview.getByRole("alert").getByText(/Leave room/).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  assert.deepEqual(await geometry(), before);
+  await radius.fill("5.7");
+  await width.fill("1.25");
+  await waitRadius(5.7);
+  const after = await geometry();
+  near(after[0][3], 1.25);
+  assert.deepEqual(after[1], before[1]);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await waitRadius(before[0][2]);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await waitRadius(5.7);
+  await screenshot(page, "adjust-fused-circle.png");
+  await radius.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  assert.deepEqual(await geometry(), before);
+
+  await begin();
+  await radius.fill("5.7");
+  await width.fill("1.25");
+  await apply.click();
+  await preview.waitFor({ state: "hidden" });
+  await canvas.press("ControlOrMeta+z");
+  await waitRadius(before[0][2]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitRadius(5.7);
+  await begin();
+  await preview.getByRole("button", { name: "Reset", exact: true }).click();
+  await waitRadius(before[0][2]);
+  assert.deepEqual(await geometry(), before);
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await waitRadius(5.7);
+
+  await page.mouse.move(...await point(centre));
+  await page.mouse.wheel(0, 1600);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.6);
+  await begin();
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await waitRadius(5.7);
+
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "adjust-fused-circle", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    await waitRadius(5.7);
+    const opened = await geometry();
+    for (let i = 0; i < opened.length; i++) {
+      near(opened[i][2], after[i][2], 0.002);
+      near(opened[i][3], after[i][3], 0.002);
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
+  }
+});
+
 test("switch aromatic depiction directly on one connected system", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

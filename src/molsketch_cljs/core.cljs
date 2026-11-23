@@ -3225,20 +3225,23 @@
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
 
+(defn- preview-field-keys! [session ^js event]
+  (let [key (.-key event)]
+    (when (or (= "Escape" key)
+              (and (= "Enter" key) (= "INPUT" (.-tagName (.-target event)))
+                   (not (.. event -nativeEvent -isComposing))))
+      (.preventDefault event)
+      (.stopPropagation event)
+      (finish-structure-preview! session (= "Enter" key)))))
+
 (defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [ids element mass-hint fields]} error]
   (let [change! #(swap! app-state editor/change-atom-labels %1 %2)
         field (fn [key]
                 {:value (get fields key "")
                  :on-change #(change! key (.-value (.-target %)))})]
-    [:div.selected-atom-fields
+    [:div.preview-fields
      {:role "group" :aria-label (str (count ids) " selected atoms")
-      :on-key-down (fn [^js event]
-                     (when (or (= "Escape" (.-key event))
-                               (and (= "Enter" (.-key event)) (= "INPUT" (.-tagName (.-target event)))
-                                    (not (.. event -nativeEvent -isComposing))))
-                       (.preventDefault event)
-                       (.stopPropagation event)
-                       (finish-structure-preview! session (= "Enter" (.-key event)))))}
+      :on-key-down #(preview-field-keys! session %)}
      (when element
        [:div.selected-isotope
         [:label [:span (str (name element) " isotope mass")]
@@ -3252,13 +3255,28 @@
      (label-choices "Label font" (field :label-font) label-fonts)
      (label-choices "Typeface" (field :typeface) label-faces)
      (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))
-     (when error [:div.selected-atom-error {:role "alert"} error])]))
+     (when error [:div.preview-error {:role "alert"} error])]))
+
+(defn- circle-fields [{:keys [app-state] :as session} {:keys [fields]} error]
+  [:div.preview-fields {:on-key-down #(preview-field-keys! session %)}
+   (for [[key label] [[:radius "Radius (pt)"] [:line-width "Stroke width (pt)"]]]
+     ^{:key key}
+     [:label [:span label]
+      [:input {:type "number" :step (if (= key :radius) 0.1 0.05)
+               :value (fields key) :auto-focus (= key :radius) :placeholder "Automatic"
+               :on-change #(swap! app-state editor/change-circle-edit {key (.-value (.-target %))})}]])
+   [:button {:type "button"
+             :on-click #(swap! app-state editor/change-circle-edit {:radius "" :line-width ""})}
+    "Reset"]
+   (when error [:div.preview-error {:role "alert"} error])])
 
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
-                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal atom-labels error]}]
+                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
+                                          atom-labels circle-edit error]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    [:strong (if atom-labels (str "Edit " (count (:ids atom-labels)) " atoms") title)]
    (when atom-labels [selected-atom-fields session atom-labels error])
+   (when circle-edit [circle-fields session circle-edit error])
    (when insertion
      (let [change! (fn [f & args]
                      (apply swap! app-state f args)
@@ -3484,7 +3502,8 @@
                                    (let [{:keys [before? insertion removal]} (:structure-preview state)]
                                      (when-not before?
                                        (cond insertion [:nodes (:atom insertion)]
-                                             removal [:bonds (:bond removal)])))))
+                                             removal [:bonds (:bond removal)]))))
+                            (get-in state [:structure-preview :circle-edit]) (assoc :selection #{}))
                     fill-target]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])

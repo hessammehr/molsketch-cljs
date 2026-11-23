@@ -14,6 +14,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
+            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
@@ -84,7 +85,12 @@
                              (seq query-bonds) (assoc :query-bonds (into (sorted-map) query-bonds))))
                          (:alternative-definitions document))
          :schemes (mapv (fn [[id steps]] {:id id :steps steps}) (sort-by key (:schemes document)))
-         :aromatic (mapv (fn [{:keys [boundary fused?]}] {:boundary boundary :fused? fused?})
+         :aromatic (mapv (fn [{:keys [boundary fused?] :as system}]
+                           {:boundary boundary :fused? fused?
+                            :circles (mapv (fn [{:keys [face shape]}]
+                                             (let [{:keys [cx cy r stroke-width]} (second shape)]
+                                               {:face face :centre [cx cy] :radius r :line-width stroke-width}))
+                                           (drawing/aromatic-circles document system))})
                          (mapcat :systems (m/current-aromatic document)))
          :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
          :warnings (mapv :message (:warnings document))}]
@@ -344,7 +350,7 @@
    "insert-intermediate" [:id :arrow :atom]
    "unlink-reaction-participant" [:arrow :atom]
    "repeat-unit" [:items :shape :label :connectivity]
-   "aromatic" [:mode :items] "restore-aromatic-orders" [:items]
+   "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
@@ -866,6 +872,11 @@
                         face (ring-fills/at document (point (:at command)))]
                     (require! face "The point must be inside a bounded ring")
                     (update context :document ring-fills/set-fill face colour))
+      "style-aromatic-circle"
+      (let [face (ring-fills/at document (point (:at command)))
+            dimensions (select-keys command [:radius :line-width])]
+        (require! (seq dimensions) "Supply a radius or stroke width")
+        (update context :document circle-style/change-circle face dimensions))
       "aromatic" (let [mode (choice (:mode command) #{:circle :bonds} "aromatic depiction")]
                    (-> (chemistry/aromatic-depiction document (items context (:items command)) mode)
                        (.then (fn [{:keys [document systems unverified]}]

@@ -4,6 +4,7 @@
             [clojure.walk :as walk]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -465,5 +466,41 @@
                      (is (not (str/includes? (cdxml/write (dissoc document :aromatic)) "aromatic-presentation"))))
                    (is (empty? (m/current-aromatic (aget documents 2))))
                    (is (empty? (m/current-aromatic (aget documents 3))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest independent-fused-circle-styles-survive-copy-and-native-transfer
+  (async done
+    (let [circles (fn [document]
+                    (mapcat #(drawing/aromatic-circles document %)
+                            (mapcat :systems (m/current-aromatic document))))
+          ink (fn [document]
+                (sort (map #(let [{:keys [r stroke-width]} (second (:shape %))]
+                              [(.toFixed r 3) stroke-width]) (circles document))))
+          expected [["5.700" 1.25] ["6.100" 0.8]]]
+      (-> (chemistry/read-smiles "c1ccc2ccccc2c1")
+          (.then #(chemistry/aromatic-depiction % #{} :circle))
+          (.then (fn [{:keys [document]}]
+                   (let [[a b] (map :face (circles document))
+                         revised (-> document
+                                     (circle-style/change-circle a {:radius 5.7 :line-width 1.25})
+                                     (circle-style/change-circle b {:radius 6.1 :line-width 0.8}))
+                         copied (first (m/append-document revised revised [65 0]))]
+                     (is (= expected (ink revised)))
+                     (is (= (sort (concat expected expected)) (ink copied)))
+                     (is (= (:nodes document) (:nodes revised)))
+                     (is (= (:bonds document) (:bonds revised)))
+                     (is (thrown-with-msg? js/Error #"Leave room" (circle-style/change-circle revised a {:radius 20})))
+                     (js/Promise.all
+                      #js [(transfer/read-text (cdxml/write revised))
+                           (transfer/read-binary (cdx/write (chemdraw/write revised)))
+                           (transfer/read-text (cdxml/write copied))
+                           (transfer/read-text (fs/readFileSync "test/fixtures/native/adjust-fused-circle.cdxml" "utf8"))]))))
+          (.then (fn [[xml binary copied resaved]]
+                   (is (= expected (ink xml) (ink binary)))
+                   (is (= (sort (concat expected expected)) (ink copied)))
+                   (is (some #{["5.700" 1.25]} (ink resaved)))
+                   (is (= 2 (count (circles resaved))))
+                   (is (= 11 (count (:bonds resaved))))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))

@@ -230,8 +230,10 @@
                                                   (cond-> (assoc (dissoc run :font-id) :font (:font target))
                                                     (:size run) (update :size * font-ratio))) runs)))))
         circle-style (fn [system]
-                       (cond-> system (:circle-style system)
-                         (assoc-in [:circle-style :line-width] (:line-width target))))
+                       (cond-> system
+                         (:circle-style system) (assoc-in [:circle-style :line-width] (:line-width target))
+                         (:face-styles system)
+                         (update :face-styles update-vals #(cond-> % (:line-width %) (assoc :line-width (:line-width target))))))
         scaled (if (= 1 factor) fragment (m/transform-selection fragment #{} #(v/scale % factor)))]
     (if (= :generated (m/import-style-mode fragment))
       (assoc scaled :style target)

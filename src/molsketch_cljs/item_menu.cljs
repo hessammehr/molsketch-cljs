@@ -4,6 +4,7 @@
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chairs :as chairs]
+            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
@@ -62,10 +63,13 @@
     (let [document (editor/document @state)
           targets (filterv #(get-in document %) targets)
           target (first targets)
-          ring (when (and point (nil? target)) (ring-fills/at document point))]
+          circle-context? (and (seq (:aromatic document)) (#{:nodes :bonds} (first target)))
+          face (when (and point (or (nil? target) circle-context?)) (ring-fills/at document point))
+          ring (when-not target face)
+          circle-face (when (and face (circle-style/site document face)) face)]
       (when (or target ring)
         (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
-          (swap! state assoc :item-menu {:target target :targets targets :ring ring
+          (swap! state assoc :item-menu {:target target :targets targets :ring ring :circle-face circle-face
                                         :crossings (nearby-crossings document targets point (:view @state))
                                         :style (position-style canvas position)})
           true)))))
@@ -409,7 +413,7 @@
                :on-click #(change editor/toggle-transition-state false)}
       "Toggle transition-state double dagger"]]))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring circle-face crossings] :as menu}
              options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
@@ -425,6 +429,10 @@
                     :bracket "Bracket options" "Drawing object options")]
     [:div.item-menu (menu-attrs session style label)
      (when multiple? [target-choices app-state document menu])
+     (when circle-face
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-circle-edit circle-face)) true)}
+        "Edit delocalisation circle…"])
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
                       options previews edit! clean! branch-preview! stereo! cip! properties! chair!]

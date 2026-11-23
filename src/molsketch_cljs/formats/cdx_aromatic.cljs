@@ -201,29 +201,63 @@
 
 (def tag-prefix "/molsketch/aromatic-presentation/")
 (def tag-prefix-bytes (text/utf8 tag-prefix))
+(def ^:private face-prefix "/molsketch/aromatic-face/1/")
+(def ^:private face-prefix-bytes (text/utf8 face-prefix))
 
-(defn tag-name? [name] (or (= order-review-tag name) (str/starts-with? name tag-prefix)))
+(defn tag-name? [name]
+  (or (= order-review-tag name) (str/starts-with? name tag-prefix) (str/starts-with? name face-prefix)))
 (defn- depiction-bytes? [data] (= tag-prefix-bytes (vec (take (count tag-prefix-bytes) data))))
-(defn tag-bytes? [data] (or (= order-review-bytes data) (depiction-bytes? data)))
+(defn- face-bytes? [data] (= face-prefix-bytes (vec (take (count face-prefix-bytes) data))))
+(defn tag-bytes? [data] (or (= order-review-bytes data) (depiction-bytes? data) (face-bytes? data)))
 
 (defn- depiction-tag? [object]
-  (and (= 0x8011 (:tag object)) (depiction-bytes? (get-in object [:properties 0x8]))))
+  (let [bytes (get-in object [:properties 0x8])]
+    (and (= 0x8011 (:tag object)) (or (depiction-bytes? bytes) (face-bytes? bytes)))))
 
-(defn- depiction-tag [style]
+(defn- style-tag [prefix style]
   (let [{:keys [radius-ratio line-width color]} style]
     {:tag 0x8011 :id 0 :children []
-     :properties {0x8 (text/utf8 (str tag-prefix radius-ratio "/" line-width "/" color))
+     :properties {0x8 (text/utf8 (str prefix radius-ratio "/" line-width "/" color))
                   0xd00 [3 0] 0xd04 [1]}}))
 
+(defn- parse-style [suffix]
+  (when-let [[_ radius width color] (re-matches #"([0-9e.+-]*)/([0-9e.+-]*)/(#[0-9a-fA-F]{6}|)" suffix)]
+    (let [positive #(let [n (js/Number %)] (when (and (js/Number.isFinite n) (pos? n)) n))
+          radius (positive radius) width (positive width)]
+      (cond-> {} radius (assoc :radius-ratio radius) width (assoc :line-width width)
+        (seq color) (assoc :color color)))))
+
 (defn- tag-style [object]
-  (when (depiction-tag? object)
-    (let [data (get-in object [:properties 0x8])
-          suffix (apply str (map char (drop (count tag-prefix-bytes) data)))]
-      (when-let [[_ radius width color] (re-matches #"([0-9e.+-]*)/([0-9e.+-]*)/(#[0-9a-fA-F]{6}|)" suffix)]
-        (let [positive #(let [n (js/Number %)] (when (and (js/Number.isFinite n) (pos? n)) n))
-              radius (positive radius) width (positive width)]
-          (cond-> {} radius (assoc :radius-ratio radius) width (assoc :line-width width)
-            (seq color) (assoc :color color)))))))
+  (let [data (get-in object [:properties 0x8])]
+    (when (and (= 0x8011 (:tag object)) (depiction-bytes? data))
+      (parse-style (apply str (map char (drop (count tag-prefix-bytes) data)))))))
+
+(defn- face-tag-style [object]
+  (let [data (get-in object [:properties 0x8])]
+    (when (and (= 0x8011 (:tag object)) (face-bytes? data))
+      (let [suffix (apply str (map char (drop (count face-prefix-bytes) data)))
+            [_ id profile] (re-matches #"([0-9]+)/(.*)" suffix)
+            style (some-> profile parse-style)]
+        (when (and id (seq style)) [id style])))))
+
+(defn marked-face-styles [document]
+  (let [tree (get-in document [:cdx-source :tree])
+        groups (reduce-kv (fn [result id {:keys [cdx-path]}]
+                            (reduce #(update %1 %2 (fnil conj #{}) id) result
+                                    (keep face-tag-style (:children (get-in tree cdx-path)))))
+                          {} (:bonds document))]
+    (into {}
+          (keep (fn [[bonds styles]]
+                  (when (and (>= (count bonds) 3) (= 1 (count styles)))
+                    [bonds (second (ffirst styles))])))
+          (group-by val groups))))
+
+(defn- face-tags [systems]
+  (let [profiles (sort-by (comp vec sort key) (mapcat :face-styles systems))]
+    (reduce (fn [by-bond [index [bonds style]]]
+              (let [tag (style-tag (str face-prefix index "/") style)]
+                (reduce #(update %1 %2 (fnil conj []) tag) by-bond bonds)))
+            {} (map-indexed vector profiles))))
 
 (defn marked-bond-styles [document]
   (let [{:keys [tree aromatic-graphics]} (:cdx-source document)
@@ -246,9 +280,10 @@
                      (assoc system :parent parent))
         drawn (set (map :bonds placements))
         fallback (into {} (mapcat (fn [{:keys [bonds circle-style]}]
-                                   (let [tag (depiction-tag circle-style)]
+                                   (let [tag (style-tag tag-prefix circle-style)]
                                      (map #(vector % tag) bonds))))
                        (remove #(drawn (:bonds %)) systems))
+        faces (face-tags systems)
         next-id (atom (source/maximum-id tree))
         exported (into #{} (mapcat :bonds) placements)
         former (into #{} cat (keys old-graphics))
@@ -261,7 +296,7 @@
                                             (circle-object (or old-id (swap! next-id inc)) shape color-id (source-graphics old-id)))))
                                    (circles id))]
                 (cond-> (assoc object :children children)
-                  (and (= 0x8005 (:tag object)) (fallback id)) (update :children conj (fallback id))
+                  (and (= 0x8005 (:tag object)) (fallback id)) (update :children into (cons (fallback id) (faces id)))
                   (and (= 0x8005 (:tag object)) (former id) (not (exported id)))
                   (assoc-in [:properties 0x600] (cdx/bytes (get {1 1 1.5 128 2 2 3 4} (get-in document [:bonds id :order] 1) 1) 2))
                   (and (= 0x8005 (:tag object)) (exported id))
