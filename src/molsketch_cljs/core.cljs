@@ -1304,10 +1304,10 @@
    (when-let [bond (when-not (:existing? bond-preview) (:bond bond-preview))]
      (let [[_ _ strokes] (drawing/bond (:document bond-preview) bond)]
        [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
-   (when-let [{:keys [stroke obstacles]} (get-in state [:gesture :bond-collision])]
+   (when-let [{:keys [stroke obstacles] obstacle-source :document} (get-in state [:gesture :bond-collision])]
      [:g {:data-bond-preview "blocked"}
       [:g {:opacity 0.65} (highlighted-bond-primitives stroke "#A86B00")]
-      (obstruction-overlay document obstacles :data-bond-label :data-bond-artwork zoom)])
+      (obstruction-overlay obstacle-source obstacles :data-bond-label :data-bond-artwork zoom)])
    (when existing-bond
      [:g {:data-existing-bond-target existing-bond}
       (bond-highlight document existing-bond "#A86B00")])

@@ -35165,6 +35165,22 @@ test("grow a reaction intermediate through the space used by its conditions", as
   await waitForCaptionY(old.y);
 
   await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, [start[0], start[1] - 5], 7, 1.4, false);
+  await tool("Bond");
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  const blocked = canvas.locator('[data-bond-preview="blocked"]');
+  await blocked.locator("[data-bond-artwork]").waitFor();
+  assert.equal(await blocked.locator("[data-bond-artwork]").count(), 1);
+  await page.getByRole("status").getByText(/Bond would cross foreground artwork/).waitFor();
+  await countBonds(21);
+  await waitForCaptionY(old.y);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await panel.waitFor({ state: "detached" });
+
+  await tool("Select");
   await canvas.dblclick({ position: { x: 420, y: 269 } });
   await drag([420, 269], [420, 227]);
   await canvas.press("Escape");

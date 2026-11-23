@@ -2553,13 +2553,9 @@
       {:document base :bond-target {:kind :existing :bond existing}}
       (let [candidate (if join (add-bond-to doc a join properties)
                           (construction/extend-bond doc a end properties (not free?)))]
-        (when-not free?
-          (let [id (construction/edge-id candidate a (or join (m/next-id doc)))
-                obstacles (construction/bond-obstacles base candidate id)]
-            (when-let [obstruction (arrange/branch-obstruction obstacles)]
-              (throw (ex-info (str "Bond would cross " obstruction)
-                              {:bond-collision {:stroke (drawing/bond candidate id) :obstacles obstacles}})))))
-        (cond-> {:document candidate} join (assoc :connect-to join))))))
+        (cond-> {:document candidate}
+          join (assoc :connect-to join)
+          (not free?) (assoc :check-bond (construction/edge-id candidate a (or join (m/next-id doc)))))))))
 
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties painted-bonds swept? dragged?]} gesture
@@ -3058,14 +3054,28 @@
         (catch :default error (assoc state :message (:error (construction-error error))))))
     (arm-ring state size alternating?)))
 
+(defn- check-bond-clearance [base drafted document id]
+  ;; Check the final arrangement when the edit moves a linked caption or reagent.
+  ;; Otherwise reuse the stationary drawing's cached label and artwork bounds.
+  (let [source (if (and (identical? (:nodes drafted) (:nodes document))
+                        (identical? (:objects base) (:objects document))
+                        (identical? (:groups base) (:groups document)))
+                 base document)
+        obstacles (construction/bond-obstacles source document id)]
+    (when-let [obstruction (arrange/branch-obstruction obstacles)]
+      (throw (ex-info (str "Bond would cross " obstruction)
+                      {:bond-collision {:stroke (drawing/bond document id) :obstacles obstacles :document source}})))))
+
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target replaced-hydrogens condition-drop removed-maps?]} (build)
+    (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target check-bond
+                  replaced-hydrogens condition-drop removed-maps?]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
-          document (mechanism-arrows/reflow-edited-ink base document)
-          {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
+          drafted (mechanism-arrows/reflow-edited-ink base document)
+          {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base drafted)]
+      (when check-bond (check-bond-clearance base drafted document check-bond))
       (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
