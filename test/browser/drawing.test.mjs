@@ -6452,10 +6452,14 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
     const caret = range?.getBoundingClientRect();
     return caret && caret.top >= box.top && caret.bottom <= box.bottom + 1;
   });
+  await canvas.locator("[data-caption-placement-preview]").waitFor({ state: "attached" });
+  assert.equal(await canvas.locator("text").count(), 0);
+  assert.match(await field.innerText(), /Record yield$/);
   await screenshot(page, "short-pane-condition-edit.png");
   await place.click();
   await dialog.waitFor({ state: "detached" });
   await caption.waitFor({ state: "attached" });
+  assert.equal(await caption.count(), 1);
   await page.setViewportSize({ width: 320, height: 180 });
   await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight < 90);
   assert.equal(await toolbarHeight(), originalToolbar);
@@ -34651,10 +34655,10 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.click();
   const freshEntry = add.getByRole("textbox", { name: "Reaction condition" });
-  await freshEntry.fill("NaHCO3");
+  await freshEntry.pressSequentially("NaHCO3");
   const draft = canvas.locator("text").filter({ hasText: /^NaHCO3$/ });
   await placement.waitFor({ state: "attached" });
-  assert.equal(await draft.count(), 0);
+  assert.deepEqual(await canvas.locator("text").allTextContents(), ["H2O"]);
   assert.equal(await freshEntry.textContent(), "NaHCO3");
   assert.equal(await freshEntry.isVisible(), true);
   assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
