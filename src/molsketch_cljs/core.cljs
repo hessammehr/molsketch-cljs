@@ -759,6 +759,12 @@
     (= "w" lower) {:order 1 :display (if shift? :wedge-end :wedge)}
     (= "h" lower) {:order 1 :display (if shift? :hash-end :hash)}))
 
+(defn- resize-ring-gesture [state size modifiers]
+  (let [drawer-ring? (and (nil? (:ring-picker-template state))
+                          (= (:ring-size state 6) (:ring-picker-size state 6))
+                          (= (boolean (:alternating state)) (boolean (:ring-picker-alternating? state))))]
+    (editor/change-gesture-ring (cond-> state drawer-ring? (assoc :ring-picker-size size)) size modifiers)))
+
 (defn gesture-key! [{:keys [app-state] :as session} event mode ring-key bond-properties]
   (let [key (.-key event) lower (str/lower-case key) repeat? (.-repeat event)
         ring-step ({"[" -1 "]" 1 "{" -1 "}" 1} key)
@@ -776,7 +782,7 @@
 
       (and (= :ring mode) ring-key)
       (do (when-not repeat?
-            (swap! app-state editor/change-gesture-ring (js/parseInt ring-key) modifiers)) true)
+            (swap! app-state resize-ring-gesture (js/parseInt ring-key) modifiers)) true)
 
       (and (= :ring mode) ring-step)
       (do (when-not repeat?
@@ -784,7 +790,7 @@
                    (fn [state]
                      (let [size (+ (:ring-size state 6) ring-step)]
                        (if (construction/ring-size? size)
-                         (editor/change-gesture-ring state size modifiers)
+                         (resize-ring-gesture state size modifiers)
                          state))))) true)
 
       (and (= :bond mode) bond-properties)

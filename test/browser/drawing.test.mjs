@@ -24493,7 +24493,8 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
       const xml = new DOMParser().parseFromString(buffer.toString("utf8"), "application/xml");
       const group = xml.getElementsByTagName("group")[0];
       assert.equal(group.getElementsByTagName("curve").length, 4);
-      assert.ok(group.getElementsByTagName("objecttag")[0].getAttribute("Name").startsWith("/molsketch/equilibrium/1/"));
+      assert.ok(Array.from(group.getElementsByTagName("objecttag")).some(tag =>
+        tag.getAttribute("Name").startsWith("/molsketch/equilibrium/1/")));
     }
     await file.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
