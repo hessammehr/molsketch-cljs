@@ -233,6 +233,12 @@
         extended (drawing/reflow-imported-labels document connected [atom])]
     (cond-> extended space? (drawing/space-new-bond atom terminal))))
 
+(defn bond-obstacles [document candidate id]
+  (let [paint (vec (drawing/bond-paint-regions candidate id))
+        ends (:nodes (get-in candidate [:bonds id]))]
+    {:nodes (drawing/atom-label-contact document paint ends)
+     :objects (drawing/foreground-artwork-contact document paint)}))
+
 (defn- sprout-obstructed? [{:keys [nodes bonds style] :as document} candidate atom terminal]
   (let [start (:pos (nodes atom))
         end (get-in candidate [:nodes terminal :pos])
@@ -245,9 +251,7 @@
                 (and (not (contains? (:nodes bond) atom))
                      (crossings/crossing-point [axis (mapv (comp :pos nodes) (m/ends bond))])))
               (vals bonds))
-        (let [paint (drawing/bond-paint-regions candidate (edge-id candidate atom terminal))]
-          (or (seq (drawing/atom-label-contact document paint #{atom}))
-              (seq (drawing/foreground-artwork-contact document paint)))))))
+        (some seq (vals (bond-obstacles document candidate (edge-id candidate atom terminal)))))))
 
 (defn sprout-bond
   "Choose the clear terminal continuation after spacing the new bond from its label."

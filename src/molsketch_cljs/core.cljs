@@ -1112,13 +1112,15 @@
         [:text {:x x :y (+ y (/ 3.4 zoom)) :font-size (/ 10 zoom) :text-anchor "middle"
                 :fill (if fixed? "white" "#345e5c") :stroke "none"} (inc i)]])]))
 
+(defn- highlighted-bond-primitives [shape colour]
+  (let [highlight (fn [paint] (if (and paint (not= paint "none")) colour "none"))]
+    (for [[tag attributes :as primitive] (drawing/bond-primitives shape)]
+      (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
+        (meta primitive)))))
+
 (defn bond-highlight [document id colour & [reveal?]]
   (when-let [shape (get (drawing/bond-artwork document (not reveal?)) id)]
-    (let [highlight (fn [paint] (if (and paint (not= paint "none")) colour "none"))]
-      [:g {:data-bond-highlight id :opacity 0.85}
-       (for [[tag attributes :as primitive] (drawing/bond-primitives shape)]
-         (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
-           (meta primitive)))])))
+    [:g {:data-bond-highlight id :opacity 0.85} (highlighted-bond-primitives shape colour)]))
 
 (defn text-highlight [[left top right bottom] zoom id colour & [marker?]]
   (let [padding (/ 3 zoom)]
@@ -1126,6 +1128,20 @@
             :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding))
             :fill colour :fill-opacity 0.08 :stroke-opacity 0.7
             (if marker? :data-stereo-highlight :data-text-highlight) id}]))
+
+(defn- atom-label-obstruction-overlay [document labels attr zoom]
+  (let [colour "#A86B00"]
+    (for [id labels
+          :let [[a b] (:box (drawing/label-layout document id))]]
+      ^{:key id} [:g {attr id :pointer-events "none" :fill "none" :stroke colour :stroke-width (/ 1.4 zoom)}
+                  (text-highlight (into a b) zoom nil colour)])))
+
+(defn- obstruction-overlay [document {:keys [nodes objects]} label-attr artwork-attr zoom]
+  [:g {:pointer-events "none"}
+   (atom-label-obstruction-overlay document nodes label-attr zoom)
+   (for [id objects]
+     ^{:key id} [:g {artwork-attr id :stroke "#A86B00" :stroke-width (/ 1.4 zoom)}
+                 (text-highlight (picking/object-box document id) zoom id "#A86B00")])])
 
 (defn bridge-overlay [document state zoom]
   (let [{:keys [start end]} (:bridge state)
@@ -1252,6 +1268,10 @@
    (when-let [bond (when-not (:existing? bond-preview) (:bond bond-preview))]
      (let [[_ _ strokes] (drawing/bond (:document bond-preview) bond)]
        [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
+   (when-let [{:keys [stroke obstacles]} (get-in state [:gesture :bond-collision])]
+     [:g {:data-bond-preview "blocked"}
+      [:g {:opacity 0.65} (highlighted-bond-primitives stroke "#A86B00")]
+      (obstruction-overlay document obstacles :data-bond-label :data-bond-artwork zoom)])
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -3055,20 +3075,6 @@
              :on-click #(finish-branch! session true)} "Apply"]
    [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
 
-(defn- atom-label-obstruction-overlay [document labels attr zoom]
-  (let [colour "#A86B00"]
-    (for [id labels
-          :let [[a b] (:box (drawing/label-layout document id))]]
-      ^{:key id} [:g {attr id :pointer-events "none" :fill "none" :stroke colour :stroke-width (/ 1.4 zoom)}
-                  (text-highlight (into a b) zoom nil colour)])))
-
-(defn- branch-obstruction-overlay [document {:keys [nodes objects]} label-attr artwork-attr zoom]
-  [:g {:pointer-events "none"}
-   (atom-label-obstruction-overlay document nodes label-attr zoom)
-   (for [id objects]
-     ^{:key id} [:g {artwork-attr id :stroke "#A86B00" :stroke-width (/ 1.4 zoom)}
-                 (text-highlight (picking/object-box document id) zoom id "#A86B00")])])
-
 (defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
         [end-x end-y] (get-in document [:nodes moving :pos])]
@@ -3078,7 +3084,7 @@
        [:line {:data-branch-reflection-axis true :x1 x :y1 y :x2 end-x :y2 end-y
                :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}])
      [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]
-     (when obstacles (branch-obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))]))
+     (when obstacles (obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
   (when-let [id (editor/selected-equilibrium state)]
@@ -3788,7 +3794,7 @@
                      :data-reaction-placement (if blocked? "blocked" "ready")}
                  (when artwork (drawing/structure artwork))
                  (when (seq obstructing-artwork)
-                   (branch-obstruction-overlay document {:objects obstructing-artwork} nil :data-extension-artwork zoom))
+                   (obstruction-overlay document {:objects obstructing-artwork} nil :data-extension-artwork zoom))
                  (when (and molecule-box (or blocked? picking-participant?))
                    (let [[l t r b] molecule-box pad (/ 6 zoom)]
                      [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
@@ -3824,11 +3830,11 @@
                     fill-target]
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
-                     (branch-obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
+                     (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
-                     (branch-obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])])]
+                     (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])])]
       (when atom-input [atom-editor session atom-input])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])

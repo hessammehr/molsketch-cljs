@@ -16920,6 +16920,94 @@ test("sprout a bond clear of a printed atom label from the pointer or keyboard",
   }
 });
 
+test("drag a new bond clear of unrelated atom labels and foreground artwork", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = context;
+  await tool("Benzene");
+  await click(420, 270);
+  await countBonds(6);
+  const spectator = await drawLargeWater(context, [543, 262]);
+  const original = await lineGeometry(canvas);
+  const labelX = await spectator.getAttribute("x");
+  const start = await point([456, 270]);
+  const acrossLabel = await point([586, 270]);
+  const aroundLabel = await point([486, 322]);
+  const status = page.getByRole("status");
+  const blocked = canvas.locator('[data-bond-preview="blocked"]');
+  async function aim(to) {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 3 });
+  }
+  await tool("Bond");
+  await aim(acrossLabel);
+  assert.equal(await canvas.locator("[data-bond]").count(), 6, "the proposed stroke crosses the water label");
+  await blocked.waitFor();
+  await status.getByText(/Bond would cross an atom label/).waitFor();
+  await blocked.locator("[data-bond-label]").waitFor();
+  await screenshot(page, "bond-drag-blocked-by-label.png");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await aim(acrossLabel);
+  await blocked.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(7);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await page.mouse.move(...aroundLabel, { steps: 3 });
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(7);
+  const [from, to] = await Promise.all([lineEnd(canvas, -1, 1), lineEnd(canvas, -1, 2)]);
+  const panelCentre = from.map((value, i) => (value + to[i]) / 2);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await countBonds(6);
+
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, panelCentre, 5, 5, false);
+  const panelPosition = await panel.getAttribute("transform");
+  await tool("Bond");
+  await aim(aroundLabel);
+  await blocked.locator("[data-bond-artwork]").waitFor();
+  await status.getByText(/Bond would cross foreground artwork/).waitFor();
+  await screenshot(page, "bond-drag-blocked-by-artwork.png");
+  await page.mouse.up();
+  await countBonds(6);
+  await tool("Select");
+  await page.mouse.click(...panelCentre, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+
+  await tool("Bond");
+  await aim(aroundLabel);
+  await countBonds(7);
+  await page.mouse.up();
+  const placed = await lineGeometry(canvas);
+  assert.deepEqual(placed.slice(0, original.length), original);
+  assert.equal(await spectator.getAttribute("x"), labelX);
+  assert.equal(await panel.getAttribute("transform"), panelPosition);
+  await screenshot(page, "bond-drag-clearance.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), placed);
+  const save = format => saveChainFixture(page, tools, "bond-drag-clearance", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "Cc1ccccc1.O");
+    if (format === "svg") assert.equal(await panel.getAttribute("transform"), panelPosition);
+  }
+});
+
 test("resize a ring and change a bond brush during a drag without committing a second edit", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const keys = page.keyboard;

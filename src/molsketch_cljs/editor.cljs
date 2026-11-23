@@ -634,8 +634,9 @@
 
 (defn- construction-error [error]
   (let [message (.-message error)
-        {:keys [chain-collision ring-collision side feature]} (ex-data error)]
+        {:keys [bond-collision chain-collision ring-collision side feature]} (ex-data error)]
     (cond-> {:error message}
+      bond-collision (assoc :bond-collision bond-collision :error (str message " · Hold Alt to allow overlap"))
       chain-collision (assoc :chain-collision chain-collision
                              :error (str message " · Shift flips · Alt allows overlap"))
       ring-collision (assoc :ring-collision ring-collision
@@ -2440,6 +2441,22 @@
           (and (#{:wedge :hash :hollow :dative} display) at-end?)
           (assoc :display (opposite-bond-brush display)))))))
 
+(defn- aim-bond [base doc a point view properties free?]
+  (let [origin (get-in doc [:nodes a :pos])
+        pointed (visible-atom-at base point (pointer-radius view) nil)
+        end (snapped-end base origin a point free?)
+        join (or (when (not= a pointed) pointed)
+                 (when-not free? (snapped-join-atom base point end view)))
+        candidate (if join (add-bond-to doc a join properties)
+                      (construction/extend-bond doc a end properties (not free?)))]
+    (when (and (not free?) (not= candidate doc))
+      (let [id (construction/edge-id candidate a (or join (m/next-id doc)))
+            obstacles (construction/bond-obstacles base candidate id)]
+        (when-let [obstruction (arrange/branch-obstruction obstacles)]
+          (throw (ex-info (str "Bond would cross " obstruction)
+                          {:bond-collision {:stroke (drawing/bond candidate id) :obstacles obstacles}})))))
+    (cond-> {:document candidate} (and join (not= candidate doc)) (assoc :connect-to join))))
+
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties painted-bonds swept?]} gesture
         [kind id] target
@@ -2456,14 +2473,7 @@
             automatic? (or click? (< (v/distance origin point) 1e-8))]
         (if automatic?
           {:document (construction/sprout-bond doc a bond-properties)}
-          (let [pointed (visible-atom-at base point (pointer-radius view) nil)
-                end (snapped-end base origin (when (= kind :nodes) id) point (:alt modifiers))
-                b (or (when (not= a pointed) pointed)
-                      (when-not (:alt modifiers) (snapped-join-atom base point end view)))]
-            (if (and b (not= a b))
-              (let [connected (add-bond-to doc a b bond-properties)]
-                (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
-              {:document (construction/extend-bond doc a end bond-properties (not (:alt modifiers)))})))))))
+          (aim-bond base doc a point view bond-properties (:alt modifiers)))))))
 
 (defonce ^:private bond-hover-previews (js/WeakMap.))
 
@@ -2921,7 +2931,7 @@
           document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :chain-collision :ring-collision :attachment :fusion :shared-atom
+                                         (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
                                                  :connect-to :replaced-hydrogens :condition-drop :removed-maps?)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
@@ -2935,7 +2945,7 @@
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
-            (update :gesture #(merge (dissoc % :preview :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to
+            (update :gesture #(merge (dissoc % :preview :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to
                                               :reaction-spacing-message :replaced-hydrogens :condition-drop :removed-maps?) failure))
             (assoc :message (:error failure)))))))
 
