@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.cdxml
   (:require [clojure.string :as str]
             [clojure.set :as set]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-arc :as arc]
@@ -21,7 +22,8 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
-            [molsketch-cljs.formats.xml :as xml]))
+            [molsketch-cljs.formats.xml :as xml]
+            [molsketch-cljs.model :as m]))
 
 (defn element [name attrs children] {:name name :attrs attrs :children (vec children)})
 (defn children [node name] (filter #(= name (:name %)) (:children node)))
@@ -285,9 +287,23 @@
 (defn write [document]
   (serialize document (chemdraw/write document)))
 
+(defn- transfer-captions [document]
+  (let [source (get-in document [:cdx-source :baseline :objects])]
+    (into {} (filter (fn [[id object]]
+                       (and (= :text (:kind object))
+                            (text/literal-caption-scripts? (captions/runs object))
+                            (not= (captions/runs (get source id)) (captions/runs object))
+                            (not (m/alternative-definition document [:objects id])))))
+          (:objects document))))
+
+(defn- transfer-tree [document converted]
+  (-> document
+      (update :objects merge (update-vals converted chemdraw/binary-caption))
+      chemdraw/place-on-page
+      chemdraw/write-for-transfer))
+
 (defn write-for-transfer [document]
-  (let [document (chemdraw/place-on-page document)]
-    (serialize document (chemdraw/write-for-transfer document))))
+  (serialize document (transfer-tree document (transfer-captions document))))
 
 (def special-properties #{0xe 0x100 0x300 0x700 0x80a 0x80b})
 
@@ -301,7 +317,8 @@
                      (and regrouped? (seq (remove (get special-attributes "s") (keys (:attrs run))))))) runs))))
 
 (defn export-warnings [document]
-  (let [tree (chemdraw/write-for-transfer document)
+  (let [converted (transfer-captions document)
+        tree (transfer-tree document converted)
         objects (tree-seq #(seq (:children %)) :children tree)
         unknown-objects (filter #(nil? (or (tag-name %) (get-in % [:xml :name]))) objects)
         unknown (for [object objects
@@ -312,6 +329,8 @@
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
                          (chemdraw/mol-annotation-warnings document) (labels/warnings document)
                          (drawing/artwork-placeholder-notice document)))
+      (some #(re-find #"[−₋⁻]" (:text % "")) (vals converted))
+      (conj "CDXML uses an en dash for Unicode minus signs in converted captions.")
       (some changed-run-metadata? objects)
       (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
       (or (seq unknown) (seq unknown-objects))

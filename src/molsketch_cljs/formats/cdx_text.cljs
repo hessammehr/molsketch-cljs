@@ -19,10 +19,17 @@
   (into {} (concat (map #(vector %1 [32 %2]) "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎" "0123456789+–=()")
                    (map #(vector %1 [64 %2]) "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾" "0123456789+–=()"))))
 
+(defn- scripted-run? [run]
+  (pos? (bit-and (:face run 0) 96)))
+
+(defn literal-caption-scripts? [runs]
+  (some (fn [run]
+          (and (not (scripted-run? run)) (some caption-scripts (:text run)))) runs))
+
 (defn binary-caption-runs [runs]
   (into []
         (mapcat (fn [{:keys [text] :as run}]
-                  (let [script? (pos? (bit-and (:face run 0) 96))
+                  (let [script? (scripted-run? run)
                         compatible (fn [character]
                                      (or (when-not script? (caption-scripts character))
                                          [0 (if (= "−" character) "–" character)]))]

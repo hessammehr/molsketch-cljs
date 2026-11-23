@@ -27287,18 +27287,22 @@ test("place a condition directly on each step of a drawn route", async t => {
     assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
   }
   const xml = await save("cdxml", true);
-  checkLinks(xml, "K₂CO₃");
+  checkLinks(xml, "K2CO3");
+  const carbonate = [...new DOMParser().parseFromString(xml.toString(), "application/xml").getElementsByTagName("t")]
+    .find(caption => caption.textContent === "K2CO3");
+  assert.deepEqual([...carbonate.getElementsByTagName("s")]
+    .filter(run => Number(run.getAttribute("face")) & 32).map(run => run.textContent), ["2", "3"]);
   const expected = ["c1ccccc1>>Oc1ccccc1", "Oc1ccccc1>>COc1ccccc1"];
   assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
   const binary = await save("cdx", true);
-  for (const [format, buffer, carbonate] of [["cdxml", xml, "K₂CO₃"], ["cdx", binary, "K2CO3"]]) {
+  for (const [format, buffer] of [["cdxml", xml], ["cdx", binary]]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `condition-linked-route.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(21);
-    checkLinks(await save("cdxml"), carbonate);
+    checkLinks(await save("cdxml"), "K2CO3");
     assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
   }
 
@@ -27349,7 +27353,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   await caption.press("Control+Enter");
   await edit.waitFor({ state: "detached" });
   const edited = await save("cdxml");
-  checkLinks(edited, "K₂CO₃", "H2O");
+  checkLinks(edited, "K2CO3", "H2O");
   const saved = new DOMParser().parseFromString(edited.toString(), "application/xml");
   const water = Array.from(saved.getElementsByTagName("t")).find(t => t.textContent === "H2O");
   assert.equal(water.getAttribute("InterpretChemically"), "no");
@@ -30416,7 +30420,13 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   const caption = page.getByRole("dialog", { name: "Place caption" });
   for (const [x, label] of [[357, "−H₂O"], [731, "H₂ / Pd"]]) {
     await click(x, 241);
-    await caption.getByRole("textbox", { name: "Caption" }).fill(label);
+    const field = caption.getByRole("textbox", { name: "Caption" });
+    await field.evaluate((editor, text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, label);
+    await field.getByText(label, { exact: true }).waitFor();
     await textSettings(caption);
     await caption.getByLabel("Caption size in points").fill("9");
     await caption.getByRole("button", { name: "Place", exact: true }).click();
@@ -30459,20 +30469,32 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   assert.equal(separators[0].getAttribute("InterpretChemically"), "no");
   assert.equal(first.getAttribute("ReactionStepPlusses"), separators[0].getAttribute("id"));
   assert.equal(second.getAttribute("ReactionStepPlusses"), null);
+  for (const [id, expected] of [[first.getAttribute("ReactionStepObjectsAboveArrow"), "–H2O"],
+    [second.getAttribute("ReactionStepObjectsAboveArrow"), "H2 / Pd"]]) {
+    const text = [...xml.getElementsByTagName("t")].find(caption => caption.getAttribute("id") === id);
+    assert.equal(text.textContent, expected);
+    assert.ok([...text.getElementsByTagName("s")].some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 32)));
+  }
   const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
   assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
   const binary = await exportDrawing("cdx");
   const status = page.getByRole("status");
   await status.getByText("uses an en dash for Unicode minus signs", { exact: false }).waitFor();
   assert.ok(!(await status.innerText()).includes("can truncate Unicode captions"));
-  for (const [format, buffer] of [["cdxml", file], ["cdx", binary]]) {
+  const svg = await exportDrawing("svg");
+  const formats = [["cdxml", file], ["cdx", binary], ["svg", svg]];
+  for (const format of ["cdx", "cdxml"]) {
+    const source = new URL(`../fixtures/native/styled-literal-reaction-captions.${format}`, import.meta.url);
+    formats.push([format, await readFile(source)]);
+  }
+  for (const [format, buffer] of formats) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await tools.getByText("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(27);
-    if (format === "cdx") {
+    if (format !== "svg") {
       const caption = canvas.locator("text").filter({ hasText: "–H2O" });
       await caption.waitFor();
       const runs = await caption.locator("tspan").evaluateAll(spans => spans.map(span =>

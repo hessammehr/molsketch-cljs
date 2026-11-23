@@ -1827,6 +1827,28 @@
     (let [incomplete (chemdraw/read (remove-first-tag (get-in xml [:cdx-source :tree])))]
       (is (= [false true] (mapv #(oxygen-product? incomplete %) (steps incomplete)))))))
 
+(deftest native-resaves-keep-formatted-captions-pasted-as-literal-scripts
+  (let [fixture "test/fixtures/native/styled-literal-reaction-captions"
+        source (cdxml/read (fs/readFileSync "test/fixtures/transfer/styled-literal-reaction-captions.cdxml" "utf8"))
+        xml (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))
+        binary (-> (str fixture ".cdx") fs/readFileSync cdx/read chemdraw/read)
+        steps #(first (vals (:schemes %)))
+        conditions (fn [document]
+                     (mapv #(get-in document [:objects (get-in % [:above 0 :object])]) (steps document)))
+        original (conditions source)]
+    (doseq [document [xml binary]
+            :let [[first-step second-step] (steps document)
+                  captions (conditions document)]]
+      (is (= 28 (count (:nodes document))))
+      (is (= 27 (count (:bonds document))))
+      (is (= 2 (count (steps document))))
+      (is (= (:products first-step) (:reactants second-step)))
+      (is (= ["–H2O" "H2 / Pd"] (mapv :text captions)))
+      (is (= [[["–H" 0] ["2" 32] ["O" 0]] [["H" 0] ["2" 32] [" / Pd" 0]]]
+             (mapv #(mapv (juxt :text :face) (:runs %)) captions)))
+      (is (every? #(= ["Helvetica" 9] ((juxt :font :size) %)) (mapcat :runs captions)))
+      (is (every? #(< % 0.01) (map v/distance (map :pos original) (map :pos captions)))))))
+
 (deftest native-resaves-restore-only-unambiguous-reaction-separators
   (let [xml (cdxml/read (fs/readFileSync "test/fixtures/native/reaction-route.cdxml" "utf8"))
         binary (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/reaction-route.cdx")))

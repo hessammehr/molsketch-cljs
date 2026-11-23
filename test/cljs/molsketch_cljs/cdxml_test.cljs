@@ -32,6 +32,35 @@
 
 (defn parsed [source] (xml/element-tree (.-documentElement (xml/parse source))))
 
+(deftest cdxml-transfer-encodes-literal-scripts-on-authored-captions
+  (let [text "−H₂O and x²⁻"
+        styled {:text text :face 2 :font "Arial" :size 11 :color "#394e53"}
+        authored (assoc m/blank :objects {2 {:kind :text :text text :runs [styled] :pos [50 60]}
+                                         3 {:kind :text :text "y²" :runs [{:text "y²" :face 64}] :pos [50 90]}})
+        archive (cdxml/read (cdxml/write authored))
+        transfer (cdxml/read (cdxml/write-for-transfer authored))
+        runs (get-in transfer [:objects 2 :runs])]
+    (is (= text (get-in archive [:objects 2 :text])))
+    (is (= "–H2O and x2–" (get-in transfer [:objects 2 :text])))
+    (is (= [["–H" 2] ["2" 34] ["O and x" 2] ["2–" 66]]
+           (mapv (juxt :text :face) runs)))
+    (is (every? #(= ["Arial" 11 "#394e53"] ((juxt :font :size :color) %)) runs))
+    (is (= "y²" (get-in transfer [:objects 3 :text])))
+    (is (some #(str/includes? % "uses an en dash") (cdxml/export-warnings authored)))))
+
+(deftest cdxml-transfer-retains-an-untouched-native-caption
+  (let [file (str "<CDXML><page id='1'><t id='2' p='60 60' Extra='keep'><s>H₂O</s></t>"
+                  "<t id='3' p='60 90'><s>Heat</s></t></page></CDXML>")
+        document (cdxml/read file)
+        edited (update-in document [:objects 3] assoc :text "SO₄²⁻" :runs [{:text "SO₄²⁻"}])
+        exported (cdxml/write-for-transfer edited)
+        reopened (cdxml/read exported)]
+    (is (= file (cdxml/write-for-transfer document)))
+    (is (= "H₂O" (get-in reopened [:objects 2 :text])))
+    (is (str/includes? exported "Extra=\"keep\""))
+    (is (= ["SO" "4" "2–"] (mapv :text (get-in reopened [:objects 3 :runs]))))
+    (is (= [0 32 64] (mapv :face (get-in reopened [:objects 3 :runs]))))))
+
 (deftest atom-number-display-inherits-and-can-be-overridden
   (let [xml (str "<CDXML ShowAtomNumber='yes'><page id='1'><fragment id='2'>"
                  "<n id='3' p='40 40' AtomNumber='12a'/><n id='4' p='54.4 40' AtomNumber='13' ShowAtomNumber='no'/>"
