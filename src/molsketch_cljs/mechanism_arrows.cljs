@@ -108,6 +108,22 @@
                     dots)]
     (v/translate point (v/scale direction (reduce max gap exits)))))
 
+(defn- charge-box [document charge padding]
+  (v/segment-box (symbols/bounds charge)
+                 (+ padding (* 0.395 (:line-width (drawing/style document charge))))))
+
+(defn- clear-atom-charge [document atom point endpoint gap]
+  (if-let [charges (seq (filter (comp symbols/charge-signs :symbol) (drawing/atom-symbols document atom)))]
+    (let [axis (v/displacement point endpoint)
+          length (v/len axis)
+          reach (+ length (get-in document [:style :bond-length]))
+          beyond (v/translate point (v/normalize axis reach))
+          start (/ length reach)
+          exit (reduce max start
+                       (keep #(second (v/segment-box-interval point beyond (charge-box document % gap))) charges))]
+      (if (> exit start) (curves/interpolate point beyond exit) endpoint))
+    endpoint))
+
 (defn clear-end [document {:keys [atom mark point ink approach] :as contact} tangent {:keys [margin line-width]}]
   (cond
     mark (clear-mark contact tangent (+ margin (/ line-width 2)))
@@ -115,17 +131,18 @@
     (let [direction (v/normalize tangent 1)
           clipped (drawing/clip-label document atom (v/translate point direction) line-width margin)
           gap (+ margin (/ line-width 2))
-          end (v/translate point (v/scale direction gap))]
-      (if (= clipped point)
-        (if (selection/bond-at document end (/ gap 2))
-          ;; When the tangent follows a bond into the atom, find a nearby gap in the ink.
-          (or (some (fn [angle]
-                      (let [candidate (v/translate point (v/rotate-degrees (v/scale direction (* 2 gap)) angle))]
-                        (when-not (selection/bond-at document candidate (/ gap 2)) candidate)))
-                    [0 15 -15 30 -30 45 -45 60 -60])
-              end)
-          end)
-        clipped))
+          end (v/translate point (v/scale direction gap))
+          endpoint (if (= clipped point)
+                     (if (selection/bond-at document end (/ gap 2))
+                       ;; When the tangent follows a bond into the atom, find a nearby gap in the ink.
+                       (or (some (fn [angle]
+                                   (let [candidate (v/translate point (v/rotate-degrees (v/scale direction (* 2 gap)) angle))]
+                                     (when-not (selection/bond-at document candidate (/ gap 2)) candidate)))
+                                 [0 15 -15 30 -30 45 -45 60 -60])
+                           end)
+                       end)
+                     clipped)]
+      (clear-atom-charge document atom point endpoint gap))
     :else (let [{:keys [axis low high]} ink
           side (v/inner-product tangent axis)
           side (if (< (abs side) 1e-8) (v/inner-product approach axis) side)
@@ -213,13 +230,27 @@
                        (:anchors arrow))]
     (fit-contact-heads document arrow contacts)))
 
+(defn- charge-obstructions [document paint]
+  (for [[id node] (:nodes document)
+        :when (some (comp symbols/charge-signs :symbol) (:chemical-symbols node))
+        charge (drawing/atom-symbols document id)
+        :when (symbols/charge-signs (:symbol charge))
+        :let [box (charge-box document charge 0)]
+        :when (some #(drawing/ink-contact? % {:box box}) paint)]
+    id))
+
 (defn obstructions [document {:keys [anchors] :as arrow}]
   (when (and (:from anchors) (:to anchors))
     (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
           ;; Each attached atom's own label is handled when fitting the end.
-          attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))]
-      (into (into #{} (map #(vector :objects %)) (drawing/foreground-artwork-contact document paint))
-            (map #(vector :nodes %)) (drawing/atom-label-contact document paint attached)))))
+          attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))
+          ;; A mechanism may intentionally run over its own participating structure.
+          participants (into #{} (mapcat #(m/component document %))
+                             (m/selection-nodes document (map :item (vals anchors))))]
+      (into #{} (concat (map #(vector :objects %) (drawing/foreground-artwork-contact document paint))
+                        (map #(vector :nodes %) (drawing/atom-label-contact document paint attached))
+                        (map #(vector :charges %) (charge-obstructions document paint))
+                        (map #(vector :bonds %) (drawing/bond-ink-contact document paint participants)))))))
 
 (defn- atom-label-box [document atom]
   (when atom
@@ -348,7 +379,7 @@
           (when (or (new-label-overlap? document original fitted (vals contacts))
                     (some (fn [[end ink]] (head-overlap? layout (head-index fitted end) ink)) head-obstacles)
                     (seq (set/difference (obstructions document fitted) (obstructions document original))))
-            (throw (ex-info "The arrow would cover its attachment, a nearby label, or artwork. Choose a smaller head or stroke."
+            (throw (ex-info "The arrow would cover its attachment, a nearby label, a bond, or artwork. Choose a smaller head or stroke."
                             {:feature :mechanism-clearance :arrow id})))
           fitted))
       arrow)))

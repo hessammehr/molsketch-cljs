@@ -1436,6 +1436,12 @@
    (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
                                (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))]
      (case kind
+       :bonds ^{:key item} [:g {:data-curve-bond id} (bond-highlight document id "#A86B00")]
+       :charges ^{:key item} [:g {:data-curve-charge id}
+                              (for [mark (drawing/atom-symbols document id)
+                                    :when (symbols/charge-signs (:symbol mark))]
+                                ^{:key (:symbol mark)}
+                                (text-highlight (apply into (symbols/bounds mark)) zoom nil "#A86B00"))]
        :nodes (let [[a b] (:box (drawing/label-layout document id))]
                 ^{:key item} [:g {:data-curve-label id :stroke "#A86B00"}
                               (text-highlight (into a b) zoom nil "#A86B00")])

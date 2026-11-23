@@ -1702,10 +1702,14 @@
         [_ points] (crossings/ink line true)]
     (paint-region points)))
 
-(defn bond-paint-regions [document id]
-  (for [primitive (bond-primitives (bond document id))
-        [_ points] (crossings/ink primitive true)]
+(defn- bond-shape-regions [shape]
+  (for [primitive (bond-primitives shape)
+        [paint points] (crossings/ink primitive true)
+        :when (and paint (not= paint "none") (seq points))]
     (paint-region points)))
+
+(defn bond-paint-regions [document id]
+  (bond-shape-regions (bond document id)))
 
 (defn- axes-contact? [[a b :as axis] [c d :as other] reach]
   (or (crossings/crossing-point [axis other])
@@ -1808,6 +1812,18 @@
             box (when (seq points) (v/points-box points))]
         (.set bond-ink-boxes shape box)
         box))))
+
+(defn bond-ink-contact [document marks excluded-atoms]
+  (into #{}
+        (for [[id shape] (bond-artwork document)
+              :when (not-any? excluded-atoms (get-in document [:bonds id :nodes]))
+              :let [box (bond-ink-box shape)]
+              :when box
+              :let [nearby (filter #(v/boxes-intersect? box (:box %)) marks)]
+              :when (and (seq nearby)
+                         (some (fn [stroke] (some #(ink-contact? stroke %) nearby))
+                               (bond-shape-regions shape)))]
+          id)))
 
 (defn- painted-artwork-points [{:keys [kind] :as object}]
   (or (when (#{:svg-artwork :math-formula} kind)

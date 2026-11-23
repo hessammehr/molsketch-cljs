@@ -26548,6 +26548,137 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
 test("fit an attached mechanism arrow around foreground artwork", t => checkMechanismBend(t, "artwork"));
 test("keep an attached mechanism arrow clear of a nearby atom label", t => checkMechanismBend(t, "label"));
 
+test("draw a carbonyl mechanism past bonds on both sides of its preferred bend", async t => {
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const donor = [350, 325], acceptor = [535, 325], oxygen = [535, 289];
+  const shafts = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])');
+  const contacts = canvas.locator("[data-curve-contact]");
+  const bend = page.getByRole("slider", { name: "New arrow bend" });
+  const start = async () => {
+    await page.mouse.move(...await point(donor));
+    await page.mouse.down();
+    await page.mouse.move(...await point(acceptor), { steps: 5 });
+    await contacts.nth(1).waitFor();
+  };
+  const stop = async () => {
+    await canvas.press("Escape");
+    await page.mouse.up();
+    await shafts.first().waitFor({ state: "detached" });
+  };
+  const midpoint = () => shafts.first().evaluate(path => {
+    const mid = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    const origin = document.querySelector("svg.canvas").getBoundingClientRect();
+    return [mid.x - origin.x, mid.y - origin.y];
+  });
+  const moveAndType = async (at, key) => {
+    await page.mouse.move(...await point(at));
+    await canvas.press(key);
+  };
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+
+  await tool("Double bond");
+  await drag(acceptor, oxygen);
+  await tool("Bond");
+  await drag(acceptor, [504, 343]);
+  await drag(acceptor, [566, 343]);
+  await drag([319, 343], donor);
+  await countBonds(4);
+  await tool("Select");
+  await moveAndType(oxygen, "o");
+  await moveAndType(donor, "o");
+  await moveAndType(donor, "-");
+
+  await arrowStyle(tools, "Curved arrow");
+  const obstructions = [];
+  for (const value of ["-28", "28"]) {
+    await bend.fill(value);
+    await start();
+    obstructions.push(await midpoint());
+    await stop();
+  }
+  await tool("Bond");
+  for (const [x, y] of obstructions) await drag([x, y - 18], [x, y + 18]);
+  await countBonds(6);
+  const chemistry = await lineGeometry(canvas);
+
+  await arrowStyle(tools, "Curved arrow");
+  await bend.fill("-28");
+  await start();
+  await status.getByText(/Bent away from a bond/).waitFor();
+  const [routed] = await paths();
+  const [, y] = await midpoint();
+  assert.ok(Math.abs(y - obstructions[0][1]) > 19 && Math.abs(y - obstructions[1][1]) > 19);
+  assert.equal(await shafts.first().evaluate(path => {
+    const charge = document.querySelector('svg.canvas [data-chemical-symbol="circle-minus"]');
+    const { left, right, top, bottom } = charge.getBoundingClientRect();
+    const matrix = path.getScreenCTM();
+    const pad = 0.9 * Number(path.getAttribute("stroke-width")) * matrix.a;
+    const length = path.getTotalLength();
+    for (let i = 0; i <= 200; i++) {
+      const { x, y } = path.getPointAtLength(length * i / 200).matrixTransform(matrix);
+      if (x >= left - pad && x <= right + pad && y >= top - pad && y <= bottom + pad) return true;
+    }
+    return false;
+  }), false, "the shaft should clear the donor's circled charge");
+  await page.keyboard.down("Control");
+  await contacts.first().waitFor({ state: "detached" });
+  assert.notEqual((await paths())[0], routed);
+  await page.keyboard.up("Control");
+  await contacts.nth(1).waitFor();
+  assert.equal((await paths())[0], routed);
+  await stop();
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await start();
+  assert.equal((await paths())[0], routed);
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+
+  const grip = canvas.locator('[data-arrow-handle=":bend"]');
+  const handle = await grip.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(...await point(obstructions[0]), { steps: 6 });
+  const blocked = canvas.locator("[data-curve-bond]");
+  await blocked.waitFor({ state: "attached" });
+  assert.equal(await blocked.locator("line").getAttribute("stroke"), "#A86B00");
+  assert.equal((await paths())[0], routed);
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  assert.notEqual((await paths())[0], routed);
+  await page.keyboard.up("Control");
+  await blocked.waitFor({ state: "attached" });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.equal((await paths())[0], routed);
+
+  await canvas.press("ControlOrMeta+z");
+  await shafts.first().waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.first().waitFor();
+  assert.equal((await paths())[0], routed);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await tool("Select");
+  await click(790, 470);
+  await screenshot(page, "mechanism-between-neighbouring-bonds.png");
+
+  const save = format => saveChainFixture(page, tools, "mechanism-between-neighbouring-bonds", format);
+  const originalLength = await shafts.first().evaluate(path => path.getTotalLength());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    near(await shafts.first().evaluate(path => path.getTotalLength()), originalLength, 0.04);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CC.CC(C)=O.C[O-]");
+  }
+});
+
 async function checkMechanismBend(t, obstacle) {
   const context = await drawing(t);
   const { page, canvas, tools, tool, point, drag, click, countBonds } = context;

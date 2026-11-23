@@ -1006,7 +1006,7 @@
     (is (= clear (get-in (e/document placed) [:objects 3 :to])))
     (is (= [base] (get-in placed [:history :past])))))
 
-(deftest an-attached-curve-tries-the-opposite-bend-before-blocking
+(deftest an-attached-curve-tries-other-clear-bends-before-blocking
   (let [from [20 50] to [100 50]
         base (assoc m/blank :nodes {1 {:pos from :elem :O} 2 {:pos to :elem :O}})
         draw (fn [doc bend]
@@ -1022,13 +1022,19 @@
                          :filled? true)))
         foreground (assoc-in base [:objects 3] (panel preferred))
         background (assoc-in foreground [:objects 3 :layer] -1)
-        blocked-doc (assoc-in foreground [:objects 4] (panel opposite))
+        both-sides (assoc-in foreground [:objects 4] (panel opposite))
+        blocked-doc (assoc-in base [:objects 3]
+                              (assoc (shapes/from-corners :rectangle [54 -15] [66 116]) :filled? true))
         rerouted (draw foreground 28)
+        adjusted (arrow (draw both-sides 28) 5)
         blocked (draw blocked-doc 28)]
     (is (= preferred (arrow (draw background 28) 4)))
     (is (= "foreground artwork" (get-in rerouted [:gesture :curve-rerouted-around])))
     (is (= opposite (arrow rerouted 4)))
     (is (= {:from {:item [:nodes 1]} :to {:item [:nodes 2]}} (:anchors opposite)))
+    (is (and adjusted (not (#{preferred opposite} adjusted))))
+    (is (= (:anchors preferred) (:anchors adjusted)))
+    (is (empty? (drawing/foreground-artwork-contact both-sides (drawing/arrow-paint-regions both-sides adjusted))))
     (is (= #{[:objects 3]} (get-in blocked [:gesture :curve-obstacles])))
     (is (nil? (arrow blocked 5)))
     (is (= blocked-doc (e/document (e/pointer-up blocked to {}))))))

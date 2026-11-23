@@ -2783,7 +2783,8 @@
 (defn- curve-obstacle-description [items]
   (let [kinds (set (map first items))]
     (str/join " and " (keep (fn [[kind name]] (when (kinds kind) name))
-                          [[:nodes "an atom label"] [:molecule "a molecule"] [:objects "foreground artwork"]]))))
+                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"] [:molecule "a molecule"]
+                           [:objects "foreground artwork"]]))))
 
 (defn- fit-snapped-curve [document arrow {:keys [from to] :as contacts} bend bezier?]
   (let [source (:point from (:from arrow))
@@ -2798,6 +2799,17 @@
           (let [anchors (into {} (keep (fn [[end contact]] (when contact [end (:anchor contact)]))) contacts)]
             (mechanism-arrows/fit-contact-heads document (m/with-arrow-anchors (shape start end) anchors) contacts)))))))
 
+(defn- alternative-bends [bend]
+  (let [magnitude (abs bend)
+        side (if (neg? bend) -1 1)]
+    (remove #{bend}
+            (distinct (cons (- bend)
+                       (for [change [-8 8 -16 16 -24 24]
+                             :let [amount (+ magnitude change)]
+                             :when (<= 0 amount 60)
+                             direction [side (- side)]]
+                         (* amount direction)))))))
+
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
   (let [tail (curve-contact document from zoom (:arrow-type arrow))
         head (curve-contact document to zoom (:arrow-type arrow))]
@@ -2809,10 +2821,14 @@
          (if-not preferred
            {:error crowded-curve}
            (if-let [obstacles (not-empty (mechanism-arrows/obstructions document preferred))]
-             (let [opposite (when-not (zero? bend) (fit (- bend)))
+             (let [clear (some (fn [amount]
+                                 (when-let [candidate (fit amount)]
+                                   (when (empty? (mechanism-arrows/obstructions document candidate))
+                                     candidate)))
+                               (alternative-bends bend))
                    description (curve-obstacle-description obstacles)]
-               (if (and opposite (empty? (mechanism-arrows/obstructions document opposite)))
-                 {:arrow opposite :rerouted-around description}
+               (if clear
+                 {:arrow clear :rerouted-around description}
                  {:error (str "Arrow would cross " description) :obstacles obstacles}))
              {:arrow preferred}))
          :contacts contacts)))))
