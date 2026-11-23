@@ -177,6 +177,10 @@
                        atom? "Edit atom…"
                        :else "Edit bond…")]]
     [:<>
+     (when (and atom? (selection target) (< 1 (count (editor/selected-label-atoms state))))
+       [:button {:type "button" :role "menuitem" :title "Enter"
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-atom-labels)) true)}
+        "Edit selected atoms…"])
      (when multiple? inspect)
      order-actions
      (cond

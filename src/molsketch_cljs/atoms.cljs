@@ -229,7 +229,8 @@
                           (or (contains? properties :elem) (contains? properties :label)))
                      (assoc :mol-alias nil))
         properties (replacement-properties node properties)
-        changed (set (filter #(not= (get node %) (get properties %)) (keys properties)))
+        changed (cond-> (set (filter #(not= (get node %) (get properties %)) (keys properties)))
+                  (and (contains? properties :isotope) (:mass-difference node)) (conj :isotope))
         chemical? (some changed chemical-keys)
         label? (some changed (concat chemical-keys [:generic-nickname :label :mol-alias :label-visibility :hide-hydrogens?]))
         placement? (or label? (changed :label-alignment))
@@ -248,7 +249,8 @@
                  (or (changed :elem) (changed :label) (changed :element-list)) (dissoc :abbreviation :abbreviation-axis :generic-nickname)
                  abbreviation (assoc :abbreviation abbreviation :replace-source-atom? true)
                  placement? (dissoc :label-pos :label-box :label-anchor :label-reverse?)
-                 chemical? (dissoc :valence :mass-difference))
+                 chemical? (dissoc :mass-difference)
+                 (some changed (remove #{:isotope} chemical-keys)) (dissoc :valence))
         result (if (empty? changed) node
                  (reduce-kv (fn [node key value]
                               (if (or (nil? value) (and (#{:charge :radical} key) (zero? value))

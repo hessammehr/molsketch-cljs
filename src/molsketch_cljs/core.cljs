@@ -565,8 +565,12 @@
         bond (editor/selected-bond state)
         items (editor/active-selection state)
         repeat (when (= 1 (count items)) (first items))
+        hover (:hover state)
+        batch? (and (or (nil? hover) (and (= :nodes (first hover)) (contains? (:selection state) hover)))
+                    (< 1 (count (editor/selected-label-atoms state))))
         formula (editor/math-id (editor/document state) repeat)]
     (cond
+      batch? (swap! app-state editor/begin-atom-labels)
       (and repeat (get-in (editor/document state) (conj repeat :bracket-members)))
       (swap! app-state editor/begin-repeat items)
       (editor/selected-arrow state) (swap! app-state editor/begin-arrow-edit)
@@ -716,7 +720,7 @@
     command false
     (= key "Enter") (do (finish! session true) true)
     (= key " ") (do (swap! app-state assoc :space true) true)
-    (= lower "f") (do (fit! session) true)
+    (= lower "f") (do (fit! session (.-shiftKey event)) true)
     :else false))
 
 (defn reaction-key [{:keys [app-state] :as session} event state key lower command]
@@ -1444,11 +1448,18 @@
                                           (get-in @app-state [:atom-edit :fields key]))
                    :on-change #(swap! app-state editor/change-atom-field key (.-value (.-target %)))} options)]])
 
-(defn atom-choices [{:keys [app-state]} key label choices]
+(defn- label-choices [label options choices]
   [:label [:span label]
-   [:select {:value (get-in @app-state [:atom-edit :fields key])
-             :on-change #(swap! app-state editor/change-atom-field key (.-value (.-target %)))}
-    (for [[value text] choices] ^{:key value} [:option {:value value} text])]])
+   [:select options (for [[value text] choices] ^{:key value} [:option {:value value} text])]])
+
+(defn atom-choices [{:keys [app-state]} key label choices]
+  (label-choices label {:value (get-in @app-state [:atom-edit :fields key])
+                        :on-change #(swap! app-state editor/change-atom-field key (.-value (.-target %)))} choices))
+
+(def ^:private label-fonts [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]])
+(def ^:private label-faces [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]])
+(def ^:private label-positions [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"]
+                               ["above" "Above atom"] ["below" "Below atom"]])
 
 (defn condensation-dialog [{:keys [app-state id-prefix svg-element]} {:keys [label preview id error]}]
   [:div.dialog-shade
@@ -1659,7 +1670,7 @@
              [atom-choices session :ring-bond-count "Ring bonds (query)"
               (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/ring-bond-counts)]
              [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
-             [atom-choices session :alignment "Label position" [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"] ["above" "Above atom"] ["below" "Below atom"]]]]
+             [atom-choices session :alignment "Label position" label-positions]]
             [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
                                      :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
              "Show attached hydrogens"]
@@ -1669,9 +1680,9 @@
                                        :on-click #(swap! app-state editor/change-atom-field :show-atom-number (not (:show-atom-number fields)))}
                "Show atom number"])])
          (let [typography [:div.atom-properties
-                           [atom-choices session :label-font "Label font" [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]]]
+                           [atom-choices session :label-font "Label font" label-fonts]
                            [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
-                           [atom-choices session :typeface "Typeface" [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]]]]]
+                           [atom-choices session :typeface "Typeface" label-faces]]]
            (if abbreviation? typography
              [:details.atom-typography [:summary "Label typography"] typography]))])
       (when error [:p.atom-error {:role "alert"} error])]]))
@@ -2275,7 +2286,9 @@
     [:<>
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
-      [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}]
+      (if (< 1 (count (editor/selected-label-atoms state)))
+        [menu-action session "Edit selected atoms…" #(swap! app-state editor/begin-atom-labels) {:dialog? true :title "Enter"}]
+        [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
@@ -3212,10 +3225,40 @@
               (do (swap! app-state assoc :selection #{item} :hover item)
                   (edit-item! session)))))))))
 
+(defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [ids element mass-hint fields]} error]
+  (let [change! #(swap! app-state editor/change-atom-labels %1 %2)
+        field (fn [key]
+                {:value (get fields key "")
+                 :on-change #(change! key (.-value (.-target %)))})]
+    [:div.selected-atom-fields
+     {:role "group" :aria-label (str (count ids) " selected atoms")
+      :on-key-down (fn [^js event]
+                     (when (or (= "Escape" (.-key event))
+                               (and (= "Enter" (.-key event)) (= "INPUT" (.-tagName (.-target event)))
+                                    (not (.. event -nativeEvent -isComposing))))
+                       (.preventDefault event)
+                       (.stopPropagation event)
+                       (finish-structure-preview! session (= "Enter" (.-key event)))))}
+     (when element
+       [:div.selected-isotope
+        [:label [:span (str (name element) " isotope mass")]
+         [:input (merge (field :isotope) {:type "text" :input-mode "numeric" :auto-focus true
+                                        :placeholder mass-hint :title "Use 0 for natural abundance"})]]
+        [:button {:type "button" :title "Use natural isotopic abundance"
+                  :on-click #(change! :isotope "0")} "Natural"]])
+     [:label [:span "Label size (pt)"]
+      [:input (merge (field :label-size) {:type "text" :input-mode "decimal"
+                                         :auto-focus (nil? element) :placeholder "Keep current"})]]
+     (label-choices "Label font" (field :label-font) label-fonts)
+     (label-choices "Typeface" (field :typeface) label-faces)
+     (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))
+     (when error [:div.selected-atom-error {:role "alert"} error])]))
+
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
-                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal]}]
+                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal atom-labels error]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
-   [:strong title]
+   [:strong (if atom-labels (str "Edit " (count (:ids atom-labels)) " atoms") title)]
+   (when atom-labels [selected-atom-fields session atom-labels error])
    (when insertion
      (let [change! (fn [f & args]
                      (apply swap! app-state f args)
@@ -3235,6 +3278,9 @@
                :on-click #(do (swap! app-state editor/swap-removal-side) (some-> @svg-element .focus))}
       "Swap fixed end"])
    [:div.reaction-actions
+    (when atom-labels
+      [:button {:type "button" :aria-label "Fit selected atoms" :title "Fit selected atoms · Shift-F"
+                :on-click #(fit! session true)} "Fit"])
     [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
               :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
     [:button {:type "button" :aria-pressed (and (some? preview) (not (or before? inspecting?))) :disabled (nil? preview)

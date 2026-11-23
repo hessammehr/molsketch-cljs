@@ -1,0 +1,15 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="96px" height="18px" viewBox="0 0 96 18" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 3.30078 10)" style="font:italic normal normal 180px 'Arial'" >
+18</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 13.3115 14.2949)" style="font:italic normal normal 240px 'Arial'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -77 -64)" d="M 1588.01,1463.15 L 1588.01,1445.01 L 1600,1445.01 L 1600,1463.15 L 1588.01,1463.15 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -77 -64)" d="M 1588.01,1514.99 L 1588.01,1496.85 L 1600,1496.85 L 1600,1514.99 L 1588.01,1514.99 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 65.4506 10)" style="font:italic normal normal 180px 'Arial'" >
+18</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 75.4613 14.2949)" style="font:italic normal normal 240px 'Arial'" >
+OH</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -77 -64)" d="M 2831.01,1470.93 L 2831.01,1489.07 L 2720,1489.07 L 2720,1470.93 L 2831.01,1470.93 Z " />
+</svg>

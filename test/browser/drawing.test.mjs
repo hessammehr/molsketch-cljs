@@ -20376,6 +20376,113 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   }
 });
 
+test("update two selected oxygen labels with one isotope and typography preview", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  await tool("Double bond");
+  await drag([250, 235], [286, 235]);
+  await page.mouse.move(...await point([286, 235]));
+  await canvas.press("o");
+  await tool("Bond");
+  await drag([390, 235], [426, 235]);
+  await page.mouse.move(...await point([426, 235]));
+  await canvas.press("o");
+  await countBonds(2);
+  const printed = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
+  await printed("O").waitFor();
+  await printed("OH").waitFor();
+  await canvas.press("t");
+  const single = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await single.getByRole("textbox", { name: "Atom or label" }).fill("17O");
+  await single.getByRole("textbox", { name: "Atom or label" }).press("Enter");
+  await printed("17OH").waitFor();
+
+  await tool("Select");
+  await printed("O").click();
+  await printed("17OH").click({ modifiers: ["Shift"] });
+  await printed("17OH").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit selected atoms…" }).click();
+  const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
+  const mass = preview.getByRole("textbox", { name: "O isotope mass" });
+  const apply = preview.getByRole("button", { name: "Apply", exact: true });
+  assert.equal(await mass.getAttribute("placeholder"), "Mixed masses");
+  await mass.fill("18.5");
+  await preview.getByRole("alert").getByText(/must be an integer/).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await printed("17OH").waitFor();
+  await mass.fill("18");
+  await printed("18O").waitFor();
+  await printed("18OH").waitFor();
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await printed("17OH").waitFor();
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await printed("18OH").waitFor();
+  await mass.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  await printed("17OH").waitFor();
+
+  await canvas.press("Enter");
+  await mass.fill("18");
+  await preview.getByRole("textbox", { name: "Label size (pt)" }).fill("12");
+  await preview.getByRole("combobox", { name: "Label font" }).selectOption("Arial");
+  await preview.getByRole("combobox", { name: "Typeface" }).selectOption("2");
+  await page.setViewportSize({ width: 360, height: 700 });
+  await preview.getByRole("button", { name: "Fit selected atoms" }).click();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const viewport = await canvas.boundingBox();
+  for (const label of ["18O", "18OH"]) {
+    const box = await printed(label).boundingBox();
+    assert.ok(box.x >= viewport.x && box.x + box.width <= viewport.x + viewport.width, `${label} fits in the preview`);
+    assert.ok(box.y >= viewport.y && box.y + box.height <= viewport.y + viewport.height);
+  }
+  assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.ok(viewport.height >= 470);
+  await screenshot(page, "selected-atom-labels-narrow.png");
+  await mass.press("Enter");
+  await preview.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await printed("18OH").waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await printed("17OH").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await printed("18OH").waitFor();
+  await printed("18O").click();
+  await printed("18OH").click({ modifiers: ["Shift"] });
+  await canvas.press("Enter");
+  await preview.getByRole("button", { name: "Natural", exact: true }).click();
+  await printed("OH").waitFor();
+  await preview.getByRole("button", { name: "Cancel" }).click();
+  await printed("18OH").waitFor();
+  await canvas.press("Escape");
+
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "selected-atom-labels", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await printed("18O").waitFor();
+    await printed("18OH").waitFor();
+    const svg = (await save("svg")).buffer.toString();
+    const xml = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const glyphs = [...xml.getElementsByTagName("text")].filter(text => /^18OH?$/.test(text.textContent));
+    assert.equal(glyphs.length, 2);
+    for (const glyph of glyphs) {
+      const runs = [...glyph.getElementsByTagName("tspan")];
+      assert.ok(runs.every(run => run.getAttribute("font-family").split(",")[0] === "Arial"));
+      assert.ok(runs.every(run => run.getAttribute("font-style") === "italic"));
+      assert.ok(runs.filter(run => run.textContent.includes("O")).every(run => run.getAttribute("font-size") === "12"));
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=[18O].C[18OH]");
+  }
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("Enter");
+  await preview.getByRole("combobox", { name: "Label font" }).waitFor();
+  assert.equal(await mass.count(), 0);
+  await preview.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("inline atom input replaces plain ink and leaves a formatted isotope preview visible", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 760, height: 560 });

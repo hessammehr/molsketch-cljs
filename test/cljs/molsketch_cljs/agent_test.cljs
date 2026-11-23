@@ -873,6 +873,30 @@
     (is (= [nil 1] (properties (set-atom negative {:charge nil}))))
     (is (= [-1 1] (properties (set-atom context {:charge -1 :hydrogen-count 1}))))))
 
+(deftest shared-isotope-edits-preserve-other-atom-and-label-properties
+  (let [source (-> ethanol
+                   (assoc-in [:nodes 3 :valence] 2)
+                   (assoc-in [:nodes 3 :mass-difference] 1)
+                   (assoc-in [:nodes 3 :style] {:color "#315F58"})
+                   (assoc-in [:nodes 20] {:pos [80 52] :elem :O :isotope 17 :hydrogen-count 2 :atom-map 6}))
+        selected #{[:nodes 3] [:nodes 20]}
+        context {:document source :selection selected}
+        edit #(agent/execute context {:op "set-atom-labels" :properties %})
+        changes {:isotope 18 :style {:font-size 12} :label-face 2 :label-alignment "above"}
+        result (:document (edit changes))
+        cleared (:document (edit {:isotope nil}))]
+    (is (= [18 18] (mapv #(get-in result [:nodes % :isotope]) [3 20])))
+    (is (= [:above :above] (mapv #(get-in result [:nodes % :label-alignment]) [3 20])))
+    (is (= {:font-size 12 :color "#315F58"} (get-in result [:nodes 3 :style])))
+    (is (= 2 (get-in result [:nodes 3 :valence])))
+    (is (= {:hydrogen-count 2 :atom-map 6} (select-keys (get-in result [:nodes 20]) [:hydrogen-count :atom-map])))
+    (is (= (get-in source [:nodes 1]) (get-in result [:nodes 1])))
+    (is (= (:bonds source) (:bonds result)))
+    (is (nil? (get-in cleared [:nodes 3 :mass-difference])))
+    (is (nil? (get-in cleared [:nodes 20 :isotope])))
+    (is (thrown-with-msg? js/Error #"Select atoms of one element"
+          (agent/execute (update context :selection conj [:nodes 1]) {:op "set-atom-labels" :properties changes})))))
+
 (deftest reflect-branch-matches-the-pointer-and-the-native-resaves
   (async done
     (let [input "test/fixtures/transfer/"

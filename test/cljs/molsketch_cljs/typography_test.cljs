@@ -49,6 +49,22 @@
 (defn text-offsets [runs]
   (reductions + 0 (map (comp count :text) runs)))
 
+(deftest selected-atom-labels-match-native-italic-isotope-metrics
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/selected-atom-labels.cdxml" "utf8"))
+        svg (xml/parse (fs/readFileSync "test/fixtures/native/selected-atom-labels.svg" "utf8"))
+        native (mapv native-svg-text (filter #(= "text" (:name %))
+                                            (:children (xml/element-tree (.-documentElement svg)))))
+        drawn (vec (for [[id node] (sort-by key (:nodes document)) :when (= :O (:elem node))
+                         :let [{:keys [pos style runs]} (drawing/label-layout document id)]
+                         {:keys [x y size run]} (:runs (typography/layout style runs))]
+                     {:text (:text run) :x (+ (first pos) x) :y (+ (second pos) y) :size size}))
+        relative (fn [runs]
+                   (let [{x0 :x y0 :y} (first runs)]
+                     (mapv (fn [{:keys [x y size]}] [(- x x0) (- y y0) size]) runs)))]
+    (is (= ["18" "O" "18" "OH"] (mapv :text drawn) (mapv :text native)))
+    (is (every? #(< (abs %) 0.001)
+                (map - (flatten (relative drawn)) (flatten (relative native)))))))
+
 (deftest atom-scripts-match-relative-positions-in-the-native-vector
   (let [document (native/read (fs/readFileSync "test/fixtures/transfer/isolated-formulas.molsketch" "utf8"))
         svg (xml/parse (fs/readFileSync "test/fixtures/native/isolated-formulas.svg" "utf8"))

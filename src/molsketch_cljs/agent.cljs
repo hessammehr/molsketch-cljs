@@ -305,7 +305,8 @@
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
    "number-atoms" [:atoms :start]
-   "set-atom" [:id :properties] "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
+   "set-atom" [:id :properties] "set-atom-labels" [:items :properties]
+   "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
    "crossing-order" [:over :under]
    "lone-pair" [:id :toward :enabled :pair] "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
@@ -449,6 +450,11 @@
                        atom-id (reference context :nodes id)
                        node (atoms/update-atom document atom-id properties)]
                    (assoc context :document (editor/edit-atom-label document atom-id node properties)))
+      "set-atom-labels"
+      (let [_ (known-keys! properties editor/atom-label-properties)
+            _ (when-let [style (:style properties)] (known-keys! style #{:font :font-size :color}))
+            ids (m/selection-nodes document (targets context command))]
+        (assoc context :document (editor/edit-atom-labels document ids (atom-properties properties))))
       "replace-group" (let [atom-id (reference context :nodes id)
                             label (:label command)]
                         (require! (string? label) "Enter a replacement group or element")
@@ -973,7 +979,7 @@
                                                              document (m/retain-arrow-anchors (annotations/retain-lone-pairs previous document))
                                                              document (mechanism-arrows/reflow-edited-ink
                                                                        previous document
-                                                                       {:require-bond-clearance? (#{"set-atom" "replace-group"} (:op command))})
+                                                                       {:require-bond-clearance? (#{"set-atom" "set-atom-labels" "replace-group"} (:op command))})
                                                              document (reaction-geometry/follow-edited-participants previous document)]
                                                          (cond-> (assoc result :document document)
                                                            bonds-changed?

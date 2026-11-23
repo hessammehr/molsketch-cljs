@@ -2144,6 +2144,28 @@
       (check-abbreviation-clearance updated id)
       (reflow-atom-label updated id properties))))
 
+(def atom-label-properties #{:isotope :style :label-face :label-alignment})
+
+(defn- isotope-element [document ids]
+  (let [nodes (map (:nodes document) ids)
+        element (:elem (first nodes) :C)]
+    (when (and (atoms/element-set element)
+               (every? #(and % (= element (:elem % :C)) (atoms/simple-label? %)
+                             (not-any? % [:abbreviation :mol-alias :attachment-point])) nodes))
+      element)))
+
+(defn edit-atom-labels [document ids properties]
+  (when-not (and (seq ids) (every? (:nodes document) ids)
+                 (every? atom-label-properties (keys properties)))
+    (throw (ex-info "Select atoms and provide label properties" {})))
+  (when (and (contains? properties :isotope) (not (isotope-element document ids)))
+    (throw (ex-info "Select atoms of one element to set their isotope mass together" {})))
+  (reduce (fn [result id]
+            (let [node (atoms/update-atom result id properties)]
+              (if (= node (get-in result [:nodes id])) result
+                (edit-atom-label result id node properties))))
+          document (sort ids)))
+
 (defn- replace-counted-linker [document id current properties]
   (let [{:keys [label elements] :as formula} (some-> (:label properties) str/trim atoms/linker-formula)
         typography (select-keys properties [:style :label-face])
@@ -3721,6 +3743,46 @@
   (update-selected-atoms state
                          (fn [doc id]
                            (m/edit-atom doc id (atoms/cycle-radical doc id)))))
+
+(defn selected-label-atoms [state]
+  (m/selection-nodes (document state) (:selection state)))
+
+(defn begin-atom-labels [state]
+  (let [base (document state)
+        ids (selected-label-atoms state)
+        element (isotope-element base ids)
+        masses (set (map (fn [id]
+                           (let [{:keys [isotope mass-difference]} (get-in base [:nodes id])]
+                             (or isotope (when mass-difference :relative))))
+                         ids))
+        mass-hint (if (< 1 (count masses)) "Mixed masses"
+                    (case (first masses)
+                      nil "Natural" :relative "Relative mass" (str "Current: " (first masses))))]
+    (if (< 1 (count ids))
+      (assoc (cancel state) :hover nil :message nil :structure-preview
+             {:base base :selection (:selection state) :title "Edit selected atoms" :apply-label "Apply"
+              :atom-labels {:ids ids :element element :mass-hint mass-hint :fields {}}})
+      state)))
+
+(defn change-atom-labels [state field value]
+  (let [{:keys [base atom-labels]} (:structure-preview state)
+        {:keys [ids fields]} atom-labels
+        fields (assoc fields field value)
+        state (-> state
+                  (assoc-in [:structure-preview :atom-labels :fields] fields)
+                  (update :structure-preview dissoc :before? :error :preview :summary :reaction-spacing-message))
+        {:keys [isotope alignment]} fields]
+    (try
+      (let [mass (when-not (str/blank? isotope) (atoms/integer isotope 0 65535 "Isotope mass"))
+            properties (cond-> (atoms/typography-properties fields)
+                         (some? mass) (assoc :isotope (when (pos? mass) mass))
+                         (not (str/blank? alignment)) (assoc :label-alignment (when-not (= alignment "auto")
+                                                                             (keyword alignment))))
+            updated (edit-atom-labels base ids properties)]
+        (if (= base updated) state
+          (preview-structure state (reflow-annotations base updated {:require-bond-clearance? true})
+                             (str "Updated " (count ids) " atoms"))))
+      (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))
 
 (defn begin-atom-edit [state position & [rename?]]
   (let [base (document state) ids (m/selection-nodes base (active-selection state))
