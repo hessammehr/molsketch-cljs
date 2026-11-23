@@ -102,9 +102,10 @@
       (m/style-items after items {:color colour}))
     after))
 
-(defn- reaction-spacing-message [{:keys [blocked? separator-blocked? covered-arrow?]}]
+(defn- reaction-spacing-message [{:keys [blocked? separator-blocked? covered-arrow? separator-artwork]}]
   (cond covered-arrow? "Foreground artwork blocks the linked arrow"
         blocked? "Leave more space between the molecules for the linked arrow"
+        (seq separator-artwork) "Foreground artwork blocks the linked plus sign"
         separator-blocked? "Leave more space between the molecules for the linked plus sign"))
 
 (defn- reflow-annotations [before after & [options]]
@@ -1955,8 +1956,7 @@
     (let [center (apply reaction-geometry/gap-center (:gap link))
           offset (if center (v/displacement (v/box-center box) center) [0 0])
           placed (update mark :pos v/translate offset)
-          ink (if (= :plus (:kind placed)) (drawing/plus-paint-regions document placed)
-                  [{:box (arrange/translated-box box offset)}])
+          ink (reaction-geometry/separator-paint-regions document placed (arrange/translated-box box offset))
           moving (get-in document [:objects id])
           obstacles (drawing/foreground-artwork-contact document
                      (cons {:box (v/segment-box [point point] 0)} ink)
@@ -2239,7 +2239,7 @@
         clearance-error (or mechanism-error (:error separator) (branch-clearance-note "Bond" obstacles))]
     (update state :gesture assoc :branch-preview nil :guides (:guides guided) :spacing (:spacing guided) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
-            :plus-drop (:link separator) :plus-obstacles (:obstacles separator)
+            :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
             :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-obstacles obstacles
             :drag-hint (or (when-let [error (:error separator)] (str error " · Shift moves just the sign"))
@@ -2283,7 +2283,7 @@
         {:keys [preview limited? reaction-spacing-message obstacles] :as motion}
         (branch-motion base draft requested align)
         clearance-note (branch-clearance-note "Branch" obstacles)]
-    (update state :gesture assoc :guides nil :spacing nil :join-preview nil :selection-preview nil
+    (update state :gesture assoc :guides nil :spacing nil :join-preview nil :selection-preview nil :plus-obstacles nil
             :preview preview :clearance-error clearance-note
             :branch-preview (assoc motion :delta delta)
             :reaction-spacing-message reaction-spacing-message

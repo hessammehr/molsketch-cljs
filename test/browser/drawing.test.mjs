@@ -28941,6 +28941,129 @@ test("unlink an extra participant directly from a reaction arrow", async t => {
   }
 });
 
+test("move a co-reactant without hiding its linked plus sign behind artwork", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const source = [95, 350], moved = [95, 460];
+  const save = format => saveChainFixture(page, tools, "co-reactant-around-artwork", format);
+  for (const [name, x] of [["5-ring", 95], ["Ring", 260], ["Benzene", 515], ["5-ring", 785], ["Ring", 955]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(28);
+  await tool("Arrow");
+  await drag([260, 350], [515, 350]);
+  await drag([515, 350], [785, 350]);
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  const status = page.getByRole("status");
+  for (const [x, role] of [[175, "Reactant"], [867, "Product"]]) {
+    await plus.click();
+    await click(x, 350);
+    await status.getByText(`${role} and plus sign linked`, { exact: true }).waitFor();
+  }
+  const signs = canvas.locator('[data-canvas-layer] > g[shape-rendering="geometricPrecision"] line:not([data-bond] line)');
+  const centres = () => signs.evaluateAll(lines => Array.from(new Set(lines.map(line => line.parentElement)), group => {
+    const { x, y, width, height } = group.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  }));
+  const original = await centres();
+  assert.equal(original.length, 2);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(elements => elements.map(path => path.getAttribute("d")));
+  const originalPaths = await paths();
+  const originalBonds = await lineGeometry(canvas);
+  const waitForBonds = geometry => page.waitForFunction(y =>
+    document.querySelector("svg.canvas [data-bond] line")?.y1.baseVal.value === y, geometry[0][1]);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  await tool("Select");
+  await drag(source, moved);
+  const proposed = await centres();
+  assert.ok(Math.abs(proposed[0][1] - original[0][1]) > 20);
+  assert.deepEqual(proposed[1], original[1]);
+  await canvas.press("ControlOrMeta+z");
+  await waitForBonds(originalBonds);
+  assert.deepEqual(await centres(), original);
+  const panel = await dropTemplatePanel(page, canvas, proposed[0], 28, 22, false);
+  const obstacle = canvas.locator("[data-separator-artwork]");
+  const [x, y] = await point(moved);
+  const aim = async () => {
+    await page.mouse.move(...await point(source));
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 7 });
+    await obstacle.waitFor();
+    assert.deepEqual(await centres(), original, "keep the sign in its clear position when the new gap is covered");
+  };
+  await aim();
+  assert.notDeepEqual(await lineGeometry(canvas), originalBonds, "the molecule still moves");
+  await page.mouse.move(x, y - 85, { steps: 5 });
+  await obstacle.waitFor({ state: "detached" });
+  assert.notDeepEqual((await centres())[0], original[0], "the sign follows again when the gap clears");
+  await page.mouse.move(x, y, { steps: 5 });
+  await obstacle.waitFor();
+  await screenshot(page, "co-reactant-blocked-separator-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await obstacle.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.deepEqual(await centres(), original);
+  await aim();
+  await page.mouse.up();
+  await status.getByText("Foreground artwork blocks the linked plus sign", { exact: true }).waitFor();
+  await obstacle.waitFor({ state: "detached" });
+  assert.deepEqual(await centres(), original);
+  const movedBonds = await lineGeometry(canvas);
+  assert.deepEqual(movedBonds.slice(5), originalBonds.slice(5));
+  assert.deepEqual(await paths(), originalPaths);
+  await canvas.press("ControlOrMeta+z");
+  await waitForBonds(originalBonds);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForBonds(movedBonds);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  assert.deepEqual(await centres(), original);
+  await canvas.press("ControlOrMeta+z");
+  await waitForBonds(originalBonds);
+
+  await page.mouse.click(...proposed[0]);
+  await canvas.press("Backspace");
+  await panel.waitFor({ state: "detached" });
+  const patch = await dropTemplatePanel(page, canvas, proposed[0], 1.5, 1.5, false);
+  await drag(source, moved);
+  const [detour, unchanged] = await centres();
+  const shift = Math.hypot(...detour.map((value, i) => value - proposed[0][i]));
+  assert.ok(shift > 4 && shift < 25, `Expected a nearby clear position, moved ${shift} px`);
+  assert.deepEqual(unchanged, original[1]);
+  assert.deepEqual(await paths(), originalPaths);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await canvas.press("ControlOrMeta+z");
+  await waitForBonds(originalBonds);
+
+  // Move the opaque patch into an unpainted corner of the sign's bounds.
+  await patch.waitFor();
+  await page.mouse.move(...proposed[0]);
+  await page.mouse.down();
+  await page.mouse.move(proposed[0][0] + 5, proposed[0][1] + 5, { steps: 5 });
+  await page.mouse.up();
+  await drag(source, moved);
+  assert.deepEqual(await centres(), proposed);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  assert.deepEqual(await paths(), originalPaths);
+  await screenshot(page, "co-reactant-around-artwork.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const fileMenu = tools.getByText("File", { exact: true });
+  for (const file of files) {
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(28);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const stepSigns = Array.from(xml.getElementsByTagName("step"), step => step.getAttribute("ReactionStepPlusses"));
+    assert.equal(new Set(stepSigns.filter(Boolean)).size, 2);
+  }
+});
+
 test("place and drag plus signs on the two sides of a curved reaction route", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   for (const [name, x] of [["5-ring", 95], ["Ring", 260], ["Benzene", 515], ["5-ring", 785], ["Ring", 955]]) {

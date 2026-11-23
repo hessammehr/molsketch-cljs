@@ -707,14 +707,17 @@
 (defn- end-molecules [boxes step arrow]
   (mapv (partial nearest-molecule boxes) (lane-molecules step arrow) [(:from arrow) (:to arrow)]))
 
-(defn gap-center [a b]
+(defn- gap-point [a b offset]
   (when (and a b)
     (let [start (v/box-center a)
           end (v/box-center b)
           exit (second (v/segment-box-interval start end a))
           enter (first (v/segment-box-interval start end b))]
       (when (and exit enter (< exit enter))
-        (curves/interpolate start end (/ (+ exit enter) 2))))))
+        (curves/interpolate start end (+ (/ (+ exit enter) 2) (* offset (- enter exit))))))))
+
+(defn gap-center [a b]
+  (gap-point a b 0))
 
 (defn- separator-pair [boxes step arrow position]
   (let [axis (v/displacement (:from arrow) (:to arrow))
@@ -732,6 +735,23 @@
 (defn- translate-box [[l t r b] [dx dy]]
   [(+ l dx) (+ t dy) (+ r dx) (+ b dy)])
 
+(defn separator-paint-regions [document mark box]
+  (if (= :plus (:kind mark))
+    (drawing/plus-paint-regions document mark)
+    [{:box box}]))
+
+(defn- separator-shift [document object box boxes deltas]
+  (let [placements (for [delta (distinct deltas)
+                         :let [placed (translate-box box delta)]
+                         :when (not-any? #(v/boxes-intersect? placed %) (vals boxes))
+                         :let [shifted (m/transform-object object #(v/translate % delta))
+                               artwork (drawing/foreground-artwork-contact
+                                        document (separator-paint-regions document shifted placed)
+                                        #(not (identical? object %)))]]
+                     {:object shifted :artwork artwork})]
+    (or (first (remove (comp seq :artwork) placements))
+        {:artwork (into #{} (mapcat :artwork) placements)})))
+
 (defn- follow-separators [before result step arrow old-boxes boxes current excluded]
   (let [document (:document result)
         uses (frequencies (mapcat :pluses (mapcat val (:schemes before))))
@@ -746,18 +766,18 @@
                            [pair old-center] (separator-pair old-boxes step arrow position)
                            updated (mapv #(boxes (current % position)) pair)]
                      :when (and pair (not= (mapv old-boxes pair) updated))
-                     :let [center (apply gap-center updated)
-                           available? (fn [delta]
-                                        (let [placed (translate-box box delta)]
-                                          (not-any? #(v/boxes-intersect? placed %) (vals boxes))))
-                           delta (when center
-                                   (first (filter available? [(v/displacement old-center center)
-                                                              (v/displacement position center)])))]]
-                 [id object delta])]
-    (reduce (fn [result [id object delta]]
-              (if delta
-                (assoc-in result [:document :objects id] (m/transform-object object #(v/translate % delta)))
-                (assoc result :separator-blocked? true)))
+                     :let [[a b] updated
+                           center (gap-center a b)
+                           deltas (when center
+                                    (into [(v/displacement old-center center) (v/displacement position center)]
+                                          (map #(v/displacement position (gap-point a b %)))
+                                          [-0.125 0.125 -0.25 0.25]))]]
+                 [id (separator-shift document object box boxes deltas)])]
+    (reduce (fn [result [id {:keys [object artwork]}]]
+              (if object
+                (assoc-in result [:document :objects id] object)
+                (cond-> (assoc result :separator-blocked? true)
+                  (seq artwork) (update :separator-artwork (fnil into #{}) artwork))))
             result shifts)))
 
 (defn- participant-step-paths [document scheme molecule]
@@ -918,7 +938,9 @@
         (let [shifted (when (seq (:pluses step))
                         (follow-separators document {:document updated} step arrow boxes boxes (fn [atoms _] (replace atoms)) #{}))]
           (if (:separator-blocked? shifted)
-            {:error "Leave more space for the linked plus sign"}
+            (if-let [artwork (seq (:separator-artwork shifted))]
+              {:error "Foreground artwork blocks the linked plus sign" :artwork artwork}
+              {:error "Leave more space for the linked plus sign"})
             {:document (:document shifted updated)
              :highlights (participant-highlights boxes arrow next-ends)}))))))
 
