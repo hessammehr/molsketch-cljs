@@ -5810,6 +5810,122 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   }
 });
 
+test("edit a standalone caption beside linked reactions without covering their artwork", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "caption-beside-reactions", format);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  for (const [name, x, y] of [["Benzene", 160, 235], ["Ring", 600, 235],
+    ["Ring", 170, 350], ["Benzene", 610, 350]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await countBonds(24);
+  await tool("Arrow");
+  for (const [x, y, end] of [[160, 235, 600], [170, 350, 610]]) {
+    await drag([x, y], [end, y]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  const bonds = await lineGeometry(canvas);
+  const arrows = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  await tool("Text");
+  await click(388, 350);
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const reagent = condition.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await reagent.fill("EtOH");
+  await reagent.press("Enter");
+  await condition.waitFor({ state: "detached" });
+  const original = canvas.getByText("Workup", { exact: true });
+  const expected = "Workup and isolation";
+  const changed = canvas.getByText(expected, { exact: true });
+  await click(157, 190);
+  const place = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await place.getByRole("textbox", { name: "Caption", exact: true }).fill("Workup");
+  await place.getByRole("button", { name: "Place", exact: true }).click();
+  await original.waitFor();
+
+  const coordinates = async text => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const captions = [...xml.getElementsByTagName("t")];
+    const title = captions.find(caption => caption.textContent === text);
+    const etoh = captions.find(caption => caption.textContent === "EtOH");
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.ok(title && etoh && steps.length === 2);
+    assert.equal(steps[1].getAttribute("ReactionStepObjectsAboveArrow"), etoh.getAttribute("id"));
+    assert.ok(steps[0].getAttribute("ReactionStepObjectsAboveArrow") == null);
+    return title.getAttribute("p").split(/\s+/).map(Number);
+  };
+  const origin = await coordinates("Workup");
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const field = edit.getByRole("textbox", { name: "Caption", exact: true });
+  const panel = edit.locator(".caption-tools");
+  const overlaps = overlay => overlay.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const paint = document.querySelectorAll("svg.canvas [data-bond] line, svg.canvas path[fill='none'][stroke-width]");
+    return [...paint].filter(part => {
+      const rect = part.getBoundingClientRect();
+      return Math.max(box.left, rect.left - 1) < Math.min(box.right, rect.right + 1)
+        && Math.max(box.top, rect.top - 1) < Math.min(box.bottom, rect.bottom + 1);
+    }).map(part => part.closest("[data-bond]")?.dataset.bond ?? "shaft");
+  });
+  await tool("Select");
+  await original.hover();
+  await canvas.press("t");
+  await field.waitFor();
+  const atOriginal = await field.boundingBox();
+  await textSettings(edit);
+  await edit.getByRole("spinbutton", { name: "Caption size in points" }).waitFor();
+  assert.deepEqual(await overlaps(panel), [], "caption settings should leave the reactions visible");
+  assert.deepEqual(await field.boundingBox(), atOriginal, "opening settings should keep the editor in place");
+  await field.fill(expected);
+  await changed.waitFor();
+  await screenshot(page, "caption-beside-reactions.png");
+  assert.deepEqual(await overlaps(field), []);
+  assert.deepEqual(await overlaps(panel), []);
+  await field.press("ControlOrMeta+Enter");
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), arrows);
+  assert.deepEqual(await coordinates(expected), origin);
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await changed.waitFor();
+
+  await page.setViewportSize({ width: 360, height: 440 });
+  await tools.locator('summary[aria-label="Tools"]').click();
+  await tool("Fit drawing");
+  await changed.hover();
+  await canvas.press("t");
+  await field.waitFor();
+  await textSettings(edit);
+  await edit.getByRole("spinbutton", { name: "Caption size in points" }).waitFor();
+  assert.deepEqual(await overlaps(field), [], "enlarged caption input should keep the reactions visible at page fit");
+  assert.deepEqual(await overlaps(panel), [], "caption settings should keep the reactions visible at page fit");
+  assert.ok(await edit.getByRole("button", { name: "Apply", exact: true }).evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }));
+  await screenshot(page, "caption-beside-reactions-at-fit.png");
+  await field.press("Escape");
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await coordinates(expected), origin);
+
+  const chemistry = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>c1ccccc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(24);
+    await changed.waitFor();
+    (await coordinates(expected)).forEach((component, i) => near(component, origin[i], 0.002));
+    assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
+  }
+});
+
 test("wrap a wide reaction caption while editing in a narrow pane", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, {
     viewport: { width: 840, height: 690 },
