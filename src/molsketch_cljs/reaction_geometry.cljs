@@ -588,10 +588,11 @@
         (assoc target :contact contact :distance distance
                :role (if (or (< distance margin) (pos? (* above-side side))) :above :below))))))
 
-(defn- condition-destination-at [document destinations point linked? moving-id]
+(defn- condition-destination-at [document destinations point moving-id {:keys [linked? pointer-radius]}]
   (let [unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
-        limit (* 1.8 unit)
+        limit (if pointer-radius (min pointer-radius (* 1.8 unit)) (* 1.8 unit))
+        separation (if pointer-radius (min margin (/ pointer-radius 5)) margin)
         moving (get-in document [:objects moving-id])
         artwork? #(and (not (identical? moving %)) (m/layerable-artwork? %))
         exposed? #(not (selection/covering-object document %1 [:objects %2] artwork?))
@@ -606,19 +607,27 @@
                               (filter #(or (not linked?) (<= margin (:distance %))))
                               (filter drop-point-exposed?)) destinations)
         [{:keys [distance] :as target} other] (sort-by :distance nearby)]
-    (when (and target (or (nil? other) (> (- (:distance other) distance) margin)))
+    (when (and target (or (nil? other) (> (- (:distance other) distance) separation)))
       (select-keys target [:path :arrow :role :contact]))))
 
-(defn condition-drop [document {:keys [source center destinations]} offset]
+(defn condition-drop [document {:keys [source center destinations]} offset pointer radius]
   (let [link? (nil? (:path source))
+        moving-id (get-in source [:entry :object])
+        targets @destinations
+        aimed (condition-destination-at document targets pointer moving-id {:pointer-radius radius})
+        centered (condition-destination-at document targets (v/translate center offset) moving-id {:linked? (not link?)})
         {:keys [path role arrow contact] :as target}
-        (condition-destination-at document @destinations (v/translate center offset) (not link?) (get-in source [:entry :object]))]
+        (cond
+          (nil? aimed) centered
+          ;; Aim with the grip. When the artwork itself reaches that shaft, its centre chooses the side.
+          (= (:arrow aimed) (:arrow centered)) (assoc aimed :role (:role centered))
+          :else aimed)]
     (when (and target (not= [path role] ((juxt :path :role) source)))
       {:arrow arrow :role role :contact contact :link? link? :reagent? (some? (get-in source [:entry :atoms]))
        :document (place-linked-condition document source target role)})))
 
 (defn imported-reagent-target [document point]
-  (condition-destination-at document (condition-destinations document) point false nil))
+  (condition-destination-at document (condition-destinations document) point nil {}))
 
 (defn place-imported-reagent [document {:keys [role] :as target} atoms]
   (if-let [source (reagent-source document [] atoms)]

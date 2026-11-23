@@ -7,6 +7,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atom-query :as atom-query]
+            [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.caption-input :as caption-input]
             [molsketch-cljs.captions :as captions]
@@ -2501,22 +2502,35 @@
    #(arm-element % element) {:options? options? :description label}])
 
 (defn element-picker [{:keys [app-state] :as session} state]
-  [:div.toolbox-split
-   [element-tool session state :O "Oxygen (O)" true]
-   [toolbox-menu nil "tool-variants"
-    [:div.toolbox-popover.element-picker {:role "group" :aria-label "Element brushes"}
-     (for [[element title] item-menu/elements
-           :let [symbol (name element)
-                 label (str title " (" symbol ")")]]
-       ^{:key element}
-       [menu-action session symbol #(swap! app-state arm-element element)
-        {:aria-label label :title label :pressed (element-active? state element)}])]
-    {:aria-label "More elements" :title "More elements"}]])
+  (let [chosen (:element-picker state :O)
+        titles (into {} item-menu/elements)
+        label (if (= :N chosen) "Element brush (N)" (str (titles chosen) " (" (name chosen) ")"))]
+    [:div.toolbox-split
+     [element-tool session state chosen label true]
+     [toolbox-menu nil "tool-variants"
+      [:div.toolbox-popover.element-picker {:role "group" :aria-label "Element brushes"}
+       (for [[element title] item-menu/elements
+             :let [symbol (name element)
+                   label (str title " (" symbol ")")]]
+         ^{:key element}
+         [menu-action session symbol #(swap! app-state (fn [current]
+                                                         (arm-element (assoc current :element-picker element) element)))
+          {:aria-label label :title label :pressed (= element chosen)}])]
+      {:aria-label "More elements" :title "More elements"}]]))
 
 (defn ring-tool [session state label shortcut size alternating? options]
   [toolbar-button session label shortcut
    (and (= :ring (:tool state)) (= size (:ring-size state 6)) (= alternating? (boolean (:alternating state))))
    #(editor/arm-ring % size alternating?) options])
+
+(defn- choose-ring-size [state size]
+  (editor/arm-ring (-> state (dissoc :ring-picker-template) (assoc :ring-picker-size size))
+                   size (:ring-picker-alternating? state false)))
+
+(defn- arm-heterocycle [state {:keys [id] :as definition}]
+  (editor/arm-template (assoc state :ring-picker-template id)
+                       (assoc (templates/catalog-entry definition (:style (editor/document state)))
+                              :drawn-ring? true :catalog-id id)))
 
 (defn ring-size-entry [{:keys [app-state svg-element]} size]
   [:form.ring-size-entry
@@ -2525,7 +2539,7 @@
                  (let [form (.-currentTarget event)
                        size (.-valueAsNumber (.namedItem (.-elements form) "size"))]
                    (when (construction/ring-size? size)
-                     (swap! app-state #(editor/arm-ring % size (:ring-picker-alternating? % false)))
+                     (swap! app-state choose-ring-size size)
                      (close-menu! (.closest form "details.toolbox-menu"))
                      (some-> @svg-element .focus))))}
    [:label "Ring size"
@@ -2533,7 +2547,7 @@
              :min construction/min-ring-size :max construction/max-ring-size :default-value size}]]
    [:button {:type "submit"} "Use size"]])
 
-(defn- ring-template-options [{:keys [app-state] :as session}]
+(defn- ring-template-options [{:keys [app-state] :as session} chosen]
   [:<>
    [:div.toolbox-rule]
    [:h3 "Heterocycles"]
@@ -2542,47 +2556,58 @@
           :let [{:keys [fragment]} (templates/catalog-entry definition m/reference-style)]]
       ^{:key id}
       [menu-action session [:<> [template-panel/thumbnail fragment {:class "ring-template-preview"}] [:span name]]
-       #(template-panel/select-template! session
-          (assoc (templates/catalog-entry definition (:style (editor/document @app-state))) :drawn-ring? true))
-       {:aria-label name :title name}])]])
+       #(swap! app-state arm-heterocycle definition)
+       {:aria-label name :title name :pressed (= id chosen)}])]])
 
-(defn drawing-tool [session state tool label shortcut]
-  (let [{:keys [app-state]} session
-        title (str label " options")]
-    [:div.toolbox-split {:role "group" :aria-label (str label " tool")}
-     (if (= tool :ring)
-       [toolbar-button session label shortcut
-        (and (= :ring (:tool state))
-             (not (#{[5 false] [6 true]} [(:ring-size state 6) (boolean (:alternating state))])))
-        #(editor/arm-ring % 6 false) {:options? true :icon :ring}]
-       [bond-tool session state label shortcut {:order 1 :display :solid} {:options? true :icon :bond}])
+(declare icon-drawer-keys!)
+
+(defn ring-drawer [{:keys [app-state] :as session} state]
+  (let [chosen (:ring-picker-size state 6)
+        alternating? (boolean (:ring-picker-alternating? state))
+        template (:ring-picker-template state)
+        definition (some #(when (= template (:id %)) %) templates/common-heterocycles)]
+    [:div.toolbox-split {:role "group" :aria-label "Ring tool"}
+     (if definition
+       (let [{:keys [fragment]} (templates/catalog-entry definition (assoc m/reference-style :color "currentColor"))]
+         [toolbar-button session [template-panel/thumbnail fragment {:class "tool-icon ring-template-icon"}] nil
+          (and (= :template (:tool state)) (= template (get-in state [:template :catalog-id])))
+          #(arm-heterocycle % definition) {:options? true :description "Ring" :title (:name definition)}])
+       [ring-tool session state [tool-icons/ring-icon chosen alternating?] nil chosen alternating?
+        {:options? true :description "Ring" :title (str chosen "-membered ring" (when alternating? " · Alternating double bonds"))}])
      [toolbox-menu nil "tool-variants"
-      (case tool
-        :bond
-        [:div.toolbox-popover.bond-picker
-         (for [[label properties shortcut] brush-options]
-           ^{:key label}
-           [menu-action session [:span.brush-type (brush-previews label) label]
-            #(swap! app-state assoc :tool :bond :bond-properties properties :message nil)
-            {:shortcut shortcut :pressed (= properties (:bond-properties state {:order 1 :display :solid}))}])]
-        :ring
-        [:div.toolbox-popover.ring-picker
-         [:div.ring-sizes
-          (for [size (range 3 13)
-                :let [name (str size "-membered ring")]]
-            ^{:key size}
-            [menu-action session size #(swap! app-state (fn [state] (editor/arm-ring state size (:ring-picker-alternating? state false))))
-             {:aria-label name :title name :pressed (= size (:ring-size state 6))}])]
-         ^{:key (:ring-size state 6)} [ring-size-entry session (:ring-size state 6)]
-         [:button.toolbox-check {:type "button" :role "switch" :aria-label "Alternating double bonds"
-                                 :aria-checked (boolean (:ring-picker-alternating? state))
-                                 :on-click #(swap! app-state (fn [state]
-                                                               (let [alternating? (not (:ring-picker-alternating? state))]
-                                                                 (-> state (assoc :ring-picker-alternating? alternating?)
-                                                                     (editor/arm-ring (:ring-size state 6) alternating?)))))}
-          "Alternating double bonds"]
-         [ring-template-options session]])
-      {:aria-label title :title title}]]))
+      [:div.toolbox-popover.ring-picker
+       [:div.ring-sizes {:role "group" :aria-label "Ring sizes" :on-key-down (partial icon-drawer-keys! 5)}
+        (for [size (range 3 13)
+              :let [label (str size "-membered ring")]]
+          ^{:key size}
+          [menu-action session [tool-icons/ring-icon size alternating?] #(swap! app-state choose-ring-size size)
+           {:aria-label label :title label :pressed (and (nil? definition) (= size chosen))}])]
+       ^{:key chosen} [ring-size-entry session chosen]
+       [:button.toolbox-check {:type "button" :role "switch" :aria-label "Alternating double bonds"
+                               :aria-checked alternating?
+                               :on-click #(swap! app-state (fn [current]
+                                                             (-> current (update :ring-picker-alternating? not)
+                                                                 (choose-ring-size chosen))))}
+        "Alternating double bonds"]
+       [ring-template-options session template]]
+      {:aria-label "Ring options" :title "Ring options (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
+
+(defn bond-drawer [{:keys [app-state] :as session} state]
+  (let [chosen (:bond-picker-properties state {:order 1 :display :solid})
+        [label _ shortcut] (first (filter #(= chosen (second %)) brush-options))]
+    [:div.toolbox-split {:role "group" :aria-label "Bond tool"}
+     [bond-tool session state (brush-previews label) nil chosen
+      {:options? true :description "Bond" :title (str label " bond" (when shortcut (str " (" shortcut ")")))}]
+     [toolbox-menu nil "tool-variants"
+      [:div.toolbox-popover.bond-picker
+       (for [[label properties shortcut] brush-options]
+         ^{:key label}
+         [menu-action session [:span.brush-type (brush-previews label) label]
+          #(swap! app-state assoc :tool :bond :bond-properties properties :bond-picker-properties properties :message nil)
+          {:shortcut shortcut :pressed (= properties chosen)}])]
+      {:aria-label "Bond options" :title "Bond options (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
 (def arrow-presets
   [["Straight arrow" :normal nil nil "A"]
@@ -2654,30 +2679,32 @@
       {:aria-label "Arrow styles" :title "Arrow styles (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
-(def bracket-presets
+(def shape-presets
   [[:square :square-brackets "Square brackets"]
    [:round :round-brackets "Round brackets"]
-   [:curly :curly-brackets "Curly brackets"]])
+   [:curly :curly-brackets "Curly brackets"]
+   [:rectangle :rectangle "Rectangle"]
+   [:oval :oval "Oval"]])
 
 (def bracket-annotation-presets
   [[:overall-plus "Increase bracket charge" "+"]
    [:overall-minus "Decrease bracket charge" "−"]
    [:double-dagger "Toggle transition-state double dagger" "Shift+G"]])
 
-(defn bracket-tool [{:keys [app-state] :as session} state]
+(defn shape-tool [{:keys [app-state] :as session} state]
   (let [active? (fn [[shape]] (and (= :shape (:tool state)) (= shape (:shape-brush state))))
-        [shape icon title] (or (some #(when (= (first %) (:bracket-shape state)) %) bracket-presets)
-                               (first bracket-presets))
-        arm (fn [state shape] (-> (editor/arm-shape state shape) (assoc :bracket-shape shape)))]
-    [:div.toolbox-split {:role "group" :aria-label "Brackets tool"}
+        chosen (:shape-picker state :square)
+        [shape icon title] (first (filter #(= chosen (first %)) shape-presets))
+        arm (fn [state shape] (assoc (editor/arm-shape state shape) :shape-picker shape))]
+    [:div.toolbox-split {:role "group" :aria-label "Shape tools"}
      [toolbar-button session [tool-icons/icon icon] nil (active? [shape]) #(arm % shape)
-      {:options? true :description "Brackets" :title title}]
+      {:options? true :description "Shapes and brackets" :title title}]
      [toolbox-menu nil "tool-variants"
-      [icon-drawer "Bracket presets" "bracket-picker"
-       (concat (for [[shape icon title :as preset] bracket-presets]
+      [icon-drawer "Shape and bracket presets" "bracket-picker"
+       (concat (for [[shape icon title] shape-presets]
                  ^{:key shape}
                  [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
-                  {:aria-label title :title title :pressed (active? preset)}])
+                  {:aria-label title :title title :pressed (= shape chosen)}])
                (for [[brush label shortcut] bracket-annotation-presets]
                  ^{:key brush}
                  [menu-action session [tool-icons/icon brush]
@@ -2685,7 +2712,27 @@
                   {:aria-label label :title (str label " (" shortcut ")")
                    :pressed (and (= :bracket-annotation (:tool state)) (= brush (:bracket-annotation-brush state)))}]))
        3]
-      {:aria-label "Bracket styles" :title "Bracket styles (↓)"
+      {:aria-label "Shape and bracket styles" :title "Shape and bracket styles (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
+
+(def text-presets
+  [[:text :text "Caption" "T"] [:math :math "Math formula" "Alt+T"]])
+
+(defn text-tool [{:keys [app-state] :as session} state]
+  (let [chosen (:text-picker state :text)
+        [_ icon label shortcut] (first (filter #(= chosen (first %)) text-presets))]
+    [:div.toolbox-split {:role "group" :aria-label "Text tools"}
+     [toolbar-button session [tool-icons/icon icon] nil (= chosen (:tool state)) #(select-tool % chosen)
+      {:options? true :description "Text" :title (str label " (" shortcut ")")}]
+     [toolbox-menu nil "tool-variants"
+      [icon-drawer "Text presets" nil
+       (for [[tool icon label key] text-presets]
+         ^{:key tool}
+         [menu-action session [tool-icons/icon icon] #(swap! app-state (fn [state]
+                                                                         (select-tool (assoc state :text-picker tool) tool)))
+          {:aria-label label :title (str label " (" key ")") :pressed (= tool chosen)}])
+       2]
+      {:aria-label "More text tools" :title "More text tools (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
 (def annotation-presets
@@ -2706,7 +2753,7 @@
         (for [[symbol title] annotation-presets]
           ^{:key symbol}
           [menu-action session [tool-icons/icon symbol] #(swap! app-state editor/arm-annotation symbol)
-           {:aria-label title :title title :pressed (active? symbol)}])
+           {:aria-label title :title title :pressed (= brush symbol)}])
         [^{:key :number-atoms}
          [menu-action session [tool-icons/icon :number-atoms] #(swap! app-state editor/begin-numbering)
           {:aria-label "Number atoms" :title "Number atoms" :dialog? true :pressed (boolean (:number-edit state))}]])
@@ -2735,12 +2782,6 @@
           {:title "?" :dialog? true}])
        (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
        [:h3 "Draw"]
-       [menu-action session "Bridge" #(swap! app-state select-tool :bridge) {:title "Shift-B"}]
-       (for [[shape label] [[:rectangle "Rectangle"] [:oval "Oval"]]]
-         ^{:key shape}
-         [menu-action session label #(swap! app-state editor/arm-shape shape)
-          {:pressed (and (= :shape (:tool state)) (= shape (:shape-brush state)))}])
-       [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Shift-T" :dialog? true}]
        [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
         {:title "⌘/Ctrl-K" :dialog? true}]
        [:div.toolbox-rule]
@@ -2817,7 +2858,7 @@
      [toolbar-button session [tool-icons/icon :eraser] nil (= :erase (:tool state)) editor/arm-eraser
       {:description "Eraser"}]]
     [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
-     [drawing-tool session state :bond "Bond" "B"]
+     [bond-drawer session state]
      [bond-tool session state "Double" "2" {:order 2 :display :solid} {:description "Double bond" :icon :double}]
      [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} {:description "Wedge bond" :icon :wedge}]
      [tool-button session :chain "Chain" "J"]]
@@ -2827,23 +2868,19 @@
      [annotation-tool session state]]]
    [:div.toolbox-row
     [:div.toolbox-group {:role "group" :aria-label "Rings"}
-     [drawing-tool session state :ring "Ring" "6"]
-     [ring-tool session state "5-ring" "5" 5 false {:icon :five-ring}]
+     [ring-drawer session state]
      [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
-     [ring-fill-tool session state]]
-    [:div.toolbox-group {:role "group" :aria-label "Arrows, brackets and text"}
+     [ring-fill-tool session state]
+     [toolbar-button session [tool-icons/icon :bridge] nil (= :bridge (:tool state)) editor/arm-bridge
+      {:description "Build bridge" :title "Build bridge (Shift+B)"}]
+     [:button {:type "button" :aria-label "Templates…" :title "Templates (Shift+T)"
+               :on-click #(template-panel/open! app-state)}
+      [tool-icons/icon :templates]]]
+    [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
      [arrow-tool session state]
-     [bracket-tool session state]
-     [:div.toolbox-split {:role "group" :aria-label "Text tools"}
-      [toolbar-button session "Text" "T" (= :text (:tool state)) #(select-tool % :text)
-       {:options? true :icon :text}]
-      [toolbox-menu nil "tool-variants"
-       [icon-drawer "Text tools" nil
-        [menu-action session [tool-icons/icon :math] #(swap! app-state select-tool :math)
-         {:aria-label "Math formula" :title "Math formula (Alt+T)" :pressed (= :math (:tool state))}] 1]
-       {:aria-label "More text tools" :title "More text tools (↓)"
-        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]]
-    (let [compact? (< (first (:size state)) 360)]
+     [shape-tool session state]
+     [text-tool session state]]
+    (let [compact? (<= (first (:size state)) 400)]
       [:div.toolbox-group.toolbox-more
        (when-not compact? [edit-menu session state document])
        [selection-colour-menu session state document]
@@ -2990,6 +3027,59 @@
     [toolbar-button session [tool-icons/icon :flip-barb] nil false editor/flip-fishhook
      {:description "Flip fishhook barb"}]))
 
+(defn- floating-tools-style [{:keys [view size]} bounds width height]
+  (let [[canvas-width canvas-height] size
+        {:keys [x y zoom]} view
+        [left top right bottom] (mapv (fn [value origin] (* zoom (- value origin)))
+                                      bounds [x y x y])
+        width (min width (- canvas-width 12))
+        below (+ bottom 12)
+        above (- top height 12)]
+    {:left (max 6 (min (- (/ (+ left right) 2) (/ width 2)) (- canvas-width width 6)))
+     :top (max 6 (min (if (<= (+ below height) canvas-height) below above) (- canvas-height height 6)))}))
+
+(defn bridge-controls [{:keys [app-state svg-element]} state]
+  (let [{:keys [start end result]} (:bridge state)
+        document (or (:document result) (editor/document state))
+        anchored? (and start end)
+        style (if anchored? (floating-tools-style state (drawing/bounds document (into [start end] (:atoms result)) []) 222 42)
+                {:left 6 :top 6})
+        change! (fn [property value]
+                  (swap! app-state editor/bridge-option property value)
+                  (some-> @svg-element .focus))]
+    [:div.inline-text-tools.caption-tools.bridge-tools {:role "group" :aria-label "Bridge options" :style style}
+     [:div.caption-controls
+      [:label "Atoms"
+       [:select {:aria-label "New atoms" :title "Number of new atoms" :value (:bridge-length state 1)
+                 :on-change #(change! :bridge-length (js/parseInt (.. % -target -value)))}
+        (for [n (range 1 (inc bridges/max-atoms))] ^{:key n} [:option {:value n} n])]]
+      [:select {:aria-label "Bridge element" :title "Bridge element" :value (name (:bridge-element state :C))
+                :on-change #(change! :bridge-element (keyword (.. % -target -value)))}
+       (for [element bridges/brush-elements] ^{:key element} [:option {:value (name element)} (name element)])]
+      [:button {:type "button" :aria-label "Flip bridge" :title "Flip bridge" :aria-pressed (boolean (:bridge-flip? state))
+                :on-click #(change! :bridge-flip? (not (:bridge-flip? state)))}
+       [tool-icons/icon :reverse-fusion]]
+      (when start
+        [:button {:type "button" :aria-label "Reset ends" :title "Reset ends"
+                  :on-click #(do (swap! app-state assoc :bridge {} :hover nil :message nil) (some-> @svg-element .focus))}
+         [tool-icons/icon :reset]])
+      [:button {:type "button" :aria-label "Place bridge" :title "Place bridge (Enter)"
+                :disabled (or (some? (:gesture state)) (nil? (:document result)))
+                :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
+       [tool-icons/icon :apply]]]]))
+
+(defn charge-notation-control [session state]
+  (when (and (#{:select :lasso} (:tool state)) (not (editor/editing? state)) (nil? (:gesture state)))
+    (when-let [ids (seq (editor/charge-notation-targets state))]
+      (let [document (editor/document state)
+            circled? (every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)
+            style (floating-tools-style state (drawing/bounds document ids []) 40 38)]
+        [:div.inline-text-tools.caption-tools {:role "group" :aria-label "Charge notation" :style style}
+         [:div.caption-controls
+          [toolbar-button session [tool-icons/icon :circle-charge] nil circled? editor/toggle-charge-notation
+           {:description "Circled formal charge"
+            :title (if circled? "Use plain formal charges" "Use circled formal charges")}]]]))))
+
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
@@ -3039,24 +3129,7 @@
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
       [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
-      #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]
-     [toolbar-button session "Build bridge" "Shift+B" false editor/arm-bridge]
-     [:button {:type "button" :title "Shift+T" :on-click #(template-panel/open! app-state)} "Templates…"]]
-    :bridge
-    [:div.tool-controls {:role "group" :aria-label "Bridge options"}
-     [menu-choice "New atoms" (:bridge-length state 1) (map #(vector % %) (range 1 (inc bridges/max-atoms)))
-      #(swap! app-state editor/bridge-option :bridge-length (js/parseInt %))]
-     [menu-choice "Bridge element" (name (:bridge-element state :C))
-      (map #(vector (name %) (name %)) bridges/brush-elements)
-      #(swap! app-state editor/bridge-option :bridge-element (keyword %))]
-     [toolbar-button session "Flip bridge" nil (:bridge-flip? state)
-      #(editor/bridge-option % :bridge-flip? (not (:bridge-flip? %)))]
-     (when (get-in state [:bridge :start])
-       [toolbar-button session "Reset ends" nil false #(assoc % :bridge {} :hover nil :message nil)])
-     [:button {:type "button" :title "Enter"
-               :disabled (or (some? (:gesture state)) (nil? (get-in state [:bridge :result :document])))
-               :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
-      "Place bridge"]]
+      #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]]
     (:arrow :plus)
     [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
      (when-not (editor/curved-arrow-tool? state)
@@ -3166,13 +3239,13 @@
                  (seq blocked) "Expand the abbreviation before painting its atoms"
                  (pos? n) (str element " · Release to change " n (if (= n 1) " atom" " atoms") " · Esc cancels")
                  :else (str element " · Click or sweep across atoms · Click blank space to add one")))
-    :shape (if-let [title (some (fn [[shape _ title]] (when (= shape (:shape-brush state)) title)) bracket-presets)]
-             (if (:gesture state) "Release to draw brackets"
-               (or (bracket-hint state) (str title " · Drag to enclose artwork")))
-             (let [rectangle? (= :rectangle (:shape-brush state))]
-               (str (if rectangle? "Rectangle" "Oval")
-                    (if (:gesture state) " · Release to draw" " · Drag to draw")
-                    (if rectangle? " · Shift makes a square" " · Shift makes a circle")
+    :shape (let [shape (:shape-brush state)
+                 [_ _ title] (first (filter #(= shape (first %)) shape-presets))]
+             (if (brackets/shapes shape)
+               (if (:gesture state) "Release to draw brackets"
+                 (or (bracket-hint state) (str title " · Drag to enclose artwork")))
+               (str title (if (:gesture state) " · Release to draw" " · Drag to draw")
+                    (if (= shape :rectangle) " · Shift makes a square" " · Shift makes a circle")
                     " · Option/Alt draws from the centre")))
     :ring (let [{:keys [error link replaced-hydrogens]} (or (:gesture state) (:ring-preview state))]
             (or error
@@ -3229,9 +3302,9 @@
                "Drag between ring interiors to link a step · Point at an atom or bond to snap"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
-               "Drag from molecule to molecule or in their gap · Alt draws freely"
+               "Click for a horizontal arrow · Drag between molecules to link · Alt draws freely"
                (#{:none :wavy} (:arrow-style state)) "Drag to draw a line"
-               :else "Drag an arrow from tail to head"))
+               :else "Click for a horizontal arrow · Drag to aim · Alt frees the angle"))
     :plus (if-let [{:keys [role molecule]} (get-in state [:plus-preview :link])]
             (str (cond
                    (nil? molecule) "Click to link the plus sign"
@@ -3684,6 +3757,8 @@
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit)])
+      (when (= :bridge (:tool state)) [bridge-controls session state])
+      [charge-notation-control session state]
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))

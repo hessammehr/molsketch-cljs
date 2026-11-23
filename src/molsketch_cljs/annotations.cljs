@@ -7,16 +7,25 @@
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]))
 
+(defn circled-charge? [node]
+  (boolean (some (comp symbols/circled-charges :symbol) (symbols/marks node))))
+
+(defn- charge-notation [node circled?]
+  (let [charge (:charge node 0)
+        circled? (and circled? (= 1 (abs charge)))
+        signs (filter (comp symbols/charge-signs :symbol) (:chemical-symbols node))
+        glyph (if circled? (if (pos? charge) :circle-plus :circle-minus))
+        matching (first (filter #(= glyph (:symbol %)) signs))]
+    (if (and matching (= 1 (count signs))) node
+      (let [marks (filterv (complement (comp symbols/charge-signs :symbol)) (:chemical-symbols node))]
+        (assoc node :chemical-symbols (cond-> marks glyph (conj (or matching {:symbol glyph}))))))))
+
+(defn set-charge-notation [document id circled?]
+  (m/edit-atom document id (charge-notation (get-in document [:nodes id]) circled?)))
+
 (defn adjust-charge [document id delta circled?]
-  (let [node (atoms/adjust-charge document id delta)
-        charge (:charge node 0)
-        marks (filterv (complement (comp symbols/charge-signs :symbol)) (:chemical-symbols node))]
-    (m/edit-atom document id
-                 (cond-> node
-                   (some? circled?)
-                   (assoc :chemical-symbols (cond-> marks
-                                              (and circled? (= 1 (abs charge)))
-                                              (conj {:symbol (if (pos? charge) :circle-plus :circle-minus)})))))))
+  (let [node (atoms/adjust-charge document id delta)]
+    (m/edit-atom document id (cond-> node (some? circled?) (charge-notation circled?)))))
 
 (defn toggle-doublet [document id]
   (let [before (get-in document [:nodes id])

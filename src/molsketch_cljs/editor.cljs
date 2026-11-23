@@ -30,6 +30,7 @@
             [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.selection :as selection :refer [covering-object]]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
@@ -2177,7 +2178,8 @@
         drop? (and (or condition-drag plus-drag)
                    (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
         drop (when (and drop? condition-drag (not (:target join)))
-               (reaction-geometry/condition-drop base condition-drag delta))
+               (reaction-geometry/condition-drop base condition-drag delta
+                                                 (v/translate start delta) (pointer-radius (:view state))))
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta))
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta)))
@@ -2652,17 +2654,30 @@
               pointed))
           (bend requested))))))
 
+(defn- default-arrow-length [document]
+  (let [{:keys [bond-length line-width]} (drawing/style document {})]
+    ;; Include the mitered corners at the left and right of a benzene ring.
+    (* 1.2 (+ (* 2 bond-length) (/ (* 2 line-width) (js/Math.sqrt 3))))))
+
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
+        offset (v/displacement start end)
+        length (v/len offset)
+        dragging? (> length (/ 3 (:zoom view)))
         arrow (cond-> (with-drawing-colour state (arrow-draft type start end))
                 (:arrow-head state) (assoc :head (:arrow-head state)))
+        drawn-end (cond
+                    (not dragging?) (v/translate start [(default-arrow-length base) 0])
+                    (or (:alt modifiers) (:align modifiers)) end
+                    :else (v/translate start (v/rotate-degrees [length 0]
+                                                              (* 15 (js/Math.round (/ (v/angle offset) 15))))))
         curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
         {:keys [reaction-source reaction-context]} (:gesture state)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
-        link (when (and reaction-context (not free?) (> (v/distance start end) (/ 3 (:zoom view))))
+        link (when (and dragging? reaction-context (not free?))
                (let [context @reaction-context
                      source (or reaction-source (inferred-participant base context start end))
                      product (when source
@@ -2673,11 +2688,12 @@
                  (when (and product (not= source product))
                    (let [shaped (if curved? (shape-curve arrow bend bezier?) arrow)]
                      (reaction-edit/preview-direct-link base context id shaped source product)))))
-        snapped (when (and (nil? link) (snap-curve-ends? state modifiers))
+        snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow (:zoom view) bend bezier?))
         error (:error snapped)
         preview (if (or error (:error link)) base
-                    (let [arrow (or (:arrow link) (:arrow snapped) (if curved? (shape-curve arrow bend bezier?) arrow))]
+                    (let [drawn (assoc arrow :to drawn-end)
+                          arrow (or (:arrow link) (:arrow snapped) (if curved? (shape-curve drawn bend bezier?) drawn))]
                       (assoc-in (mechanism-arrows/remember-electron-sites base arrow) [:objects id] arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
@@ -3234,7 +3250,6 @@
                    error (get-in state [:gesture :curve-error])
                    id (m/next-id base)]
                (cond
-                 (not moved?) (cancel state)
                  error (assoc (cancel state) :selection (:before-selection gesture) :message error)
                  (:error link) (assoc (cancel state) :message (:error link))
                  link (cond-> (commit-reaction-arrow state doc id link)
@@ -4000,6 +4015,23 @@
     (if (seq ids)
       (commit state (reduce #(brackets/adjust-charge %1 %2 delta) doc ids))
       (update-selected-atoms state #(annotations/adjust-charge %1 %2 delta circled?)))))
+
+(defn charge-notation-targets [state]
+  (let [document (document state)
+        mark (selected-symbol state)
+        ids (if (symbols/charge-signs (:symbol mark)) [(:atom mark)]
+                (m/selection-nodes document (:selection state)))]
+    (filterv #(= 1 (abs (get-in document [:nodes % :charge] 0))) ids)))
+
+(defn toggle-charge-notation [state]
+  (let [document (document state)
+        ids (charge-notation-targets state)
+        circled? (not-every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)]
+    (if (seq ids)
+      (let [updated (reduce #(annotations/set-charge-notation %1 %2 circled?) document ids)]
+        (cond-> (assoc (commit state updated) :hover nil)
+          (empty? (:selection state)) (assoc :selection (set (map #(vector :nodes %) ids)))))
+      state)))
 
 (defn toggle-transition-state [state & [bracket-item]]
   (let [doc (document state)

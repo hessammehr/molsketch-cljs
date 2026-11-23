@@ -13,6 +13,7 @@
      ["Choose element while drawing a bridge" "C / N / O / S"]
      ["Straight / equilibrium arrow" "A / Shift + A"]
      ["Curved arrow / fishhook" "Q / Shift + Q"]
+     ["Draw an arrow without 15° angle snapping" "Alt or ⌘/Ctrl + drag"]
      ["Bypass arrow bend snap while dragging" "⌘/Ctrl"]
      ["Place or edit a math formula" "Alt + T"]]]
    ["Point at an atom"

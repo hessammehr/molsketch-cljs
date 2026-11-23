@@ -1,4 +1,5 @@
-(ns molsketch-cljs.tool-icons)
+(ns molsketch-cljs.tool-icons
+  (:require [clojure.string :as str]))
 
 (def ^:private outlines
   {:select "M3 2.5v8.5l2.2-2 1.9 3.6 1.6-.9L7 8.1l3 .1Z"
@@ -11,8 +12,13 @@
    :double "m2 10 11-7M3 13l11-7"
    :chain "m1.5 10.5 4.4-5 4.2 5 4.4-5"
    :ring "M5 2.8h6l3 5.2-3 5.2H5L2 8Z"
-   :five-ring "m8 2 5.7 4.2-2.2 6.8h-7L2.3 6.2Z"
    :benzene "M5 2.8h6l3 5.2-3 5.2H5L2 8ZM6 4.8h4m1.7 3.6-2 3.5m-4.2-.5-2-3.5"
+   :bridge "M2 11L5.5 5h5l3.5 6H2m0 0 6-2 6 2"
+   :templates "M3 2h7l3 3v9H3ZM9 2v4h4M5 9l2-2 3 1v3l-3 1-2-2Z"
+   :rectangle "M2.5 4.5h11v7h-11Z"
+   :oval "M14 8a6 4 0 1 1-12 0 6 4 0 1 1 12 0Z"
+   :reset "M3 7a5 5 0 1 1 .5 4M3 3v4h4"
+   :circle-charge "M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM5 8h6"
    :text "M3.5 3.6h9M8 3.6v9"
    :edit "M9.4 3.3 12.7 6.6M3 13l.8-4.1 6.9-6.8L14 5.4l-6.9 6.8Z"
    :math "M13 2.5H3L8 8l-5 5.5h10"
@@ -55,3 +61,17 @@
      :more [:g {:fill "currentColor" :stroke "none"}
             [:circle {:cx 3.5 :cy 8 :r 1.15}] [:circle {:cx 8 :cy 8 :r 1.15}] [:circle {:cx 12.5 :cy 8 :r 1.15}]]
      [:path {:d (outlines kind)}])])
+
+(defn ring-icon [size alternating?]
+  (let [corners (mapv (fn [i]
+                        (let [angle (- (/ (* i 2 js/Math.PI) size) (if (odd? size) (/ js/Math.PI 2) 0))]
+                          [(js/Math.cos angle) (js/Math.sin angle)]))
+                      (range size))
+        at (fn [radius [x y]] [(+ 8 (* radius x)) (+ 8 (* radius y))])]
+    [:svg.tool-icon {:viewBox "0 0 16 16" :aria-hidden true :focusable "false"
+                     :fill "none" :stroke "currentColor" :stroke-width 1.25 :stroke-linejoin "round"}
+     [:polygon {:points (str/join " " (map #(str/join "," (at 6.25 %)) corners))}]
+     (when alternating?
+       (for [i (range 0 (dec size) 2)
+             :let [[x1 y1] (at 4.35 (corners i)) [x2 y2] (at 4.35 (corners (inc i)))]]
+         ^{:key i} [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2}]))]))

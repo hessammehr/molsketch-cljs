@@ -40,6 +40,33 @@ after(async () => {
   server?.close();
 });
 
+async function chooseDrawingTool(tools, name, action = "click") {
+  const button = label => tools.getByRole("button", { name: label, exact: true });
+  const size = { "Ring": 6, "5-ring": 5 }[name];
+  if (size) {
+    const current = button("Ring");
+    if (await current.getAttribute("title") === size + "-membered ring") {
+      await current[action]();
+    } else {
+      await tools.getByLabel("Ring options", { exact: true })[action]();
+      const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
+      if (await alternating.getAttribute("aria-checked") === "true") await alternating[action]();
+      await button(size + "-membered ring")[action]();
+    }
+    return;
+  }
+  const variants = { Bond: ["Single bond (1)", "Bond options", "Single"],
+    Text: ["Caption (T)", "More text tools", "Caption"] };
+  const variant = variants[name];
+  if (variant && await button(name).getAttribute("title") !== variant[0]) {
+    await tools.getByLabel(variant[1], { exact: true })[action]();
+    if (name === "Bond") await tools.locator(".bond-picker").getByRole("button", { name: /^Single/ })[action]();
+    else await button(variant[2])[action]();
+    return;
+  }
+  await button(name)[action]();
+}
+
 async function drawing(t, contextOptions = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, acceptDownloads: true, ...contextOptions });
   t.after(() => context.close());
@@ -55,7 +82,7 @@ async function drawing(t, contextOptions = {}) {
   }
   return {
     page, canvas, tools, point,
-    tool: name => tools.getByRole("button", { name, exact: true }).click(),
+    tool: name => chooseDrawingTool(tools, name),
     click: (x, y) => canvas.click({ position: { x, y } }),
     async drag(from, to) {
       await page.mouse.move(...await point(from));
@@ -198,7 +225,7 @@ test("hold a touch on an atom or bond to edit a fused ring in place", async t =>
   const touch = (type, ...positions) => cdp.send("Input.dispatchTouchEvent", {
     type, touchPoints: positions.map(([x, y], id) => ({ x, y, id })),
   });
-  const tapTool = name => tools.getByRole("button", { name, exact: true }).tap();
+  const tapTool = name => chooseDrawingTool(tools, name, "tap");
   const midpoint = index => canvas.locator("[data-bond] line").nth(index).evaluate(line => {
     const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
     return [p.x, p.y];
@@ -295,7 +322,7 @@ test("pinch and pan a drawing on touch without committing either finger as an ed
   const { page, canvas, tools, point, countBonds } = await drawing(t, {
     hasTouch: true, isMobile: true, viewport: { width: 480, height: 740 },
   });
-  const tapTool = name => tools.getByRole("button", { name, exact: true }).tap();
+  const tapTool = name => chooseDrawingTool(tools, name, "tap");
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, ...positions) => cdp.send("Input.dispatchTouchEvent", {
     type, touchPoints: positions.map(([x, y], id) => ({ x, y, id })),
@@ -7776,7 +7803,7 @@ test("draw a frame and a circle with live constraints and reopen the artwork", a
   const frame = canvas.locator('[data-shape][stroke="#3B7E88" i]');
   const circle = canvas.locator('[data-shape][stroke="#784F86" i]');
   const arm = async label => {
-    await tools.getByText("Tools", { exact: true }).click();
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
     await tools.getByRole("button", { name: label, exact: true }).click();
   };
   const ink = async colour => (await openColours(tools, "Drawing colour")).getByRole("button", { name: colour, exact: true }).click();
@@ -8655,6 +8682,118 @@ test("find and use contextual drawing shortcuts at a narrow viewport", async t =
   assert.equal(smiles.buffer.toString().trim(), "CC(C)C");
 });
 
+test("keep drawer tools ready from their toolbar buttons", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 360, height: 700 } });
+  const primary = name => tools.getByRole("button", { name, exact: true });
+  await primary("Ring").press("ArrowDown");
+  const triangle = primary("3-membered ring");
+  assert.equal(await triangle.locator("svg polygon").count(), 1);
+  assert.equal(await triangle.textContent(), "");
+  await triangle.click();
+  await tool("Select");
+  await primary("Ring").click();
+  assert.equal(await primary("Ring").getAttribute("title"), "3-membered ring");
+  await click(100, 160);
+  await countBonds(3);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await primary("5-membered ring").click();
+  await tool("Select");
+  await primary("Ring").click();
+  await click(243, 160);
+  await countBonds(8);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await primary("Oval").click();
+  await tool("Select");
+  await primary("Shapes and brackets").click();
+  await drag([60, 298], [152, 366]);
+  const oval = canvas.locator("path[data-shape]");
+  await oval.waitFor();
+  assert.match(await oval.getAttribute("d"), /C/);
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await primary("Fluorine (F)").click();
+  await tool("Select");
+  await primary("Fluorine (F)").click();
+  await click(222, 330);
+  await canvas.getByText(/^(F|FH|HF)$/).waitFor();
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Triple/ }).click();
+  await tool("Select");
+  await primary("Bond").click();
+  await drag([100, 466], [137, 466]);
+  await countBonds(9);
+  assert.equal(await canvas.locator("[data-bond]").last().locator("line").count(), 3);
+  await tools.getByLabel("More text tools", { exact: true }).click();
+  await primary("Math formula").click();
+  await tool("Select");
+  await primary("Text").click();
+  await click(243, 466);
+  const math = page.getByRole("dialog", { name: "Place math formula", exact: true });
+  await math.getByRole("textbox", { name: "LaTeX", exact: true }).press("Escape");
+  await math.waitFor({ state: "detached" });
+  await primary("Templates…").click();
+  await page.getByRole("dialog", { name: "Drawing templates", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await primary("Build bridge").click();
+  const options = page.getByRole("group", { name: "Bridge options", exact: true });
+  await options.getByLabel("New atoms", { exact: true }).waitFor();
+  assert.equal(await options.evaluate(node => node.closest(".canvas-wrap") !== null), true);
+  await screenshot(page, "sticky-tools-and-bridge-options.png");
+});
+
+test("place a horizontal arrow by clicking and override its angle snap during a drag", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const pose = index => shafts.nth(index).evaluate(path => {
+    const a = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    const b = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, Math.hypot(b.x - a.x, b.y - a.y)];
+  });
+  await tool("Benzene");
+  await click(121, 198);
+  await countBonds(6);
+  await tool("Arrow");
+  await click(260, 198);
+  await shafts.first().waitFor({ state: "attached" });
+  const [x, y] = await point([260, 198]);
+  const [tailX, tailY, angle] = await pose(0);
+  near(tailX, x);
+  near(tailY, y);
+  near(angle, 0);
+  const [[left, , right]] = await paintedRingBoxes(canvas, [[0, 6]], true);
+  const arrowWidth = await shafts.first().evaluate(path => path.parentElement.getBoundingClientRect().width);
+  near(arrowWidth / (right - left), 1.2, 0.02);
+
+  await page.mouse.move(...await point([480, 300]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([605, 340]), { steps: 5 });
+  await shafts.nth(1).waitFor();
+  near((await pose(1))[2], 15);
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(() => {
+    const paths = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
+    const arrow = paths[1], from = arrow.getPointAtLength(0), to = arrow.getPointAtLength(arrow.getTotalLength());
+    return Math.abs((to.y - from.y) / (to.x - from.x) - 40 / 125) < 0.00001;
+  });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const exact = Math.atan2(40, 125) * 180 / Math.PI;
+  near((await pose(1))[2], exact);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(1).waitFor();
+  near((await pose(1))[2], exact);
+  await screenshot(page, "click-arrow-and-free-angle.png");
+  const { buffer } = await saveChainFixture(page, tools, "snapped-arrow-placement", "cdxml");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "snapped-arrow-placement.cdxml", mimeType: "application/xml", buffer,
+  });
+  await page.getByRole("status").getByText(/Opened snapped-arrow-placement.cdxml/).waitFor();
+  near((await pose(0))[2], 0, 0.01);
+  near((await pose(1))[2], exact, 0.02);
+});
+
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const checkToolbar = async (width, height) => {
@@ -8674,7 +8813,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await page.setViewportSize({ width: 720, height: 540 });
   await checkToolbar(720, 75);
   const primaryTools = ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
-    "Oxygen (O)", "Chemical symbols", "Ring", "5-ring", "Benzene", "Ring fill", "Arrow", "Brackets", "Text"];
+    "Oxygen (O)", "Chemical symbols", "Ring", "Benzene", "Ring fill", "Build bridge", "Templates…", "Arrow", "Shapes and brackets", "Text"];
   for (const name of primaryTools) {
     const button = tools.getByRole("button", { name, exact: true });
     const box = await button.boundingBox();
@@ -15532,6 +15671,8 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await bridge.getByLabel("Bridge element").selectOption("O");
   const oxygens = canvas.locator("text").filter({ hasText: "O" });
   await oxygens.first().waitFor();
+  const [controlBox, previewBox] = await Promise.all([bridge.boundingBox(), ghost.boundingBox()]);
+  assert.ok(controlBox.y >= previewBox.y + previewBox.height || controlBox.y + controlBox.height <= previewBox.y);
   await screenshot(page, "bridged-alcohol-preview.png");
   await place.click();
   await ghost.waitFor({ state: "detached" });
@@ -17006,10 +17147,8 @@ test("size picker uses its own bond pattern and previews new double strokes", as
   await openPicker();
   await alternating.click();
   await five.click();
-  await tool("5-ring");
-  await page.mouse.move(...await edge());
-  await ghost.waitFor();
-  await doubles.first().waitFor({ state: "detached" });
+  await tool("Select");
+  await tools.getByRole("button", { name: "Ring", exact: true }).click();
   await openPicker();
   assert.equal(await alternating.getAttribute("aria-checked"), "true");
   await five.click();
@@ -20624,7 +20763,7 @@ test("resize a bracket pair independently around stationary chemistry", async t 
   await click(400, 294);
   await countBonds(6);
   const bonds = await lineGeometry(canvas);
-  await tool("Brackets");
+  await tool("Shapes and brackets");
   await drag([280, 222], [520, 366]);
   await brackets.nth(1).waitFor();
   await tool("Select");
@@ -20955,7 +21094,7 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   await symbol("Place overall positive charge");
   await click(409, 222);
   await overall.waitFor();
-  await choose("Bracket styles", "Square brackets");
+  await choose("Shape and bracket styles", "Square brackets");
   await drag([187, 222], [329, 311]);
   await brackets.nth(1).waitFor();
   assert.equal(await brackets.count(), 2);
@@ -20964,6 +21103,20 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   await canvas.press("Control+Shift+z");
   await brackets.nth(1).waitFor();
   await tool("Select");
+  const markBox = await marked.boundingBox();
+  await page.mouse.click(markBox.x + markBox.width / 2, markBox.y + markBox.height / 2);
+  const notation = page.getByRole("button", { name: "Circled formal charge", exact: true });
+  await notation.and(page.locator('[aria-pressed="true"]')).waitFor();
+  await notation.click();
+  await marked.waitFor({ state: "detached" });
+  await lonePair.waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C[OH2+].[CH2]C");
+  await notation.click();
+  await marked.waitFor();
+  await canvas.press("Control+z");
+  await marked.waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await marked.waitFor();
   await screenshot(page, "chemical-toolbar-artwork.png");
   const expected = "C[OH2+].[CH2]C";
   assert.equal((await save("smiles")).buffer.toString().trim(), expected);
@@ -21149,7 +21302,7 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await tool("Bond");
   await drag([365, 320], [401, 320]);
   await countBonds(1);
-  await tool("Brackets");
+  await tool("Shapes and brackets");
   await status.getByText("Square brackets · Drag to enclose artwork", { exact: true }).waitFor();
   await drag([260, 235], [520, 415]);
   await marks.nth(1).waitFor();
@@ -21178,13 +21331,13 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await canvas.press("Shift+Equal");
   await label("+").waitFor();
   assert.equal(await tools.getByRole("button", { name: "Ring", exact: true }).getAttribute("aria-pressed"), "true");
-  await tools.getByLabel("Bracket styles", { exact: true }).click();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
   await tool("Decrease bracket charge");
   await click(655, 470);
   await label("+").waitFor();
   await click(260, 320);
   await annotation.waitFor({ state: "detached" });
-  await tools.getByLabel("Bracket styles", { exact: true }).click();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
   await tool("Increase bracket charge");
   await click(260, 320);
   await label("+").waitFor();
@@ -21204,7 +21357,7 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await canvas.press("Shift+g");
   await label("−").waitFor();
   await click(655, 470);
-  await tools.getByLabel("Bracket styles", { exact: true }).click();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
   await tool("Toggle transition-state double dagger");
   await click(260, 320);
   await label("‡ −").waitFor();
@@ -21274,7 +21427,7 @@ test("bracket ink takes the charge shortcut where it crosses an atom", async t =
   await page.mouse.move(...await point([300, 310]));
   await page.keyboard.press("n");
   await canvas.getByText("NH3", { exact: true }).waitFor();
-  await tool("Brackets");
+  await tool("Shapes and brackets");
   await drag([300, 200], [570, 435]);
   await tool("Select");
 
@@ -21295,10 +21448,10 @@ test("use the exposed bracket for charge and transition-state notation", async t
   const { page, canvas, tools, tool, click, point, drag } = await drawing(t);
   const marks = canvas.locator("[data-bracket-annotation]");
   const choose = async name => {
-    await tools.getByLabel("Bracket styles", { exact: true }).click();
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
     await tool(name);
   };
-  await tool("Brackets");
+  await tool("Shapes and brackets");
   await drag([520, 210], [820, 395]);
   await canvas.locator('[data-repeat-bracket="square"]').nth(1).waitFor();
   await tool("Select");
@@ -21335,7 +21488,7 @@ test("use the exposed bracket for charge and transition-state notation", async t
 test("the bracket drawer annotates a selected pair in one action", async t => {
   const { page, canvas, tools, tool, drag } = await drawing(t);
   const mark = canvas.locator("[data-bracket-annotation]");
-  await tool("Brackets");
+  await tool("Shapes and brackets");
   await drag([260, 235], [520, 415]);
   for (const [action, text] of [
     ["Decrease bracket charge", "−"],
@@ -21343,11 +21496,11 @@ test("the bracket drawer annotates a selected pair in one action", async t => {
     ["Increase bracket charge", "‡"],
     ["Toggle transition-state double dagger", null],
   ]) {
-    await tools.getByLabel("Bracket styles", { exact: true }).click();
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
     await tool(action);
     if (text === null) await mark.waitFor({ state: "detached" });
     else await mark.getByText(text, { exact: true }).waitFor();
-    assert.equal(await tools.getByRole("button", { name: "Brackets", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await tools.getByRole("button", { name: "Shapes and brackets", exact: true }).getAttribute("aria-pressed"), "true");
   }
   await page.keyboard.press("ControlOrMeta+z");
   await mark.getByText("‡", { exact: true }).waitFor();
@@ -21359,7 +21512,7 @@ test("target a curved bracket's ink and annotate immediately after drawing", asy
   const status = page.getByRole("status");
   const hint = status.getByText("+ / − adjusts bracket charge · Shift+G toggles ‡", { exact: true });
   for (const [shape, left, right] of [["Round", 120, 370], ["Curly", 540, 790]]) {
-    await tools.getByLabel("Bracket styles", { exact: true }).click();
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
     await tool(`${shape} brackets`);
     await drag([left, 140], [right, 380]);
     await hint.waitFor();
@@ -29700,6 +29853,47 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   assert.deepEqual(roles(await save("cdxml")), original);
   await canvas.press("Control+z");
   assert.deepEqual(roles(await save("cdxml")), updated);
+
+  // Grab the far end of a wide caption. Its centre cannot reach the target shaft.
+  const longText = "Heat slowly, then cool the mixture to room temperature overnight";
+  await heat.hover();
+  await canvas.press("t");
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  await edit.getByRole("textbox", { name: "Caption", exact: true }).fill(longText);
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await tool("Select");
+  const oldView = await canvas.locator("[data-canvas-layer]").getAttribute("transform");
+  await canvas.press("f");
+  await page.waitForFunction(view => document.querySelector("[data-canvas-layer]")?.getAttribute("transform") !== view, oldView);
+  const caption = canvas.getByText(longText, { exact: true });
+  const from = await caption.boundingBox();
+  const destination = await midpoint(0);
+  const shaft = await shafts.first().boundingBox();
+  const grip = from.x + from.width * 0.94;
+  const view = await canvas.boundingBox();
+  assert.ok(grip < view.x + view.width && grip > view.x);
+  assert.ok(destination[0] + from.x + from.width / 2 - grip < shaft.x);
+  const previous = [[[], []], [[], ["H2O", longText]]];
+  assert.deepEqual(roles(await save("cdxml")), previous);
+  await page.mouse.move(grip, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(...destination, { steps: 10 });
+  await marker.and(canvas.locator('[data-condition-drop="above"]')).waitFor();
+  await screenshot(page, "move-wide-condition-by-edge.png");
+  await page.mouse.up();
+  const moved = [[[longText], []], [[], ["H2O"]]];
+  assert.deepEqual(roles(await save("cdxml")), moved);
+  await canvas.press("Control+z");
+  assert.deepEqual(roles(await save("cdxml")), previous);
+  await canvas.press("Control+Shift+z");
+  const movedCdx = await save("cdx");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "wide-condition.cdx", mimeType: "application/octet-stream", buffer: movedCdx,
+  });
+  await page.getByRole("status").getByText(/Opened wide-condition.cdx/).waitFor();
+  assert.deepEqual(roles(await save("cdxml")), moved);
+  assert.equal((await save("smiles")).toString().trim(), smiles);
 });
 
 test("snap a condition to exposed shafts, including a major arc beyond its endpoints", async t => {
