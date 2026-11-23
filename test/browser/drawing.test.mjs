@@ -5810,6 +5810,130 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   }
 });
 
+test("edit bonds and shafts without covering neighbouring reactions", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "local-inspectors", format);
+  for (const [name, x, y] of [["Benzene", 943, 116], ["Ring", 1124, 116], ["Ring", 210, 369],
+    ["Benzene", 490, 369], ["Ring", 780, 369]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await tool("Bond");
+  await click(246, 369);
+  await countBonds(31);
+  await tool("Oxygen (O)");
+  await click(282, 369);
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await tool("Arrow");
+  for (const [x, y, end] of [[943, 116, 1124], [210, 369, 490], [490, 369, 780]]) {
+    await drag([x, y], [end, y]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const routeShaft = shafts.nth(1);
+  const originalShafts = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const panelClear = panel => panel.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const box = el.getBoundingClientRect();
+    const ink = document.querySelectorAll('svg.canvas [data-bond] line, svg.canvas path[fill="none"][stroke-width], svg.canvas text');
+    return [...ink].every(part => {
+      const rect = part.getBoundingClientRect();
+      return Math.max(box.left, rect.left - 1) >= Math.min(box.right, rect.right + 1)
+        || Math.max(box.top, rect.top - 1) >= Math.min(box.bottom, rect.bottom + 1);
+    });
+  });
+  const hitButton = button => button.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+  await tool("Select");
+  await page.mouse.move(...await point([261, 369]));
+  await canvas.press("Enter");
+  const bond = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const order = bond.getByRole("combobox", { name: "Order", exact: true });
+  await order.waitFor();
+  assert.ok(await panelClear(bond), "opening an inspector should keep the neighbouring reaction visible");
+  await order.selectOption("2");
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await bond.getByText("Dimensions", { exact: true }).click();
+  await bond.getByLabel("Line width (pt)", { exact: true }).fill("1.2");
+  await page.waitForFunction(() => document.querySelector('svg.canvas [data-bond] line[stroke-width="1.2"]'));
+  assert.ok(await panelClear(bond));
+  assert.ok(await hitButton(bond.getByRole("button", { name: "Apply", exact: true })));
+  await screenshot(page, "bond-inspector-beside-reactions.png");
+  await bond.getByRole("button", { name: "Apply", exact: true }).click();
+  await bond.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("O", { exact: true }).waitFor();
+  assert.equal(await shafts.first().getAttribute("d"), originalShafts[0]);
+
+  const arrow = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const apply = arrow.getByRole("button", { name: "Apply", exact: true });
+  const cancel = arrow.getByRole("button", { name: "Cancel", exact: true });
+  const aim = async () => page.mouse.move(...await routeShaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await click(261, 369);
+  await aim();
+  await canvas.and(page.locator(".arrow-shaft")).waitFor();
+  await canvas.press("Enter");
+  await arrow.waitFor();
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-arrow-handle]").count(), 3);
+  assert.ok(await panelClear(arrow));
+  await arrow.getByLabel("Shaft", { exact: true }).selectOption("dash");
+  await routeShaft.and(canvas.locator("[stroke-dasharray]")).waitFor({ state: "attached" });
+  await cancel.click();
+  await arrow.waitFor({ state: "detached" });
+  assert.equal(await routeShaft.getAttribute("stroke-dasharray"), null);
+  await page.setViewportSize({ width: 360, height: 540 });
+  await tools.locator('summary[aria-label="Tools"]').click();
+  await tool("Fit drawing");
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1);
+  await aim();
+  await canvas.and(page.locator(".arrow-shaft")).waitFor();
+  await canvas.press("Enter");
+  await arrow.getByLabel("Shaft", { exact: true }).selectOption("dash");
+  await arrow.getByText("Arrowhead dimensions", { exact: true }).click();
+  await arrow.getByLabel("Head length (pt)", { exact: true }).fill("5");
+  await page.waitForFunction(() => {
+    const form = document.querySelector('form[aria-label="Edit arrow"]');
+    const box = form?.getBoundingClientRect();
+    const canvas = document.querySelector("svg.canvas")?.getBoundingClientRect();
+    return box && box.width <= canvas.width && box.top >= canvas.top && box.bottom <= canvas.bottom + 1;
+  });
+  assert.ok(await panelClear(arrow), "a narrow inspector should leave both route shafts visible");
+  assert.ok(await hitButton(apply) && await hitButton(cancel), "actions should stay reachable while fields scroll");
+  await screenshot(page, "arrow-inspector-at-fit.png");
+  await apply.click();
+  await arrow.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await routeShaft.and(canvas.locator("[stroke-dasharray]")).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await routeShaft.and(canvas.locator("[stroke-dasharray]")).waitFor({ state: "attached" });
+
+  const identity = ["c1ccccc1>>C1CCCCC1", "O=C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCCC1"].sort();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(31);
+    await canvas.getByText("O", { exact: true }).waitFor();
+    await routeShaft.and(canvas.locator("[stroke-dasharray]")).waitFor({ state: "attached" });
+    const strokes = await canvas.locator("[data-bond] line").evaluateAll(lines =>
+      lines.map(line => line.getAttribute("stroke-width")));
+    assert.equal(strokes.filter(width => Math.abs(Number(width) - 1.2) < 0.001).length, 2,
+      `${format} reopened stroke weights: ${[...new Set(strokes)]}`);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/).sort(), identity);
+  }
+});
+
 test("edit a standalone caption beside linked reactions without covering their artwork", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

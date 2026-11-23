@@ -799,8 +799,8 @@
     (= kind :bezier) (arrows/editable-bezier object false)
     :else (arrows/set-handle object :bend (curves/point (arrows/path object) 0.5))))
 
-(defn begin-arrow-edit [state]
-  (if-let [id (selected-arrow state)]
+(defn begin-arrow-edit [state & [id]]
+  (if-let [id (or id (selected-arrow state))]
     (let [state (cancel state)
           base (document state)
           object (get-in base [:objects id])

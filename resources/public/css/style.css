@@ -254,8 +254,15 @@
 :where(.molsketch-editor) .sdf-add-field { margin: 10px 0; }
 :where(.molsketch-editor) .stereo-editor { position: relative; top: auto; left: auto; }
 :where(.molsketch-editor) .stereo-editor .atom-actions { margin-top: 14px; }
-:where(.molsketch-editor) .bond-editor, :where(.molsketch-editor) .arrow-editor, :where(.molsketch-editor) .drawing-style-editor, :where(.molsketch-editor) .repeat-unit-editor, :where(.molsketch-editor) .transform-editor { max-height: calc(100% - 32px); overflow-y: auto; }
-:where(.molsketch-editor) .bond-editor .atom-actions, :where(.molsketch-editor) .arrow-editor .atom-actions, :where(.molsketch-editor) .repeat-unit-editor .atom-actions, :where(.molsketch-editor) .transform-editor .atom-actions, :where(.molsketch-editor) .bond-dimensions, :where(.molsketch-editor) .arrow-dimensions { margin-top: 14px; }
+:where(.molsketch-editor) :is(.drawing-style-editor, .repeat-unit-editor, .transform-editor) { max-height: calc(100% - 32px); overflow-y: auto; }
+:where(.molsketch-editor) :is(.repeat-unit-editor .atom-actions, .transform-editor .atom-actions, .bond-dimensions, .arrow-dimensions) { margin-top: 14px; }
+:where(.molsketch-editor) .artwork-inspector { display: flex; flex-direction: column; width: min(330px, calc(100% - 12px)); padding: 0; overflow: hidden; background: #fff; }
+:where(.molsketch-editor) .artwork-inspector .atom-editor-heading { margin: 0; padding: 7px 8px; border-bottom: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .artwork-inspector .inspector-fields { min-height: 0; overflow: auto; padding: 8px; }
+:where(.molsketch-editor) .artwork-inspector .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr)); gap: 8px; }
+:where(.molsketch-editor) .artwork-inspector .atom-actions { margin: 0; padding: 5px 7px; border-top: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .artwork-inspector .atom-actions button { padding: 4px 6px; font-size: 13px; }
+:where(.molsketch-editor) .artwork-inspector .inspector-fields button { white-space: normal; }
 :where(.molsketch-editor) .bond-position { margin-bottom: 12px; }
 :where(.molsketch-editor) .bond-dimensions summary, :where(.molsketch-editor) .arrow-dimensions summary { cursor: pointer; }
 :where(.molsketch-editor) .arrow-dimensions summary { margin-bottom: 9px; }
