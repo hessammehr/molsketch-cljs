@@ -279,10 +279,14 @@
         box (caption-box style caption [0 0])]
     (assoc caption :pos (place-condition-offset document arrow-id role box style #{moving-id} nil))))
 
-(defn- place-reagent [document arrow-id role atoms]
-  (let [box (drawing/bounds document atoms [])
-        offset (place-condition-offset document arrow-id role box (:style document) #{} atoms)]
-    (m/transform-selection document (m/molecular-items document atoms) #(v/translate % offset))))
+(defn- condition-artwork [document objects atoms]
+  (into (m/molecular-items document (set atoms)) (map #(vector :objects %)) objects))
+
+(defn- place-condition-artwork [document arrow-id role objects atoms]
+  (let [box (drawing/bounds document atoms objects)
+        offset (place-condition-offset document arrow-id role box (:style document) (set objects) atoms)
+        items (condition-artwork document objects atoms)]
+    (m/transform-selection document items #(v/translate % offset))))
 
 (defn- avoid-added-overlap [before after gap]
   (let [offset (fn [{:keys [frame side obstacles box]} gap]
@@ -389,10 +393,11 @@
            document)))
      document steps)))
 
-(defn- condition-source [document steps id]
+(defn- condition-source [document steps id & [selection]]
   (let [item [:objects id]
         caption (get-in document item)]
-    (when (and (= :text (:kind caption)) (= #{item} (m/expand-selection document #{item})))
+    (when (and (= :text (:kind caption))
+               (set/subset? (m/expand-selection document #{item}) (or selection #{item})))
       (let [[[path step] & others] (for [[path step] steps
                                         object (m/step-objects step)
                                         :when (= id object)]
@@ -408,11 +413,11 @@
 (defn- reagent-entry [atoms]
   {:atoms (vec (sort atoms))})
 
-(defn- reagent-source [document steps atoms]
+(defn- reagent-source [document steps atoms & [selection]]
   (when (seq atoms)
     (let [items (m/molecular-items document atoms)
           components (reagent-components document atoms)]
-      (when (and (seq components) (= items (m/expand-selection document items)))
+      (when (and (seq components) (set/subset? (m/expand-selection document items) (or selection items)))
         (let [[[path step] & others] (filter (fn [[_ step]] (some atoms (m/step-atoms step))) steps)
               ;; Place the selection as one footprint and retain its individual reaction entries.
               source {:entry (reagent-entry atoms)}]
@@ -435,8 +440,20 @@
             source (reagent-source document (condition-steps document) (m/selection-nodes document items))]
         (when (:path source) source)))))
 
-(defn- movable-condition [document steps {:keys [object atoms]}]
-  (if object (condition-source document steps object) (reagent-source document steps atoms)))
+(defn- condition-selection-source [document steps {:keys [objects atoms] :as entry}]
+  (let [items (condition-artwork document objects atoms)
+        sources (cond-> (mapv #(condition-source document steps % items) (sort objects))
+                  (seq atoms) (conj (reagent-source document steps atoms items)))
+        {:keys [path role]} (first sources)]
+    (when (and (every? some? sources) (apply = (map (juxt :path :role) sources)))
+      (let [entries (into [] (mapcat #(or (:entries %) [(:entry %)])) sources)]
+        {:path path :role role :entry entry
+         :entries (if path (filterv (set entries) (get-in document (conj path role))) entries)}))))
+
+(defn- movable-condition [document steps {:keys [object objects atoms] :as entry}]
+  (cond object (condition-source document steps object)
+        (seq objects) (condition-selection-source document steps entry)
+        :else (reagent-source document steps atoms)))
 
 (defn- shaft-slices [arrow {:keys [origin axis normal]}]
   (when (some arrow [:arc :control :control2 :beziers])
@@ -487,15 +504,16 @@
 (defn remove-condition [document {:keys [path role entry entries]}]
   (cond-> document path (update-in (conj path role) #(into [] (remove (set (or entries [entry]))) %))))
 
-(defn- place-linked-condition [document {:keys [path role entry entries] :as source} destination side]
-  (if (= [path role] [(:path destination) side])
+(defn- place-linked-condition [document {:keys [path role entry entries] :as source}
+                               {destination-path :path :keys [arrow]} side]
+  (if (= [path role] [destination-path side])
     document
-    (let [{:keys [object atoms]} entry
+    (let [{:keys [object objects atoms]} entry
           document (remove-condition document source)
           placed (if object
-                   (update-in document [:objects object] #(place-condition document (:arrow destination) side % object))
-                   (place-reagent document (:arrow destination) side (set atoms)))]
-      (update-in placed (conj (:path destination) side) (fnil into []) (or entries [entry])))))
+                   (update-in document [:objects object] #(place-condition document arrow side % object))
+                   (place-condition-artwork document arrow side objects (set atoms)))]
+      (update-in placed (conj destination-path side) (fnil into []) (or entries [entry])))))
 
 (defn move-condition [document entry arrow side]
   (let [steps (condition-steps document)
@@ -504,10 +522,10 @@
     (when (and source destination (#{:above :below} side))
       (place-linked-condition document source destination side))))
 
-(defn condition-drag [document {:keys [object atoms]}]
+(defn condition-drag [document {:keys [object objects atoms] :as entry}]
   (let [steps (condition-steps document)]
-    (when-let [source (when (seq steps) (movable-condition document steps {:object object :atoms atoms}))]
-      {:source source :center (v/box-center (drawing/bounds document atoms (when object [object])))
+    (when-let [source (when (seq steps) (movable-condition document steps entry))]
+      {:source source :center (v/box-center (drawing/bounds document atoms (if object [object] objects)))
        :destinations (delay (condition-destinations document))})))
 
 (defn- condition-at-point [point {:keys [frame slices] :as target} unit]
@@ -583,13 +601,13 @@
         (assoc target :contact contact :distance distance
                :role (if (or (< distance margin) (pos? (* above-side side))) :above :below))))))
 
-(defn- condition-destination-at [document destinations point moving-id {:keys [linked? pointer-radius]}]
+(defn- condition-destination-at [document destinations point moving-ids {:keys [linked? pointer-radius]}]
   (let [unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
         limit (if pointer-radius (min pointer-radius (* 1.8 unit)) (* 1.8 unit))
         separation (if pointer-radius (min margin (/ pointer-radius 5)) margin)
-        moving (get-in document [:objects moving-id])
-        artwork? #(and (not (identical? moving %)) (m/layerable-artwork? %))
+        moving (into [] (keep (:objects document)) moving-ids)
+        artwork? #(and (m/layerable-artwork? %) (not-any? (partial identical? %) moving))
         exposed? #(not (selection/covering-object document %1 [:objects %2] artwork?))
         drop-point-exposed? (fn [{:keys [path arrow]}]
                               ;; A condition already in this row can be the point at which the user aims.
@@ -607,10 +625,11 @@
 
 (defn condition-drop [document {:keys [source center destinations]} offset pointer radius]
   (let [link? (nil? (:path source))
-        moving-id (get-in source [:entry :object])
+        {:keys [object objects atoms]} (:entry source)
+        moving-ids (if object [object] objects)
         targets @destinations
-        aimed (condition-destination-at document targets pointer moving-id {:pointer-radius radius})
-        centered (condition-destination-at document targets (v/translate center offset) moving-id {:linked? (not link?)})
+        aimed (condition-destination-at document targets pointer moving-ids {:pointer-radius radius})
+        centered (condition-destination-at document targets (v/translate center offset) moving-ids {:linked? (not link?)})
         {:keys [path role arrow contact] :as target}
         (cond
           (nil? aimed) centered
@@ -618,7 +637,8 @@
           (= (:arrow aimed) (:arrow centered)) (assoc aimed :role (:role centered))
           :else aimed)]
     (when (and target (not= [path role] ((juxt :path :role) source)))
-      {:arrow arrow :role role :contact contact :link? link? :reagent? (some? (get-in source [:entry :atoms]))
+      {:arrow arrow :role role :contact contact :link? link? :reagent? (boolean (seq atoms))
+       :multiple? (> (count (:entries source)) 1)
        :document (place-linked-condition document source target role)})))
 
 (defn imported-reagent-target [document point]

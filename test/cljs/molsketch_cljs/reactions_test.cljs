@@ -2073,6 +2073,22 @@
     (let [incomplete (chemdraw/read (remove-first-tag (get-in xml [:cdx-source :tree])))]
       (is (= [false true] (mapv #(oxygen-product? incomplete %) (steps incomplete)))))))
 
+(deftest native-resave-restores-the-order-of-a-moved-condition-selection
+  (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/moved-condition-selection.cdxml" "utf8"))
+        resaved (-> (fs/readFileSync "test/fixtures/native/moved-condition-selection.cdx") cdx/read chemdraw/read)
+        steps #(first (vals (:schemes %)))
+        captions (fn [document]
+                   (mapv #(get-in document [:objects (:object %)]) (:below (first (steps document)))))
+        expected (captions authored)
+        actual (captions resaved)
+        second-step (second (steps resaved))]
+    (is (= ["H2O" "Heat"] (mapv :text expected) (mapv :text actual)))
+    (is (= (mapv :pos expected) (mapv :pos actual)))
+    (is (= [["H" 0] ["2" 32] ["O" 0]] (mapv (juxt :text :face) (:runs (first actual)))))
+    (is (= 17 (count (:bonds resaved))))
+    (is (= (:products (first (steps resaved))) (:reactants second-step)))
+    (is (empty? (concat (:above second-step) (:below second-step))))))
+
 (deftest native-resaves-keep-formatted-captions-pasted-as-literal-scripts
   (let [fixture "test/fixtures/native/styled-literal-reaction-captions"
         source (cdxml/read (fs/readFileSync "test/fixtures/transfer/styled-literal-reaction-captions.cdxml" "utf8"))

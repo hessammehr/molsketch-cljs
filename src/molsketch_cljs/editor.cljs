@@ -1728,9 +1728,10 @@
         plus-drag (when single-object (separator-drag doc single-object))
         condition (when (and (= mode :move) (seq (:schemes doc)) (nil? plus-drag))
                     (let [items (or (:molecule atom) moving)
+                          objects (into [] (keep (fn [[kind id]] (when (= kind :objects) id))) items)
                           entry (cond single-object {:object single-object}
-                                      (and (or ring (#{:nodes :bonds} (first target))) (not-any? #(= :objects (first %)) items))
-                                      {:atoms (m/selection-nodes doc items)})]
+                                      (or (seq objects) ring (#{:nodes :bonds} (first target)))
+                                      {:objects objects :atoms (m/selection-nodes doc items)})]
                       (when entry (reaction-geometry/condition-drag doc entry))))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
@@ -2352,7 +2353,8 @@
                                  (and free? atom-drag) "Moving atom freely"
                                  (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
                                  terminal "Bond length locked · Alt to resize"
-                                 drop (str "Release to " (cond (:reagent? drop) "place reagent "
+                                 drop (str "Release to " (cond (:multiple? drop) "place conditions "
+                                                              (:reagent? drop) "place reagent "
                                                               (:link? drop) "link caption " :else "move condition ")
                                            (name (:role drop)) " the highlighted arrow")
                                  bond-only? "Moving both bond ends · Alt to duplicate"
@@ -2366,7 +2368,9 @@
                                              "Drag into another reaction gap to transfer the plus sign"
                                              "Drag between molecules to link the plus sign · Alt duplicates")
                                  condition-drag
-                                 (cond (get-in condition-drag [:source :entry :atoms])
+                                 (cond (< 1 (count (get-in condition-drag [:source :entries])))
+                                       "Drag near a reaction arrow to place the conditions · Shift bypasses"
+                                       (get-in condition-drag [:source :entry :atoms])
                                        "Drag near a reaction arrow to place the reagent · Shift bypasses"
                                        (get-in condition-drag [:source :path])
                                        "Drag near a reaction arrow to move the condition · Alt duplicates"
@@ -3478,9 +3482,11 @@
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 moved? (cond-> (commit state doc)
-                         condition-drop (assoc :message (if (:reagent? condition-drop)
-                                                          (if (:link? condition-drop) "Reaction reagent linked" "Reaction reagent moved")
-                                                          (if (:link? condition-drop) "Reaction condition linked" "Reaction condition moved")))
+                         condition-drop (assoc :message (str "Reaction "
+                                                             (cond (:multiple? condition-drop) "conditions"
+                                                                   (:reagent? condition-drop) "reagent"
+                                                                   :else "condition")
+                                                             (if (:link? condition-drop) " linked" " moved")))
                          plus-drop (assoc :message (separator-message plus-drop))
                          selection-preview (assoc :selection selection-preview))
                 :else (cond-> (cancel state)

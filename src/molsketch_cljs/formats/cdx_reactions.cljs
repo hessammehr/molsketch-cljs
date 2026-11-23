@@ -358,6 +358,21 @@
                   (remove (comp existing step-role) links))))
             candidates)))
 
+(defn- restore-condition-order [step marks]
+  ;; ChemDraw can enumerate unchanged captions in page order after a save.
+  ;; Keep unmarked native entries in their slots, including molecular reagents.
+  (reduce (fn [step [role marks]]
+            (let [row (get step role)
+                  rank (into {} (map (juxt :object :rank)) marks)
+                  positions (keep-indexed #(when (rank (:object %2)) %1) row)]
+              (if (and (= (count positions) (count rank) (count marks))
+                       (apply distinct? (vals rank)))
+                (let [ordered (sort-by (comp rank :object) (map row positions))]
+                  (assoc step role (reduce (fn [row [position entry]] (assoc row position entry))
+                                           row (map vector positions ordered))))
+                step)))
+          step (group-by :role marks)))
+
 (defn- restore-conditions [tree document index schemes]
   (let [steps (mapcat val schemes)
         tagged (tagged-condition-steps tree document index steps)
@@ -366,6 +381,7 @@
                     mark captions :when (matching-coordinates? shift (:shift mark))]
                 (assoc mark :step (:id step)))
         matches (missing-condition-links steps marks)
+        marks-by-step (group-by :step marks)
         by-step (group-by :step matches)
         insert (fn [step {:keys [object rank role]}]
                  (update step role (fn [entries]
@@ -378,7 +394,8 @@
                               (reduce (fn [step role] (update step role #(filterv (comp not extras :object) %)))
                                       step m/reaction-condition-roles)
                               step)]
-                   (reduce insert step (sort-by :rank (by-step id)))))]
+                   (-> (reduce insert step (sort-by :rank (by-step id)))
+                       (restore-condition-order (marks-by-step id)))))]
     {:schemes (:schemes (m/map-scheme-steps (assoc document :schemes schemes) repair))
      :restored-captions (into #{} (map :object) matches)
      :free-captions (into #{} cat (vals inferred))}))

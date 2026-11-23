@@ -3202,16 +3202,22 @@
     [toolbar-button session [tool-icons/icon :flip-barb] nil false editor/flip-fishhook
      {:description "Flip fishhook barb"}]))
 
-(defn- floating-tools-style [{:keys [view size]} bounds width height]
+(defn- floating-tools-style [{:keys [view size]} bounds width height & [beside?]]
   (let [[canvas-width canvas-height] size
         {:keys [x y zoom]} view
         [left top right bottom] (mapv (fn [value origin] (* zoom (- value origin)))
                                       bounds [x y x y])
         width (min width (- canvas-width 12))
         below (+ bottom 12)
-        above (- top height 12)]
-    {:left (max 6 (min (- (/ (+ left right) 2) (/ width 2)) (- canvas-width width 6)))
-     :top (max 6 (min (if (<= (+ below height) canvas-height) below above) (- canvas-height height 6)))}))
+        above (- top height 12)
+        edge (- canvas-width width 6)
+        side (when beside?
+               (some #(when (<= 6 % edge) %) [(+ right 12) (- left width 12)]))
+        y (cond side (/ (- (+ top bottom) height) 2)
+                (<= (+ below height) canvas-height) below
+                :else above)]
+    {:left (or side (max 6 (min (- (/ (+ left right) 2) (/ width 2)) edge)))
+     :top (max 6 (min y (- canvas-height height 6)))}))
 
 (defn bridge-controls [{:keys [app-state svg-element]} state]
   (let [{:keys [start end result]} (:bridge state)
@@ -3248,7 +3254,8 @@
     (when-let [ids (seq (editor/charge-notation-targets state))]
       (let [document (editor/document state)
             circled? (every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)
-            style (floating-tools-style state (drawing/bounds document ids []) 40 38)]
+            selected (into (:selection state) (map #(vector :nodes %)) ids)
+            style (floating-tools-style state (arrange/bounds document selected) 40 38 true)]
         [:div.inline-text-tools.caption-tools {:role "group" :aria-label "Charge notation" :style style}
          [:div.caption-controls
           [toolbar-button session [tool-icons/icon :circle-charge] nil circled? editor/toggle-charge-notation
