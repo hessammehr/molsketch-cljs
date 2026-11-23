@@ -5,6 +5,7 @@
             [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.reactions :as reactions]
@@ -1162,5 +1163,10 @@
     (follow-participants document (follow-step-arrow document document id updated rows) selection)))
 
 (defn set-arrow-handle [document id handle point follow?]
-  (let [arrow (get-in document [:objects id])]
-    (update-arrow document id (arrows/set-handle arrow handle point) follow?)))
+  (let [arrow (get-in document [:objects id])
+        updated (arrows/set-handle arrow handle point)
+        fitted (mechanism-arrows/clear-fixed-end document arrow updated handle)]
+    (when-not fitted
+      (throw (ex-info "The arrow would cross its fixed attachment"
+                      {:feature :mechanism-clearance :arrow id})))
+    (update-arrow document id fitted follow?)))

@@ -284,14 +284,6 @@
                 fitted (m/with-arrow-anchors placed anchors)]
             (fit-contact-heads document fitted contacts (:head-obstacles previous))))))))
 
-(defn attach-end [document arrow end contact]
-  (let [opposite (if (= end :from) :to :from)
-        other (attached-contact document (arrow opposite) (get-in arrow [:anchors opposite]))]
-    (when (and (:point contact)
-               (or (nil? other) (> (v/distance (:point contact) (:point other))
-                                    (:line-width (drawing/style document arrow)))))
-      (fit-ends document arrow {end contact}))))
-
 (defn- appearance-contacts [document arrow]
   (into (array-map)
         (keep (fn [end]
@@ -315,6 +307,26 @@
                 (let [hit? #(drawing/ink-contact? % {:box box})]
                   (and (some hit? @paint) (not (some hit? @original-paint)))))))
           contacts)))
+
+(defn clear-fixed-end [document original arrow moved-end]
+  (let [end ({:from :to :to :from} moved-end)
+        anchor (get-in arrow [:anchors end])]
+    (if (and anchor (new-label-overlap? document original arrow [{:anchor anchor}]))
+      ;; Keep the same site, but let the shaft approach it from the new side.
+      (when-let [contact (attached-contact document (arrow end) anchor)]
+        (when-let [fitted (fit-ends document arrow {end contact})]
+          (when-not (new-label-overlap? document original fitted (vals (appearance-contacts document fitted)))
+            fitted)))
+      arrow)))
+
+(defn attach-end [document arrow end contact]
+  (let [opposite (if (= end :from) :to :from)
+        other (attached-contact document (arrow opposite) (get-in arrow [:anchors opposite]))]
+    (when (and (:point contact)
+               (or (nil? other) (> (v/distance (:point contact) (:point other))
+                                    (:line-width (drawing/style document arrow)))))
+      (when-let [fitted (fit-ends document arrow {end contact})]
+        (clear-fixed-end document arrow fitted end)))))
 
 (defn refit-appearance [document id arrow & [original-ends]]
   (let [original (get-in document [:objects id])

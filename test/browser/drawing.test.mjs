@@ -25510,7 +25510,9 @@ test("follow a single radical dot with a fishhook through moves and native reope
   await page.mouse.click(...midpoint);
   const grip = canvas.locator('[data-arrow-handle=":from"]');
   await grip.waitFor();
-  await page.mouse.move(...await dotPoint(grip));
+  const [gripX, gripY] = await dotPoint(grip);
+  await page.mouse.move(gripX, gripY + 6);
+  await grip.and(canvas.locator("[data-active-arrow-handle]")).waitFor();
   await page.mouse.down();
   await page.mouse.move(...await dotPoint(dots.first()), { steps: 6 });
   await canvas.locator("[data-curve-contact]").waitFor();
@@ -25553,6 +25555,85 @@ test("follow a single radical dot with a fishhook through moves and native reope
     await dots.first().waitFor();
     await moveDot(dots.first(), -8, -8);
     await changedPath(adjusted);
+  }
+});
+
+test("keep a stationary mechanism attachment clear when moving the other end", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const donor = [478, 394];
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const grip = end => canvas.locator(`[data-arrow-handle=":${end}"]`);
+  const position = (end, screen = true) => grip(end).evaluate((element, screen) => {
+    const position = new DOMPoint(element.cx.baseVal.value, element.cy.baseVal.value);
+    const p = screen ? position.matrixTransform(element.getScreenCTM()) : position;
+    return [p.x, p.y];
+  }, screen);
+  await tool("Bond");
+  await drag([442, 394], donor);
+  await tool("Oxygen (O)");
+  await click(...donor);
+  const label = canvas.getByText("OH", { exact: true });
+  await label.waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await drag(donor, [668, 394]);
+  await shaft.waitFor();
+  await grip("to").waitFor();
+  const bonds = await lineGeometry(canvas);
+  const original = await shaft.getAttribute("d");
+  const fixed = await position("from", false);
+  const box = await label.boundingBox();
+  const crossesLabel = () => shaft.evaluate((path, { x, y, width, height }) => {
+    const length = path.getTotalLength();
+    for (let i = 0; i <= 240; i++) {
+      const p = path.getPointAtLength(length * i / 240).matrixTransform(path.getScreenCTM());
+      if (p.x > x + 1 && p.x < x + width - 1 && p.y > y + 1 && p.y < y + height - 1) return true;
+    }
+    return false;
+  }, box);
+  assert.equal(await crossesLabel(), false);
+  await page.mouse.move(...await position("to"));
+  await page.mouse.down();
+  const sameSide = await point([638, 412]);
+  await page.mouse.move(...sameSide, { steps: 5 });
+  assert.deepEqual(await position("from", false), fixed);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, original);
+
+  await page.mouse.move(...await position("to"));
+  await page.mouse.down();
+  const across = await point([294, 382]);
+  await page.mouse.move(...across, { steps: 10 });
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== d, original);
+  assert.equal(await crossesLabel(), false, "the moved arrow should leave its source label clear");
+  assert.notDeepEqual(await position("from", false), fixed, "clearance follows the fixed attachment around the label");
+  const cleared = await shaft.getAttribute("d");
+  await page.keyboard.down("Control");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== d, cleared);
+  assert.deepEqual(await position("from", false), fixed);
+  await page.keyboard.up("Control");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, cleared);
+  const tip = await position("to");
+  tip.forEach((coordinate, i) => near(coordinate, across[i], 0.1));
+  await screenshot(page, "retargeted-mechanism-clearance.png");
+  await page.mouse.up();
+  const moved = await shaft.getAttribute("d");
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, moved);
+  const save = format => saveChainFixture(page, tools, "retargeted-mechanism", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await label.waitFor();
+    const xml = (await save("cdxml")).buffer.toString();
+    assert.match(xml, /molsketch\/arrow-anchor\/from\//);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CO");
   }
 });
 

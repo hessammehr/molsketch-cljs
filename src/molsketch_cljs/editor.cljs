@@ -2902,12 +2902,13 @@
           (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))))
 
 (defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link reaction-context
-                                          bend-clearance carries-conditions?]} delta modifiers]
+                                          bend-clearance carries-conditions?]} pointer delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
         replacement (when (and reaction-end (not (:alt modifiers)))
-                      (reaction-geometry/participant base (reaction-target base point (:zoom view))))
+                      (let [target (if (:shift modifiers) point pointer)]
+                        (reaction-geometry/participant base (reaction-target base target (:zoom view)))))
         shared? (and reaction-end (next @(:participant-steps reaction-end)))
         scope (if (and shared? (:align modifiers)) :route :step)
         linked (when replacement
@@ -2919,8 +2920,9 @@
         curve-end? (and (not reaction-end) (#{:from :to} end)
                         (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
                         (#{:normal :fishhook :both} (:arrow-type arrow)))
+        ;; An off-centre grab preserves its offset for the free drag. Snap at the pointer.
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
-                  (curve-contact base point (:zoom view) (:arrow-type arrow)))
+                  (curve-contact base pointer (:zoom view) (:arrow-type arrow)))
         attached (when contact (mechanism-arrows/attach-end base arrow end contact))
         fixed ({:from :to :to :from} end)
         free-end? (and fixed (not reaction-end) (not-any? arrow [:anchors :arc :control :control2 :beziers]))
@@ -2929,6 +2931,11 @@
         updated (or attached (if (= end :bend)
                                (bend-arrow base arrow grip point snap (drawing/style base arrow))
                                (arrows/set-handle arrow end (snap-control arrow end aimed snap))))
+        cleared (if (and curve-end? (not (or contact (:align modifiers))))
+                  (mechanism-arrows/clear-fixed-end base arrow updated end)
+                  updated)
+        fixed-label (when-not cleared (get-in updated [:anchors fixed :item]))
+        updated (or cleared updated)
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
@@ -2936,7 +2943,8 @@
         bend-obstacles (when-not (:align modifiers)
                          (when-let [blocked (some-> bend-clearance deref)]
                            (blocked updated follow?)))
-        obstacles (or bend-obstacles
+        obstacles (or (when fixed-label #{fixed-label})
+                      bend-obstacles
                       (when-not (:align modifiers)
                         (when-let [hits (not-empty (mechanism-arrows/obstructions base updated))]
                           (not-empty (set/difference hits (mechanism-arrows/obstructions base arrow))))))
@@ -3177,7 +3185,7 @@
                  (-> state (assoc-in [:gesture :points] points)
                      (preview-region-selection gesture (selection/lasso base points) modifiers)))
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
-        :arrow-handle (preview-arrow-handle state gesture delta modifiers)
+        :arrow-handle (preview-arrow-handle state gesture point delta modifiers)
         :bond (preview-bond-drag state gesture point modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
         :ring (preview-ring-drag state gesture point modifiers)
