@@ -534,6 +534,31 @@
         (is (< (endpoint-error (:ends expected) (:ends actual)) 0.007))
         (is (< (abs (- (:width actual) width)) 0.001))))))
 
+(deftest native-resaves-retain-the-batch-dimensions-on-a-two-step-route
+  (let [root "test/fixtures/native/selected-bond-dimensions"
+        xml (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))
+        cdx (chemdraw/read (cdx/read (fs/readFileSync (str root ".cdx"))))
+        polygons (vec (native-polygons (str root ".svg")))
+        near? (fn [a b] (< (abs (- a b)) 0.002))
+        band (fn [id points]
+               (let [[a b] (map #(get-in xml [:nodes % :pos]) (m/ends (get-in xml [:bonds id])))
+                     [u v] (v/normalize (v/rotate-degrees (v/displacement a b) 90) 1)
+                     values (map (fn [[x y]] (+ (* u x) (* v y))) points)]
+                 [(apply min values) (apply max values)]))
+        [outer inner single] (map band [7 7 19] (map polygons [0 1 9]))]
+    (doseq [document [xml cdx]]
+      (is (= 17 (count (:bonds document))))
+      (is (= 2 (count (mapcat val (:schemes document)))))
+      (doseq [id [7 19]
+              :let [style (get-in document [:bonds id :style])]]
+        (is (near? 1.45 (:line-width style)))
+        (is (near? 2.4 (:bond-spacing-abs style))))
+      (is (some #(str/includes? % "point gaps fall outside ChemDraw") (chemdraw/export-warnings document))))
+    (doseq [[low high] [outer inner single]]
+      (is (near? 1.45 (- high low))))
+    ;; ChemDraw enforces a 2.5× line-width minimum on the painted double-bond gap.
+    (is (near? 3.625 (* 0.5 (abs (reduce + (map - outer inner))))))))
+
 (deftest private-reference-offset-bonds
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]

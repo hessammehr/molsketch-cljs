@@ -265,6 +265,8 @@ The canvas and SVG export use the same renderer. New drawings use the supplied r
 
 Open **Drawing style…** (**Shift-M**) to preview and apply the drawing's stroke widths, label margin, hash spacing, multiple-bond spacing and default length for new bonds. Enter spacing as `2.5 pt` or `18%`. Clear a field to restore the reference value. Bond-level settings take precedence.
 
+Select several bonds and press **Enter** to edit their dimensions together. For a molecule or an area selection, use **Edit → Edit selected bonds…**. Edit the fields you want to match, or choose **Use drawing defaults** to clear their dimension overrides.
+
 CDX, CDXML, MOL and SDF retain supported abbreviation labels, the full molecular graph and its occupied attachments. MOL and SDF recognise ordinary V2000 and V3000 SUP groups. Keep the molsketch drawing or editable SVG to reuse vacant attachment positions. SMILES exports the expanded chemistry. Labels without a chemical graph, such as R1, produce an explicit error during chemical export. Changing an imported nickname to an element replaces its old hidden graph. Explicit hydrogen counts are encoded in both MOL versions. Hydrogen display settings remain drawing properties in CDX/CDXML.
 
 ## Code

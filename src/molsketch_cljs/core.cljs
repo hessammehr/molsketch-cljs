@@ -566,10 +566,14 @@
         items (editor/active-selection state)
         repeat (when (= 1 (count items)) (first items))
         hover (:hover state)
+        selected (:selection state)
+        bond-batch? (and (< 1 (count selected)) (every? #(= :bonds (first %)) selected)
+                         (or (nil? hover) (contains? selected hover)))
         batch? (and (or (nil? hover) (and (= :nodes (first hover)) (contains? (:selection state) hover)))
                     (< 1 (count (editor/selected-label-atoms state))))
         formula (editor/math-id (editor/document state) repeat)]
     (cond
+      bond-batch? (swap! app-state editor/begin-bond-dimensions)
       batch? (swap! app-state editor/begin-atom-labels)
       (and repeat (get-in (editor/document state) (conj repeat :bracket-members)))
       (swap! app-state editor/begin-repeat items)
@@ -1196,19 +1200,23 @@
         region-colour (if (get-in state [:gesture :subtract-selection?]) "#B53D36" "#367d80")
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
-        selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join?
-                               placing-template? (#{:ring :ring-fill} (:tool state)))
-                   (or (get-in state [:gesture :selection-preview]) (:selection state)))
+        editing-bonds (get-in state [:bond-edit :ids])
+        selected (if (seq editing-bonds)
+                   (into #{} (map #(vector :bonds %)) editing-bonds)
+                   (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join?
+                                 placing-template? (#{:ring :ring-fill} (:tool state)))
+                     (or (get-in state [:gesture :selection-preview]) (:selection state))))
         linked-arrow (:id (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
-        frame (when-let [frame (editor/selection-frame state)]
-                (cond-> frame condition-drop (assoc :outline-only? true)))
+        frame (when-not (seq editing-bonds)
+                (when-let [frame (editor/selection-frame state)]
+                  (cond-> frame condition-drop (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
-        roots (when-not frame (groups/roots (:groups document) selected))
+        roots (when-not frame (if (seq editing-bonds) selected (groups/roots (:groups document) selected)))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
-        hover (when-not (or bridge? editing? painting-bond? curve-start menu-target) (:hover state))]
+        hover (when-not (or bridge? editing? editing-bonds painting-bond? curve-start menu-target) (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
      (let [chosen (editor/selected-symbol state)
@@ -2021,6 +2029,37 @@
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
+(defn selected-bond-editor [{:keys [app-state id-prefix] :as session} {:keys [ids base fields preview error error-field]}]
+  (let [help-id (str id-prefix "-selected-bond-dimensions-help")
+        {:keys [view size]} @app-state
+        [width height] size
+        [x y] (arrange/center (arrange/bounds base (map #(vector :bonds %) ids)))
+        right? (< x (+ (:x view) (/ width (* 2 (:zoom view)))))
+        below? (and (< width 680) (< y (+ (:y view) (/ height (* 2 (:zoom view))))))
+        defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))
+        defaults (into defaults (keep (fn [[key value]] (when (= :mixed value) [key "Mixed"]))) fields)
+        values (update-vals fields #(if (= :mixed %) "" %))]
+    [:form.atom-editor.bond-editor
+     {:role "dialog" :aria-label "Edit selected bonds"
+      :style (merge {:max-height "calc(100% - 32px)" :overflow "auto"}
+                    (when right? {:left "auto" :right 12})
+                    (when below? {:top "auto" :bottom 16}))
+      :on-submit #(do (.preventDefault %) (finish-bond! session true))
+      :on-key-down #(when (= "Escape" (.-key %))
+                      (.preventDefault %) (.stopPropagation %) (finish-bond! session false))}
+     [:div.atom-editor-heading [:strong "Edit selected bonds"] [:span (str (count ids) " bonds")]]
+     [dimension-inputs editor/bond-dimensions values
+      {:defaults defaults :error-field error-field :help-id help-id :focus :line-width
+       :change! #(swap! app-state editor/preview-selected-bond-dimensions {%1 %2})}]
+     [:p.dimension-help {:id help-id} "Changes apply to every selected bond. Clear an edited field to inherit."]
+     (when error [:p.atom-error {:role "alert"} error])
+     [:div.atom-actions
+      [:button {:type "button"
+                :on-click #(swap! app-state editor/preview-selected-bond-dimensions (zipmap (keys fields) (repeat "")))}
+       "Use drawing defaults"]
+      [:button {:type "button" :on-click #(finish-bond! session false)} "Cancel"]
+      [:button {:type "submit" :disabled (nil? preview)} "Apply"]]]))
+
 (defn bond-editor [{:keys [app-state id-prefix] :as session} {:keys [id base fields error error-field]}]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
                 dimensions length fixed]} fields
@@ -2322,6 +2361,8 @@
       (if (< 1 (count (editor/selected-label-atoms state)))
         [menu-action session "Edit selected atoms…" #(swap! app-state editor/begin-atom-labels) {:dialog? true :title "Enter"}]
         [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
+      (when (< 1 (count (editor/selected-bond-ids state)))
+        [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-bond-dimensions) {:dialog? true}])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
@@ -3536,7 +3577,7 @@
                            :height (+ (- b t) (* 2 pad)) :rx pad :fill "none"
                            :stroke "#367d80" :opacity 0.6 :stroke-width (/ 1.5 zoom)
                            :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-removable-participant true}])]))
-            (:bond-edit state) [bond-end-labels document (get-in state [:bond-edit :id])
+            (get-in state [:bond-edit :id]) [bond-end-labels document (get-in state [:bond-edit :id])
                                 (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
                    [overlay (or (:document branch-placement) ring-document document)
@@ -3556,7 +3597,7 @@
                      (branch-obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])])]
       (when atom-input [atom-editor session atom-input])
       (when-let [draft (:number-edit state)] [number-editor session draft])
-      (when-let [edit (:bond-edit state)] [bond-editor session edit])
+      (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when (and (:transform-edit state) (not spacing)) [transform-editor session (:transform-edit state)])

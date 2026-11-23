@@ -41,6 +41,30 @@
     (is (= #{[:nodes 1]} remaining))
     (is (= #{1} (m/selection-nodes grouped remaining)))))
 
+(deftest selected-bond-dimensions-change-only-edited-fields
+  (let [base (-> ethanol
+                 (assoc-in [:bonds 4 :style] {:line-width 1.2 :bond-spacing-abs 2.4 :color "#355CAB"})
+                 (assoc-in [:bonds 5 :style] {:margin 1.8 :bond-spacing 0.16}))
+        selection #{[:nodes 1] [:nodes 2] [:bonds 5]}
+        state (assoc (e/create base) :selection selection)
+        opened (e/begin-bond-dimensions state)
+        edited (e/preview-selected-bond-dimensions opened {:line-width "1.4" :spacing "18%"})
+        invalid (e/preview-selected-bond-dimensions edited {:line-width "0"})
+        committed (e/apply-bond-edit edited)
+        result (e/document committed)
+        reset (e/set-bond-dimensions result [4 5] {:line-width "" :spacing ""})]
+    (is (= #{4 5} (e/selected-bond-ids state)))
+    (is (= :mixed (get-in opened [:bond-edit :fields :line-width])))
+    (is (= :line-width (get-in invalid [:bond-edit :error-field])))
+    (is (= base (e/document invalid)))
+    (is (= selection (:selection committed)))
+    (is (= (:nodes base) (:nodes result)))
+    (is (= {:line-width 1.4 :bond-spacing 0.18 :color "#355CAB"} (get-in result [:bonds 4 :style])))
+    (is (= {:line-width 1.4 :bond-spacing 0.18 :margin 1.8} (get-in result [:bonds 5 :style])))
+    (is (= {:color "#355CAB"} (get-in reset [:bonds 4 :style])))
+    (is (= {:margin 1.8} (get-in reset [:bonds 5 :style])))
+    (is (= base (e/document (e/undo committed))))))
+
 (deftest pointer-targets-drawn-bond-strokes
   (let [base (assoc m/blank :nodes {1 {:pos [0 -18]} 2 {:pos [0 18]}
                                    3 {:pos [-18 0]} 4 {:pos [18 0]}})

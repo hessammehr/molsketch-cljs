@@ -428,6 +428,12 @@
   (into (set (map #(vector :nodes %) ids))
         (keep (fn [[id bond]] (when (every? ids (:nodes bond)) [:bonds id]))) (:bonds document)))
 
+(defn bonds-in-selection [document selection]
+  (let [atoms (into #{} (keep (fn [[kind id]] (when (= :nodes kind) id))) selection)
+        bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) selection)]
+    (if (< (count atoms) 2) bonds
+      (into bonds (keep (fn [[id bond]] (when (every? atoms (:nodes bond)) id))) (:bonds document)))))
+
 (defn alternative-definition [document title]
   (when title
     (some #(when (= title (:title %)) %) (:alternative-definitions document))))

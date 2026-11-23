@@ -11454,6 +11454,159 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   }
 });
 
+test("edit dimensions of selected bonds together on a two-step route", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 190], ["Ring", 490], ["5-ring", 790]]) {
+    await tool(name);
+    await click(x, 290);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const [from, to] of [[190, 490], [490, 790]]) {
+    await drag([from, 290], [to, 290]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await tool("Select");
+  const bonds = canvas.locator("[data-bond]");
+  const middle = bond => bond.locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const targetIds = await Promise.all([0, 6].map(i => bonds.nth(i).getAttribute("data-bond")));
+  const measure = () => bonds.evaluateAll(items => Object.fromEntries(items.map(bond =>
+    [bond.getAttribute("data-bond"), Array.from(bond.querySelectorAll("line"), line =>
+      [Number(line.getAttribute("stroke-width")), line.getAttribute("stroke")])])));
+  const byId = id => canvas.locator(`[data-bond="${id}"]`);
+  const widthLabel = "Line width (pt)";
+  await page.mouse.move(...await middle(byId(targetIds[0])));
+  await canvas.press("Enter");
+  const single = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await single.getByText("Dimensions", { exact: true }).click();
+  await single.getByLabel(widthLabel, { exact: true }).fill("1.25");
+  await single.getByRole("button", { name: "Apply", exact: true }).click();
+  await single.waitFor({ state: "detached" });
+  const save = format => saveChainFixture(page, tools, "selected-bond-dimensions", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "bond-dimensions-baseline", "cdxml");
+  const before = await measure();
+  await page.mouse.click(...await middle(byId(targetIds[0])));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await middle(byId(targetIds[1])));
+  await page.keyboard.up("Shift");
+  await canvas.press("Enter");
+  const batch = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  const width = batch.getByLabel(widthLabel, { exact: true });
+  const spacing = batch.getByLabel("Stroke spacing (pt or %)", { exact: true });
+  const apply = batch.getByRole("button", { name: "Apply", exact: true });
+  await width.waitFor();
+  assert.equal(await width.inputValue(), "");
+  assert.equal(await width.getAttribute("placeholder"), "Mixed");
+  assert.equal(await apply.isEnabled(), false);
+  const preview = async value => {
+    await page.waitForFunction(({ ids, value }) => ids.every(id => {
+      const lines = Array.from(document.querySelectorAll(`svg.canvas [data-bond="${id}"] line`));
+      return lines.length && lines.every(line => Math.abs(Number(line.getAttribute("stroke-width")) - value) < 0.0001);
+    }), { ids: targetIds, value });
+  };
+  await width.fill("1.45");
+  await spacing.fill("2.4 pt");
+  await preview(1.45);
+  const box = await batch.boundingBox();
+  assert.deepEqual((await canvas.locator("[data-bond-highlight]").evaluateAll(items =>
+    items.map(item => item.getAttribute("data-bond-highlight")))).sort(), targetIds.slice().sort());
+  for (const id of targetIds) {
+    const [x, y] = await middle(byId(id));
+    assert.ok(x < box.x || x > box.x + box.width || y < box.y || y > box.y + box.height);
+  }
+  await width.fill("0");
+  await batch.getByRole("alert").waitFor();
+  assert.equal(await apply.isEnabled(), false);
+  await width.fill("1.45");
+  await preview(1.45);
+  await page.keyboard.press("Escape");
+  await batch.waitFor({ state: "detached" });
+  assert.deepEqual(await measure(), before);
+
+  const editMenu = tools.getByText("Edit", { exact: true });
+  await editMenu.click();
+  await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await width.fill("1.45");
+  await spacing.fill("2.4 pt");
+  await preview(1.45);
+  await screenshot(page, "selected-bond-dimensions-preview.png");
+  await apply.click();
+  await batch.waitFor({ state: "detached" });
+  const edited = await measure();
+  for (const [id, geometry] of Object.entries(before)) {
+    assert.deepEqual(edited[id], targetIds.includes(id) ? geometry.map(([, colour]) => [1.45, colour]) : geometry);
+  }
+  const gap = () => byId(targetIds[0]).locator("line").evaluateAll(lines => {
+    const [a, b] = lines;
+    const x = a.x2.baseVal.value - a.x1.baseVal.value;
+    const y = a.y2.baseVal.value - a.y1.baseVal.value;
+    return Math.abs(x * (b.y1.baseVal.value - a.y1.baseVal.value) -
+      y * (b.x1.baseVal.value - a.x1.baseVal.value)) / Math.hypot(x, y);
+  });
+  near(await gap(), 2.4, 0.001);
+  await canvas.press("Enter");
+  await batch.getByRole("button", { name: "Use drawing defaults", exact: true }).click();
+  await preview(before[targetIds[1]][0][0]);
+  await apply.click();
+  await batch.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await preview(1.45);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(id => Number(document.querySelector(`svg.canvas [data-bond="${id}"] line`)
+    .getAttribute("stroke-width")) === 1.25, targetIds[0]);
+  assert.deepEqual(await measure(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await preview(1.45);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(id => Number(document.querySelector(`svg.canvas [data-bond="${id}"] line`)
+    .getAttribute("stroke-width")) === 1.25, targetIds[0]);
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "set-bond-dimensions",
+      items: targetIds.map(id => ["bonds", Number(id)]), dimensions: { "line-width": 1.45, spacing: "2.4 pt" } }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await measure(), before);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await preview(1.45);
+  assert.deepEqual(await measure(), edited);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    if (format !== "svg") await status.getByText(/point gaps fall outside ChemDraw/).waitFor();
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await preview(1.45);
+    near(await gap(), 2.4, 0.001);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+
+  await page.setViewportSize({ width: 360, height: 620 });
+  await canvas.press("ControlOrMeta+a");
+  await tools.locator('summary[aria-label="Edit"]').click();
+  await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await width.waitFor();
+  const compact = await batch.boundingBox();
+  assert.ok(compact.x >= 0 && compact.x + compact.width <= 360);
+  await batch.getByRole("button", { name: "Cancel", exact: true }).click();
+  await batch.waitFor({ state: "detached" });
+});
+
 test("sample another bond's stroke settings and keep the drawn alkene editable", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const bonds = canvas.locator("[data-bond]");

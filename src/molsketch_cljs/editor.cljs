@@ -4022,6 +4022,9 @@
   (let [ids (keep (fn [[kind id]] (when (= :bonds kind) id)) (active-selection state))]
     (when (= 1 (count ids)) (first ids))))
 
+(defn selected-bond-ids [state]
+  (m/bonds-in-selection (document state) (:selection state)))
+
 (defn positionable-double-bond [state]
   (when-let [id (selected-bond state)]
     (let [bond (get-in (document state) [:bonds id])]
@@ -4076,6 +4079,16 @@
                      (let [[field size] (read-dimension key input)] (assoc style field size))))))
              style draft))
 
+(defn set-bond-dimensions [document ids fields]
+  (let [properties (patch-dimensions {} {} fields)
+        replaced (mapcat #(if (= :spacing %) [:bond-spacing :bond-spacing-abs] [%]) (keys fields))]
+    (reduce (fn [drawing id]
+              (let [bond (get-in drawing [:bonds id])
+                    style (merge (apply dissoc (:style bond) replaced) properties)]
+                (if (= (not-empty style) (not-empty (:style bond))) drawing
+                  (assoc-in drawing [:bonds id] (if (seq style) (assoc bond :style style) (dissoc bond :style))))))
+            document ids)))
+
 (defn begin-style-edit [state]
   (let [state (cancel state)
         base (document state)
@@ -4116,6 +4129,31 @@
                  (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
+(defn begin-bond-dimensions [state]
+  (let [base (document state)
+        ids (selected-bond-ids state)]
+    (if (< 1 (count ids))
+      (let [values (map #(dimension-fields bond-dimensions (get-in base [:bonds % :style])) ids)
+            common (into {} (for [[key _] bond-dimensions
+                                  :let [entries (distinct (map key values))]]
+                              [key (if (next entries) :mixed (first entries))]))]
+        (assoc (cancel state) :hover nil :message nil
+               :bond-edit {:ids ids :base base :selection (:selection state) :fields common :changes {}}))
+      state)))
+
+(defn preview-selected-bond-dimensions [state fields]
+  (let [{:keys [ids base changes] :as edit} (:bond-edit state)
+        changes (merge changes fields)
+        draft (-> edit (assoc :changes changes) (update :fields merge fields)
+                  (dissoc :preview :error :error-field :reaction-spacing-message))]
+    (try
+      (let [styled (mechanism-arrows/reflow-edited-ink base (set-bond-dimensions base ids changes))
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base styled)]
+        (assoc state :bond-edit
+               (assoc draft :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
+      (catch :default error
+        (assoc state :bond-edit (assoc draft :error (.-message error) :error-field (:field (ex-data error))))))))
+
 (defn preview-bond [state field value]
   (let [{:keys [id base initial fields]} (:bond-edit state)
         fields (if (= field :order)
@@ -4146,13 +4184,14 @@
   (preview-bond state :dimensions (assoc (get-in state [:bond-edit :fields :dimensions]) key value)))
 
 (defn apply-bond-edit [state]
-  (let [{:keys [id base preview error]} (:bond-edit state)]
+  (let [{:keys [id ids base preview error selection]} (:bond-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Select the bond again.")
       error state
       (nil? preview) (cancel state)
       :else (-> state (commit preview)
-                (assoc :selection (m/expand-selection preview #{[:bonds id]}) :hover nil :message "Bond updated")))))
+                (assoc :selection (m/expand-selection preview (or selection #{[:bonds id]})) :hover nil
+                       :message (if ids "Bond dimensions updated" "Bond updated"))))))
 
 (def item-edit-appliers
   {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow
