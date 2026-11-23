@@ -78,11 +78,55 @@
     (let [apply-request (editor/request-math-apply draft)
           dismiss-request (editor/dismiss-item-edit draft :math-edit)
           rejected (editor/finish-math-preview apply-request last-token nil "Invalid LaTeX")
-          dismissed (editor/finish-math-preview dismiss-request last-token nil "Invalid LaTeX")]
+          dismissed (-> dismiss-request
+                        (editor/finish-math-preview last-token nil "Invalid LaTeX")
+                        editor/place-ready-import)]
       (is (= "Invalid LaTeX" (get-in rejected [:math-edit :error])))
+      (is (nil? (:math-edit dismiss-request)))
       (is (nil? (:math-edit dismissed)))
       (is (= "Edit discarded. Invalid LaTeX" (:message dismissed)))
       (is (nil? (get-in (editor/change-math apply-request :tex "z" (js-obj)) [:math-edit :finish-after-preview]))))))
+
+(deftest dismissed-formula-places-after-other-edits-and-cancels-on-undo
+  (async done
+    (let [token (js-obj)
+          tex "G = H - TS"
+          start (editor/create m/blank)
+          queued (-> start (editor/begin-math-edit [50 40] nil)
+                     (editor/change-math :tex tex token) (editor/dismiss-item-edit :math-edit))
+          caption {:kind :text :pos [25 30] :text "Workup"}
+          other-document (assoc-in m/blank [:objects 1] caption)
+          edited (assoc (editor/commit queued other-document) :tool :bond)]
+      (-> (formula/typeset tex 10)
+          (.then (fn [artwork]
+                   (let [ready (editor/finish-math-preview edited token artwork nil)
+                         busy (assoc ready :gesture {:mode :bond})
+                         placed (editor/place-ready-import ready)
+                         doc (editor/document placed)
+                         cancelled (editor/undo queued)
+                         undone (editor/undo edited)
+                         reopened (editor/replace-document queued other-document)]
+                     (is (= busy (editor/place-ready-import busy)))
+                     (is (= caption (get-in doc [:objects 1])))
+                     (is (= tex (get-in doc [:objects 2 :tex])))
+                     (is (= :bond (:tool placed)))
+                     (is (= other-document (editor/document (editor/undo placed))))
+                     (doseq [state [cancelled undone reopened]]
+                       (is (= state (editor/finish-math-preview state token artwork nil))))
+                     (let [old (get-in doc [:objects 2])
+                           next-token (js-obj)
+                           draft (-> placed (editor/begin-math-edit nil 2)
+                                     (editor/change-math :tex tex next-token)
+                                     (editor/dismiss-item-edit :math-edit))
+                           changed (assoc-in doc [:objects 2 :point-size] 16)
+                           result (-> (editor/commit draft changed)
+                                      (editor/finish-math-preview next-token artwork nil)
+                                      editor/place-ready-import)]
+                       (is (= 10 (:point-size old)))
+                       (is (= changed (editor/document result)))
+                       (is (= "The formula changed while it was typesetting. Open it again." (:message result))))
+                     (done))))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
 
 (deftest formula-definitions-are-local-to-one-source
   (async done

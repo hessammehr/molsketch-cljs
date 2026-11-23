@@ -1943,6 +1943,62 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   }
 });
 
+test("click away from a pending formula and keep drawing", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  let releaseRenderer;
+  const release = new Promise(resolve => { releaseRenderer = resolve; });
+  await page.route("**/formula-renderer.js", async route => {
+    await release;
+    await route.continue();
+  });
+  t.after(() => releaseRenderer());
+  const requested = page.waitForRequest("**/formula-renderer.js");
+  const status = page.getByRole("status");
+  const entry = page.getByRole("textbox", { name: "LaTeX" });
+  const formula = canvas.locator("[data-math-formula]");
+  const tex = String.raw`\Delta G = -RT\ln K`;
+
+  await tool("Benzene");
+  await click(180, 300);
+  await countBonds(6);
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  await click(390, 220);
+  await entry.fill(tex);
+  await requested;
+  await page.mouse.click(...await point([580, 220]));
+  await entry.waitFor({ state: "detached" });
+  assert.equal(await formula.count(), 0);
+
+  await tool("Ring");
+  await click(540, 300);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([180, 300], [540, 300]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const bonds = await lineGeometry(canvas);
+  releaseRenderer();
+  await formula.waitFor({ timeout: 10000 });
+  assert.equal(await formula.getAttribute("aria-label"), tex);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await tools.getByRole("button", { name: "Arrow", exact: true }).getAttribute("aria-pressed"), "true");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await formula.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await formula.waitFor();
+  await screenshot(page, "formula-after-click-away.png");
+  const saved = await saveChainFixture(page, tools, "formula-after-click-away", "svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(12);
+  assert.equal(await formula.getAttribute("aria-label"), tex);
+  const reaction = await saveChainFixture(page, tools, "formula-after-click-away", "smiles");
+  assert.equal(reaction.buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+});
+
 test("place, edit and export a vector math formula beside a molecule", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

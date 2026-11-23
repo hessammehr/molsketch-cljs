@@ -1379,7 +1379,7 @@
 (defn enqueue-import [state request]
   (-> state (dissoc :pending-open :paste-placement?)
       (update :pending-imports (fnil conj []) (assoc request :before (get-in state [:history :present])))
-      (assoc :message "Reading drawing…")))
+      (assoc :message (if (:formula-draft request) "Typesetting formula…" "Reading drawing…"))))
 
 (defn receive-import [state token result]
   (if (some #(identical? token (:token %)) (:pending-imports state))
@@ -1389,17 +1389,21 @@
     state))
 
 (defn cancel-imports [state]
-  (-> state (dissoc :pending-imports) (assoc :message "Import cancelled")))
+  (let [formula? (some :formula-draft (:pending-imports state))]
+    (-> state (dissoc :pending-imports)
+        (assoc :message (if formula? "Pending placement cancelled" "Import cancelled")))))
 
 (defn import-ready? [state]
-  (let [{:keys [fragment error needs-paste?]} (first (:pending-imports state))]
-    (and (or fragment error needs-paste?) (not (editing? state)) (not (import-placement? state))
+  (let [{:keys [fragment formula error needs-paste?]} (first (:pending-imports state))]
+    (and (or fragment formula error needs-paste?) (not (editing? state)) (not (import-placement? state))
          (not-any? state [:agent-edit :cut-request]))))
 
 (defn import-status [state]
-  (when (and (:fragment (first (:pending-imports state))) (not (import-placement? state))
-             (not (import-ready? state)))
-    "Import ready · finish the current edit to place it"))
+  (let [{:keys [fragment formula]} (first (:pending-imports state))]
+    (cond
+      (and formula (not (import-ready? state))) "Formula ready · finish the current edit to place it"
+      (and fragment (not (import-placement? state)) (not (import-ready? state)))
+      "Import ready · finish the current edit to place it")))
 
 (defn- fit-raster-import [state fragment]
   (let [images (vals (:objects fragment))]
@@ -1411,13 +1415,27 @@
         (if (< 0 factor 1) (m/transform-selection fragment #{} #(v/scale % factor)) fragment))
       fragment)))
 
+(defn- math-artwork [formula {:keys [center previous colour]}]
+  (cond-> (math-formula/placed formula center previous)
+    (and (nil? previous) colour) (assoc :style {:color colour})))
+
+(defn- place-ready-formula [state formula {:keys [id previous] :as draft}]
+  (let [document (document state)]
+    (if (and previous (not= previous (get-in document [:objects id])))
+      (assoc state :message "The formula changed while it was typesetting. Open it again.")
+      (let [item [:objects (if previous id (m/next-id document))]]
+        (-> (commit-import state (assoc-in document item (math-artwork formula draft)))
+            (assoc :message "Formula applied"))))))
+
 (defn place-ready-import [state]
   (if (import-ready? state)
-    (let [[{:keys [fragment error pos cursor preview? drop-modifiers needs-paste? from-clipboard?]} & remaining] (:pending-imports state)
+    (let [[{:keys [fragment formula formula-draft error pos cursor preview? drop-modifiers needs-paste? from-clipboard?]}
+           & remaining] (:pending-imports state)
           state (if (seq remaining) (assoc state :pending-imports (vec remaining)) (dissoc state :pending-imports))]
       (try
         (cond
           error (assoc state :message error)
+          formula (place-ready-formula state formula formula-draft)
           needs-paste? (assoc state :paste-placement? true :message "Press ⌘/Ctrl-V to preview placement · Esc cancels")
           preview? (let [point (when from-clipboard? (pointer-position state))]
                      (arm-import state (fit-raster-import state fragment) (or point pos) drop-modifiers
@@ -3718,17 +3736,20 @@
             (assoc-in [:drawing-views from] (view-bookmark previous))
             (cond-> center (change-view (centered-view center zoom size) size))
             (assoc :message (str message
-                                 (when (seq (:pending-imports previous)) " · Import cancelled")
+                                 (when (seq (:pending-imports state)) " · Import cancelled")
                                  (when (:pending-open previous) " · Open cancelled"))))))))
 
 (defn history-step [state step message]
   (let [history (:history state)
         updated (step history)
+        moved? (not (identical? history updated))
+        cancel-formula? (and moved? (some :formula-draft (:pending-imports state)))
         next (-> (if (import-placement? state) (disarm-template state) (cancel state))
                  (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
                  (assoc :history updated :selection #{} :hover nil))]
     (cond-> next
-      (not (identical? history updated)) (resume-history state message)
+      cancel-formula? (update :pending-imports #(filterv (complement :formula-draft) %))
+      moved? (resume-history state (cond-> message cancel-formula? (str " · Pending formula cancelled")))
       (= :arrow (:tool state)) repoint
       (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true))))
 
@@ -3742,8 +3763,10 @@
 (defn undo [state]
   (cond
     (pending-import-undo? state)
-    (let [remaining (pop (:pending-imports state))]
-      (cond-> (cancel-imports state)
+    (let [requests (:pending-imports state)
+          remaining (pop requests)]
+      (cond-> (assoc (dissoc state :pending-imports) :message
+                     (if (:formula-draft (peek requests)) "Formula placement cancelled" "Import cancelled"))
         (seq remaining) (assoc :pending-imports remaining)))
     (import-placement? state) (disarm-template state)
     :else (history-step state h/undo "Undone")))
@@ -3840,7 +3863,9 @@
   (begin-math-edit state point (math-id (document state) (target state point))))
 
 (defn change-math [state field value token]
-  (update state :math-edit (fn [draft] (-> draft (assoc field value :pending token) (dissoc :error :finish-after-preview)))))
+  (if-let [draft (:math-edit state)]
+    (assoc state :math-edit (-> draft (assoc field value :pending token) (dissoc :error :finish-after-preview)))
+    state))
 
 (defn apply-math [state]
   (let [{:keys [base preview id pending error tex]} (:math-edit state)]
@@ -3857,20 +3882,13 @@
     (apply-math state)))
 
 (defn finish-math-preview [state token formula error]
-  (let [{:keys [pending base id previous center colour finish-after-preview] :as draft} (:math-edit state)]
+  (let [{:keys [pending base id finish-after-preview] :as draft} (:math-edit state)]
     (if (identical? token pending)
-      (let [placed (when formula
-                     (cond-> (math-formula/placed formula center previous)
-                       (and (nil? previous) colour) (assoc :style {:color colour})))
-            draft (cond-> (-> draft (assoc :error error) (dissoc :pending :finish-after-preview))
-                    placed (assoc :preview (assoc-in base [:objects id] placed)))
+      (let [draft (cond-> (-> draft (assoc :error error) (dissoc :pending :finish-after-preview))
+                    formula (assoc :preview (assoc-in base [:objects id] (math-artwork formula draft))))
             state (assoc state :math-edit draft)]
-        (cond
-          (and error (= :dismiss finish-after-preview))
-          (assoc (dissoc state :math-edit) :tool :select :message (str "Edit discarded. " error))
-          finish-after-preview (apply-math state)
-          :else state))
-      state)))
+        (if finish-after-preview (apply-math state) state))
+      (receive-import state token (if error {:error (str "Edit discarded. " error)} {:formula formula})))))
 
 (defn selected-caption [state]
   (let [doc (document state)
@@ -4747,9 +4765,10 @@
   (some #(when (state %) %) (keys item-edit-appliers)))
 
 (defn dismiss-item-edit [state key]
-  (let [{:keys [id error fields initial pending]} (state key)]
+  (let [{:keys [id error fields initial pending] :as draft} (state key)]
     (if (and (= :math-edit key) pending)
-      (assoc-in state [:math-edit :finish-after-preview] :dismiss)
+      (-> (assoc (dissoc state key) :tool :select :hover nil)
+          (enqueue-import {:token pending :formula-draft (select-keys draft [:id :previous :center :colour])}))
       (let [empty-atom? (and (= :atom-edit key) (nil? id) (= fields initial))
             applied (if empty-atom? state ((item-edit-appliers key) state))]
         (cond-> (assoc (dissoc applied key) :tool :select :hover nil)

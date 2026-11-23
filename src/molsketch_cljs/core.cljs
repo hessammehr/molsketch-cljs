@@ -247,7 +247,7 @@
       (.catch #(message! session (str "Could not copy SMILES: " (.-message %))))))
 
 (defn insert-position [{:keys [app-state] :as session} & [queued?]]
-  (let [state @app-state previous (or (when queued? (peek (:pending-imports state))) (:last-insert state))]
+  (let [state @app-state previous (or (when queued? (last (filter :pos (:pending-imports state)))) (:last-insert state))]
     (if (and previous (= (:cursor previous) (:cursor state)))
       (v/translate (:pos previous) (repeat 2 (get-in (current session) [:style :bond-length])))
       (or (:cursor state)
