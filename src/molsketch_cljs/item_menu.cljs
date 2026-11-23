@@ -200,6 +200,7 @@
         abbreviation (when atom? (:abbreviation entity))
         counted (when abbreviation (abbreviations/counted-linker document (second target)))
         selection (:selection state)
+        selected-bonds (when-not atom? (editor/selected-bond-ids state))
         branch (when-not atom?
                  (let [id (second target)
                        selected (m/selection-nodes document selection)]
@@ -225,6 +226,10 @@
        [:button {:type "button" :role "menuitem" :title "Enter"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-atom-labels)) true)}
         "Edit selected atoms…"])
+     (when (and (< 1 (count selected-bonds)) (contains? selected-bonds (second target)))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-selected-bond-edit)) true)}
+        "Edit selected bonds…"])
      (when multiple? inspect)
      order-actions
      (cond

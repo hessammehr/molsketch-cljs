@@ -4148,12 +4148,13 @@
                 (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
                        :tool (if (= :text (:tool state)) :text :select))))))
 
-(defn set-bond [state properties]
-  (let [doc (document state)]
+(defn- change-bonds [document ids properties]
+  (reduce #(construction/change-bond %1 %2 properties) document ids))
+
+(defn set-bond [state properties & [ids]]
+  (let [ids (or ids (keep (fn [[kind id]] (when (= kind :bonds) id)) (active-selection state)))]
     (try
-      (commit state (reduce (fn [doc [kind id]]
-                              (if (= kind :bonds) (construction/change-bond doc id properties) doc))
-                            doc (active-selection state)))
+      (commit state (change-bonds (document state) ids properties))
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn set-crossing-order [state over under]
@@ -4169,10 +4170,18 @@
 (defn selected-bond-ids [state]
   (m/bonds-in-selection (document state) (:selection state)))
 
-(defn positionable-double-bond [state]
-  (when-let [id (selected-bond state)]
-    (when (m/positionable-double? (get-in (document state) [:bonds id]))
-      id)))
+(defn- positionable-bonds [document ids]
+  (filterv #(m/positionable-double? (get-in document [:bonds %])) ids))
+
+(defn double-bonds-for-shortcut [state]
+  (let [[kind id] (:hover state)
+        selected (selected-bond-ids state)]
+    (positionable-bonds (document state)
+                        (cond
+                          (nil? kind) selected
+                          (not= :bonds kind) nil
+                          (selected id) selected
+                          :else [id]))))
 
 (defn multiple-bond-displays [order]
   (cond-> #{:solid :dash :bold} (= 2 order) (conj :wavy)))
@@ -4272,25 +4281,32 @@
                  (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
-(defn begin-bond-dimensions [state]
+(defn begin-selected-bond-edit [state]
   (let [base (document state)
         ids (selected-bond-ids state)]
     (if (< 1 (count ids))
       (let [values (map #(dimension-fields bond-dimensions (get-in base [:bonds % :style])) ids)
             common (into {} (for [[key _] bond-dimensions
                                   :let [entries (distinct (map key values))]]
-                              [key (if (next entries) :mixed (first entries))]))]
+                              [key (if (next entries) :mixed (first entries))]))
+            double-ids (positionable-bonds base ids)
+            sides (distinct (map #(get-in base [:bonds % :double-side]) double-ids))
+            side (if (next sides) :mixed (first sides))]
         (assoc (cancel state) :hover nil :message nil
-               :bond-edit {:ids ids :base base :selection (:selection state) :fields common :changes {}}))
+               :bond-edit {:ids ids :base base :selection (:selection state) :fields common :changes {}
+                           :double-ids double-ids :initial-side side :double-side side}))
       state)))
 
-(defn preview-selected-bond-dimensions [state fields]
-  (let [{:keys [ids base changes] :as edit} (:bond-edit state)
-        changes (merge changes fields)
-        draft (-> edit (assoc :changes changes) (update :fields merge fields)
-                  (dissoc :preview :error :error-field :reaction-spacing-message))]
+(defn preview-selected-bonds [state {:keys [dimensions] :as fields}]
+  (let [draft (-> (:bond-edit state) (merge (dissoc fields :dimensions))
+                  (update :changes merge dimensions) (update :fields merge dimensions)
+                  (dissoc :preview :error :error-field :reaction-spacing-message))
+        {:keys [ids base changes double-ids initial-side double-side]} draft]
     (try
-      (let [styled (mechanism-arrows/reflow-edited-ink base (set-bond-dimensions base ids changes))
+      (let [changed (cond-> (set-bond-dimensions base ids changes)
+                      (not= initial-side double-side)
+                      (change-bonds double-ids {:double-side double-side}))
+            styled (mechanism-arrows/reflow-edited-ink base changed)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base styled)]
         (assoc state :bond-edit
                (assoc draft :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
@@ -4334,7 +4350,7 @@
       (nil? preview) (cancel state)
       :else (-> state (commit preview)
                 (assoc :selection (m/expand-selection preview (or selection #{[:bonds id]})) :hover nil
-                       :message (if ids "Bond dimensions updated" "Bond updated"))))))
+                       :message (if ids "Selected bonds updated" "Bond updated"))))))
 
 (def item-edit-appliers
   {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow

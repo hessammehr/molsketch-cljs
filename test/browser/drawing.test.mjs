@@ -12007,6 +12007,113 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await batch.waitFor({ state: "detached" });
 });
 
+test("place the second strokes of several selected bonds in one edit", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 190], ["Benzene", 490], ["5-ring", 790]]) {
+    await tool(name);
+    await click(x, 290);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const [from, to] of [[190, 490], [490, 790]]) {
+    await drag([from, 290], [to, 290]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await tool("Select");
+  const read = () => canvas.evaluate(async svg => {
+    await new Promise(resolveRender => requestAnimationFrame(() => requestAnimationFrame(resolveRender)));
+    return [...svg.querySelectorAll("[data-bond]")].map(bond => ({
+      id: bond.getAttribute("data-bond"),
+      strokes: [...bond.querySelectorAll("line")].map(line =>
+        ["x1", "y1", "x2", "y2", "stroke-width"].map(key => Number(line.getAttribute(key)))),
+    }));
+  });
+  const initial = await read();
+  const targets = [initial.slice(0, 6).find(bond => bond.strokes.length === 2),
+    initial.slice(6, 12).find(bond => bond.strokes.length === 2),
+    initial.slice(6, 12).find(bond => bond.strokes.length === 1)].map(bond => bond.id);
+  const midpoint = id => canvas.locator(`[data-bond="${id}"] line`).first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const bondMenu = page.getByRole("menu", { name: "Bond options", exact: true });
+  for (const [id, name] of [[targets[0], "Centred on bond"], [targets[1], "Left of bond"]]) {
+    await page.mouse.click(...await midpoint(id), { button: "right" });
+    await bondMenu.getByRole("menuitemradio", { name, exact: true }).click();
+    await bondMenu.waitFor({ state: "detached" });
+  }
+  const before = await read();
+  assert.notDeepEqual(before, initial);
+  const selectTargets = async () => {
+    await page.mouse.click(...await midpoint(targets[0]));
+    await page.keyboard.down("Shift");
+    for (const id of targets.slice(1)) await page.mouse.click(...await midpoint(id));
+    await page.keyboard.up("Shift");
+    await page.mouse.move(...await point([650, 380]));
+  };
+  await selectTargets();
+
+  const save = format => saveChainFixture(page, tools, "selected-double-placement", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccccc1>>c1ccccc1\nc1ccccc1>>C1CCCC1");
+  const checkChanged = async () => {
+    const after = await read();
+    for (let i = 0; i < before.length; i++) {
+      const { id, strokes } = before[i];
+      if (targets.slice(0, 2).includes(id)) assert.notDeepEqual(after[i].strokes, strokes, `Double bond ${id}`);
+      else assert.deepEqual(after[i], before[i]);
+    }
+    return after;
+  };
+  await canvas.press("r");
+  const right = await checkChanged();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await read(), before);
+
+  const batch = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  const placement = batch.getByLabel("Second stroke position", { exact: true });
+  await selectTargets();
+  await page.mouse.click(...await midpoint(targets[1]), { button: "right" });
+  await bondMenu.getByRole("menuitem", { name: "Edit selected bonds…", exact: true }).click();
+  assert.equal(await placement.locator("option:checked").textContent(), "Mixed (as drawn)");
+  await placement.selectOption({ label: "Automatic" });
+  assert.deepEqual(await read(), initial);
+  await placement.selectOption({ label: "Right of each bond" });
+  assert.deepEqual(await read(), right);
+  await screenshot(page, "selected-double-placement-preview.png");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await read(), before);
+  await canvas.press("Enter");
+  await placement.selectOption({ label: "Right of each bond" });
+  await batch.getByRole("button", { name: "Apply", exact: true }).click();
+  assert.deepEqual(await read(), right);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await read(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await read(), right);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(saved.buffer.toString(), "text/xml");
+      const doubleSides = new Map(Array.from(xml.getElementsByTagName("b"))
+        .map(bond => [bond.getAttribute("id"), bond.getAttribute("DoublePosition")]));
+      assert.deepEqual(targets.slice(0, 2).map(id => doubleSides.get(id)), ["Left", "Left"]);
+    }
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    const reopened = await read();
+    for (let i = 0; i < right.length; i++) {
+      assert.equal(reopened[i].strokes.length, right[i].strokes.length);
+      reopened[i].strokes.flat().forEach((value, k) => near(value, right[i].strokes.flat()[k], 0.003));
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("sample another bond's stroke settings and keep the drawn alkene editable", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const bonds = canvas.locator("[data-bond]");

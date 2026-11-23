@@ -47,9 +47,9 @@
                  (assoc-in [:bonds 5 :style] {:margin 1.8 :bond-spacing 0.16}))
         selection #{[:nodes 1] [:nodes 2] [:bonds 5]}
         state (assoc (e/create base) :selection selection)
-        opened (e/begin-bond-dimensions state)
-        edited (e/preview-selected-bond-dimensions opened {:line-width "1.4" :spacing "18%"})
-        invalid (e/preview-selected-bond-dimensions edited {:line-width "0"})
+        opened (e/begin-selected-bond-edit state)
+        edited (e/preview-selected-bonds opened {:dimensions {:line-width "1.4" :spacing "18%"}})
+        invalid (e/preview-selected-bonds edited {:dimensions {:line-width "0"}})
         committed (e/apply-bond-edit edited)
         result (e/document committed)
         reset (e/set-bond-dimensions result [4 5] {:line-width "" :spacing ""})]
@@ -63,6 +63,33 @@
     (is (= {:line-width 1.4 :bond-spacing 0.18 :margin 1.8} (get-in result [:bonds 5 :style])))
     (is (= {:color "#355CAB"} (get-in reset [:bonds 4 :style])))
     (is (= {:margin 1.8} (get-in reset [:bonds 5 :style])))
+    (is (= base (e/document (e/undo committed))))))
+
+(deftest double-stroke-placement-keeps-other-bonds-and-dimensions
+  (let [nodes (into {} (for [i (range 1 11)] [i {:pos [(* 15 i) (* 15 (mod i 2))]}]))
+        base (-> (assoc m/blank :nodes nodes)
+                 (m/connect 1 2 {:order 2 :double-side -1})
+                 (m/connect 3 4 {:order 2})
+                 (m/connect 5 6 {:order 2 :display :wavy})
+                 (m/connect 7 8)
+                 (m/connect 9 10 {:order 2}))
+        selection #{[:nodes 1] [:nodes 2] [:bonds 12] [:bonds 13] [:bonds 14]}
+        state (assoc (e/create base) :selection selection)
+        ids #(set (e/double-bonds-for-shortcut %))
+        opened (e/begin-selected-bond-edit state)
+        styled (e/preview-selected-bonds opened {:dimensions {:line-width "1.4"}})
+        centred (e/preview-selected-bonds styled {:double-side 0})
+        restored (e/preview-selected-bonds centred {:double-side :mixed})
+        committed (e/apply-bond-edit centred)
+        after (e/document committed)]
+    (is (= #{11 12} (ids state) (ids (assoc state :hover [:bonds 11]))))
+    (is (= #{15} (ids (assoc state :hover [:bonds 15]))))
+    (is (empty? (ids (assoc state :hover [:nodes 1]))))
+    (is (= :mixed (get-in opened [:bond-edit :double-side])))
+    (is (= (get-in styled [:bond-edit :preview]) (get-in restored [:bond-edit :preview])))
+    (is (= [0 0 nil nil nil] (mapv #(get-in after [:bonds % :double-side]) (range 11 16))))
+    (is (= :wavy (get-in after [:bonds 13 :display])))
+    (is (= 1.4 (get-in after [:bonds 12 :style :line-width])))
     (is (= base (e/document (e/undo committed))))))
 
 (deftest pointer-targets-drawn-bond-strokes

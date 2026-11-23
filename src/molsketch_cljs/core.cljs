@@ -573,7 +573,7 @@
                     (< 1 (count (editor/selected-label-atoms state))))
         formula (editor/math-id (editor/document state) repeat)]
     (cond
-      bond-batch? (swap! app-state editor/begin-bond-dimensions)
+      bond-batch? (swap! app-state editor/begin-selected-bond-edit)
       batch? (swap! app-state editor/begin-atom-labels)
       (and repeat (get-in (editor/document state) (conj repeat :bracket-members)))
       (swap! app-state editor/begin-repeat items)
@@ -848,6 +848,7 @@
                       (when (and (= 1 (count selection)) (= :nodes (ffirst selection))) (first selection)))
           double-side (when-not (or command (.-altKey event) (.-shiftKey event) (:gesture state))
                         ({"l" -1 "r" 1 "c" 0} lower))
+          double-bonds (when (some? double-side) (seq (editor/double-bonds-for-shortcut state)))
           handled?
           (cond
             (and (= :reaction-map (get-in state [:gesture :mode])) (#{"ArrowLeft" "ArrowRight"} key))
@@ -927,8 +928,8 @@
             command false
             (and (= :bridge (:tool state)) (bridge-element-keys lower))
             (do (swap! app-state editor/bridge-option :bridge-element (bridge-element-keys lower)) true)
-            (and (some? double-side) (editor/positionable-double-bond state))
-            (do (when-not (.-repeat event) (swap! app-state editor/set-bond {:double-side double-side})) true)
+            double-bonds
+            (do (when-not (.-repeat event) (swap! app-state editor/set-bond {:double-side double-side} double-bonds)) true)
             (and atom-element atom-item)
             (do (when-not (.-repeat event)
                   (swap! app-state editor/set-atom-key-element atom-item atom-element)) true)
@@ -1918,12 +1919,13 @@
    [:wavy "Wavy"] [:hollow "Hollow wedge from 1"] [:hollow-end "Hollow wedge from 2"]
    [:dative "Coordinate 1 → 2"] [:dative-end "Coordinate 2 → 1"]])
 
-(defn bond-choice [{:keys [app-state]} field label value options]
+(defn bond-choice [{:keys [app-state]} field label value options & [preview!]]
   [:label [:span label]
    [:select {:value (str value) :auto-focus (= field :order) :aria-label label
-             :on-change #(let [choice (.-value (.-target %))]
-                           (swap! app-state editor/preview-bond field
-                                  (ffirst (filter (fn [[key]] (= choice (str key))) options))))}
+             :on-change #(let [choice (.-value (.-target %))
+                               value (ffirst (filter (fn [[key]] (= choice (str key))) options))]
+                           (if preview! (preview! value)
+                             (swap! app-state editor/preview-bond field value)))}
     (for [[key text] options] ^{:key (str key)} [:option {:value (str key)} text])]])
 
 (defn finish-bond! [{:keys [app-state svg-element]} apply?]
@@ -2041,7 +2043,8 @@
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
-(defn selected-bond-editor [{:keys [app-state id-prefix] :as session} {:keys [ids base fields preview error error-field]}]
+(defn selected-bond-editor [{:keys [app-state id-prefix] :as session}
+                            {:keys [ids base fields preview error error-field double-ids initial-side double-side]}]
   (let [help-id (str id-prefix "-selected-bond-dimensions-help")
         {:keys [view size]} @app-state
         [width height] size
@@ -2060,14 +2063,20 @@
       :on-key-down #(when (= "Escape" (.-key %))
                       (.preventDefault %) (.stopPropagation %) (finish-bond! session false))}
      [:div.atom-editor-heading [:strong "Edit selected bonds"] [:span (str (count ids) " bonds")]]
+     (when (seq double-ids)
+       [:div.bond-position
+        [bond-choice session :double-side "Second stroke position" double-side
+         (cond-> [[nil "Automatic"] [-1 "Left of each bond"] [0 "Centred"] [1 "Right of each bond"]]
+           (= :mixed initial-side) (conj [:mixed "Mixed (as drawn)"]))
+         #(swap! app-state editor/preview-selected-bonds {:double-side %})]])
      [dimension-inputs editor/bond-dimensions values
       {:defaults defaults :error-field error-field :help-id help-id :focus :line-width
-       :change! #(swap! app-state editor/preview-selected-bond-dimensions {%1 %2})}]
-     [:p.dimension-help {:id help-id} "Changes apply to every selected bond. Clear an edited field to inherit."]
+       :change! #(swap! app-state editor/preview-selected-bonds {:dimensions {%1 %2}})}]
+     [:p.dimension-help {:id help-id} "Dimensions apply to every selected bond. Clear an edited field to inherit."]
      (when error [:p.atom-error {:role "alert"} error])
      [:div.atom-actions
       [:button {:type "button"
-                :on-click #(swap! app-state editor/preview-selected-bond-dimensions (zipmap (keys fields) (repeat "")))}
+                :on-click #(swap! app-state editor/preview-selected-bonds {:dimensions (zipmap (keys fields) (repeat ""))})}
        "Use drawing defaults"]
       [:button {:type "button" :on-click #(finish-bond! session false)} "Cancel"]
       [:button {:type "submit" :disabled (nil? preview)} "Apply"]]]))
@@ -2374,7 +2383,7 @@
         [menu-action session "Edit selected atoms…" #(swap! app-state editor/begin-atom-labels) {:dialog? true :title "Enter"}]
         [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
       (when (< 1 (count (editor/selected-bond-ids state)))
-        [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-bond-dimensions) {:dialog? true}])
+        [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-selected-bond-edit) {:dialog? true}])
       (when (seq (editor/caption-size-targets document (:selection state)))
         [menu-action session "Match caption size…" #(swap! app-state editor/begin-caption-size-match)])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
