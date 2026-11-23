@@ -885,8 +885,9 @@
                    next-ends (assoc ends (if retro? 1 0) molecule)
                    intermediate [(vec (sort molecule))]
                    new-id (m/next-id document)
-                   new-arrow (select-keys arrow [:kind :from :to :arrow-type :head :tail :head-type :line-type
-                                                :no-go :shaft-spacing :equilibrium-ratio :style])
+                   new-arrow (select-keys arrow [:kind :from :to :arc :control :control2 :beziers :outer-controls
+                                                :arrow-type :head :tail :head-type :line-type :no-go :no-go-size
+                                                :shaft-spacing :equilibrium-ratio :reflected-shafts? :style])
                    upstream (-> step (assoc :products intermediate :pluses (:reactants pluses))
                                 (reactions/update-maps (constantly [])))
                    downstream {:arrows [new-id] :reactants intermediate :products (:products step)
@@ -895,12 +896,13 @@
                    [planned _] (reactions/save-scheme (assoc-in document [:objects new-id] new-arrow) scheme revised)
                    next-path [:schemes scheme (inc index)]
                    next-target {:id new-id :arrow new-arrow :path next-path :step (get-in planned next-path)}
-                   {next-doc :document next-error :error} (fit-reaction-step planned next-target boxes next-ends)]
-               (if next-error {:error next-error}
-                 (let [{first-doc :document first-error :error}
+                   {next-doc :document next-error :error next-artwork :artwork}
+                   (fit-reaction-step planned next-target boxes next-ends)]
+               (if next-error {:error next-error :obstructing-artwork next-artwork}
+                 (let [{first-doc :document first-error :error first-artwork :artwork}
                        (fit-reaction-step next-doc (assoc target :step upstream) boxes first-ends)]
                    (cond
-                     first-error {:error first-error}
+                     first-error {:error first-error :obstructing-artwork first-artwork}
                      (and (not (identical? (:nodes document) (:nodes first-doc)))
                           (arrow-obstructed? first-doc (participant-boxes first-doc)
                                              (first next-ends) (second next-ends) (get-in first-doc [:objects new-id])))

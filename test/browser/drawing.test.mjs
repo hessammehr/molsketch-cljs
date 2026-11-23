@@ -30346,6 +30346,108 @@ test("insert an existing intermediate into a linked step", async t => {
   }
 });
 
+async function insertCurvedIntermediate(t, style) {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const start = [168, 250], end = [820, 250], middle = [471, 450];
+  for (const [name, position] of [["Benzene", start], ["Ring", end], ["5-ring", middle]]) {
+    await tool(name);
+    await click(...position);
+  }
+  await countBonds(17);
+  await arrowStyle(tools, style);
+  await drag(start, end);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const bends = () => shafts.evaluateAll(paths => paths.map(path => {
+    const length = path.getTotalLength();
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(length), mid = path.getPointAtLength(length / 2);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return (dx * (mid.y - a.y) - dy * (mid.x - a.x)) / (dx * dx + dy * dy);
+  }));
+  const at = (index, ratio) => shafts.nth(index).evaluate((path, ratio) => {
+    const p = path.getPointAtLength(path.getTotalLength() * ratio).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, ratio);
+  const preview = async () => {
+    await page.mouse.click(...await at(0, 0.45), { button: "right" });
+    await page.getByRole("menuitem", { name: "Insert intermediate…", exact: true }).click();
+    await page.getByRole("region", { name: "Insert reaction intermediate" }).waitFor();
+    await page.mouse.move(...await point(middle), { steps: 4 });
+  };
+  const before = await paths();
+  const bonds = await lineGeometry(canvas);
+  const [bend] = await bends();
+  assert.ok(Math.abs(bend) > 0.1);
+  const checkBends = async () => {
+    const actual = await bends();
+    assert.equal(actual.length, 2);
+    for (const rise of actual) near(rise, bend, 0.045);
+  };
+  await preview();
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  const fixture = style === "Curved arrow" ? "curved-reaction-intermediate" : "bezier-reaction-intermediate";
+  await screenshot(page, `${fixture}-preview.png`);
+  await checkBends();
+  const expected = await paths();
+  const origin = await point([0, 0]);
+  const obstructionPoints = (await Promise.all([0, 1].map(index => at(index, 0.45))))
+    .map(spot => spot.map((coordinate, axis) => coordinate - origin[axis]));
+  await page.keyboard.press("Escape");
+  await canvas.locator("[data-reaction-placement]").waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), before);
+
+  const shape = canvas.locator("[data-shape]");
+  const insert = page.getByRole("button", { name: "Insert intermediate", exact: true });
+  for (const [index, [x, y]] of obstructionPoints.entries()) {
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+    await tool("Rectangle");
+    await drag([x - 12, y - 11], [x + 12, y + 11]);
+    await shape.waitFor();
+    await tool("Select");
+    await preview();
+    await status.getByText("The arrow would cross foreground artwork", { exact: true }).waitFor();
+    await canvas.locator("[data-extension-artwork]").first().waitFor({ state: "attached" });
+    assert.equal(await insert.isDisabled(), true);
+    await screenshot(page, `${fixture}-obstruction-${index + 1}.png`);
+    await page.keyboard.press("Escape");
+    await canvas.locator("[data-reaction-placement]").waitFor({ state: "detached" });
+    await canvas.press("ControlOrMeta+z");
+    await shape.waitFor({ state: "detached" });
+    assert.deepEqual(await paths(), before);
+  }
+
+  await preview();
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  await click(...middle);
+  await status.getByText("Reaction intermediate inserted", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), expected);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), expected);
+  const save = format => saveChainFixture(page, tools, fixture, format);
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim();
+  const identity = "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1";
+  assert.equal(await chemistry(), identity);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await checkBends();
+    assert.equal(await chemistry(), identity);
+  }
+}
+
+test("insert an intermediate without losing a curved reaction arrow's shape", t => insertCurvedIntermediate(t, "Curved arrow"));
+test("insert an intermediate without losing a Bézier reaction arrow's shape", t => insertCurvedIntermediate(t, "Bézier arrow"));
+
 test("unlink a reaction step without moving or deleting its drawing", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
