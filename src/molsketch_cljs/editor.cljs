@@ -2612,15 +2612,20 @@
           (bond-brush-hover state base))
         (catch :default error {:error (.-message error)})))))
 
+(defn- construction-reaction-preview [document options]
+  (when (and (some options [:atom :join :bond :attach-to])
+             (some :follow-participants? (mapcat val (:schemes document))))
+    (comp (partial reaction-geometry/follow-edited-participants document)
+          (partial mechanism-arrows/reflow-edited-ink document))))
+
 (defn build-chain [document options]
   (let [ends (keep options [:atom :join])
         labels #(drawing/reflow-imported-labels document % ends)
-        preview (if (and (seq ends) (some :follow-participants? (mapcat val (:schemes document))))
-                  (comp (partial reaction-geometry/follow-edited-participants document)
-                        (partial mechanism-arrows/reflow-edited-ink document)
-                        labels)
-                  identity)]
-    (update (construction/chain document options preview) :document labels)))
+        preview (construction-reaction-preview document options)]
+    (update (construction/chain document options (if preview (comp preview labels) identity)) :document labels)))
+
+(defn build-ring [document options]
+  (construction/ring document options (construction-reaction-preview document options)))
 
 (defn- chain-options [gesture point modifiers]
   (let [{:keys [base target start view]} gesture
@@ -2681,14 +2686,18 @@
             options (ring-options state {:base base :target (ring-target state point) :start point}
                                   point (:pointer-modifiers state))]
         (try
-          (let [result (if (:alternating? options) (construction/ring base options)
-                           (construction/ring-layout base options))
-                layout (select-keys result [:points :link :replaced-hydrogens])]
+          (let [preview (construction-reaction-preview base options)
+                result (if (:alternating? options) (construction/ring base options preview)
+                           (construction/ring-layout base options preview))
+                clearance (:clearance-document result)
+                layout (cond-> (select-keys result [:points :link :replaced-hydrogens])
+                         clearance (assoc :document clearance))]
             (cond
               (and (:hover state) (or (seq (:replaced-hydrogens result)) (seq (:inferred-charges result))))
               (let [{:keys [document bonds attachment]}
-                    (if (:document result) result (construction/ring base options))]
-                (assoc layout :document (colour-new-items state base document) :attachment attachment
+                    (if (:document result) result (construction/ring base options preview))
+                    placed (if clearance (preview document) document)]
+                (assoc layout :document (colour-new-items state base placed) :attachment attachment
                        :preview-bonds (remove (:bonds base) (cond-> bonds attachment (conj attachment)))))
 
               (:alternating? options)
@@ -3049,12 +3058,12 @@
                              (case kind :nodes {(ring-atom-option state base id) id} :bonds {:bond id}))
               options (cond-> options
                         (and flip? (= kind :bonds))
-                        (assoc :side (if (= :left (construction/preferred-side base id size)) :right :left))
+                        (assoc :reverse-side? true)
                         (and flip? (= kind :nodes))
                         (assoc :angle (+ 180 (if (:attach-to options)
                                               (construction/ring-link-angle base id)
                                               (construction/open-direction base id)))))
-              {:keys [document selection]} (construction/ring base options)]
+              {:keys [document selection]} (build-ring base options)]
           (-> state (commit (colour-new-items state base document))
               (assoc :selection selection :hover nil :ring-preview-paused? true :message "Ring added")))
         (catch :default error (assoc state :message (:error (construction-error error))))))
@@ -3206,7 +3215,7 @@
         key [options (:drawing-colour state)]]
     (if (= ring-preview-key key) state
       (preview-construction (update state :gesture assoc :ring-preview-key key :ring-drop-target drop-target)
-                            #(construction/ring base (dissoc options :drop-target))))))
+                            #(build-ring base (dissoc options :drop-target))))))
 
 (defn- preview-mark-move [state edit]
   (try

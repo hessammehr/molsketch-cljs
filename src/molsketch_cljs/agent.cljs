@@ -444,7 +444,7 @@
                              (contains? command :attach-to) (assoc :attach-to (reference context :nodes (:attach-to command)))
                              (contains? command :angle) (assoc :angle (finite-number (:angle command) "Angle"))
                              (contains? command :side) (assoc :side (choice (:side command) #{:left :right} "ring side")))
-                   {result :document :keys [selection atoms bonds attachment]} (construction/ring document options)]
+                   {result :document :keys [selection atoms bonds attachment]} (editor/build-ring document options)]
                (-> context (assoc :document result :selection selection)
                    (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)
                    (bind-id (:attachment command) :bonds attachment)))

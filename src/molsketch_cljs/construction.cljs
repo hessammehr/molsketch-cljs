@@ -93,6 +93,13 @@
 (defn- ring-artwork-crossings [document edges]
   (drawing/foreground-artwork-across document edges (/ (:line-width (drawing/style document nil)) 2)))
 
+(defn- existing-artwork [before draft preview]
+  (cond-> before
+    (not (identical? (:nodes draft) (:nodes preview)))
+    (assoc :nodes (select-keys (:nodes preview) (keys (:nodes before))))
+    (not (identical? (:objects before) (:objects preview)))
+    (assoc :objects (:objects preview))))
+
 (defn- atoms-on-edges [document edges attachments radius]
   (let [bounded (mapv (fn [edge] [edge (v/segment-box edge radius)]) edges)]
     (into #{}
@@ -130,17 +137,19 @@
       (seq enclosed) (assoc :enclosed-atoms enclosed)
       (seq touching) (assoc :colliding-atoms touching))))
 
-(defn preferred-side [document bond size]
+(defn preferred-side [document bond size & [layout-source]]
   (let [ends (m/ends (get-in document [:bonds bond]))
         faces (ring-fills/edge-faces document ends)
         length (get-in document [:style :bond-length])
         others (map :pos (vals (apply dissoc (:nodes document) ends)))
         rank (fn [side]
                (let [points (fused-points document bond size side)
-                     edges (new-ring-edges {:points points} bond)
-                     atom-obstacles (ring-atom-obstacles document points edges bond (set ends))]
+                     layout {:points points}
+                     source (if (and layout-source (not (contains? faces side))) (layout-source layout) document)
+                     edges (new-ring-edges layout bond)
+                     atom-obstacles (ring-atom-obstacles source points edges bond (set ends))]
                  [(if (contains? faces side) 1 0)
-                  (+ (count (crossing-bonds document edges bond)) (count (ring-artwork-crossings document edges))
+                  (+ (count (crossing-bonds source edges bond)) (count (ring-artwork-crossings source edges))
                      (count (into (:enclosed-atoms atom-obstacles #{}) (:colliding-atoms atom-obstacles))))
                   (reduce + 0 (for [p (drop 2 points) q others]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
@@ -432,8 +441,10 @@
     (filter (fn [angle] (every? #(<= (- clearance 1e-6) (abs (v/signed-angle (- angle %)))) incident))
             (concat other-sprouts nearby))))
 
-(defn ring-layout [document {:keys [at atom bond attach-to size angle side allow-crossings? allow-overlap?]
-                             :or {size 6}}]
+(declare add-ring)
+
+(defn ring-layout [document {:keys [at atom bond attach-to size angle side reverse-side? allow-crossings? allow-overlap?]
+                             :or {size 6} :as options} & [preview]]
   (when-not (ring-size? size)
     (throw (ex-info (str "A ring needs between " min-ring-size " and " max-ring-size " atoms") {:size size})))
   (when-not (= 1 (count (filter some? [at atom bond attach-to])))
@@ -446,11 +457,21 @@
                           bond (zipmap (m/ends (get-in document [:bonds bond])) [1 1]))]
     (when-let [id (some (fn [[id added]] (when-not (ring-bond-room? document id added) id)) attachments)]
       (throw (ex-info "This atom has no room for the additional ring bonds; check its charge and explicit hydrogens" {:atom id})))
-    (let [side (when bond (or side (preferred-side document bond size)))
-          replaced (hydrogen-replacements document attachments)
+    (let [replaced (hydrogen-replacements document attachments)
           charges (into {} (keep (fn [[id added]]
                                    (when-let [charge (inferred-bond-charge document id added (get replaced id 0))]
                                      [id charge]))) attachments)
+          chemistry (cond-> {}
+                      (seq replaced) (assoc :replaced-hydrogens replaced)
+                      (seq charges) (assoc :inferred-charges charges))
+          layout-source (if preview
+                          (memoize (fn [layout]
+                                     (let [draft (:document (add-ring document options (merge layout chemistry)))]
+                                       (existing-artwork document draft (preview draft)))))
+                          (constantly document))
+          side (when bond
+                 (or side (let [preferred (preferred-side document bond size (when preview layout-source))]
+                            (if reverse-side? ({:left :right :right :left} preferred) preferred))))
           anchor-atom (or atom attach-to)
           length (get-in document [:style :bond-length])
           origin (get-in document [:nodes anchor-atom :pos] at)
@@ -467,15 +488,16 @@
             check-atoms? (and (or bond anchor-atom) (not allow-overlap?))
             attachment-ids (set (keys attachments))
             obstruction (fn [candidate]
-                          (let [edges (new-ring-edges candidate bond)]
-                            (or (when-not allow-crossings?
-                                  (when-let [crossed (not-empty (crossing-bonds document edges bond))]
-                                    {:crossing-bonds crossed}))
-                                (when (and (or bond anchor-atom) (not allow-overlap?))
-                                  (when-let [crossed (not-empty (ring-artwork-crossings document edges))]
-                                    {:overlapping-artwork crossed}))
-                                (when check-atoms?
-                                  (not-empty (ring-atom-obstacles document (:points candidate) edges bond attachment-ids))))))
+                          (let [source (layout-source candidate)
+                                edges (new-ring-edges candidate bond)]
+                            (when-let [blocked (or (when-not allow-crossings?
+                                                    (when-let [crossed (not-empty (crossing-bonds source edges bond))]
+                                                      {:crossing-bonds crossed}))
+                                                  (when check-atoms?
+                                                    (or (when-let [crossed (not-empty (ring-artwork-crossings source edges))]
+                                                          {:overlapping-artwork crossed})
+                                                        (not-empty (ring-atom-obstacles source (:points candidate) edges bond attachment-ids)))))]
+                              (assoc blocked :document source))))
             blocked (obstruction layout)
             adjusted (when (and blocked automatic?)
                        (some (fn [direction]
@@ -490,15 +512,14 @@
                             (:enclosed-atoms blocked) "Ring would enclose existing atoms"
                             :else "Ring would touch an atom or its label")
                           {:ring-collision (merge layout blocked)})))
-        (cond-> (or adjusted layout)
-          (seq replaced) (assoc :replaced-hydrogens replaced)
-          (seq charges) (assoc :inferred-charges charges))))))
+        (let [chosen (or adjusted layout)
+              source (layout-source chosen)]
+          (cond-> (merge chosen chemistry)
+            (not (identical? document source)) (assoc :clearance-document source)))))))
 
-(defn ring
-  "Place a regular ring, optionally sharing an atom or bond, or adding one attachment bond."
-  [document {:keys [atom bond attach-to alternating?] :as options}]
-  (let [{:keys [points replaced-hydrogens inferred-charges] :as layout} (ring-layout document options)
-        existing-bonds (:bonds document)
+(defn- add-ring [document {:keys [atom bond attach-to alternating?]}
+                 {:keys [points replaced-hydrogens inferred-charges] :as layout}]
+  (let [existing-bonds (:bonds document)
         shared (cond bond (m/ends (get-in document [:bonds bond])) atom [atom] :else [])
         [document ids] (reduce (fn [[doc ids] [i p]]
                                  (if-let [id (get shared i)] [doc (conj ids id)]
@@ -517,6 +538,12 @@
                           :selection (into (set (map #(vector :nodes %) ids))
                                            (map #(vector :bonds %) (cond-> bonds attachment (conj attachment)))))
       attachment (assoc :attachment attachment))))
+
+(defn ring
+  "Place a regular ring sharing an atom or bond, or adding one attachment bond.
+  An optional preview lays out surrounding artwork for the clearance check."
+  [document options & [preview]]
+  (add-ring document options (ring-layout document options preview)))
 
 (defn chain-points
   ([start bonds length angle flip?] (chain-points start bonds length angle flip? 30))
@@ -600,11 +627,7 @@
     {:document document :atoms ids}))
 
 (defn- chain-obstacles [before {:keys [atoms] draft :document} document]
-  (let [source (cond-> before
-                 (not (identical? (:nodes draft) (:nodes document)))
-                 (assoc :nodes (select-keys (:nodes document) (keys (:nodes before))))
-                 (not (identical? (:objects before) (:objects document)))
-                 (assoc :objects (:objects document)))
+  (let [source (existing-artwork before draft document)
         bonds (remove (:bonds before) (keys (:bonds document)))
         position #(get-in document [:nodes % :pos])
         edges (mapv #(mapv position (m/ends (get-in document [:bonds %]))) bonds)

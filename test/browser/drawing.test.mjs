@@ -35118,6 +35118,117 @@ test("move a selected fused reaction intermediate by its shared bond without str
   }
 });
 
+test("fuse a ring on a linked intermediate and move its caption clear", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [220, 420, 690]) await click(x, 345);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([220, 345], [420, 345]);
+  await drag([420, 345], [690, 345]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const centers = await shafts.evaluateAll(paths => paths.map(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  assert.equal(centers.length, 2);
+  const text = "Stir slowly until the mixture cools to room temperature";
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  await tool("Text");
+  for (const [i, value] of [text, "Heat"].entries()) {
+    await page.mouse.click(...centers[i]);
+    await entry.fill(value);
+    await entry.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+  }
+
+  const caption = canvas.getByText(text, { exact: true });
+  const secondCaption = canvas.getByText("Heat", { exact: true });
+  const originalCaption = await caption.boundingBox();
+  const stationary = await secondCaption.boundingBox();
+  const original = await lineGeometry(canvas);
+  const seam = await point([420, 314]);
+  const away = await point([420, 274]);
+  const outline = canvas.locator("polygon[data-ring-preview]");
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const leave = await point([1020, 520]);
+  await tool("5-ring");
+  await page.mouse.move(...seam);
+  await outline.waitFor();
+  await countBonds(18);
+  const apex = await outline.evaluate(shape => {
+    const top = Array.from(shape.points).sort((a, b) => a.y - b.y)[0];
+    const p = new DOMPoint(top.x, top.y).matrixTransform(shape.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const hovering = await caption.boundingBox();
+  assert.ok(hovering.y + hovering.height < apex[1]);
+  assert.deepEqual(await secondCaption.boundingBox(), stationary);
+  await screenshot(page, "linked-ring-hover-clearance.png");
+
+  await page.mouse.down();
+  await page.mouse.move(...away, { steps: 5 });
+  await countBonds(22);
+  const preview = await lineGeometry(canvas);
+  assert.deepEqual(preview.slice(0, original.length), original);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await page.mouse.move(...leave);
+  await countBonds(18);
+  assert.deepEqual(await caption.boundingBox(), originalCaption);
+
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, apex, 5, 5, false);
+  await tool("5-ring");
+  await page.mouse.move(...seam);
+  await blocked.locator("[data-ring-artwork]").waitFor();
+  assert.equal(await blocked.locator("[data-ring-artwork]").count(), 1);
+  await countBonds(18);
+  await page.mouse.down();
+  await page.mouse.move(...away, { steps: 5 });
+  await blocked.locator("[data-ring-artwork]").waitFor();
+  await page.mouse.up();
+  await countBonds(18);
+  await canvas.press("ControlOrMeta+z");
+  await panel.waitFor({ state: "detached" });
+
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "before-fused-intermediate-caption", "svg");
+  }
+  await page.mouse.click(...seam);
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(await caption.boundingBox(), hovering);
+  await canvas.press("ControlOrMeta+z");
+  await page.mouse.move(...leave);
+  await countBonds(18);
+  assert.deepEqual(await caption.boundingBox(), originalCaption);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(22);
+  assert.deepEqual(await caption.boundingBox(), hovering);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  await tool("Select");
+  await page.mouse.move(...seam);
+  await canvas.press("5");
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(await caption.boundingBox(), hovering);
+
+  const save = format => saveChainFixture(page, tools, "fused-intermediate-caption", format);
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const sample = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(sample);
+    await page.getByRole("status").getByText(`Opened ${sample.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    await caption.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>c1ccc2c(c1)CCC2\nc1ccc2c(c1)CCC2>>c1ccccc1");
+  }
+});
+
 test("route an attached chain after moving the step's caption clear", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Benzene");
