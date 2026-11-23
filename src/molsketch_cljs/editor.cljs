@@ -1941,9 +1941,22 @@
       (dissoc next :gesture)
       next)))
 
+(defn- reaction-role-target [state role point]
+  (let [item (target state point)]
+    (if-let [[atom] (when (reaction-edit/member-roles role)
+                      (:face (ring-interior-at state point item)))]
+      [:nodes atom]
+      item)))
+
+(defn reaction-member-preview [{:keys [gesture reaction-edit] :as state}]
+  (let [role (:role reaction-edit)]
+    (when (and (nil? gesture) (reaction-edit/member-roles role))
+      (when-let [point (pointer-position state)]
+        (reaction-edit/member-preview reaction-edit (reaction-role-target state role point))))))
+
 (defn- pick-reaction [state point modifiers]
   (let [{:keys [reaction-edit view]} state
-        [kind id :as item] (target state point)
+        [kind id :as item] (reaction-role-target state (:role reaction-edit) point)
         step (reaction-edit/current-step reaction-edit)]
     (if (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
       (-> state (track-pointer point modifiers)

@@ -54,7 +54,8 @@
     :blocked error
     "Drag to an atom on the other side of the step"))
 
-(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning bond-review] :as draft}
+(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning
+                     bond-review member-preview] :as draft}
              gesture {:keys [change! finish! fit! review! focus!]}]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
@@ -69,6 +70,14 @@
                              "Click the corresponding product atom"
                              "Click the corresponding reactant atom")
                  (and layout-offset (not= [0 0] layout-offset)) "Shifted to clear nearby artwork · Apply scheme to keep it"
+                 member-preview (if (= :move (:action member-preview))
+                                  (case role
+                                    :reactants "Click to make this molecule a reactant"
+                                    :products "Click to make this molecule a product"
+                                    :above "Click to assign this condition above the arrow"
+                                    :below "Click to assign this condition below the arrow")
+                                  (str "Click to " (name (:action member-preview)) " this "
+                                       (case role :reactants "reactant" :products "product" "condition")))
                  suggestion suggestion
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
     [:section.reaction-panel.reaction-scheme {:aria-label "Reaction scheme editor"}
@@ -141,17 +150,16 @@
         [:span {:aria-hidden (when map-drag? true)} prompt]
         (when map-drag? [:span.reaction-drag-hint (map-drag-hint (:map-preview gesture))])])]))
 
-(defn role-items [step role]
+(defn- entry-items [role entry]
   (case role
-    (:reactants :products) (map #(mapv (fn [id] [:nodes id]) %) (get step role))
-    (:above :below) (map (fn [{:keys [atoms object]}]
-                          (if atoms (mapv #(vector :nodes %) atoms) [[:objects object]])) (get step role))
-    (:arrows :pluses) (map #(vector [:objects %]) (get step role))
+    (:reactants :products) (mapv #(vector :nodes %) entry)
+    (:above :below) (if-let [atoms (:atoms entry)] (mapv #(vector :nodes %) atoms) [[:objects (:object entry)]])
+    (:arrows :pluses) [[:objects entry]]
     []))
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover bond-review] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover bond-review member-preview] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -164,8 +172,9 @@
         map-colour (if (= :blocked (:action preview)) "#A86B00" "#784F86")]
     [:g {:pointer-events "none" :aria-hidden true :stroke-width (/ 1.4 zoom)}
      (for [[slot _ color] role-controls
-           [i items] (map-indexed vector (role-items step slot))
-           :let [[left top right bottom] (arrange/bounds document (set items))
+           :when (not= :atom-map slot)
+           [i entry] (map-indexed vector (get step slot))
+           :let [[left top right bottom] (arrange/bounds document (set (entry-items slot entry)))
                  selected? (= role slot)]]
        ^{:key [slot i]}
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
@@ -173,6 +182,17 @@
                :stroke color :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
                :data-reaction-role (name slot)}])
+     (when-let [{:keys [action entry]} member-preview]
+       (let [[left top right bottom] (arrange/bounds document (set (entry-items role entry)))
+             inset (/ 8 zoom)
+             removing? (= :remove action)
+             colour (if removing? "#A86B00"
+                        (some (fn [[slot _ colour]] (when (= slot role) colour)) role-controls))]
+         [:rect {:x (- left inset) :y (- top inset) :width (+ (- right left) (* 2 inset))
+                 :height (+ (- bottom top) (* 2 inset)) :rx (/ 4 zoom)
+                 :stroke colour :fill (if removing? "none" colour) :fill-opacity 0.07
+                 :stroke-dasharray (when removing? (str (/ 3 zoom) " " (/ 2 zoom)))
+                 :data-reaction-role-preview (name action)}]))
      (for [{:keys [kind bonds]} (get-in bond-review [:result :changes])
            id bonds
            :let [[a b] (m/ends (get-in document [:bonds id]))

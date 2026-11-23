@@ -796,7 +796,7 @@
             document (alternatives/read-definitions tree document)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
-                    legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows]}
+                    legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows restored-reagent-atoms]}
             (reactions/read-schemes tree document free-arrows)
             unlinked (remove (into #{} (mapcat :arrows) (mapcat val schemes)) free-arrows)
             document (cond-> (reduce #(assoc-in %1 [:objects %2 :free-reaction-arrow?] true) document unlinked)
@@ -821,13 +821,19 @@
                                {:kind :restored-reaction-conditions
                                 :items (into #{} (map #(vector :objects %)) restored-captions)
                                 :message "Restored saved links between reaction captions and their arrows."})
+                       (seq restored-reagent-atoms)
+                       (update :warnings (fnil conj [])
+                               {:kind :restored-reaction-reagents
+                                :items (into #{} (map #(vector :nodes %)) restored-reagent-atoms)
+                                :message "Restored saved links between molecular reagents and their reaction steps."})
                        (seq free-captions)
                        (update :warnings (fnil conj [])
                                {:kind :restored-free-captions
                                 :items (into #{} (map #(vector :objects %)) free-captions)
                                 :message "Kept saved captions separate after ChemDraw added them to a reaction step."}))]
         (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (or merged-routes? legacy-retro-roles? (seq corrected-arrows) (seq restored-captions) (seq free-captions))
+                                      (or merged-routes? legacy-retro-roles? (seq corrected-arrows) (seq restored-captions)
+                                          (seq restored-reagent-atoms) (seq free-captions))
                                       (assoc :restored-reaction-roles? true)
                                       reoriented-maps? (assoc :reoriented-reaction-maps? true)
                                       (seq ignored-reaction-steps) (assoc :ignored-reaction-steps ignored-reaction-steps)

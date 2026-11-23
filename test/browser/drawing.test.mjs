@@ -25169,6 +25169,115 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   await screenshot(page, "arrows-in-gaps-reopened.png");
 });
 
+test("pick and preview reaction roles from unfilled ring faces", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const left = [170, 350], middle = [500, 350], right = [900, 350], reagent = [330, 220];
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const reactants = canvas.locator('[data-reaction-role="reactants"]');
+  const products = canvas.locator('[data-reaction-role="products"]');
+  const above = canvas.locator('[data-reaction-role="above"]');
+  const below = canvas.locator('[data-reaction-role="below"]');
+  const preview = canvas.locator("[data-reaction-role-preview]");
+  const action = name => scheme.getByText(name, { exact: true });
+  const save = format => saveChainFixture(page, tools, "ring-face-reaction-roles", format);
+  for (const [name, centre] of [["Benzene", left], ["Ring", middle], ["5-ring", right]]) {
+    await tool(name);
+    await click(...centre);
+  }
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tool("Pyridine");
+  await click(...reagent);
+  await countBonds(23);
+  const ink = await lineGeometry(canvas);
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([240, 350], [431, 350]);
+  await drag([571, 350], [829, 350]);
+  await page.keyboard.up("Alt");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  await click(1150, 540);
+  await canvas.press("r");
+  await action("Click an arrow to add a step").waitFor();
+  await click(334, 350);
+  await click(...left);
+  await reactants.waitFor();
+
+  await canvas.press("2");
+  await page.mouse.move(...await point(middle));
+  await action("Click to add this product").waitFor();
+  assert.equal(await preview.getAttribute("data-reaction-role-preview"), "add");
+  assert.equal(await products.count(), 0);
+  await screenshot(page, "ring-face-reaction-role-preview.png");
+  await click(...middle);
+  await products.waitFor();
+  await action("Click to remove this product").waitFor();
+  assert.equal(await preview.getAttribute("data-reaction-role-preview"), "remove");
+  await click(...middle);
+  await products.waitFor({ state: "detached" });
+  await click(...middle);
+  await products.waitFor();
+
+  await scheme.getByRole("button", { name: "Above arrow", exact: true }).click();
+  await page.mouse.move(...await point(reagent));
+  await action("Click to add this condition").waitFor();
+  await click(...reagent);
+  await above.waitFor();
+  await canvas.press("4");
+  await action("Click to assign this condition below the arrow").waitFor();
+  assert.equal(await preview.getAttribute("data-reaction-role-preview"), "move");
+  await click(...reagent);
+  await below.waitFor();
+  await above.waitFor({ state: "detached" });
+  await canvas.press("3");
+  await action("Click to assign this condition above the arrow").waitFor();
+  await click(...reagent);
+  await above.waitFor();
+  await below.waitFor({ state: "detached" });
+  await canvas.press("7");
+  await click(...left);
+  await action("Click the atom itself").waitFor();
+  assert.equal(await preview.count(), 0);
+  assert.equal(await canvas.locator("[data-atom-map]").count(), 0);
+
+  await scheme.getByRole("button", { name: "Add step", exact: true }).click();
+  await click(700, 350);
+  await click(...middle);
+  await reactants.waitFor();
+  await canvas.press("2");
+  await click(...right);
+  await products.waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), ink);
+
+  const identity = "c1ccccc1>c1ccncc1>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  const status = page.getByRole("status");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.doesNotMatch((await save("smiles")).buffer.toString(), />>/);
+  assert.deepEqual(await lineGeometry(canvas), ink);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    files.push(await save(format));
+  }
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await readFile(new URL(`../fixtures/native/ring-face-reaction-roles.${format}`, import.meta.url));
+    files.push({ name: `ring-face-chemdraw-resave.${format}`, mimeType: "application/octet-stream", buffer });
+  }
+  for (const saved of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("link a reaction arrow only to exposed participants", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const menu = tools.getByText("File", { exact: true });

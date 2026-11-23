@@ -3354,6 +3354,8 @@
         alignment (:alignment state)
         aligned (:preview alignment)
         branch (:branch-edit state)
+        reaction (when-let [draft (:reaction-edit state)]
+                   (assoc draft :member-preview (editor/reaction-member-preview state)))
         placement (:reaction-extension state)
         operation (:operation placement)
         picking-participant? (boolean (:target placement))
@@ -3373,8 +3375,8 @@
        (:structure-search state) [search-panel/panel session (:structure-search state)]
        spacing [spacing-controls session spacing]
        (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
-       (:reaction-edit state)
-       [reaction-panel/panel (:reaction-edit state) (editor/map-gesture state)
+       reaction
+       [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! #(finish-reaction! session %) :fit! #(fit! session)
          :review! #(review-reaction-bonds! session) :focus! #(some-> @svg-element .focus)}]
@@ -3486,7 +3488,7 @@
                   [:g {:data-atom-alignment-reference reference}
                    [item-highlight document [:nodes reference] zoom false]])])]
             branch (when (:side branch) [branch-overlay document branch zoom])
-            (:reaction-edit state) [reaction-panel/overlay document (:reaction-edit state) zoom (editor/map-gesture state)]
+            reaction [reaction-panel/overlay document reaction zoom (editor/map-gesture state)]
             (:structure-search state)
             (let [{:keys [index hover-index result]} (:structure-search state)
                   items (:items (get (:matches result) (or hover-index index)))]

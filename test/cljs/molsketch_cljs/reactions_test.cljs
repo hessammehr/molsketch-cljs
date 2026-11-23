@@ -493,6 +493,36 @@
     (is (= [[1 2]] (-> (summary (chemdraw/read typed)) first first :atom-map))
         "Native atom-map edits survive where each arrow has one owner")))
 
+(deftest chem-draw-re-saves-recover-a-molecular-reagent-assignment
+  (let [path #(str "test/fixtures/" % "/ring-face-reaction-roles." %2)
+        authored (cdxml/read (fs/readFileSync (path "transfer" "cdxml") "utf8"))
+        tree (cdx/read (fs/readFileSync (path "native" "cdx")))
+        binary (chemdraw/read tree)
+        xml (cdxml/read (fs/readFileSync (path "native" "cdxml") "utf8"))
+        steps #(first (vals (:schemes %)))
+        roles #(mapv (fn [step] (select-keys step [:reactants :products :above :below])) (steps %))
+        reagent (get-in (first (steps authored)) [:above 0 :atoms])
+        [atom] reagent
+        step-id (:id (first (steps binary)))
+        fragment (some (fn [[id {:keys [atoms]}]] (when (= reagent atoms) id))
+                       (:molecules (native-reactions/project tree binary)))
+        change (fn change [object id edit]
+                 (if (= id (:id object)) (edit object)
+                     (update object :children #(mapv (fn [child] (change child id edit)) %))))
+        moved (change tree atom #(assoc-in % [:properties 0x200]
+                                          (cdx/point (update (get-in binary [:nodes atom :pos]) 1 + 4))))
+        reassigned (change tree step-id #(assoc-in % [:properties 0xc06] (cdx/bytes fragment 4)))]
+    (is (= [35 36 37 38 39 40] reagent))
+    (doseq [document [binary xml (chemdraw/read (cdx/read (chemdraw/write-binary binary)))]]
+      (is (= (roles authored) (roles document)))
+      (is (= 23 (count (:nodes document)) (count (:bonds document)))))
+    (is (= (set (map #(vector :nodes %) reagent))
+           (:items (some #(when (= :restored-reaction-reagents (:kind %)) %) (:warnings binary)))))
+    (is (empty? (:above (first (steps (chemdraw/read moved))))) "A moved reagent loses its saved placement witness")
+    (let [step (first (steps (chemdraw/read reassigned)))]
+      (is (empty? (:above step)) "A native side assignment takes precedence")
+      (is (= [{:atoms reagent}] (:below step))))))
+
 (deftest chem-draw-split-schemes-reopen-as-one-ordered-route
   (async done
     (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/split-intermediate.cdxml" "utf8"))

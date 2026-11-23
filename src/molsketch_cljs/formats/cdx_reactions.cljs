@@ -659,7 +659,7 @@
                         (comp (filter (partial inferred-mechanism-step? tree document)) (map :id)) (mapcat val models))
           retained (:schemes (m/map-scheme-steps (assoc document :schemes models)
                                                  #(when-not (ignored (:id %)) %)))
-          {restored-routes :schemes :keys [restored-arrows retired-steps]}
+          {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms]}
           (routes/restore document retained (route-witnesses tree index))
           separated (restore-separators tree document index (or restored-routes retained))
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated)
@@ -672,7 +672,8 @@
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :free-captions free-captions
-       :merged-routes? (or merged-routes? (boolean restored-routes)) :restored-route-arrows restored-arrows
+       :restored-reagent-atoms restored-reagent-atoms
+       :merged-routes? (or merged-routes? (boolean (seq restored-arrows))) :restored-route-arrows restored-arrows
        :legacy-retro-roles? @legacy?
        :reoriented-maps? (or maps-moved? (not= oriented restored)) :ignored-reaction-steps (into ignored retired-steps)
        :kept-free-arrows (into #{} (mapcat :arrows) free-steps)})))

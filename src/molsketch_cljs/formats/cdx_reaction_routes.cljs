@@ -124,6 +124,32 @@
                          missing)]
     (into #{} (keep (fn [[id count]] (when (= count 1) id))) (frequencies candidates))))
 
+(defn- restore-reagents [models keyed records]
+  (let [steps (mapcat val models)
+        assigned (into #{} (mapcat :atoms) (mapcat #(mapcat % m/reaction-condition-roles) steps))
+        repairs (into {}
+                      (keep (fn [{saved :step}]
+                              (let [[native & others] (keyed (:arrows saved))]
+                                (when (and native (empty? others)
+                                           (every? #(= (reactions/molecule-sets saved %)
+                                                       (reactions/molecule-sets native %)) m/reaction-molecule-roles))
+                                  (let [participants (into #{} cat (mapcat native m/reaction-molecule-roles))
+                                        entries (for [role m/reaction-condition-roles
+                                                      [rank {:keys [atoms] :as entry}] (map-indexed vector (saved role))
+                                                      :when (and (seq atoms) (not-any? assigned atoms)
+                                                                 (not-any? participants atoms))]
+                                                  [role rank entry])]
+                                    (when (seq entries) [(:id native) entries]))))))
+                      records)]
+    (when (seq repairs)
+      (let [insert (fn [step [role rank entry]]
+                     (update step role (fn [entries]
+                                         (let [slot (min rank (count entries))]
+                                           (into (conj (subvec entries 0 slot) entry) (subvec entries slot))))))
+            repair-step (fn [step] (reduce insert step (repairs (:id step))))]
+        {:repair-step repair-step
+         :restored-reagent-atoms (into #{} (mapcat (fn [[_ _ entry]] (:atoms entry))) (mapcat val repairs))}))))
+
 (defn restore [document models marks]
   (let [marks (group-by (comp first second) marks)
         ids (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
@@ -152,10 +178,13 @@
       (let [substituted (when damaged? (substituted-shafts document recorded native-steps known keyed))
             component-of (into {} (for [component (m/components document) atom component] [atom component]))
             native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)
-            saved-routes (into #{} (map (fn [entries] (mapv (comp :arrows :step) (sort-by :rank entries)))) (vals groups))]
-        (when (and (or damaged? (not= saved-routes native-routes))
-                   (or (not damaged?) duplicated? (seq substituted))
-                   (every? #(matches-participants? component-of (:step %)) recorded))
+            saved-routes (into #{} (map (fn [entries] (mapv (comp :arrows :step) (sort-by :rank entries)))) (vals groups))
+            intact? (every? #(matches-participants? component-of (:step %)) recorded)
+            {:keys [repair-step restored-reagent-atoms]} (when (and intact? (not damaged?))
+                                                          (restore-reagents models keyed recorded))]
+        (cond
+          (and intact? (or damaged? (not= saved-routes native-routes))
+               (or (not damaged?) duplicated? (seq substituted)))
           (let [occupied (into (or substituted #{}) (map :id) native)
                 remaining (into {} (keep (fn [[scheme steps]]
                                            (when-let [steps (not-empty (filterv #(not (occupied (:id %))) steps))]
@@ -165,10 +194,14 @@
                                   [(vswap! fresh inc)
                                    (mapv (fn [{:keys [step]}]
                                            (let [[match & others] (keyed (:arrows step))]
-                                             (if (and match (not damaged?)) match
-                                                 (assoc (merge (when (empty? others) match) step)
-                                                        :id (if (and match (empty? others)) (:id match) (vswap! fresh inc))))))
+                                             (if (and match (not damaged?))
+                                               (if repair-step (repair-step match) match)
+                                               (assoc (merge (when (empty? others) match) step)
+                                                      :id (if (and match (empty? others)) (:id match) (vswap! fresh inc))))))
                                          (sort-by :rank entries))]))]
             {:schemes (merge remaining routes)
-             :restored-arrows known
-             :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))}))))))
+             :restored-arrows known :restored-reagent-atoms restored-reagent-atoms
+             :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))})
+
+          repair-step {:schemes (update-vals models #(mapv repair-step %))
+                       :restored-reagent-atoms restored-reagent-atoms})))))

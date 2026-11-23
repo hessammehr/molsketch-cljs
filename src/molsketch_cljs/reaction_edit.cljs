@@ -14,6 +14,10 @@
 
 (defn current-step [{:keys [steps active]}] (get steps active))
 
+(def ^:private opposite-role {:reactants :products :products :reactants :above :below :below :above})
+
+(def member-roles (set (keys opposite-role)))
+
 (defn indexes-by-arrow [steps]
   (into {} (for [[index step] (map-indexed vector steps) arrow (:arrows step)] [arrow index])))
 
@@ -105,7 +109,7 @@
   (if (some match? entries) (into [] (remove match?) entries) (conj entries value)))
 
 (defn toggle-molecule [step document role atom]
-  (let [opposite ({:reactants :products :products :reactants} role)
+  (let [opposite (opposite-role role)
         same? #(some #{atom} %)
         participant (or (first (filter same? (get step opposite))) (reactions/molecule document atom))
         updated (-> step (update role toggle-entry same? participant)
@@ -114,7 +118,7 @@
     (reactions/update-maps updated #(filterv (partial reactions/valid-pair? atoms) %))))
 
 (defn toggle-condition [step document role [kind id]]
-  (let [opposite ({:above :below :below :above} role)
+  (let [opposite (opposite-role role)
         same? (if (= kind :nodes) #(some #{id} (:atoms %)) #(= id (:object %)))
         value (or (first (filter same? (get step opposite)))
                   (if (= kind :nodes) {:atoms (reactions/molecule document id)} {:object id}))]
@@ -295,7 +299,7 @@
       (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))
       (:reactants :products)
       (if atom (update-step draft toggle-molecule base role atom)
-          (assoc draft :error "Click an atom or bond in the molecule"))
+          (assoc draft :error "Click an exposed reactant or product molecule"))
       (:above :below)
       (cond
         atom (update-step draft toggle-condition base role [:nodes atom])
@@ -318,6 +322,19 @@
       :atom-map
       (if (= :nodes kind) (pick-map draft id) (assoc draft :error "Click the atom itself"))
       draft)))
+
+(defn member-preview [{:keys [role] :as draft} item]
+  (when (and item (member-roles role))
+    (let [current (current-step draft)
+          updated (current-step (pick draft item))
+          before (get current role)
+          after (get updated role)]
+      (if-let [entry (first (remove (set after) before))]
+        {:action :remove :entry entry}
+        (when-let [entry (first (remove (set before) after))]
+          (let [opposite (opposite-role role)
+                moved? (not= (get current opposite) (get updated opposite))]
+            {:action (if moved? :move :add) :entry entry}))))))
 
 (defn validation-error [{:keys [base steps]}]
   (let [originals (into {} (map (juxt :id identity)) (mapcat val (:schemes base)))]
