@@ -315,17 +315,15 @@
     (is (every? #(< % 0.051) (map #(abs (- %1 %2)) (spacings authored) (spacings native))))))
 
 (deftest native-caption-modes-follow-font-and-ink-metrics
-  (doseq [[fixture count-tested] [["caption-leading" 30]
+  (doseq [[fixture count-tested] [["caption-leading" 34]
                                   ["caption-leading-scripts" 26]
-                                  ["caption-leading-script-modes" 23]]]
+                                  ["caption-leading-script-modes" 28]]]
     (let [path (str "test/fixtures/native/" fixture)
           document (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
           svg (xml/parse (fs/readFileSync (str path ".svg") "utf8"))
           texts (filter #(= "text" (:name %)) (:children (xml/element-tree (.-documentElement svg))))
           by-color (group-by #(get-in % [:attrs "fill"]) texts)
-          ;; Only compare glyphs from fonts for which we have measured metrics.
-          captions (remove (fn [[_ caption]] (some #(= "Times New Roman" (:font %)) (:runs caption)))
-                           (:objects document))]
+          captions (:objects document)]
       (is (= count-tested (count captions)) fixture)
       (doseq [[id caption] captions]
         (let [style (drawing/style document caption)
@@ -338,6 +336,30 @@
           (is (every? #(< (abs %) 0.31)
                       (map - (relative (map :y native)) (relative (map :y placed))))
               (str fixture " " id)))))))
+
+(deftest edited-caption-modes-survive-both-chemdraw-resaves
+  (let [path "test/fixtures/native/authored-caption-spacing"
+        svg (xml/parse (fs/readFileSync (str path ".svg") "utf8"))
+        native (->> (:children (xml/element-tree (.-documentElement svg)))
+                    (filter #(= "text" (:name %)))
+                    (map (comp :y native-svg-text))
+                    (partition-by #(js/Math.round (* 100 %)))
+                    (map first)
+                    (partition 4))
+        relative (fn [baselines] (map #(- % (first baselines)) baselines))]
+    (is (= 2 (count native)))
+    (doseq [document [(cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+                      (-> (fs/readFileSync (str path ".cdx")) cdx/read chemdraw/read)]]
+      (let [captions (sort-by (comp first :pos) (vals (:objects document)))]
+        (is (= 6 (count (:bonds document))))
+        (is (= ["Uniform\nWg\nyp\nAb" "Varied g\nWg\nyp\nAb"] (map :text captions)))
+        (is (= [:auto :variable] (map #(get-in % [:style :line-spacing]) captions)))
+        (is (= ["Helvetica" "Times New Roman"] (map #(get-in % [:runs 0 :font]) captions)))
+        (doseq [[caption expected] (map vector captions native)]
+          (let [layout (typography/layout (drawing/style document caption) (:runs caption))]
+            (is (= 4 (count (:baselines layout))))
+            (is (every? #(< (abs %) 0.31)
+                        (map - (relative (:baselines layout)) (relative expected))))))))))
 
 (deftest native-binary-reaction-captions-keep-the-subscript-baselines
   (let [document (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/styled-reaction-captions.cdx")))

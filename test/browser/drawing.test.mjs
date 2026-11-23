@@ -5400,6 +5400,129 @@ test("edit an imported variable-spacing caption at its painted baseline", async 
   await canvas.getByText("After a blank row", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("set caption line spacing in place and reopen the authored modes", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const mode = page.getByRole("combobox", { name: "Caption line spacing", exact: true });
+  const fixed = page.getByRole("spinbutton", { name: "Caption line spacing in points" });
+  const serifTitle = "Varied g";
+  const caption = title => canvas.locator("text").filter({ hasText: new RegExp(`^${title}WgypAb$`) });
+  const gaps = title => caption(title).locator("tspan").evaluateAll(rows => {
+    const ys = rows.map(row => Number(row.getAttribute("y")));
+    return ys.slice(1).map((y, i) => y - ys[i]);
+  });
+  const check = async (title, expected, tolerance = 0.02) => {
+    await caption(title).waitFor();
+    await page.waitForFunction(({ title, expected, tolerance }) => {
+      const text = Array.from(document.querySelectorAll("svg.canvas text"))
+        .find(node => node.textContent === title + "WgypAb");
+      const ys = Array.from(text?.querySelectorAll("tspan") ?? [], row => Number(row.getAttribute("y")));
+      return ys.length === expected.length + 1 &&
+        expected.every((gap, i) => Math.abs(ys[i + 1] - ys[i] - gap) < tolerance);
+    }, { title, expected, tolerance }).catch(async error => {
+      throw new Error(`Expected ${title} baseline gaps ${expected}, got ${await gaps(title)}`, { cause: error });
+    });
+    const actual = await gaps(title);
+    assert.equal(actual.length, expected.length);
+    for (const [i, gap] of actual.entries()) near(gap, expected[i], tolerance);
+  };
+
+  await tool("Ring");
+  await click(153, 125);
+  await countBonds(6);
+  await tool("Text");
+  await click(160, 220);
+  await field.fill("Uniform\nWg\nyp\nAb");
+  await textSettings(page);
+  await page.getByRole("spinbutton", { name: "Caption size in points" }).fill("18");
+  await mode.selectOption("fixed");
+  assert.equal(await fixed.inputValue(), "21.6");
+  await fixed.fill("19.35");
+  await check("Uniform", [19.35, 19.35, 19.35]);
+  await fixed.fill("0");
+  await page.getByRole("alert").filter({ hasText: "Enter line spacing" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Place", exact: true }).isEnabled(), false);
+  await mode.selectOption("default");
+  await check("Uniform", [21.6, 21.6, 21.6]);
+  await mode.selectOption("auto");
+  await check("Uniform", [19.26, 19.26, 19.26], 0.05);
+  await field.press("ControlOrMeta+Enter");
+  await field.waitFor({ state: "detached" });
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await click(478, 220);
+  await field.waitFor();
+  await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({
+    "text/plain": new Blob(["Varied g\nWg\nyp\nAb"], { type: "text/plain" }),
+    "text/html": new Blob(['<span style="font:18pt Times New Roman;white-space:pre-wrap">Varied g\nWg\nyp\nAb</span>'],
+      { type: "text/html" }),
+  })]));
+  await field.press("ControlOrMeta+v");
+  await caption(serifTitle).getByText("yp", { exact: true }).waitFor().catch(async error => {
+    throw new Error(`Pasted caption: ${await field.textContent()} · drawn captions: ${await canvas.locator("text").allTextContents()}`, { cause: error });
+  });
+  assert.match(await caption(serifTitle).locator("tspan").first().getAttribute("font-family"), /^Times New Roman/);
+  await textSettings(page);
+  const size = page.getByRole("spinbutton", { name: "Caption size in points" });
+  assert.equal(await size.inputValue(), "18");
+  await size.fill("19");
+  await caption(serifTitle).locator('tspan[font-size="19"]').first().waitFor();
+  await size.fill("18");
+  await caption(serifTitle).locator('tspan[font-size="18"]').first().waitFor();
+  await mode.selectOption("variable");
+  await field.locator("span[data-text-face]").nth(3).waitFor();
+  const varied = await gaps(serifTitle);
+  assert.ok(varied[0] > varied[1] + 2 && varied[2] > varied[1] + 2);
+  await page.setViewportSize({ width: 322, height: 462 });
+  await page.waitForFunction(() => {
+    const tools = document.querySelector(".caption-tools");
+    const box = tools.getBoundingClientRect();
+    const submit = tools.querySelector('button[type="submit"]');
+    const action = submit.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth &&
+      submit.contains(document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2));
+  });
+  const settings = page.locator(".caption-tools");
+  assert.equal(await settings.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await screenshot(page, "caption-spacing-narrow.png");
+  await page.getByRole("button", { name: "Place", exact: true }).click();
+  await field.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 850 });
+
+  const line = caption(serifTitle).getByText("yp", { exact: true });
+  await line.hover();
+  await page.keyboard.press("t");
+  await textSettings(page);
+  assert.equal(await mode.inputValue(), "variable");
+  await mode.selectOption("auto");
+  await check(serifTitle, [20.7, 20.7, 20.7], 0.05);
+  await page.keyboard.press("Escape");
+  await check(serifTitle, varied);
+  await line.hover();
+  await page.keyboard.press("t");
+  await textSettings(page);
+  await mode.selectOption("auto");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await canvas.press("ControlOrMeta+z");
+  await check(serifTitle, varied);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check(serifTitle, [20.7, 20.7, 20.7], 0.05);
+  await canvas.press("ControlOrMeta+z");
+  await check(serifTitle, varied);
+  await screenshot(page, "caption-spacing-artwork.png");
+
+  const uniform = await gaps("Uniform");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "authored-caption-spacing", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await check("Uniform", uniform);
+    await check(serifTitle, varied);
+    await countBonds(6);
+  }
+});
+
 test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));

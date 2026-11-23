@@ -3388,7 +3388,6 @@
          caption (get-in base [:objects id] (with-drawing-colour state fresh))
          runs (captions/editing-runs caption)
          style (drawing/style base caption)
-         size (or (some :size runs) (:font-size style))
          anchor (:text-anchor caption "start")
          caret (if (and id position)
                  (let [pos (:pos caption)]
@@ -3401,7 +3400,7 @@
                               :runs runs :initial-runs runs :anchor anchor :formula? formula?
                               :text-history (h/create {:runs runs :formula? formula? :range range})
                               :range range :restore-range {:range range}
-                              :initial-size size :size-input (str size) :condition condition
+                              :condition condition
                               :positioned (if id caption (position-caption base nil caption condition))}))))
 
 (defn begin-selected-condition [state]
@@ -3411,11 +3410,14 @@
       state)))
 
 (defn preview-caption [state runs anchor]
-  (let [{:keys [base caption id existing? initial-runs initial-size size-input condition formula?]} (:text-edit state)
+  (let [{:keys [base caption id existing? initial-runs size-input size-basis condition formula? spacing-input]
+         :as draft} (:text-edit state)
         inherit-size? (= "" size-input)
         size (js/Number size-input)
         sized? (and (js/Number.isFinite size) (pos? size))
-        resized? (and sized? (not= initial-size size))
+        resized? (and sized? (not= size-basis size))
+        spacing (if (string? spacing-input) (js/Number spacing-input) spacing-input)
+        spacing-valid? (captions/line-spacing? spacing)
         value (captions/text runs)
         blank? (str/blank? value)
         definition (m/alternative-definition base [:objects id])
@@ -3428,7 +3430,8 @@
                   (and inherit-size? (contains? (:style caption) :font-size)) (update :style dissoc :font-size)
                   (and inherit-size? (some :size runs))
                   (captions/with-runs (captions/compact (map #(dissoc % :size) runs)))
-                  resized? (captions/scale-type (:font-size (drawing/style base caption)) (/ size initial-size)))
+                  resized? (captions/scale-type (:font-size (drawing/style base caption)) (/ size size-basis))
+                  (and (contains? draft :spacing-input) spacing-valid?) (captions/with-line-spacing spacing))
         {:keys [step side original-side entry]} condition
         object (cond
                  blank? (if existing? caption (position-caption base nil caption condition))
@@ -3446,12 +3449,23 @@
                         (update-in (conj step side) (fnil conj []) entry))))]
     (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
             :error (cond (and definition blank?) "Enter a name for the R-group"
-                         (not (or inherit-size? sized?)) "Enter a positive text size")
+                         (and (contains? draft :size-input) (not (or inherit-size? sized?))) "Enter a positive text size"
+                         (not spacing-valid?) "Enter line spacing from 0.1 to 1638.35 pt")
             :preview preview :positioned (if condition object caption))))
 
 (defn change-caption-size [state value]
-  (let [{:keys [runs anchor]} (:text-edit state)]
-    (preview-caption (assoc-in state [:text-edit :size-input] value) runs anchor)))
+  (let [{:keys [runs anchor size-basis base caption]} (:text-edit state)
+        basis (or size-basis (some :size runs) (:font-size (drawing/style base caption)))]
+    (preview-caption (update state :text-edit assoc :size-input value :size-basis basis) runs anchor)))
+
+(defn change-caption-spacing [state value]
+  (let [{:keys [runs anchor base positioned]} (:text-edit state)
+        input (if (= :fixed value)
+                (let [style (drawing/style base positioned)
+                      height (:line-height (typography/layout style (captions/editing-runs positioned)))]
+                  (str (/ (js/Math.round (* 20 height)) 20)))
+                value)]
+    (preview-caption (assoc-in state [:text-edit :spacing-input] input) runs anchor)))
 
 (defn change-caption-anchor [state anchor]
   (preview-caption state (get-in state [:text-edit :runs]) anchor))

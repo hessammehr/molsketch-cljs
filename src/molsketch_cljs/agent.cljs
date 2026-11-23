@@ -135,10 +135,12 @@
                 (str (name key) " must be positive")))) value)
 
 (defn caption-properties [caption command]
-  (let [{:keys [text runs text-anchor formula]} command
+  (let [{:keys [text runs text-anchor formula line-spacing]} command
+        line-spacing (if (string? line-spacing) (keyword line-spacing) line-spacing)
         explicit-runs? (contains? command :runs)]
     (when (contains? command :formula)
       (require! (boolean? formula) "Caption formula must be true or false"))
+    (require! (captions/line-spacing? line-spacing) "Caption line spacing must be auto, variable, 0.1–1638.35 pt, or null")
     (when (contains? command :text)
       (require! (and (not explicit-runs?) (string? text) (not (str/blank? text)))
                 "Use nonempty caption text or styled runs"))
@@ -157,6 +159,7 @@
                    (contains? command :text) (captions/with-runs (captions/change-text (captions/editing-runs caption) text))
                    explicit-runs? (captions/with-runs (captions/compact runs))
                    (:style command) (update :style merge (style (:style command)))
+                   (contains? command :line-spacing) (captions/with-line-spacing line-spacing)
                    (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor")))
                    (some? formula) (assoc :formula-format? formula))
           edited (cond
@@ -323,7 +326,8 @@
    "stereochemistry" [:items :show]
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
-   "caption" [:id :pos :text :runs :style :text-anchor :formula] "set-caption" [:id :text :runs :style :text-anchor :formula]
+   "caption" [:id :pos :text :runs :style :text-anchor :formula :line-spacing]
+   "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]

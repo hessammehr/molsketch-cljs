@@ -105,7 +105,7 @@
         inherited (editor/change-caption-size edit "")
         placed (editor/apply-caption inherited)
         result (get-in (editor/document placed) [:objects 1])]
-    (is (= "13" (get-in edit [:text-edit :size-input])))
+    (is (= caption (get-in edit [:text-edit :positioned])))
     (is (= 11 (:font-size (drawing/style doc result))))
     (is (= {:color "#225566"} (:style result)))
     (is (= [{:text "H" :face 1} {:text "2" :face 32} {:text "O"}] (:runs result)))

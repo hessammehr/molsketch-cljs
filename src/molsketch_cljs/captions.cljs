@@ -13,6 +13,18 @@
 (defn text [runs]
   (apply str (map :text runs)))
 
+(def min-fixed-spacing 0.1)
+(def max-fixed-spacing 1638.35)
+
+(defn line-spacing? [spacing]
+  (or (contains? #{nil :auto :variable} spacing)
+      (and (number? spacing) (<= min-fixed-spacing spacing max-fixed-spacing))))
+
+(defn with-line-spacing [caption spacing]
+  (if (nil? spacing)
+    (cond-> caption (:style caption) (update :style dissoc :line-spacing))
+    (assoc-in caption [:style :line-spacing] spacing)))
+
 (defn scale-type [caption point-size factor]
   (cond-> (assoc-in caption [:style :font-size] (* point-size factor))
     (number? (get-in caption [:style :line-spacing])) (update-in [:style :line-spacing] * factor)

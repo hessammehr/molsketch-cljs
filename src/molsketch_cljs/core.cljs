@@ -1577,7 +1577,7 @@
     {:clipped? (or (< width desired-width) (< height desired-height))
      :entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
-             :font-size font-size :font-family (str (:font style) ", Arial, sans-serif")
+             :font-size font-size :font-family (typography/css-family (:font style))
              :text-align (name alignment) :padding-top (+ 3 extra-top)
              :transform (when rotated-box (str "rotate(" angle "deg)"))
              :transform-origin (when rotated-box (let [[dx dy] (v/displacement [left top] pivot)] (str dx "px " dy "px")))}
@@ -1763,7 +1763,7 @@
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
                                    {:prefer-above? (= :above (:side condition))
-                                    :control-height (if settings? 112 40)
+                                    :control-height (if settings? 134 40)
                                     :control-width (if settings? 336 218)
                                     :reserve-controls? true
                                     :rotated-caption (when-not enlarged? rotated-caption)
@@ -1773,10 +1773,14 @@
            :editing-caption (when (and (:clipped? layout) (not enlarged?) (not rotated-caption)) id))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
-                      {:keys [runs anchor existing? positioned condition size-input error base id remove?
+                      {:keys [runs anchor existing? positioned condition error base id remove?
                               formula? range restore-range typing-face settings? drag] :as draft}
                       {:keys [entry controls value display-runs run-size style text-zoom]}]
   (let [atom-size (:font-size (drawing/style base {}))
+        size-input (:size-input draft (str (or run-size (:font-size style))))
+        spacing (:spacing-input draft (get-in positioned [:style :line-spacing]))
+        spacing-mode (cond (nil? spacing) "default" (keyword? spacing) (name spacing) :else "fixed")
+        fixed? (= "fixed" spacing-mode)
         definition (m/alternative-definition base [:objects id])
         submit-on-enter? (caption-enter-applies? draft)
         face-bits (:face typing-face (apply captions/face-at runs (sort range)))
@@ -1849,6 +1853,20 @@
                      :on-click #(do (swap! app-state editor/change-caption-size "")
                                     (some-> @caption-element .focus))}
             "Match labels"])
+         [:div.caption-size
+          [:label.caption-size "Line spacing"
+           [:select {:value spacing-mode :aria-label "Caption line spacing"
+                     :on-change #(let [mode (.-value (.-target %))
+                                       spacing (when-not (= mode "default") (keyword mode))]
+                                   (swap! app-state editor/change-caption-spacing spacing))}
+            [:option {:value "default"} "Default"]
+            [:option {:value "auto"} "Automatic"]
+            [:option {:value "variable"} "Variable"]
+            [:option {:value "fixed"} "Fixed (pt)"]]]
+          (when fixed?
+            [:input {:type "number" :step "any" :aria-label "Caption line spacing in points"
+                     :min captions/min-fixed-spacing :max captions/max-fixed-spacing :value (str spacing)
+                     :on-change #(swap! app-state editor/change-caption-spacing (.-value (.-target %)))}])]
          (when-not (or condition definition)
            (let [chemical-label (editor/interpretable-caption draft)]
              [:button {:type "button" :disabled (nil? chemical-label)

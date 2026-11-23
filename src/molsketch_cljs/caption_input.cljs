@@ -51,7 +51,7 @@
         {:keys [family bold? italic?]} (typography/font style run)
         [{:keys [y size]}] (:runs (typography/layout style [(assoc run :text "H")]))
         declaration (.-style span)]
-    (set! (.-fontFamily declaration) (str family ", Arial, sans-serif"))
+    (set! (.-fontFamily declaration) (typography/css-family family))
     (set! (.-fontSize declaration) (str (* zoom size) "px"))
     (set! (.-fontWeight declaration) (if bold? "bold" "normal"))
     (set! (.-fontStyle declaration) (if italic? "italic" "normal"))

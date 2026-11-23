@@ -7,13 +7,18 @@
 (defn font [style run]
   (let [name (or (:font run) (:font style) "Helvetica")
         lower (str/lower-case name)
-        family (if (str/includes? lower "arial") "Arial" "Helvetica")
+        family (cond (str/includes? lower "arial") "Arial"
+                     (re-find #"^times[ -]?new[ -]?roman" lower) "Times New Roman"
+                     :else "Helvetica")
         bold? (or (pos? (bit-and (:face run 0) 1)) (str/includes? lower "bold"))
         italic? (or (pos? (bit-and (:face run 0) 2)) (re-find #"italic|oblique" lower))
         face (cond (and bold? italic?) :bold-italic bold? :bold italic? :italic :else :regular)]
     {:metrics (get-in data/families [family face])
-     :family (if (re-find #"(?i)^(helvetica|arial)(?:[ -].*)?$" name) family name)
+     :family (if (re-find #"(?i)^(helvetica|arial|times[ -]?new[ -]?roman)(?:[ -].*)?$" name) family name)
      :bold? bold? :italic? italic?}))
+
+(defn css-family [family]
+  (str family (if (= family "Times New Roman") ", Times, serif" ", Arial, sans-serif")))
 
 (defn run-size [style run]
   (* (or (:size run) (:font-size style))
@@ -50,7 +55,10 @@
 
 (defn- script-offset [style run]
   (case (bit-and 96 (:face run 0))
-    32 (* (if (= "Arial" (:family (font style run))) 0.2119140625 0.23)
+    32 (* (case (:family (font style run))
+            "Arial" 0.2119140625
+            "Times New Roman" 0.21630859375
+            0.23)
           (or (:size run) (:font-size style)))
     64 (/ (cap-height style run) -2)
     0))
@@ -77,12 +85,11 @@
 (defn- automatic-font-height [style run]
   (let [{:keys [family metrics]} (font style run)
         {:keys [ascent descent line-gap units]} metrics
-        size (or (:size run) (:font-size style))
-        arial? (= "Arial" family)]
+        size (or (:size run) (:font-size style))]
     (* size (case (bit-and (:face run 0) 96)
               ;; ChemDraw uses a separate minimum for the two script styles.
-              32 (if arial? 1.309 1.175)
-              64 (if arial? 1.369 1.256)
+              32 (case family "Arial" 1.309 "Times New Roman" 1.3121 1.175)
+              64 (case family "Arial" 1.369 "Times New Roman" 1.3396 1.256)
               (/ (+ (- ascent descent) line-gap) units)))))
 
 (defn- ink-heights [{:keys [run y box]}]
@@ -277,7 +284,7 @@
   (let [layout (layout style runs)
         anchor (:text-anchor entity "start")
         base-font (font style {})]
-    [:text (cond-> {:x x :y y :fill (:color style) :font-family (str (:family base-font) ", Arial, sans-serif")
+    [:text (cond-> {:x x :y y :fill (:color style) :font-family (css-family (:family base-font))
                     :font-size (:font-size style) :style {:font-kerning "normal"} :xml-space "preserve"}
              (not (zero? (:rotation entity 0))) (assoc :transform (caption-transform [x y] (:rotation entity))))
      (map-indexed
@@ -285,7 +292,7 @@
         (let [f (font style run)
               offset (anchor-offset layout anchor line)]
           ^{:key i}
-          [:tspan {:x (+ x offset dx) :y (+ y dy) :font-family (str (:family f) ", Arial, sans-serif")
+          [:tspan {:x (+ x offset dx) :y (+ y dy) :font-family (css-family (:family f))
                    :font-size size :font-weight (if (:bold? f) "bold" "normal")
                    :font-style (if (:italic? f) "italic" "normal")
                    :text-decoration (when (pos? (bit-and (:face run 0) 4)) "underline")

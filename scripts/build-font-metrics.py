@@ -1,7 +1,7 @@
 """Regenerate numerical font metrics; fonts and outlines are never copied.
 
-Requires fontTools and the macOS Helvetica/Arial fonts. Normal builds use the
-committed table and do not run this development utility.
+Requires fontTools and the macOS Helvetica, Arial, and Times New Roman fonts.
+Normal builds use the committed table and do not run this development utility.
 """
 from pathlib import Path
 from fontTools.ttLib import TTCollection, TTFont
@@ -37,13 +37,20 @@ class InkMeasurements(BasePen):
             t = i / 64
             self.points.append(tuple((1-t)**3*start[k] + 3*t*(1-t)**2*first[k] + 3*t*t*(1-t)*second[k] + t**3*end[k] for k in range(2)))
 
+def supplemental_family(name):
+    root = Path('/System/Library/Fonts/Supplemental')
+    return {face: TTFont(root / f'{name}{suffix}.ttf') for face, suffix in {
+        'regular': '', 'bold': ' Bold', 'italic': ' Italic', 'bold-italic': ' Bold Italic',
+    }.items()}
+
+
 families = {
     'Helvetica': {face: fonts[name] for face, name in {
         'regular': 'Helvetica', 'bold': 'Helvetica-Bold',
         'italic': 'Helvetica-Oblique', 'bold-italic': 'Helvetica-BoldOblique'}.items()},
-    'Arial': {face: TTFont('/System/Library/Fonts/Supplemental/' + name) for face, name in {
-        'regular': 'Arial.ttf', 'bold': 'Arial Bold.ttf',
-        'italic': 'Arial Italic.ttf', 'bold-italic': 'Arial Bold Italic.ttf'}.items()}}
+    'Arial': supplemental_family('Arial'),
+    'Times New Roman': supplemental_family('Times New Roman'),
+}
 
 lines = ['(ns molsketch-cljs.font-data)', '',
          ';; Advances, axis/rotated ink bounds, and kerning in font units; no outlines.',
@@ -65,9 +72,10 @@ for family, faces in families.items():
             numbers = ' '.join(f'{v:.6f}'.rstrip('0').rstrip('.') if v else '0' for v in values)
             lines.append(f'   {cp} [{numbers}]')
         lines.append('  } :supports {')
-        # Chemical labels use these characters. Other glyphs retain axis bounds.
+        # Detailed rotation data is used for the two standard chemical label
+        # families. The serif caption face uses axis bounds.
         for cp, name in chosen.items():
-            if not (33 <= cp <= 126 or cp in {0x2022, 0x2212}):
+            if family == 'Times New Roman' or not (33 <= cp <= 126 or cp in {0x2022, 0x2212}):
                 continue
             pen = InkMeasurements(glyphs)
             glyphs[name].draw(pen)

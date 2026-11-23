@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML
+ CreationProgram="ChemDraw 18.0.0.231"
+ Name="spacing-resaved-fcfrlU.cdxml"
+ BoundingBox="35.48 35.55 240.88 144.55"
+ WindowPosition="0 0"
+ WindowSize="0 0"
+ FractionalWidths="yes"
+ InterpretChemically="yes"
+ ShowAtomQuery="yes"
+ ShowAtomStereo="no"
+ ShowAtomEnhancedStereo="yes"
+ ShowAtomNumber="no"
+ ShowResidueID="no"
+ ShowBondQuery="yes"
+ ShowBondRxn="yes"
+ ShowBondStereo="no"
+ ShowTerminalCarbonLabels="no"
+ ShowNonTerminalCarbonLabels="no"
+ HideImplicitHydrogens="no"
+ LabelFont="21"
+ LabelSize="10"
+ LabelFace="96"
+ CaptionFont="21"
+ CaptionSize="10"
+ HashSpacing="1.93"
+ MarginWidth="1.60"
+ LineWidth="0.91"
+ BoldWidth="2"
+ BondLength="14.40"
+ BondSpacing="18"
+ ChainAngle="120"
+ LabelJustification="Auto"
+ CaptionJustification="Left"
+ AminoAcidTermini="HOH"
+ ShowSequenceTermini="yes"
+ ShowSequenceBonds="yes"
+ ShowSequenceUnlinkedBranches="no"
+ ResidueWrapCount="40"
+ ResidueBlockCount="10"
+ ResidueZigZag="yes"
+ NumberResidueBlocks="no"
+ PrintMargins="36 36 36 36"
+ MacPrintInfo="000300000048004800000000030F022FFFEEFFEE033802410367057B03DF000200000048004800000000030F022F000100000064000000010001010100000001270F000100010000000000000000000000000002001901900000000000400000000000000000000100000000000000000000000000000000"
+ ChemPropName=""
+ ChemPropFormula="Chemical Formula: "
+ ChemPropExactMass="Exact Mass: "
+ ChemPropMolWt="Molecular Weight: "
+ ChemPropMOverZ="m/z: "
+ ChemPropAnalysis="Elemental Analysis: "
+ ChemPropBoilingPt="Boiling Point: "
+ ChemPropMeltingPt="Melting Point: "
+ ChemPropCritTemp="Critical Temp: "
+ ChemPropCritPres="Critical Pres: "
+ ChemPropCritVol="Critical Vol: "
+ ChemPropGibbs="Gibbs Energy: "
+ ChemPropLogP="Log P: "
+ ChemPropMR="MR: "
+ ChemPropHenry="Henry&apos;s Law: "
+ ChemPropEForm="Heat of Form: "
+ ChemProptPSA="tPSA: "
+ ChemPropID=""
+ ChemPropFragmentLabel=""
+ color="0"
+ bgcolor="1"
+ RxnAutonumberStart="1"
+ RxnAutonumberConditions="no"
+ RxnAutonumberStyle="Roman"
+ RxnAutonumberFormat="(#)"
+><colortable>
+<color r="1" g="1" b="1"/>
+<color r="0" g="0" b="0"/>
+</colortable><fonttable>
+<font id="21" charset="x-mac-roman" name="Helvetica"/>
+<font id="563" charset="x-mac-roman" name="Times New Roman"/>
+</fonttable><page
+ id="18"
+ BoundingBox="0 0 523 770"
+ HeaderPosition="36"
+ FooterPosition="36"
+ PrintTrimMarks="yes"
+ HeightPages="1"
+ WidthPages="1"
+><fragment
+ id="16"
+ BoundingBox="35.48 35.55 65.32 61.39"
+ Z="1"
+><n
+ id="1"
+ p="36 48.47"
+ Z="2"
+/><n
+ id="2"
+ p="43.20 60.94"
+ Z="3"
+/><n
+ id="3"
+ p="57.60 60.94"
+ Z="4"
+/><n
+ id="4"
+ p="64.80 48.47"
+ Z="5"
+/><n
+ id="5"
+ p="57.60 36"
+ Z="6"
+/><n
+ id="6"
+ p="43.20 36"
+ Z="7"
+/><b
+ id="7"
+ Z="8"
+ B="1"
+ E="2"
+/><b
+ id="8"
+ Z="9"
+ B="2"
+ E="3"
+/><b
+ id="9"
+ Z="10"
+ B="3"
+ E="4"
+/><b
+ id="10"
+ Z="11"
+ B="4"
+ E="5"
+/><b
+ id="11"
+ Z="12"
+ B="5"
+ E="6"
+/><b
+ id="12"
+ Z="13"
+ B="6"
+ E="1"
+/></fragment><t
+ id="13"
+ p="53.20 86.47"
+ BoundingBox="53.38 73.37 116.21 144.55"
+ Z="14"
+ InterpretChemically="no"
+ LineHeight="auto"
+ LineStarts="8 11 14 16"
+><s font="21" size="18" color="0">Uniform
+Wg
+yp
+Ab</s></t><t
+ id="14"
+ p="180.40 86.47"
+ BoundingBox="180.50 73.97 240.88 136.52"
+ Z="15"
+ InterpretChemically="no"
+ CaptionLineHeight="variable"
+ LineStarts="9 12 15 17"
+><s font="563" size="18" color="0">Varied g
+Wg
+yp
+Ab</s></t></page></CDXML>

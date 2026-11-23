@@ -671,6 +671,23 @@
     (is (= 12 (get-in renamed [:objects 1 :style :font-size])))
     (is (= (:selection context) selection))))
 
+(deftest author-and-reset-caption-spacing-through-commands
+  (let [context (agent/execute {:document m/blank :selection #{} :ids {}}
+                               {:op "caption" :id "heading" :pos [30 30] :text "Hg\nWg\nyp\nAb"
+                                :line-spacing "auto" :style {:font "Times New Roman" :font-size 18}})
+        id (second (get-in context [:ids "heading"]))
+        edit {:op "set-caption" :id "heading"}
+        spacing #(get-in % [:document :objects id :style :line-spacing])]
+    (is (= :auto (spacing context)))
+    (doseq [[input expected] [["variable" :variable] [19.35 19.35] [nil nil]]]
+      (let [updated (agent/execute context (assoc edit :line-spacing input))]
+        (is (= expected (spacing updated)))
+        (is (= "Hg\nWg\nyp\nAb" (get-in updated [:document :objects id :text])))
+        (is (= [30 30] (get-in updated [:document :objects id :pos])))))
+    (doseq [invalid [0.05 1638.4 "fixed" "19.35" true]]
+      (is (thrown-with-msg? js/Error #"Caption line spacing must be"
+            (agent/execute context (assoc edit :line-spacing invalid)))))))
+
 (deftest place-a-condition-clear-of-either-side-of-a-curved-reaction
   (let [arrow {:kind :arrow :from [28 60] :to [128 60] :control [78 -80]}
         document (assoc m/blank :nodes {1 {:pos [0 60]} 2 {:pos [154 60]}}
