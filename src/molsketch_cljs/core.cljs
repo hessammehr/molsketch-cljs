@@ -1222,6 +1222,13 @@
                           :height (+ (- b t) (* 2 padding)) :rx padding
                           :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))))
 
+(defn- selection-region [tag geometry colour]
+  (let [attrs (assoc geometry :vector-effect "non-scaling-stroke" :stroke-linejoin "round")]
+    [:g {:pointer-events "none"}
+     [tag (assoc attrs :fill "none" :stroke "white" :stroke-width 3 :stroke-opacity 0.85)]
+     [tag (assoc attrs :stroke colour :stroke-width 1 :stroke-dasharray "4 4"
+                      :fill colour :fill-opacity 0.06)]]))
+
 (defn overlay [document state fill-target]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -1456,12 +1463,11 @@
                        (when (reaction-edit/linkable-arrow? document id) " · ⌘/Ctrl links a reaction step"))))]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
-       [:rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))
-               :stroke-dasharray "2 2" :stroke region-colour :fill region-colour :fill-opacity 0.06}]))
+       (selection-region :rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))}
+                         region-colour)))
    (when (= :lasso (get-in state [:gesture :mode]))
-     [:polygon {:points (drawing/points (get-in state [:gesture :points]))
-                :stroke-dasharray "2 2" :stroke region-colour :fill region-colour
-                :fill-rule "evenodd" :fill-opacity 0.06}])]))
+     (selection-region :polygon {:points (drawing/points (get-in state [:gesture :points])) :fill-rule "evenodd"}
+                       region-colour))]))
 
 (def arrangement-options
   [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]

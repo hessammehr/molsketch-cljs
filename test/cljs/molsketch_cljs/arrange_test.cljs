@@ -522,6 +522,13 @@
     (is (empty? (selection/lasso document notch)))
     (is (= #{[:objects 1]} (selection/lasso document [[-5 -5] [100 -5] [100 5] [-5 5]])))))
 
+(deftest lasso-must-enclose-the-width-of-a-reaction-shaft
+  (let [arrow {:kind :arrow :from [0 0] :to [96 0] :head :none :style {:line-width 4}}
+        document (assoc-in m/blank [:objects 1] arrow)
+        trace (fn [top] [[-5 top] [100 top] [100 5] [-5 5]])]
+    (is (empty? (selection/lasso document (trace -1))))
+    (is (= #{[:objects 1]} (selection/lasso document (trace -3))))))
+
 (deftest region-selection-follows-svg-paint-and-transparent-holes
   (let [[artwork] (svg-artwork/from-source
                    (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='100pt' viewBox='0 0 100 100'>"

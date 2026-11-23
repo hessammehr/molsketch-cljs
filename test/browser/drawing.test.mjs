@@ -11513,6 +11513,123 @@ test("keep the lasso preview and its selection in sync when a trace doubles back
   assert.equal(await selected.locator("[data-bond]").count(), 6);
 });
 
+test("lasso the painted frame of a shape without filling its transparent centre", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 520], ["Ring", 730], ["5-ring", 940]]) {
+    await tool(name);
+    await click(x, 340);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([520, 340], [730, 340]);
+  await drag([730, 340], [940, 340]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const chemistry = await lineGeometry(canvas);
+  const reaction = canvas.locator('path[fill="none"][stroke-width]');
+  const endpoints = () => reaction.evaluateAll(paths => paths.map(path => {
+    const a = path.getPointAtLength(0);
+    const b = path.getPointAtLength(path.getTotalLength());
+    return [a.x, a.y, b.x, b.y];
+  }));
+  const shafts = await endpoints();
+  assert.equal(shafts.length, 2);
+
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await (await openColours(tools, "Drawing colour")).getByRole("button", { name: "#3B7E88", exact: true }).click();
+  await drag([90, 220], [328, 450]);
+  const shape = canvas.locator("[data-shape]");
+  const highlight = canvas.locator("[data-shape-highlight]");
+  const box = async () => shape.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x, y, width, height];
+  });
+  const original = await box();
+  await tool("Lasso");
+  const outer = [[55, 170], [370, 170], [370, 490], [55, 490], [55, 170]];
+  const withHole = [...outer, [143, 266], [271, 266], [271, 405], [143, 405], [143, 266], outer[0]];
+  async function trace(vertices) {
+    await page.mouse.move(...await point(vertices[0]));
+    await page.mouse.down();
+    for (const vertex of vertices.slice(1)) await page.mouse.move(...await point(vertex));
+    await page.waitForFunction(() => document.querySelector('polygon[fill-opacity="0.06"]')?.points.length >= 5);
+  }
+  await trace(withHole);
+  const region = canvas.locator('polygon[fill="#367d80"][fill-opacity="0.06"]');
+  const visible = client => region.evaluate((polygon, [x, y]) => polygon.isPointInFill(
+    new DOMPoint(x, y).matrixTransform(polygon.getScreenCTM().inverse())), client);
+  assert.equal(await visible(await point([207, 334])), false);
+  assert.equal(await visible(await point([110, 334])), true);
+  assert.equal(await highlight.count(), 1, "the retraced connector leaves the whole painted outline selected");
+  await screenshot(page, "lasso-hollow-frame.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await highlight.waitFor({ state: "detached" });
+
+  const options = page.getByRole("menu", { name: "Shape options", exact: true });
+  async function shapeStyle(action) {
+    await page.mouse.click(...await point([90, 330]), { button: "right" });
+    await options.getByRole("menuitem", { name: action, exact: true }).click();
+    await options.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  await shapeStyle("Use bold outline");
+  assert.ok(Number(await shape.getAttribute("stroke-width")) > 1);
+  await click(1080, 620);
+  await tool("Lasso");
+  await trace([[89, 170], ...outer.slice(1, 3), [89, 490], [89, 170]]);
+  await page.mouse.up();
+  await region.waitFor({ state: "detached" });
+  assert.equal(await highlight.count(), 0, "the cut clips bold ink outside the centreline");
+
+  await tool("Select");
+  await shapeStyle("Fill shape");
+  await click(1080, 620);
+  await tool("Lasso");
+  await trace(withHole);
+  assert.equal(await highlight.count(), 0, "the same hole now cuts painted fill");
+  assert.equal(await region.getAttribute("vector-effect"), "non-scaling-stroke");
+  const halo = canvas.locator('polygon[stroke="white"][fill="none"]');
+  assert.equal(await halo.getAttribute("points"), await region.getAttribute("points"));
+  await screenshot(page, "lasso-filled-frame-cutout.png");
+  await page.mouse.up();
+  await region.waitFor({ state: "detached" });
+  assert.equal(await highlight.count(), 0);
+
+  await trace(outer);
+  await page.mouse.up();
+  await highlight.waitFor();
+  await tool("Select");
+  await drag([208, 330], [294, 309]);
+  const moved = await box();
+  assert.notEqual(moved[0], original[0]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await box(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await box(), moved);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  assert.deepEqual(await endpoints(), shafts);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await saveChainFixture(page, tools, "lasso-painted-frame", format);
+    if (format === "cdxml") assert.equal((source.buffer.toString().match(/<step\b/g) ?? []).length, 2);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const actualBonds = await lineGeometry(canvas);
+    const actualShafts = await endpoints();
+    assert.equal(actualBonds.length, chemistry.length);
+    assert.equal(actualShafts.length, shafts.length);
+    actualBonds.forEach((bond, i) => bond.forEach((value, j) => near(value, chemistry[i][j], 0.02)));
+    actualShafts.forEach((shaft, i) => shaft.forEach((value, j) => near(value, shafts[i][j], 0.02)));
+    (await box()).forEach((value, index) => near(value, moved[index], 0.02));
+  }
+});
+
 test("subtract a grouped control from a reaction with the rectangle and lasso", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 390], ["Ring", 646]]) {
