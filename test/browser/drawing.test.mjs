@@ -16515,11 +16515,12 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
     await radius.waitFor();
     assert.equal(await canvas.locator("[data-transform-frame]").count(), 0);
   };
-  const waitRadius = value => page.waitForFunction(expected => {
+  const waitCircle = (radius, width, tolerance = 1e-5) => page.waitForFunction(({ radius, width, tolerance }) => {
     const marks = [...document.querySelectorAll("svg.canvas [data-delocalized] circle")];
     const first = marks.sort((a, b) => a.cx.baseVal.value - b.cx.baseVal.value)[0];
-    return first && Math.abs(first.r.baseVal.value - expected) < 1e-5;
-  }, value);
+    return first && Math.abs(first.r.baseVal.value - radius) < tolerance &&
+      Math.abs(Number(first.getAttribute("stroke-width")) - width) < tolerance;
+  }, { radius, width, tolerance });
 
   await begin();
   await radius.fill("30");
@@ -16528,14 +16529,14 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
   assert.deepEqual(await geometry(), before);
   await radius.fill("5.7");
   await width.fill("1.25");
-  await waitRadius(5.7);
+  await waitCircle(5.7, 1.25);
   const after = await geometry();
   near(after[0][3], 1.25);
   assert.deepEqual(after[1], before[1]);
   await preview.getByRole("button", { name: "Before", exact: true }).click();
-  await waitRadius(before[0][2]);
+  await waitCircle(before[0][2], before[0][3]);
   await preview.getByRole("button", { name: "After", exact: true }).click();
-  await waitRadius(5.7);
+  await waitCircle(5.7, 1.25);
   await screenshot(page, "adjust-fused-circle.png");
   await radius.press("Escape");
   await preview.waitFor({ state: "hidden" });
@@ -16544,25 +16545,26 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
   await begin();
   await radius.fill("5.7");
   await width.fill("1.25");
+  await waitCircle(5.7, 1.25);
   await apply.click();
   await preview.waitFor({ state: "hidden" });
   await canvas.press("ControlOrMeta+z");
-  await waitRadius(before[0][2]);
+  await waitCircle(before[0][2], before[0][3]);
   await canvas.press("ControlOrMeta+Shift+z");
-  await waitRadius(5.7);
+  await waitCircle(5.7, 1.25);
   await begin();
   await preview.getByRole("button", { name: "Reset", exact: true }).click();
-  await waitRadius(before[0][2]);
+  await waitCircle(before[0][2], before[0][3]);
   assert.deepEqual(await geometry(), before);
   await preview.getByRole("button", { name: "Cancel" }).click();
-  await waitRadius(5.7);
+  await waitCircle(5.7, 1.25);
 
   await page.mouse.move(...await point(centre));
   await page.mouse.wheel(0, 1600);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.6);
   await begin();
   await preview.getByRole("button", { name: "Cancel" }).click();
-  await waitRadius(5.7);
+  await waitCircle(5.7, 1.25);
 
   const file = tools.getByText("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "adjust-fused-circle", format);
@@ -16572,7 +16574,7 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
     await tools.locator("input[type=file]").setInputFiles(exported);
     await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
     await countBonds(11);
-    await waitRadius(5.7);
+    await waitCircle(5.7, 1.25, 0.002);
     const opened = await geometry();
     for (let i = 0; i < opened.length; i++) {
       near(opened[i][2], after[i][2], 0.002);
