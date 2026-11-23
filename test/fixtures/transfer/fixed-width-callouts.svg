@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120pt" height="60pt" viewBox="0 0 120 60">
+  <style>.callout { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke }</style>
+  <defs><clipPath id="plot"><rect x="5" y="5" width="110" height="50"/></clipPath></defs>
+  <rect x="5" y="5" width="110" height="50" fill="#f1f5eb"/>
+  <g clip-path="url(#plot)">
+    <path class="callout" transform="translate(5 24) scale(3 2)" d="M-4 0 H40" stroke="#21773f"/>
+    <path class="callout" transform="translate(95 8) scale(4 2)" d="M0 0 V22" stroke="#b13535"/>
+    <path class="callout" transform="translate(8 43) scale(2 3)" d="M0 0 C8 -3 12 -3 20 0"
+          stroke="#395680" stroke-dasharray="6 3" stroke-linecap="round"/>
+  </g>
+</svg>

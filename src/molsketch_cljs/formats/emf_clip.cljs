@@ -8,6 +8,7 @@
             [molsketch-cljs.util :as v]))
 
 (def ^:private tolerance 0.004)
+(def ^:private css-pixel-in-points (/ 72 96))
 
 (defn- scale-bound [[a b c d]]
   ;; Frobenius norm bounds the greatest stretch of any direction.
@@ -80,7 +81,8 @@
 (defn- path-ink-bounds [{:keys [matrix segments style]}]
   (when-let [box (svg/path-bounds matrix segments)]
     (let [radius (if (some style [:stroke :stroke-gradient :stroke-pattern])
-                 (* (scale-bound matrix) (:stroke-width style) 0.5
+                 (* (if (:non-scaling-stroke? style) css-pixel-in-points (scale-bound matrix))
+                    (:stroke-width style) 0.5
                     (case (:stroke-linejoin style)
                       "round" (if (= "square" (:stroke-linecap style)) (js/Math.sqrt 2) 1)
                       "bevel" (js/Math.sqrt 2)
@@ -298,9 +300,21 @@
 
 (defn- stroke-region [{:keys [matrix segments style]}]
   (let [error (/ tolerance (scale-bound matrix))
-        dashes (stroke/dashed-contours (contours segments error) style)
-        polygons (outline dashes style error)]
-    (into-array (map #(integer-path (map (comp (partial svg/project matrix) point) (array-seq %)))
+        local-paths (contours segments error)
+        fixed? (:non-scaling-stroke? style)
+        project (partial svg/project matrix)
+        ;; Compute fixed-width dashes and joins in the outer SVG viewport.
+        paths (if fixed? (map #(update % :points (partial mapv project)) local-paths) local-paths)
+        style (if fixed?
+                (-> style
+                    (update :stroke-width * css-pixel-in-points)
+                    (update :stroke-dashoffset * css-pixel-in-points)
+                    (update :stroke-dasharray #(mapv (partial * css-pixel-in-points) %)))
+                style)
+        dashes (stroke/dashed-contours paths style)
+        polygons (outline dashes style (if fixed? tolerance error))
+        to-page (if fixed? point (comp project point))]
+    (into-array (map #(integer-path (map to-page (array-seq %)))
                      (array-seq polygons)))))
 
 (declare mask-region)
@@ -381,11 +395,11 @@
   (and (seq stroke-dasharray) (or (some? stroke-path-length) (not (zero? stroke-dashoffset))
                                  (some zero? stroke-dasharray))))
 
-(defn- stroke-items [{:keys [style matrix] :as item} clip vector-dashes? {:keys [warn!] :as options}]
+(defn- stroke-items [{:keys [style matrix] :as item} clip outline-stroke? {:keys [warn!] :as options}]
   (let [{:keys [stroke stroke-gradient stroke-pattern]} style]
     (try
       (cond
-        (or stroke-gradient stroke-pattern (and stroke (or clip vector-dashes?)))
+        (or stroke-gradient stroke-pattern (and stroke (or clip outline-stroke?)))
         (paint-items (clipped-region (stroke-region item) clip) matrix stroke stroke-gradient stroke-pattern options)
         stroke [(update item :style dissoc :fill :fill-gradient :fill-pattern)])
       (catch cljs.core.ExceptionInfo error
@@ -396,10 +410,10 @@
   (when-let [bounds (path-ink-bounds item)]
     (when (or (nil? clip) (v/boxes-intersect? (:bounds clip) bounds))
       (let [clip (when (and clip (not (covers? clip bounds))) clip)
-            vector-dashes? (vector-dashes? style)]
-        (if (or clip vector-dashes? (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
+            outline-stroke? (or (:non-scaling-stroke? style) (vector-dashes? style))]
+        (if (or clip outline-stroke? (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
           (let [fills (fill-items item clip options)
-                strokes (stroke-items item clip vector-dashes? options)]
+                strokes (stroke-items item clip outline-stroke? options)]
             (if (:stroke-first? style) (concat strokes fills) (concat fills strokes)))
           [item])))))
 

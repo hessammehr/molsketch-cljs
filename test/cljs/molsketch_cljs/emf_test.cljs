@@ -214,6 +214,25 @@
                 (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
         (rseq shapes)))
 
+(deftest non-scaling-strokes-retain-width-and-dashes-in-page-coordinates
+  (let [source [:g {:transform "translate(5 12) scale(5 3)"}
+                [:path {:d "M0 0H18" :fill "none" :stroke "#21773f" :stroke-width 2
+                        :stroke-dasharray "6 2" :vector-effect "non-scaling-stroke"}]
+                [:path {:d "M10 3V10" :fill "none" :stroke "#b13535" :stroke-width 2
+                        :vector-effect "non-scaling-stroke"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! emf-svg/measure-text)
+        paint (partial shade-at (emf-clip/prepare scene warn! emf-svg/measure-text))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
+    (doseq [[position colour] [[[8 12.74] [33 119 63]]
+                               [[8 12.76] nil]
+                               [[10 12] nil]
+                               [[12 12] [33 119 63]]
+                               [[55.74 27] [177 53 53]]
+                               [[55.76 27] nil]]]
+      (is (= colour (paint position)) (str position))
+      (is (= (some? colour) (v/inside-polygon? edges position)) (str position)))))
+
 (deftest binary-svg-masks-agree-in-vector-transfer-and-picking
   (let [source [:g {:transform "translate(10 20)"}
                 [:defs

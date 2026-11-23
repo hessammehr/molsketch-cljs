@@ -1156,6 +1156,12 @@ test("export clipped and dashed SVG gradient strokes as vectors", t => checkVect
   minimumColours: 45,
 }));
 
+test("export fixed-width strokes under nonuniform SVG transforms", t => checkVectorClipExport(t, {
+  fixture: "fixed-width-callouts.svg", filename: "Benzene beside fixed-width callouts",
+  sourceSelector: "path[vector-effect=non-scaling-stroke]", clipCount: 2,
+  fillColours: [0x3f7721, 0x3535b1, 0x805639],
+}));
+
 test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const name = "stylesheet-chart";

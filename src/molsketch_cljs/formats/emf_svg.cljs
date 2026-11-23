@@ -337,8 +337,6 @@
         dash (when (and (some pos? dash) (every? #(<= 0 %) dash))
                (if (odd? (count dash)) (into dash dash) dash))
         path-length (when-let [length (:pathLength attrs)] (length-in length 1))]
-    (when (and stroke (= "non-scaling-stroke" (:vector-effect attrs)))
-      (warn! "SVG non-scaling strokes"))
     (when (and dash (= 0 path-length))
       (warn! "SVG dashes with a zero pathLength"))
     (merge (path-paint context segments :fill) stroke
@@ -346,6 +344,7 @@
             :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
             :stroke-dasharray dash :stroke-dashoffset (length-in (:stroke-dashoffset style) scale)
             :stroke-path-length path-length :fill-rule (:fill-rule style)
+            :non-scaling-stroke? (and stroke (= "non-scaling-stroke" (:vector-effect attrs)))
             :stroke-first? (= "stroke" (first (filter #{"stroke" "fill"}
                                                        (str/split (:paint-order style "normal") #"\s+"))))})))
 
