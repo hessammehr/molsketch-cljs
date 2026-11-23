@@ -871,7 +871,7 @@
                 (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state)
                 (:sdf-edit @app-state))
     (let [alt? (.-altKey event)
-          key (or (when alt? (second (re-matches #"(?:Digit|Numpad)([0-3])" (or (.-code event) ""))))
+          key (or (when alt? (second (re-matches #"(?:Digit|Numpad)([0-39])" (or (.-code event) ""))))
                   (.-key event))
           lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
@@ -1052,7 +1052,7 @@
                                 (swap! app-state editor/sprout-bond (second (first selection)) nil alt?)
                                 (message! session "Point at an atom to add a single bond")))
                            true)
-            (= key "9") (do (when-not (.-repeat event) (swap! app-state editor/branch-shortcut)) true)
+            (= key "9") (do (when-not (.-repeat event) (swap! app-state editor/branch-shortcut alt?)) true)
             bond-properties
             (do (when-not (.-repeat event)
                   (swap! app-state editor/bond-shortcut bond-properties alt?)) true)
@@ -1304,6 +1304,7 @@
         existing-bond (get-in state [:gesture :bond-target :bond])
         painting-bond? (or existing-bond (get-in state [:gesture :painted-bonds]))
         menu (:item-menu state)
+        branch-preview? (:add-branches? menu)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
         region-colour (if (get-in state [:gesture :subtract-selection?]) "#B53D36" "#367d80")
@@ -1315,15 +1316,15 @@
                    editing-arrow #{[:objects editing-arrow]}
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
                    :else
-                   (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join? (:math-edit state)
+                   (when-not (or bridge? erase? painting-element? painting-bond? menu-target branch-preview? drop-join? (:math-edit state)
                                  placing-template? (#{:ring :ring-fill} (:tool state)))
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
-        linked-arrow (:id (editor/selected-following-step state))
+        linked-arrow (when-not branch-preview? (:id (editor/selected-following-step state)))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
-        frame (when-not (or (seq editing-bonds) editing-arrow (:math-edit state))
+        frame (when-not (or (seq editing-bonds) editing-arrow (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame state)]
                   (cond-> frame condition-drop (assoc :outline-only? true))))
-        [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
+        [active-arrow active-grip] (when-not (or frame branch-preview?) (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (cond
                 (every? #(= :bonds (first %)) selected) selected
@@ -1344,13 +1345,15 @@
               :data-erase-target (when erase? (name (:symbol mark)))
               :stroke (when erase? "#B53D36")}
           (text-highlight (into a b) zoom nil (if erase? "#B53D36" "#367d80"))])))
-   (when-let [bond (when-not (:existing? bond-preview) (:bond bond-preview))]
-     (let [[_ _ strokes] (drawing/bond (:document bond-preview) bond)]
-       [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
-   (when-let [{:keys [stroke obstacles] obstacle-source :document} (or (get-in state [:gesture :bond-collision])
-                                                                     (:bond-collision bond-preview))]
+   (when-not (:existing? bond-preview)
+     (when-let [bonds (or (:bonds bond-preview) (some-> (:bond bond-preview) vector))]
+       [:g {:data-bond-hover-preview true :opacity 0.52}
+        (for [id bonds :let [[_ _ strokes] (drawing/bond (:document bond-preview) id)]]
+          ^{:key id} [:g strokes])]))
+   (when-let [{:keys [strokes obstacles] obstacle-source :document} (or (get-in state [:gesture :bond-collision])
+                                                                       (:bond-collision bond-preview))]
      [:g {:data-bond-preview "blocked"}
-      [:g {:opacity 0.65} (highlighted-bond-primitives stroke "#A86B00")]
+      [:g {:opacity 0.65} (mapcat #(highlighted-bond-primitives % "#A86B00") strokes)]
       (obstruction-overlay obstacle-source obstacles :data-bond-label :data-bond-artwork zoom)])
    (when existing-bond
      [:g {:data-existing-bond-target existing-bond}
@@ -4169,6 +4172,9 @@
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
              (when (editor/ring-fill-sampling? state) (tool-hint state))
+             (when (get-in state [:item-menu :add-branches?])
+               (or (get-in state [:bond-hover-preview :error])
+                   "Click to add branches · Alt allows overlap"))
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

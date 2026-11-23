@@ -35,18 +35,32 @@
                  [(/ (+ left right) 2) (/ (+ top bottom) 2)]))
     nil))
 
-(defn- position-style [canvas [client-x client-y]]
+(defn- position-style [canvas [client-x client-y] & [preview-y]]
   (let [box (.getBoundingClientRect canvas)
         width (.-width box) height (.-height box)
-        x (- client-x (.-left box)) y (min height (max 0 (- client-y (.-top box))))
-        above? (> y (/ height 2))]
-    {(if above? :bottom :top) (+ 5 (if above? (- height y) y))
+        x (- client-x (.-left box))
+        local-y #(min height (max 0 (- % (.-top box))))
+        [top bottom] (map local-y (or preview-y [client-y client-y]))
+        [top bottom] (if (< (max top (- height bottom)) 70)
+                       (repeat 2 (local-y client-y)) [top bottom])
+        above? (> top (- height bottom))]
+    {(if above? :bottom :top) (+ 5 (if above? (- height top) bottom))
      :left (max 6 (min (+ x 5) (- width 250)))
-     :max-height (max 48 (- (if above? y (- height y)) 11))}))
+     :max-height (max 48 (- (if above? top (- height bottom)) 11))}))
 
 (defn- client-position [canvas [x y]]
   (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
     [(.-x p) (.-y p)]))
+
+(defn- branch-preview-y [document target canvas]
+  (when (and (= :nodes (first target)) (not (get-in document (into target [:abbreviation :ports]))))
+    (try
+      (let [{:keys [document bonds]} (editor/build-branches document (second target) {:allow-overlap? true})
+            bounds (map #(drawing/bond-ink-box (drawing/bond document %)) bonds)
+            screen-y (mapcat (fn [[l t r b]]
+                               (map #(second (client-position canvas %)) [[l t] [r b]])) bounds)]
+        (when (seq screen-y) [(apply min screen-y) (apply max screen-y)]))
+      (catch :default _ nil))))
 
 (defn- nearby-crossings [document targets point view]
   (let [bonds (into #{} (keep (fn [[kind id]] (when (= kind :bonds) id))) targets)]
@@ -72,7 +86,7 @@
         (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
           (swap! state assoc :item-menu {:target target :targets targets :ring ring :circle-face circle-face
                                         :crossings (nearby-crossings document targets point (:view @state))
-                                        :style (position-style canvas position)})
+                                        :style (position-style canvas position (branch-preview-y document target canvas))})
           true)))))
 
 (defn open-keyboard! [state canvas]
@@ -94,8 +108,13 @@
   (change!)
   (when-not dialog? (some-> @svg-element .focus)))
 
+(defn- allow-overlap! [app-state event]
+  (when (= "Alt" (.-key event))
+    (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :allow-overlap?] (.-altKey event)) %))))
+
 (defn- key-down! [session event]
   (.stopPropagation event)
+  (allow-overlap! (:app-state session) event)
   (let [key (.-key event)
         root (.-currentTarget event)
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
@@ -114,6 +133,7 @@
 (defn- menu-attrs [{:keys [app-state] :as session} style label]
   {:role "menu" :aria-label label :style style
    :on-key-down #(key-down! session %)
+   :on-key-up #(allow-overlap! app-state %)
    :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                             (.contains (.-currentTarget %) (.-relatedTarget %)))
                (swap! app-state dissoc :item-menu))})
@@ -192,6 +212,20 @@
                  :on-click #(choose (fn [state] (editor/set-bond state {:double-side position})))}
         (second-stroke-icon angle position)])]))
 
+(defn- branch-sprout-action [app-state atom choose]
+  (let [preview! (fn [show? alt?]
+                   (swap! app-state
+                          #(if (:item-menu %)
+                             (cond-> (assoc-in % [:item-menu :add-branches?] show?)
+                               (some? alt?) (assoc-in [:item-menu :allow-overlap?] alt?))
+                             %)))]
+    [:button {:type "button" :role "menuitem" :title "9 · Alt allows overlap"
+              :on-pointer-enter #(preview! true (.-altKey %)) :on-focus #(preview! true nil)
+              :on-pointer-leave #(preview! false nil) :on-blur #(preview! false nil)
+              :on-click (fn [event]
+                          (choose (fn [] (swap! app-state editor/add-branches atom (.-altKey event))) false))}
+     "Add branches"]))
+
 (defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! branch-preview! stereo! cip! properties! chair!]
   (let [state @app-state
         document (editor/document state)
@@ -255,6 +289,8 @@
           [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
                     :on-click #(choose (fn [] (swap! app-state editor/adjust-charge delta)) false)}
            (str "Charge " sign)])])
+     (when (and atom? (not (:ports abbreviation)))
+       [branch-sprout-action app-state (second target) choose])
      (when center
        [:<>
         [:button {:type "button" :role "menuitem" :title "Shift+I"

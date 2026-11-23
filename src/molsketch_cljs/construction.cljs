@@ -242,6 +242,16 @@
         extended (drawing/reflow-imported-labels document connected [atom])]
     (cond-> extended space? (drawing/space-new-bond atom terminal))))
 
+(defn sprout-branches [document atom]
+  (let [properties {:order 1 :display :solid}
+        [branched tips] (reduce (fn [[doc tips] point]
+                                  [(extend-bond doc atom point properties false)
+                                   (conj tips (m/next-id doc))])
+                                [document []] (branch-positions document atom))]
+    {:document (reduce #(drawing/space-new-bond %1 atom %2) branched tips)
+     :atoms tips
+     :bonds (mapv #(edge-id branched atom %) tips)}))
+
 (defn bond-obstacles [document candidate id]
   (let [paint (vec (drawing/bond-paint-regions candidate id))
         ends (:nodes (get-in candidate [:bonds id]))]

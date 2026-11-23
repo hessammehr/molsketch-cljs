@@ -2577,31 +2577,37 @@
           (and (#{:wedge :hash :hollow :dative} display) at-end?)
           (assoc :display (opposite-bond-brush display)))))))
 
-(defn- check-bond-clearance [base drafted document id]
+(defn- check-bond-clearance [base drafted document ids]
   ;; Use the placed artwork when reaction layout moves a caption or reagent.
   (let [source (if (and (identical? (:nodes drafted) (:nodes document))
                         (identical? (:objects base) (:objects document))
                         (identical? (:groups base) (:groups document)))
                  base document)
-        obstacles (construction/bond-obstacles source document id)]
+        obstacles (reduce #(merge-with set/union %1 (construction/bond-obstacles source document %2)) {} ids)]
     (when-let [obstruction (arrange/branch-obstruction obstacles)]
-      (throw (ex-info (str "Bond would cross " obstruction)
-                      {:bond-collision {:stroke (drawing/bond document id) :obstacles obstacles :document source}})))))
+      (throw (ex-info (str (if (next ids) "Branches" "Bond") " would cross " obstruction)
+                      {:bond-collision {:strokes (mapv #(drawing/bond document %) ids)
+                                        :obstacles obstacles :document source}})))))
 
-(defn- construction-layout [base document check-bond]
+(defn- construction-layout [base document check-bonds]
   (let [drafted (mechanism-arrows/reflow-edited-ink base document)
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base drafted)]
-    (when check-bond (check-bond-clearance base drafted document check-bond))
+    (when (seq check-bonds) (check-bond-clearance base drafted document check-bonds))
     reflow))
+
+(defn build-branches [base atom {:keys [allow-overlap? colour]}]
+  (let [{:keys [document bonds] :as result} (construction/sprout-branches base atom)
+        document (colour-new-items {:drawing-colour colour} base document)]
+    (assoc result :document (:document (construction-layout base document (when-not allow-overlap? bonds))))))
 
 (defn- sprout-candidate [document atom properties allow-overlap?]
   (let [candidate (construction/sprout-bond document atom properties {:allow-overlap? allow-overlap?})
         id (construction/edge-id candidate atom (m/next-id document))]
-    {:document candidate :bond id :check-bond (when-not allow-overlap? id)}))
+    {:document candidate :bond id :check-bonds (when (and id (not allow-overlap?)) [id])}))
 
 (defn- sprout-preview [state base atom properties allow-overlap?]
-  (let [{:keys [document bond check-bond]} (sprout-candidate base atom properties allow-overlap?)]
-    {:bond bond :document (:document (construction-layout base (colour-new-items state base document) check-bond))}))
+  (let [{:keys [document bond check-bonds]} (sprout-candidate base atom properties allow-overlap?)]
+    {:bond bond :document (:document (construction-layout base (colour-new-items state base document) check-bonds))}))
 
 (defn- aim-bond [base doc a point view properties free?]
   (let [origin (get-in doc [:nodes a :pos])
@@ -2615,7 +2621,8 @@
                           (construction/extend-bond doc a end properties (not free?)))]
         (cond-> {:document candidate}
           join (assoc :connect-to join)
-          (not free?) (assoc :check-bond (construction/edge-id candidate a (or join (m/next-id doc)))))))))
+          (not free?) (assoc :check-bonds (when-let [id (construction/edge-id candidate a (or join (m/next-id doc)))]
+                                         [id])))))))
 
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties painted-bonds swept? dragged?]} gesture
@@ -2668,10 +2675,15 @@
   (when-not (editing? state)
     (let [base (document state)]
       (try
-        (if-let [{:keys [target stroke-position]} (:item-menu state)]
-          (let [[item side] stroke-position]
-            (when (and (= target item) (m/positionable-double? (get-in base item)))
-              (changed-bond-preview base (second item) {:double-side side})))
+        (if-let [{:keys [target stroke-position add-branches? allow-overlap?]} (:item-menu state)]
+          (if add-branches?
+            (let [colour (:drawing-colour state)
+                  atom (second target)]
+              (cached-bond-preview base [:add-branches atom allow-overlap? colour]
+                                   #(build-branches base atom {:allow-overlap? allow-overlap? :colour colour})))
+            (let [[item side] stroke-position]
+              (when (and (= target item) (m/positionable-double? (get-in base item)))
+                (changed-bond-preview base (second item) {:double-side side}))))
           (bond-brush-hover state base))
         (catch :default error (construction-error error))))))
 
@@ -3141,12 +3153,12 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target check-bond
+    (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target check-bonds
                   replaced-hydrogens condition-drop removed-maps?]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
-          {:keys [document] :as reflow} (construction-layout base document check-bond)]
+          {:keys [document] :as reflow} (construction-layout base document check-bonds)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
@@ -4802,23 +4814,20 @@
       (commit (dissoc state :message) document))
     (catch :default error (assoc state :message (:error (construction-error error))))))
 
-(defn branch-shortcut [state]
+(defn add-branches [state id & [allow-overlap?]]
+  (try
+    (let [{:keys [document]} (build-branches (document state) id
+                                          {:allow-overlap? allow-overlap? :colour (:drawing-colour state)})]
+      (commit (dissoc state :message) document))
+    (catch :default error (assoc state :message (:error (construction-error error))))))
+
+(defn branch-shortcut [state & [allow-overlap?]]
   (let [pointed (some->> (pointer-position state) (target state))
         selection (if pointed #{pointed} (active-selection state))
         [kind id :as item] (when (= 1 (count selection)) (first selection))]
     (case kind
-      :bonds (graft-ring state 6 false false item)
-      :nodes
-      (try
-        (let [base (document state)
-              properties {:order 1 :display :solid}
-              [branched tips] (reduce (fn [[doc tips] endpoint]
-                                        [(construction/extend-bond doc id endpoint properties false)
-                                         (conj tips (m/next-id doc))])
-                                      [base []] (construction/branch-positions base id))
-              spaced (reduce #(drawing/space-new-bond %1 id %2) branched tips)]
-          (commit state (colour-new-items state base spaced)))
-        (catch :default error (assoc state :message (.-message error))))
+      :bonds (graft-ring state 6 false allow-overlap? item)
+      :nodes (add-branches state id allow-overlap?)
       (assoc state :message "Point at an atom to sprout branches or at a bond to add a ring"))))
 
 (defn bond-shortcut [state properties & [allow-overlap?]]

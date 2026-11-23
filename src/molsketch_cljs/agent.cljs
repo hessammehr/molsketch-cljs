@@ -337,6 +337,7 @@
 (def command-keys
   {"select" [:items] "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
+   "add-branches" [:atom :atoms :bonds :allow-overlap]
    "join" [:from :to :id]
    "fuse-rings" [:from :to :id :fit]
    "copy-branch" [:bond :root :atom :angle :id]
@@ -478,6 +479,16 @@
                               (contains? command :join) (assoc :join (reference context :nodes (:join command))))
                     {:keys [document selection atoms]} (editor/build-chain document options)]
                 (-> context (assoc :document document :selection selection) (bind-id id :nodes (peek atoms))))
+      "add-branches" (let [atom (reference context :nodes (:atom command))
+                           overlap? (:allow-overlap command false)
+                           _ (require! (boolean? overlap?) "allow-overlap must be true or false")
+                           {:keys [document atoms bonds]} (editor/build-branches document atom {:allow-overlap? overlap?})
+                           selection (into (into #{} (map #(vector :nodes %) atoms))
+                                           (map #(vector :bonds %)) bonds)]
+                       (-> context
+                           (assoc :document document :selection selection)
+                           (bind-ids (:atoms command) :nodes atoms)
+                           (bind-ids (:bonds command) :bonds bonds)))
       "add-atom" (let [[document atom-id] (m/add-atom document (point (:pos command))
                                                     (atoms/update-node {} (atom-properties (or properties {}))
                                                                        (get-in document [:style :font])))]

@@ -20966,6 +20966,127 @@ test("route an attached chain past a printed atom label and keep its first bond"
   }
 });
 
+test("preview paired branches and keep the edit together when one exit is covered", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(395, 280);
+  await tool("Bond");
+  await drag([431, 280], [467, 280]);
+  await countBonds(7);
+  const atom = await lineEnd(canvas, 6, 2);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...atom);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  await page.mouse.move(...atom);
+  await canvas.press("9");
+  await countBonds(9);
+  const expected = await lineGeometry(canvas);
+  const panelCentre = await lineEnd(canvas, 7, 2);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  const panel = await dropTemplatePanel(page, canvas, panelCentre, 8, 8, false);
+  const position = await panel.getAttribute("transform");
+  await page.mouse.move(...atom);
+  await canvas.press("9");
+  await status.getByText(/Branches would cross foreground artwork/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  const blocked = canvas.locator('[data-bond-preview="blocked"]');
+  const ghost = canvas.locator("[data-bond-hover-preview] line");
+  const add = page.getByRole("menuitem", { name: "Add branches", exact: true });
+  const openAtomMenu = async () => {
+    await page.mouse.click(...atom, { button: "right" });
+    await add.waitFor();
+  };
+  await openAtomMenu();
+  await add.hover();
+  await blocked.locator("[data-bond-artwork]").waitFor();
+  assert.equal(await blocked.locator("line").count(), 2);
+  const menuY = await page.getByRole("menu", { name: "Atom options" }).boundingBox();
+  const strokesY = await blocked.locator("line").evaluateAll(lines =>
+    lines.map(line => { const box = line.getBoundingClientRect(); return [box.top, box.bottom]; }));
+  assert.ok(strokesY.every(([top, bottom]) => menuY.y >= bottom || menuY.y + menuY.height <= top));
+  await screenshot(page, "paired-branches-blocked.png");
+  await add.click();
+  await status.getByText(/Branches would cross foreground artwork/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await openAtomMenu();
+  await add.focus();
+  await blocked.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await ghost.nth(1).waitFor();
+  const proposed = await ghost.evaluateAll(lines =>
+    lines.map(line => ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+  assert.deepEqual(proposed, expected.slice(-2));
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await page.keyboard.press("Escape");
+  await add.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.mouse.move(...atom);
+  await canvas.dispatchEvent("keydown", { key: "ª", code: "Digit9", altKey: true });
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), expected);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+
+  const save = (format, name = "paired-branches-over-backdrop") => saveChainFixture(page, tools, name, format);
+  await save("svg", "paired-branches-covered");
+  await page.mouse.click(...panelCentre, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await openAtomMenu();
+  await add.hover();
+  await ghost.nth(1).waitFor();
+  await add.click();
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), expected);
+  assert.equal(await panel.getAttribute("transform"), position);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(9);
+  await screenshot(page, "paired-branches-over-backdrop.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  await save("svg", "before-paired-branches");
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const oxygen = snapshot.nodes.find(node => node.elem === "O").id;
+  const plan = { version: 1, base: snapshot.revision, commands: [
+    { op: "add-branches", atom: oxygen, atoms: ["one", "two"], bonds: ["first", "second"] },
+  ] };
+  await commands.getByLabel("Command plan").fill(JSON.stringify(plan));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  const after = commands.getByRole("img", { name: "After commands" });
+  const error = commands.getByRole("alert");
+  await after.or(error).first().waitFor();
+  assert.equal(await error.count(), 0, (await error.allTextContents()).join(" "));
+  await after.waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), expected);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await writeFile(resolve(folder, "paired-branches-plan.json"), JSON.stringify(plan));
+  const identity = "C[O+](C)C1CCCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(9);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("press 9 to sprout a pair of bonds in one undo step", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Bond");
