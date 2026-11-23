@@ -32983,17 +32983,26 @@ test("place a condition directly on each step of a drawn route", async t => {
   }, fraction);
   const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
   const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
-  const first = canvas.getByText("Oxidation", { exact: true });
+  const first = canvas.locator("text").filter({ hasText: /^Oxidation$/ });
+  const hiddenDraft = async caption => {
+    await caption.waitFor({ state: "attached" });
+    assert.equal(await caption.evaluate(text => getComputedStyle(text).opacity), "0");
+    assert.equal(await caption.getAttribute("aria-hidden"), "true");
+    assert.equal(await entry.isVisible(), true);
+  };
 
   await tool("Text");
   await page.mouse.move(...await onShaft(0));
   await page.getByRole("status").getByText(/Click to add a condition above the arrow/).waitFor();
   await page.mouse.click(...await onShaft(0));
   await entry.fill("Oxidation");
+  await hiddenDraft(first);
   const firstBox = await first.boundingBox();
   const [, arrowY] = await onShaft(0);
   assert.ok(firstBox.y + firstBox.height < arrowY - 6);
   await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await first.evaluate(text => getComputedStyle(text).opacity), "1");
   await canvas.press("Control+z");
   await first.waitFor({ state: "detached" });
   await canvas.press("Control+Shift+z");
@@ -33004,6 +33013,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.click();
   await entry.fill("Discard this draft");
+  await hiddenDraft(canvas.locator("text").filter({ hasText: /^Discard this draft$/ }));
   await entry.press("Escape");
   await addCondition.waitFor();
   await canvas.getByText("Discard this draft", { exact: true }).waitFor({ state: "detached" });
@@ -33012,6 +33022,8 @@ test("place a condition directly on each step of a drawn route", async t => {
   await entry.fill("K₂CO₃");
   await textSettings(dialog);
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  const carbonateDraft = canvas.locator("text").filter({ hasText: /^K₂CO₃$/ });
+  await hiddenDraft(carbonateDraft);
   await page.waitForFunction(() => {
     const canvas = document.querySelector("svg.canvas");
     const second = [...canvas.querySelectorAll("text")].find(node => node.textContent === "K₂CO₃");
@@ -33021,6 +33033,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   });
   await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
+  assert.equal(await carbonateDraft.evaluate(text => getComputedStyle(text).opacity), "1");
   await tool("Select");
   await page.mouse.click(...await point([1120, 440]));
   await screenshot(page, "condition-linked-route.png");
@@ -33469,6 +33482,23 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await page.mouse.wheel(0, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await tool("Select");
+
+  const nextArrow = canvas.locator('path[fill="none"][stroke-width]').nth(1);
+  await page.mouse.click(...await nextArrow.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const freshEntry = add.getByRole("textbox", { name: "Reaction condition" });
+  await freshEntry.fill("NaHCO3");
+  const draft = canvas.locator("text").filter({ hasText: /^NaHCO3$/ });
+  await draft.waitFor({ state: "attached" });
+  assert.equal(await draft.evaluate(text => getComputedStyle(text).opacity), "0");
+  assert.equal(await draft.getAttribute("aria-hidden"), "true");
+  assert.equal(await freshEntry.isVisible(), true);
+  await screenshot(page, "add-condition-at-fit-single-text.png");
+  await freshEntry.press("Escape");
+  await draft.waitFor({ state: "detached" });
 
   const dialog = page.getByRole("dialog", { name: "Edit caption" });
   const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });

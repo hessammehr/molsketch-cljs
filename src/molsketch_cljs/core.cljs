@@ -2029,8 +2029,9 @@
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
-           :editing-caption (when (and (:clipped? layout)
-                                       (not (or enlarged? rotated-caption (:entry-relocated? layout))))
+           :editing-caption (when (or (and condition (not existing?))
+                                      (and (:clipped? layout)
+                                           (not (or enlarged? rotated-caption (:entry-relocated? layout)))))
                               id))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
