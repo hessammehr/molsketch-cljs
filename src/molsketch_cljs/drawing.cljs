@@ -1665,10 +1665,18 @@
     {:box (v/points-box points) :contours [points] :edges edges
      :boundary (mapv #(vector % (v/segment-box % 0)) edges)}))
 
+(defonce ^:private arrow-ink-cache (js/WeakMap.))
+
 (defn arrow-paint-regions [document arrow]
-  (for [part (arrows/sampled-ink-paths arrow (style document arrow))
-        points (stroke/paint-polygons part)]
-    (paint-region points)))
+  (let [s (style document arrow)
+        cached (.get arrow-ink-cache arrow)]
+    (if (= s (:style cached))
+      (:regions cached)
+      (let [regions (for [part (arrows/sampled-ink-paths arrow s)
+                          points (stroke/paint-polygons part)]
+                      (paint-region points))]
+        (.set arrow-ink-cache arrow {:style s :regions regions})
+        regions))))
 
 (defonce ^:private shape-ink-cache (js/WeakMap.))
 

@@ -10122,9 +10122,18 @@ test("snap both reaction arrows while dragging their shared molecule and release
   await page.getByText("Reaction step linked", { exact: true }).waitFor();
   await drag([520, 290], [850, 290]);
   await angles([0, 0]);
+  await tool("Text");
+  await click(355, 290);
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const captionPosition = () => caption.evaluate(node =>
+    ["x", "y"].map(axis => Number(node.getAttribute(axis))));
   await tool("Select");
 
   const before = await lineGeometry(canvas);
+  const captionBefore = await captionPosition();
   await page.mouse.move(...await point([520, 290]));
   await page.mouse.down();
   await page.mouse.move(...await point([550, 382]), { steps: 5 });
@@ -10133,6 +10142,8 @@ test("snap both reaction arrows while dragging their shared molecule and release
   await page.mouse.move(...await point([575, 405]), { steps: 3 });
   await angles([15, -30]);
   const moved = await lineGeometry(canvas);
+  const captionMoved = await captionPosition();
+  assert.notDeepEqual(captionMoved, captionBefore);
   moved.forEach((line, i) => line.forEach((value, axis) => {
     const expected = i >= 9 && i < 18 ? [55, 115][axis % 2] / 2.5 : 0;
     near(value - before[i][axis], expected, 0.00005);
@@ -10150,9 +10161,11 @@ test("snap both reaction arrows while dragging their shared molecule and release
   await canvas.press("ControlOrMeta+z");
   await angles([0, 0]);
   assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual(await captionPosition(), captionBefore);
   await canvas.press("ControlOrMeta+Shift+z");
   await angles([15, -30]);
   assert.deepEqual(await lineGeometry(canvas), moved);
+  assert.deepEqual(await captionPosition(), captionMoved);
 
   const nextAngle = [direction(366, 82), direction(294, -82)];
   await page.keyboard.down("Meta");
@@ -10172,6 +10185,7 @@ test("snap both reaction arrows while dragging their shared molecule and release
     });
     await page.getByRole("status").getByText(new RegExp(`Opened snapped-reaction-follow\\.${format}`)).waitFor();
     await angles([15, -30]);
+    (await captionPosition()).forEach((value, axis) => near(value, captionMoved[axis], 0.03));
   }
   const { buffer } = await saveChainFixture(page, tools, "snapped-reaction-follow", "smiles");
   assert.equal(buffer.toString().trim(), "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1");

@@ -163,10 +163,12 @@
       visited)))
 
 (defn components [document]
-  (loop [remaining (set (keys (:nodes document))) result []]
-    (if-let [id (first (sort remaining))]
-      (let [ids (component document id)]
-        (recur (set/difference remaining ids) (conj result ids))) result)))
+  (second
+   (reduce (fn [[seen result :as state] id]
+             (if (seen id) state
+               (let [ids (component document id)]
+                 [(into seen ids) (conj result ids)])))
+           [#{} []] (sort (keys (:nodes document))))))
 
 (defn drawing-record [document]
   (cond-> {:name (:name document) :properties (:properties document)

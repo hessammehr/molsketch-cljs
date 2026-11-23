@@ -18,6 +18,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.polygon-clip :as polygon]
+            [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.reaction-edit :as edit]
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-geometry :as geometry]
@@ -30,6 +31,18 @@
             [molsketch-cljs.visual-fixtures :as fixtures]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
+
+(deftest participant-extents-update-when-cip-labels-become-available
+  (let [document (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [40 20]}})
+        document (m/connect document 1 2)
+        runtime (atom nil)]
+    (with-redefs [rdkit/loaded (fn [] @runtime)
+                  drawing/cip-label-layouts (fn [_]
+                                              (when @runtime
+                                                {[:nodes 1] {:box [[11 25] [24 31]]}}))]
+      (is (= [20 20 40 20] (get (geometry/participant-boxes document) #{1 2})))
+      (reset! runtime (js-obj))
+      (is (= [11 20 40 31] (get (geometry/participant-boxes document) #{1 2}))))))
 
 (defn connected [document start edges]
   (update document :bonds into (map-indexed (fn [i [a b order]] [(+ start i) {:nodes #{a b} :order (or order 1)}]) edges)))

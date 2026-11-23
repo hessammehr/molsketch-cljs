@@ -8,6 +8,7 @@
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.polygon-clip :as polygon]
+            [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.typography :as typography]
@@ -17,8 +18,18 @@
   (when-let [atom (first (m/selection-nodes document [item]))]
     (m/component document atom)))
 
+(defonce ^:private participant-box-cache (js/WeakMap.))
+
 (defn participant-boxes [document]
-  (into {} (map (fn [atoms] [atoms (drawing/bounds document atoms [])])) (m/components document)))
+  ;; A finished toolkit load can change CIP labels on the same snapshot.
+  (let [toolkit (rdkit/loaded)
+        cached (.get participant-box-cache document)]
+    (if (and cached (identical? toolkit (:toolkit cached)))
+      (:boxes cached)
+      (let [boxes (into {} (map (fn [atoms] [atoms (drawing/bounds document atoms [])]))
+                         (m/components document))]
+        (.set participant-box-cache document {:toolkit toolkit :boxes boxes})
+        boxes))))
 
 (defn- padded-box [[l t r b] margin]
   (v/segment-box [[l t] [r b]] margin))

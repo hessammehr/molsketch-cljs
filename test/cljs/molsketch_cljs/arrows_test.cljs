@@ -26,6 +26,16 @@
 (defn near? [a b] (< (abs (- a b)) 0.001))
 (defn near-point? [a b] (< (v/distance a b) 0.001))
 
+(deftest arrow-paint-uses-the-current-document-line-width
+  (let [arrow {:kind :arrow :from [0 0] :to [40 0] :head :none}
+        narrow (assoc-in m/blank [:style :line-width] 1)
+        wide (assoc-in narrow [:style :line-width] 6)
+        obstacle {:box [8 2 10 2.5]}
+        contact? (fn [document]
+                   (boolean (some #(drawing/ink-contact? % obstacle)
+                                  (drawing/arrow-paint-regions document arrow))))]
+    (is (= [false true false] (mapv contact? [narrow wide narrow])))))
+
 (def attached-arrow-drawing
   (merge m/blank
          {:nodes {1 {:pos [0 0] :elem :O} 2 {:pos [10 5]} 3 {:pos [30 5]}}
