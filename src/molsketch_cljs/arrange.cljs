@@ -1026,8 +1026,9 @@
           (when (or (seq labels) (seq artwork))
             {:nodes labels :objects artwork}))))))
 
-(defn branch-obstruction [{:keys [nodes objects]}]
+(defn branch-obstruction [{:keys [nodes objects mechanism-arrows]}]
   (cond (seq nodes) "an atom label"
+        (seq mechanism-arrows) "a mechanism arrow"
         (seq objects) "foreground artwork"))
 
 (defn- scale-artwork [document selection factor origin stationary]

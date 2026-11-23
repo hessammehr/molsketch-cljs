@@ -1,11 +1,13 @@
 (ns molsketch-cljs.cdxml-test
   (:require [cljs.test :refer-macros [async deftest is]]
+            [cljs.reader :as reader]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source-tree]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
@@ -31,6 +33,31 @@
        "</page></CDXML><!-- after -->\n"))
 
 (defn parsed [source] (xml/element-tree (.-documentElement (xml/parse source))))
+
+(deftest portable-drawings-reserve-hidden-ids-when-pasting-then-drawing
+  (let [host (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
+                              "<n id='3' p='45 54'/><n id='4' p='60 54'/><b id='5' B='3' E='4'/>"
+                              "</fragment></page></CDXML>"))
+        [merged] (m/append-document host host [80 0])
+        stored (native/write merged)
+        payload (reader/read-string stored)
+        reserved (source-tree/maximum-id (get-in payload [:cdx-source :tree]))
+        older (pr-str (assoc payload :last-id (dec (m/next-id merged))))]
+    (is (> reserved (dec (m/next-id merged))))
+    (is (>= (:last-id payload) reserved))
+    (doseq [text [stored older]]
+      (let [document (native/read text)
+            [document a] (m/add-atom document [45 90])
+            [document b] (m/add-atom document [60 90])
+            edited (m/connect document a b)
+            cdx (cdx/read (chemdraw/write-binary edited))
+            identifiers (keep (fn [{:keys [id tag]}] (when (and (pos? id) (not= tag 0x8011)) id))
+                              (source-tree/objects cdx))
+            xml (cdxml/read (cdxml/write-for-transfer edited))]
+        (is (> a reserved))
+        (is (= (count identifiers) (count (set identifiers))))
+        (is (= (m/all-items edited) (m/all-items xml) (m/all-items (chemdraw/read cdx))))
+        (is (= 3 (count (:bonds xml))))))))
 
 (deftest cdxml-transfer-encodes-literal-scripts-on-authored-captions
   (let [text "−H₂O and x²⁻"

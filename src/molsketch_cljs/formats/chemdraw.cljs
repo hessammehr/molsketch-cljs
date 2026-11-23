@@ -2209,6 +2209,12 @@
           (let [updated (convert tree)]
             (if (= updated tree) tree (assoc updated :nonchemical-ovals? true))))))))
 
+(defn reserve-source-ids
+  "Keep future model IDs above the retained native objects, including hidden wrappers."
+  [document tree]
+  (cond-> document
+    tree (update :last-id (fnil max 0) (source/maximum-id tree))))
+
 (defn compact-source
   "Resolve copy records before portable serialization. Selected artwork must not
   embed unselected source objects or their old baselines in SVG/clipboard data."
@@ -2219,7 +2225,8 @@
           document (reduce (fn [doc kind]
                              (update doc kind #(into {} (map (fn [[id entity]]
                                                               [id (assoc entity :cdx-path (get-in paths [kind id :cdx-path]))]) %))))
-                           (dissoc document :cdx-source :cdx-imports) [:nodes :bonds :objects])]
+                           (dissoc document :cdx-source :cdx-imports) [:nodes :bonds :objects])
+          document (reserve-source-ids document tree)]
       (assoc document :cdx-source (cond-> {:tree tree :baseline document}
                                     (get-in paths [:cdx-source :aromatic-graphics])
                                     (assoc :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics]))

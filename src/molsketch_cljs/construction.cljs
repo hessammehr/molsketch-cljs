@@ -256,7 +256,8 @@
   (let [paint (vec (drawing/bond-paint-regions candidate id))
         ends (:nodes (get-in candidate [:bonds id]))]
     {:nodes (drawing/atom-label-contact document paint ends)
-     :objects (drawing/foreground-artwork-contact document paint)}))
+     :objects (drawing/foreground-artwork-contact document paint)
+     :mechanism-arrows (drawing/mechanism-arrow-contact document paint ends)}))
 
 (defn- sprout-obstructed? [{:keys [nodes bonds style] :as document} candidate atom terminal]
   (let [start (:pos (nodes atom))
@@ -654,12 +655,15 @@
     {:document source :chain-edges edges :crossing-bonds (crossing-bonds source edges nil new-atoms radius)
      :colliding-atoms colliding-atoms
      :overlapping-labels (drawing/atom-labels-across source strokes anchors)
-     :overlapping-artwork (drawing/foreground-artwork-across source strokes)}))
+     :overlapping-artwork (drawing/foreground-artwork-across source strokes)
+     :mechanism-arrows (drawing/mechanism-arrow-contact source (mapcat #(drawing/bond-paint-regions document %) bonds)
+                                                     anchors)}))
 
 (defn- choose-chain [document {:keys [atom join alternate? allow-crossings? allow-overlap?]} paths preview]
   (let [candidate (fn [points]
                     (let [result (add-chain-path document atom join points)
-                          {:keys [crossing-bonds colliding-atoms overlapping-labels overlapping-artwork] :as obstacles}
+                          {:keys [crossing-bonds colliding-atoms overlapping-labels overlapping-artwork mechanism-arrows]
+                           :as obstacles}
                           (chain-obstacles document result (preview (:document result)))
                           skeleton? (or (seq crossing-bonds) (seq colliding-atoms))
                           labels? (seq overlapping-labels)
@@ -667,9 +671,10 @@
                           error (cond
                                   (and skeleton? (not allow-crossings?)) "Chain would cross the existing structure"
                                   (and labels? (not allow-crossings?)) "Chain would cross an existing atom label"
+                                  (and (seq mechanism-arrows) (not allow-overlap?)) "Chain would cross a mechanism arrow"
                                   (and artwork? (not allow-overlap?)) "Chain would overlap foreground artwork")]
                       {:result result :error error :obstacles obstacles
-                       :rank (cond error 2 (or skeleton? labels? artwork?) 1 :else 0)}))
+                       :rank (cond error 2 (or skeleton? labels? artwork? (seq mechanism-arrows)) 1 :else 0)}))
         first-choice (candidate (first paths))
         second-choice (when (or alternate? (pos? (:rank first-choice)))
                         (when-let [path (second paths)] (candidate path)))
@@ -756,7 +761,8 @@
                       folded (m/edit-atom with-ports id shell)
                       [expanded members] (abbreviations/expand-with-members folded id)
                       obstacles (chain-obstacles before {:document expanded :atoms (conj (into [a] (sort members)) b)} expanded)]
-                  (when-not (some (comp seq obstacles) [:crossing-bonds :colliding-atoms :overlapping-labels :overlapping-artwork])
+                  (when-not (some (comp seq obstacles) [:crossing-bonds :colliding-atoms :overlapping-labels
+                                                       :overlapping-artwork :mechanism-arrows])
                     (m/retain-aromatic folded))))]
       (or (fit flip?) (fit (not flip?))
           (throw (ex-info "The expanded linker would overlap nearby artwork" {:atom id}))))))

@@ -1191,9 +1191,15 @@
       ^{:key id} [:g {attr id :pointer-events "none" :fill "none" :stroke colour :stroke-width (/ 1.4 zoom)}
                   (text-highlight (into a b) zoom nil colour)])))
 
-(defn- obstruction-overlay [document {:keys [nodes objects]} label-attr artwork-attr zoom]
+(defn- mechanism-obstruction [document id]
+  (let [arrow (get-in document [:objects id])]
+    [:g {:data-stationary-mechanism-obstacle id :pointer-events "none" :aria-hidden true}
+     (arrows/render arrow (assoc (drawing/style document arrow) :color "#A86B00"))]))
+
+(defn- obstruction-overlay [document {:keys [nodes objects mechanism-arrows]} label-attr artwork-attr zoom]
   [:g {:pointer-events "none"}
    (atom-label-obstruction-overlay document nodes label-attr zoom)
+   (for [id mechanism-arrows] ^{:key id} (mechanism-obstruction document id))
    (for [id objects]
      ^{:key id} [:g {artwork-attr id :stroke "#A86B00" :stroke-width (/ 1.4 zoom)}
                  (text-highlight (picking/object-box document id) zoom id "#A86B00")])])
@@ -1390,7 +1396,7 @@
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds overlapping-artwork overlapping-labels enclosed-atoms occupied-face template-edges
-                     chain-edges colliding-atoms] collision-document :document}
+                     chain-edges colliding-atoms mechanism-arrows] collision-document :document}
               (or (get-in state [:gesture :chain-collision])
                   (get-in state [:gesture :ring-collision])
                   (get-in state [:gesture :join-preview :ring-collision])
@@ -1413,6 +1419,7 @@
         (for [id crossing-bonds]
           ^{:key id}
           [:g {(if chain-edges :data-chain-crossing :data-ring-crossing) id} (bond-highlight document id colour)])
+        (for [id mechanism-arrows] ^{:key id} (mechanism-obstruction document id))
         (for [id overlapping-artwork]
           ^{:key id}
           [:g {(if chain-edges :data-chain-artwork :data-ring-artwork) id}
@@ -1506,9 +1513,7 @@
                               (text-highlight (into a b) zoom nil "#A86B00")])
        :molecule ^{:key item} [:g {:data-arrow-molecule true :stroke "#A86B00"}
                                (text-highlight (drawing/bounds document id []) zoom nil "#A86B00")]
-       :stationary-arrow (let [arrow (get-in document [:objects id])]
-                           ^{:key item} [:g {:data-stationary-mechanism-obstacle id :aria-hidden true}
-                                         (arrows/render arrow (assoc (drawing/style document arrow) :color "#A86B00"))])
+       :stationary-arrow (with-meta (mechanism-obstruction document id) {:key item})
        :objects (when-let [shape (item-highlight document item zoom false true)]
                   ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])))
    (when-let [{[x y] :contact :keys [role]} condition-drop]

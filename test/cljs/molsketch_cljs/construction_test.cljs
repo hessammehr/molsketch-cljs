@@ -266,6 +266,23 @@
     (is (= (:link linked)
            (:link (construction/ring-layout over-link {:attach-to 2 :allow-overlap? true}))))))
 
+(deftest new-bonds-see-the-ink-of-unrelated-mechanism-arrows
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/new-bond-beside-mechanism.cdxml" "utf8"))
+        [id arrow] (first (:objects document))
+        marks (fn [from to]
+                (let [[candidate a] (m/add-atom document from)
+                      [candidate b] (m/add-atom candidate to)
+                      candidate (construction/draw-bond candidate a b {})]
+                  (drawing/bond-paint-regions candidate (construction/edge-id candidate a b))))
+        crossing (marks [191 60] [191 89])
+        in-clear-space (marks [175 84] [188 84])
+        free (update-in document [:objects id :anchors] dissoc :from)]
+    (is (= #{id} (drawing/mechanism-arrow-contact document crossing #{})))
+    (is (empty? (drawing/mechanism-arrow-contact document in-clear-space #{})))
+    (is (empty? (drawing/mechanism-arrow-contact document crossing
+                                                 (drawing/arrow-participant-atoms document (:anchors arrow)))))
+    (is (empty? (drawing/mechanism-arrow-contact free crossing #{})))))
+
 (deftest alternating-rings-honour-explicit-hydrogens
   (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})
         {document :document} (construction/ring before {:atom 1 :size 5 :alternating? true})]

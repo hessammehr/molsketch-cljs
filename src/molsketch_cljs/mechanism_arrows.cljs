@@ -257,9 +257,7 @@
            bonds (if candidates (:bonds candidates) (keys (:bonds document)))
            ;; The attached labels are handled at the ends, and participant bonds may be crossed intentionally.
            attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))
-           participants (when (seq bonds)
-                          (into #{} (mapcat #(m/component document %))
-                                (m/selection-nodes document (map :item (vals anchors)))))
+           participants (when (seq bonds) (drawing/arrow-participant-atoms document anchors))
            objects (if candidates
                      (artwork-obstructions document paint (:objects candidates))
                      (drawing/foreground-artwork-contact document paint))]

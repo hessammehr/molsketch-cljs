@@ -1780,6 +1780,21 @@
          other-axis (v/stroke-intersects-box? other-axis other-radius box)
          :else true)))
 
+(defn arrow-participant-atoms [document anchors]
+  (into #{} (mapcat #(m/component document %))
+        (m/selection-nodes document (map :item (vals anchors)))))
+
+(defn mechanism-arrow-contact [document marks attached]
+  (into #{}
+        (keep (fn [[id {:keys [anchors] :as arrow}]]
+                (when (and (:from anchors) (:to anchors)
+                           (let [regions (arrow-paint-regions document arrow)]
+                             (some (fn [mark] (some #(ink-contact? mark %) regions)) marks))
+                           ;; An arrow may intentionally cross its own molecule.
+                           (not (and (seq attached) (some (arrow-participant-atoms document anchors) attached))))
+                  id)))
+        (:objects document)))
+
 (defonce ^:private foreground-ink-cache (js/WeakMap.))
 
 (defn- foreground-ink [document]

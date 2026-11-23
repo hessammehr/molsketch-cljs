@@ -26,6 +26,7 @@
     (run! raster-artwork/validate (vals (:objects document)))
     (molfile/validate (-> (merge model/blank document)
                           (update :nodes update-vals symbols/identify-lone-pairs)
+                          (chemdraw/reserve-source-ids (get-in document [:cdx-source :tree]))
                           chemdraw/restore-legacy-brackets chemdraw/restore-legacy-alternatives
                           chemdraw/restore-legacy-caption-rotations
                           model/retain-arrow-anchors))))

@@ -27830,6 +27830,155 @@ test("move an attached molecule past an obstructed mechanism arrow", async t => 
   }
 });
 
+test("draw after reopening pasted ChemDraw fragments and save both ChemDraw formats", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = '<CDXML><page id="1"><fragment id="2"><n id="3" p="45 54"/><n id="4" p="60 54"/>' +
+    '<b id="5" B="3" E="4"/></fragment></page></CDXML>';
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+  };
+  await open({ name: "source-fragment.cdxml", mimeType: "application/xml", buffer: Buffer.from(source) });
+  await countBonds(1);
+  await page.mouse.move(...await point([795, 310]));
+  await canvas.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, source);
+  await countBonds(2);
+  await canvas.press("Escape");
+  const before = await lineGeometry(canvas);
+  await file.click();
+  const [drawingFile] = await Promise.all([
+    page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save editable drawing", exact: true }).click(),
+  ]);
+  const native = { name: "pasted-fragments.molsketch", mimeType: "application/octet-stream",
+    buffer: await readFile(await drawingFile.path()) };
+  const save = format => saveChainFixture(page, tools, "more-bonds-after-paste", format);
+  const svg = await save("svg");
+  for (const portable of [native, svg]) {
+    await open(portable);
+    await countBonds(2);
+    assert.deepEqual(await lineGeometry(canvas), before);
+    await tool("Bond");
+    await drag([170, 570], [206, 570]);
+    await drag([310, 570], [346, 570]);
+    await countBonds(4);
+    const drawn = await lineGeometry(canvas);
+    const exported = await save("cdx");
+    const xml = await save("cdxml");
+    for (const fresh of [exported, xml]) {
+      await open(fresh);
+      await countBonds(4);
+      assert.deepEqual(await lineGeometry(canvas), drawn);
+      assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CC.CC.CC");
+    }
+  }
+});
+
+test("draw new bonds and chains clear of a stationary mechanism arrow", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const carbon = [570, 285], oxygen = [570, 249], donor = [444, 239];
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await tool("Bond");
+  await drag(carbon, [539, 303]);
+  await drag(carbon, [601, 303]);
+  await drag([413, 257], donor);
+  await countBonds(4);
+  await tool("Select");
+  for (const at of [oxygen, donor]) {
+    await page.mouse.move(...await point(at));
+    await canvas.press("o");
+  }
+  await canvas.press("-");
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("-24");
+  await page.mouse.move(...await point(donor));
+  await page.mouse.down();
+  await page.mouse.move(...await point(carbon), { steps: 4 });
+  await canvas.locator('[data-curve-contact]').nth(1).waitFor();
+  await page.mouse.up();
+  await tool("Bond");
+
+  const shaft = canvas.locator('[data-canvas-layer] > g[shape-rendering] path[fill="none"][stroke-width]');
+  const path = await shaft.getAttribute("d");
+  const [x, y] = await shaft.evaluate(node => {
+    const mid = node.getPointAtLength(node.getTotalLength() / 2).matrixTransform(node.getScreenCTM());
+    return [mid.x, mid.y];
+  });
+  const original = await lineGeometry(canvas);
+  const blocked = canvas.locator("[data-stationary-mechanism-obstacle]");
+  const press = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 4 });
+  };
+  const from = [x, y - 18], to = [x, y + 18];
+  await press(from, to);
+  await blocked.waitFor({ state: "attached" });
+  await status.getByText(/Bond would cross a mechanism arrow/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await screenshot(page, "bond-blocked-by-mechanism.png");
+  await page.keyboard.down("Alt");
+  await countBonds(5);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await countBonds(4);
+
+  await tool("Chain");
+  await press([x, y - 53], [x, y + 44]);
+  await canvas.locator('[data-chain-preview="blocked"]').waitFor();
+  await blocked.waitFor({ state: "attached" });
+  await status.getByText(/Chain would cross a mechanism arrow/).waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  assert.ok((await lineGeometry(canvas)).length > original.length);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor({ state: "attached" });
+  await screenshot(page, "chain-blocked-by-mechanism.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(4);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await tool("Bond");
+  await press(from, [x + 36, y - 18]);
+  await countBonds(5);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(4);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(5);
+  assert.equal(await shaft.getAttribute("d"), path);
+  await screenshot(page, "new-bond-beside-mechanism.png");
+  const save = format => saveChainFixture(page, tools, "new-bond-beside-mechanism", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "CC.CC(C)=O.C[O-]");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(5);
+    assert.equal(await shaft.count(), 1);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const arrow = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml")
+      .getElementsByTagName("arrow")[0];
+    const tags = [...arrow.getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    for (const end of ["from", "to"]) {
+      assert.ok(tags.some(name => name.startsWith(`/molsketch/arrow-anchor/${end}/`)));
+    }
+  }
+});
+
 test("drag a spectator clear of a stationary mechanism arrow", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
