@@ -9715,6 +9715,8 @@ test("keep drawer tools ready from their toolbar buttons", async t => {
 test("place a horizontal arrow by clicking and override its angle snap during a drag", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const guide = page.locator("svg.arrow-placement-preview");
+  const guideShaft = guide.locator('path[fill="none"][stroke-width]');
   const pose = index => shafts.nth(index).evaluate(path => {
     const a = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
     const b = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
@@ -9732,15 +9734,26 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   await tool("Arrow");
   const [x, y] = await point([260, 198]);
   await page.mouse.move(x, y);
+  await guide.waitFor();
+  assert.equal(await shafts.count(), 0);
+  assert.equal(await canvas.evaluate(node => getComputedStyle(node).cursor), "crosshair");
+  const guidePath = await guideShaft.getAttribute("d");
+  const [[left, , right]] = await paintedRingBoxes(canvas, [[0, 6]], true);
+  near(await guideShaft.evaluate(path => path.parentElement.getBoundingClientRect().width) / (right - left), 1.2, 0.02);
   await page.mouse.down();
   await page.mouse.move(x + 1, y + 1);
   await page.mouse.up();
   await shafts.first().waitFor({ state: "attached" });
+  await guide.waitFor({ state: "detached" });
+  assert.equal(await shafts.first().getAttribute("d"), guidePath);
   const [tailX, tailY, angle] = await pose(0);
   near(tailX, x);
   near(tailY, y);
   near(angle, 0);
   await checkClickArrowWidth();
+  await page.mouse.move(tailX + 20, tailY);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("svg.canvas")).cursor === "grab");
+  assert.equal(await guide.count(), 0);
 
   await page.mouse.move(...await point([480, 300]));
   await page.mouse.down();
@@ -9782,6 +9795,57 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   near((await pose(0))[2], 0, 0.01);
   near((await pose(1))[2], exact, 0.02);
   await checkClickArrowWidth();
+});
+
+test("preview the selected curved arrow in clear space and leave attachment targets available", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const guide = page.locator("svg.arrow-placement-preview");
+  const shaft = 'path[fill="none"][stroke-width]';
+  await tool("Bond");
+  await drag([220, 190], [260, 190]);
+  await countBonds(1);
+  await arrowStyle(tools, "Curved arrow");
+  const bondPoint = await canvas.locator("[data-bond] line").evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...bondPoint);
+  await canvas.locator('[data-curve-start="bond"]').waitFor();
+  assert.equal(await guide.count(), 0);
+  const start = await point([330, 205]);
+  await page.mouse.move(...start);
+  await guide.waitFor();
+  const circular = await guide.locator(shaft).getAttribute("d");
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(path =>
+    document.querySelector('svg.arrow-placement-preview path[fill="none"]')?.getAttribute("d") !== path, circular);
+  const bezier = await guide.locator(shaft).getAttribute("d");
+  await page.keyboard.up("Alt");
+  await page.waitForFunction(path =>
+    document.querySelector('svg.arrow-placement-preview path[fill="none"]')?.getAttribute("d") === path, circular);
+  assert.notEqual(circular, bezier);
+  await page.keyboard.down("Space");
+  await guide.waitFor({ state: "detached" });
+  const afterPan = [start[0] + 32, start[1] + 18];
+  await page.mouse.down();
+  await page.mouse.move(...afterPan, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Space");
+  await guide.waitFor();
+  const afterPanGeometry = await guide.locator(shaft).getAttribute("d");
+  await screenshot(page, "curved-arrow-placement-preview.png");
+  await page.mouse.click(...afterPan);
+  await canvas.locator(shaft).waitFor({ state: "attached" });
+  assert.equal(await canvas.locator(shaft).getAttribute("d"), afterPanGeometry);
+  await guide.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await canvas.locator(shaft).waitFor({ state: "detached" });
+  await guide.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.locator(shaft).waitFor({ state: "attached" });
+  await guide.waitFor({ state: "detached" });
+  assert.equal(await canvas.locator(shaft).getAttribute("d"), afterPanGeometry);
+  await countBonds(1);
 });
 
 test("aim a free arrow endpoint with the same angle stops as a new arrow", async t => {
@@ -30481,7 +30545,8 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx", "reaction-arrow-manual-placement.cdx");
 
   await tool("Bond");
-  await drag([625, 282], [625, 318]);
+  // Put a spectator in the original shaft's path, clear of the carried caption.
+  await drag([574, 282], [574, 318]);
   await countBonds(24);
   await selectLastArrow();
   await follow(false).click();

@@ -3484,7 +3484,8 @@
                                                                 (get-in state [:curve-start :atom]) "atom"
                                                                 :else "bond")
                                           " · ⌘/Ctrl draws freely")
-               (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state))
+               (and (not (:arrow-placement state))
+                    (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state)))
                "Drag the shaft to move · Use the centre handle to bend"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
                (some #(seq (get-in reaction-link [:roles %])) [:above :below])
@@ -3500,6 +3501,8 @@
                reaction-source (if (editor/curved-arrow-tool? state)
                                  "Drag to another ring interior to link a step · Alt draws freely"
                                  "Drag to another molecule to link a step · Alt draws freely")
+               (and (:arrow-placement state) (editor/curved-arrow-tool? state))
+               "Click to place the curve · Drag to set its reach"
                (and (editor/curved-arrow-tool? state) (reactions/participant-arrow-types (:arrow-style state)))
                "Drag between ring interiors to link a step · Point at an atom or bond to snap"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
@@ -3746,7 +3749,9 @@
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
-        state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state)
+        curve-start (editor/curve-start-contact state)
+        arrow-placement (when-not curve-start (editor/arrow-placement-preview state))
+        state (assoc state :ring-preview (editor/ring-preview state) :curve-start curve-start :arrow-placement arrow-placement
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
         document (editor/document state)
@@ -3771,7 +3776,8 @@
         picking-participant? (boolean (:target placement))
         spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
-        {:keys [x y zoom]} (:view state)]
+        {:keys [x y zoom]} (:view state)
+        canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
@@ -3836,7 +3842,8 @@
                                  (= :shape (:tool state)) "shape-placement"
                                  (and (#{:select :lasso} (:tool state))
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
-                                 (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft")
+                                 (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
+                                 arrow-placement "arrow-placement")
                     :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit])
                              {:pointer-events "none"})
                     :tab-index 0
@@ -3860,7 +3867,7 @@
          [:g {:data-canvas-layer true
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
-              :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
+              :transform canvas-transform}
           [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document
                                  (:document existing-bond-preview) document)
            (or (:base alignment) (:base branch) (:base spacing) (when picking-participant? (:base placement))
@@ -3956,6 +3963,10 @@
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
                      (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])])]
+      (when arrow-placement
+        [:svg.arrow-placement-preview {:aria-hidden true}
+         [:g {:transform canvas-transform}
+          (arrows/render arrow-placement (drawing/style document arrow-placement))]])
       (when atom-input [atom-editor session atom-input])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])

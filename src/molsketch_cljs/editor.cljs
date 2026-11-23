@@ -2830,10 +2830,30 @@
               pointed))
           (bend requested))))))
 
-(defn- default-arrow-length [document]
+(defn- click-arrow-end [document start]
   (let [{:keys [bond-length line-width]} (drawing/style document {})]
     ;; Match the vertical-sided benzene rings in Structures.cdx, including the stroke.
-    (* 1.2 (+ (* (js/Math.sqrt 3) bond-length) line-width))))
+    (v/translate start [(* 1.2 (+ (* (js/Math.sqrt 3) bond-length) line-width)) 0])))
+
+(defn- brush-arrow [state start end]
+  (cond-> (with-drawing-colour state (arrow-draft (:arrow-style state :normal) start end))
+    (:arrow-head state) (assoc :head (:arrow-head state))))
+
+(defn- bezier-brush? [state modifiers]
+  (or (:alt modifiers) (= :bezier (:curve-shape state))))
+
+(defn- shape-arrow-brush [state arrow bezier?]
+  (if (curved-arrow-tool? state)
+    (shape-curve arrow (curve-bend state) bezier?)
+    arrow))
+
+(defn arrow-placement-preview [state]
+  (when (and (= :arrow (:tool state)) (not (editing? state))
+             (not-any? state [:hover :touch :space :item-menu :agent-edit]))
+    (when-let [start (pointer-position state)]
+      (when-not (handle-at state start)
+        (shape-arrow-brush state (brush-arrow state start (click-arrow-end (document state) start))
+                           (bezier-brush? state (:pointer-modifiers state)))))))
 
 (defn- aim-arrow [origin point {:keys [alt align]}]
   (if (or alt align) point
@@ -2843,14 +2863,12 @@
 
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
-        type (:arrow-style state :normal)
+        {:keys [arrow-type] :as arrow} (brush-arrow state start end)
         dragging? (> (v/distance start end) (/ 3 (:zoom view)))
-        arrow (cond-> (with-drawing-colour state (arrow-draft type start end))
-                (:arrow-head state) (assoc :head (:arrow-head state)))
         drawn-end (if dragging? (aim-arrow start end modifiers)
-                    (v/translate start [(default-arrow-length base) 0]))
+                    (click-arrow-end base start))
         curved? (curved-arrow-tool? state)
-        bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
+        bezier? (bezier-brush? state modifiers)
         bend (curve-bend state)
         {:keys [dragged? reaction-source reaction-context]} (:gesture state)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
@@ -2859,11 +2877,11 @@
                      source (or reaction-source (inferred-participant base context start end))
                      product (when source
                                (if curved?
-                                 (curve-reaction-participant base end (:zoom view) type)
+                                 (curve-reaction-participant base end (:zoom view) arrow-type)
                                  (or (reaction-geometry/participant base (reaction-target base end (:zoom view)))
                                      (inferred-participant base context end start))))]
                  (when (and product (not= source product))
-                   (let [shaped (if curved? (shape-curve arrow bend bezier?) arrow)]
+                   (let [shaped (shape-arrow-brush state arrow bezier?)]
                      (reaction-edit/preview-direct-link base context id shaped source product)))))
         snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow (:zoom view) bend bezier?))
@@ -2872,7 +2890,7 @@
                   (and dragged? (not dragging?)) nil
                   (or error (:error link)) base
                   :else (let [drawn (assoc arrow :to drawn-end)
-                              arrow (or (:arrow link) (:arrow snapped) (if curved? (shape-curve drawn bend bezier?) drawn))]
+                              arrow (or (:arrow link) (:arrow snapped) (shape-arrow-brush state drawn bezier?))]
                           (assoc-in (mechanism-arrows/remember-electron-sites base arrow) [:objects id] arrow)))]
     (update state :gesture assoc :preview preview :dragged? (or dragged? dragging?) :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
@@ -3478,11 +3496,11 @@
                  (nil? preview) (cancel-gesture state)
                  curve-error (assoc (cancel state) :selection (:before-selection gesture) :message curve-error)
                  (:error reaction-link) (assoc (cancel state) :message (:error reaction-link))
-                 reaction-link (cond-> (commit-reaction-arrow state doc id reaction-link)
-                                 (curved-arrow-tool? state) (assoc :selection #{[:objects id]} :hover nil))
-                 :else (cond-> (commit state doc)
-                         (curved-arrow-tool? state)
-                         (assoc :selection #{[:objects id]} :hover nil :message nil))))
+                 :else (let [curved? (curved-arrow-tool? state)
+                             placed (if reaction-link (commit-reaction-arrow state doc id reaction-link) (commit state doc))]
+                         (repoint (cond-> placed
+                                    curved? (assoc :selection #{[:objects id]})
+                                    (and curved? (not reaction-link)) (dissoc :message))))))
       :arrow-handle (let [[id end] (:handle gesture)
                           {:keys [from to] :as arrow} (get-in doc [:objects id])
                           link (get-in state [:gesture :reaction-link])
@@ -3652,6 +3670,7 @@
                  (assoc :history updated :selection #{} :hover nil))]
     (cond-> next
       (not (identical? history updated)) (resume-history state message)
+      (= :arrow (:tool state)) repoint
       (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true))))
 
 (defn- pending-import-undo? [state]
