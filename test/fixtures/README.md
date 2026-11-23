@@ -68,6 +68,8 @@ The arrows-in-gaps control draws both steps in the clear spaces between three mo
 
 The direct-curved-reaction control comes from two drags between ring interiors and a move of the final product. Both ChemDraw 18 re-saves retain the visible curves and introduce an extra step record. Molsketch opens the two authored steps with their shared intermediate. The independent ChemDraw SVG records both shafts and their two filled heads.
 
+The clear-linked-bend control comes from bending the first arrow of a two-step route away from a nearby ring. The standalone walkthrough exercises the blocked bend and modifier override before committing the clear curve. The second arrow and all four molecules retain their positions in the independent ChemDraw SVG.
+
 The condition-first control draws a reaction arrow after placing EtOH, ammonia, Heat, and a distant note. ChemDraw 18 re-saves the three intended conditions and also adds Notebook above the arrow. The tagged CDX and CDXML native copies preserve the original positions and let Molsketch restore Notebook as standalone text. The earlier untagged re-save records the native assignment, and the SVG records the visible layout.
 
 The RXN control comes from a two-step route drawn in the standalone browser. The downloaded step carries cyclohexanone, ammonia, the enol, and the shared oxygen map. The ChemDraw CDXML and SVG record its independent readback and placement at the native scale. Two further RXN files come directly from ChemDraw V2000 and V3000 saves of the exact-bond-length control. Both retain the E alkene, tetrahedral configuration, and elongated bond. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)

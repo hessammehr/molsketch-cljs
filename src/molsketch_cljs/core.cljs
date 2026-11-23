@@ -1362,6 +1362,8 @@
        :nodes (let [[a b] (:box (drawing/label-layout document id))]
                 ^{:key item} [:g {:data-curve-label id :stroke "#A86B00"}
                               (text-highlight (into a b) zoom nil "#A86B00")])
+       :molecule ^{:key item} [:g {:data-arrow-molecule true :stroke "#A86B00"}
+                               (text-highlight (drawing/bounds document id []) zoom nil "#A86B00")]
        :objects (when-let [shape (item-highlight document item zoom false true)]
                   ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])))
    (when-let [{[x y] :contact :keys [role]} condition-drop]

@@ -153,6 +153,41 @@
                                 (when (and (= :objects kind) (= :arrow (get-in document [kind id :kind]))) id))) selection)]
     (into selection cat (condition-rows document arrows (or excluded #{})))))
 
+(defn- molecule-ink [document atoms bonds]
+  (into (into [] (keep (fn [atom]
+                         (let [{:keys [runs box]} (drawing/label-layout document atom)]
+                           (when (seq runs) {:box (into (first box) (second box))})))) atoms)
+        (mapcat #(drawing/bond-paint-regions document %)) bonds))
+
+(defn bend-clearance [document id]
+  (when (reactions/linked-step document id)
+    (let [original (get-in document [:objects id])
+          molecules (mapv (fn [atoms]
+                            (let [bonds (m/bonds-in-selection document (map #(vector :nodes %) atoms))]
+                              [atoms (drawing/bounds-with-bond-ink document atoms [] bonds document)
+                               (delay (molecule-ink document atoms bonds))]))
+                          (m/components document))
+          moving (with-conditions document #{[:objects id]})
+          moving-atoms (m/selection-nodes document moving)
+          carried? (fn [[kind item]]
+                     (case kind
+                       :molecule (every? moving-atoms item)
+                       :objects (contains? moving [kind item])))
+          contacts (fn [arrow]
+                     (let [paint (vec (drawing/arrow-paint-regions document arrow))
+                           artwork (drawing/foreground-artwork-contact document paint)]
+                       (into (into #{} (map #(vector :objects %)) artwork)
+                             (keep (fn [[atoms box ink]]
+                                     (when (and (some #(v/boxes-intersect? (:box %) box) paint)
+                                                (some (fn [part] (some #(drawing/ink-contact? part %) @ink)) paint))
+                                       [:molecule atoms])))
+                             molecules)))
+          existing (contacts original)]
+      (fn [updated follow?]
+        (when (not= original updated)
+          (let [added (set/difference (contacts updated) existing)]
+            (not-empty (if follow? (into #{} (remove carried?) added) added))))))))
+
 (defn- arrow-frame [document {:keys [from to] :as arrow}]
   (let [chord (v/displacement from to)
         length (v/len chord)]

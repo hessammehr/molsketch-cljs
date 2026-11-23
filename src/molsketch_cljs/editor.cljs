@@ -1594,6 +1594,8 @@
                                   reaction-drag? (assoc :reaction-source reaction-source)
                                   (or reaction-drag? link-existing?)
                                   (assoc :reaction-context (delay (reaction-edit/direct-link-context doc)))
+                                  (and (= mode :arrow-handle) (not (#{:from :to} (second handle))))
+                                  (assoc :bend-clearance (delay (reaction-geometry/bend-clearance doc (first handle))))
                                   reaction-end (assoc :reaction-end reaction-end)
                                   carries-conditions? (assoc :carries-conditions? true)
                                   grip (assoc :frame frame :grip grip)))
@@ -2512,10 +2514,9 @@
 (def ^:private crowded-curve "Leave more space between the arrow ends")
 
 (defn- curve-obstacle-description [items]
-  (case (set (map first items))
-    #{:nodes} "an atom label"
-    #{:objects} "foreground artwork"
-    "an atom label and foreground artwork"))
+  (let [kinds (set (map first items))]
+    (str/join " and " (keep (fn [[kind name]] (when (kinds kind) name))
+                          [[:nodes "an atom label"] [:molecule "a molecule"] [:objects "foreground artwork"]]))))
 
 (defn- fit-snapped-curve [document arrow {:keys [from to] :as contacts} bend bezier?]
   (let [source (:point from (:from arrow))
@@ -2654,7 +2655,8 @@
         (if (= endpoints (:endpoints previous)) previous
           (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))))
 
-(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link reaction-context carries-conditions?]} delta modifiers]
+(defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link reaction-context
+                                          bend-clearance carries-conditions?]} delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
@@ -2680,10 +2682,16 @@
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
-        obstacles (when-not (:align modifiers)
-                    (when-let [hits (not-empty (mechanism-arrows/obstructions base updated))]
-                      (not-empty (set/difference hits (mechanism-arrows/obstructions base arrow)))))
+        follow? (not (:alt modifiers))
+        bend-obstacles (when-not (:align modifiers)
+                         (when-let [blocked (some-> bend-clearance deref)]
+                           (blocked updated follow?)))
+        obstacles (or bend-obstacles
+                      (when-not (:align modifiers)
+                        (when-let [hits (not-empty (mechanism-arrows/obstructions base updated))]
+                          (not-empty (set/difference hits (mechanism-arrows/obstructions base arrow))))))
         curve-error (cond (and contact (nil? attached)) crowded-curve
+                          bend-obstacles (str "The bend would cross " (curve-obstacle-description obstacles))
                           obstacles (str "Arrow would cross " (curve-obstacle-description obstacles)))
         linking? (and reaction-context (:align modifiers) (not (:alt modifiers))
                       (> (* (:zoom view) (v/len delta)) 3))
@@ -2695,10 +2703,11 @@
                   new-link (assoc-in base [:objects id] (:arrow new-link))
                   :else (or (:document linked)
                             (reaction-geometry/update-arrow (mechanism-arrows/remember-electron-sites base updated)
-                                                            id updated (not (:alt modifiers)))))]
+                                                            id updated follow?)))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
             :curve-error curve-error :curve-obstacles obstacles :reaction-link linked
-            :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
+            :drag-hint (cond bend-obstacles (str curve-error " · ⌘/Ctrl allows overlap")
+                             (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
                              (:error linked) (str (:error linked)
                                                   (cond new-link " · Release ⌘/Ctrl to move freely"

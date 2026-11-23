@@ -172,6 +172,26 @@
     (is (= "Another molecule is between the arrow ends" (:error (fit at-chord straight))))
     (is (= clear (:arrow (fit at-chord curved))))))
 
+(deftest linked-bend-checks-ink-and-lets-its-own-condition-follow
+  (let [arrow {:kind :arrow :from [10 70] :to [90 70]}
+        bent (arrows/set-handle arrow :bend [50 50])
+        document (-> m/blank
+                     (assoc :nodes {1 {:pos [0 70]} 2 {:pos [100 70]}
+                                    3 {:pos [30 44]} 4 {:pos [70 44]} 5 {:pos [70 51]}}
+                            :objects {8 arrow
+                                      9 {:kind :text :pos [50 52] :text "Heat" :text-anchor "middle"}})
+                     (connected 6 [[3 4] [4 5]]))
+        [document] (reactions/save-scheme document nil
+                     [{:reactants [[1]] :products [[2]] :arrows [8] :above [{:object 9}]}])
+        clearance (geometry/bend-clearance document 8)
+        crossing (assoc-in document [:nodes 5 :pos] [70 58])
+        crossed (geometry/bend-clearance crossing 8)]
+    (is (nil? (clearance bent true)) "The curve can cross the empty corner of the molecular bounds")
+    (is (= #{[:objects 9]} (clearance bent false)) "A caption held in place still blocks the bend")
+    (is (= #{[:molecule #{3 4 5}]} (crossed bent true)))
+    (is (= #{[:molecule #{3 4 5}] [:objects 9]} (crossed bent false)))
+    (is (nil? (crossed arrow true)))))
+
 (deftest moving-a-curved-reaction-preserves-its-shape-and-condition
   (let [arrow {:kind :arrow :arrow-type :equilibrium :from [52 80] :to [122 80]
                :beziers [[[52 80] [74 55] [100 94] [122 80]]]

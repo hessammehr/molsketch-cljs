@@ -25927,6 +25927,79 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
   }
 });
 
+test("keep a linked bend clear of a neighbouring molecule", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const handle = canvas.locator('[data-arrow-handle=":bend"]');
+  const obstruction = canvas.locator("[data-arrow-molecule]");
+  const left = [165, 305], middle = [480, 305], right = [795, 305];
+  for (const [brush, position] of [["Benzene", left], ["Ring", middle], ["5-ring", right], ["5-ring", [322, 380]]]) {
+    await tool(brush);
+    await click(...position);
+  }
+  await countBonds(22);
+  const geometry = await lineGeometry(canvas);
+  await arrowStyle(tools, "Straight arrow");
+  await drag(left, middle);
+  await drag(middle, right);
+  await tool("Select");
+  await click(322, 305);
+  await handle.waitFor();
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const original = await paths();
+  assert.equal(original.length, 2);
+  async function bendTo(position) {
+    const rect = await handle.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(...await point(position), { steps: 5 });
+  }
+
+  await bendTo([322, 380]);
+  await obstruction.waitFor();
+  assert.equal(await obstruction.getAttribute("stroke"), "#A86B00");
+  await status.getByText("The bend would cross a molecule", { exact: false }).waitFor();
+  assert.deepEqual(await paths(), original);
+  await screenshot(page, "linked-bend-blocked.png");
+  await page.keyboard.down("ControlOrMeta");
+  await obstruction.waitFor({ state: "detached" });
+  assert.notEqual((await paths())[0], original[0]);
+  await page.keyboard.up("ControlOrMeta");
+  await obstruction.waitFor();
+  await page.mouse.up();
+  await obstruction.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), original);
+
+  await bendTo([322, 239]);
+  const clear = await paths();
+  assert.notEqual(clear[0], original[0]);
+  assert.equal(clear[1], original[1]);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), clear);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await click(1000, 500);
+  await screenshot(page, "linked-bend-clear.png");
+  const save = format => saveChainFixture(page, tools, "clear-linked-bend", format);
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1\nC1CCCC1";
+  const sources = [];
+  for (const format of ["svg", "cdx", "cdxml"]) sources.push(await save(format));
+  for (const source of sources) {
+    const file = tools.getByText("File", { exact: true });
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    assert.equal(await shafts.count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("draw both reaction arrows in the gaps of a three-molecule route", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
