@@ -128,6 +128,10 @@ async function textSettings(scope) {
   if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
 }
 
+async function conditionPreviewBounds(canvas) {
+  return canvas.locator("[data-caption-placement-preview]").evaluate(guide => guide.getBoundingClientRect().toJSON());
+}
+
 async function screenshot(page, name) {
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await page.screenshot({ path: resolve(folder, name) });
@@ -5835,7 +5839,7 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   await field.fill(original);
   const lastLine = canvas.getByText("Entry 20", { exact: true });
   await lastLine.waitFor();
-  assert.equal(await lastLine.evaluate(line => line.closest("text").getAttribute("opacity")), "0");
+  assert.equal(await lastLine.evaluate(line => getComputedStyle(line.closest("text")).opacity), "0");
   await screenshot(page, "long-caption-preview.png");
 
   async function checkLayout() {
@@ -33417,10 +33421,9 @@ test("place a condition directly on each step of a drawn route", async t => {
   const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
   const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
   const first = canvas.locator("text").filter({ hasText: /^Oxidation$/ });
-  const hiddenDraft = async caption => {
-    await caption.waitFor({ state: "attached" });
-    assert.equal(await caption.evaluate(text => getComputedStyle(text).opacity), "0");
-    assert.equal(await caption.getAttribute("aria-hidden"), "true");
+  const singleDraft = async (caption, text) => {
+    await caption.waitFor({ state: "detached" });
+    assert.equal(await entry.textContent(), text);
     assert.equal(await entry.isVisible(), true);
   };
 
@@ -33429,10 +33432,9 @@ test("place a condition directly on each step of a drawn route", async t => {
   await page.getByRole("status").getByText(/Click to add a condition above the arrow/).waitFor();
   await page.mouse.click(...await onShaft(0));
   await entry.fill("Oxidation");
-  await hiddenDraft(first);
-  const firstBox = await first.boundingBox();
+  await singleDraft(first, "Oxidation");
   const [, arrowY] = await onShaft(0);
-  assert.ok(firstBox.y + firstBox.height < arrowY - 6);
+  assert.ok((await conditionPreviewBounds(canvas)).bottom < arrowY - 6);
   await dialog.getByRole("button", { name: "Place", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   assert.equal(await first.evaluate(text => getComputedStyle(text).opacity), "1");
@@ -33446,7 +33448,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.click();
   await entry.fill("Discard this draft");
-  await hiddenDraft(canvas.locator("text").filter({ hasText: /^Discard this draft$/ }));
+  await singleDraft(canvas.locator("text").filter({ hasText: /^Discard this draft$/ }), "Discard this draft");
   await entry.press("Escape");
   await addCondition.waitFor();
   await canvas.getByText("Discard this draft", { exact: true }).waitFor({ state: "detached" });
@@ -33456,14 +33458,8 @@ test("place a condition directly on each step of a drawn route", async t => {
   await textSettings(dialog);
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
   const carbonateDraft = canvas.locator("text").filter({ hasText: /^K₂CO₃$/ });
-  await hiddenDraft(carbonateDraft);
-  await page.waitForFunction(() => {
-    const canvas = document.querySelector("svg.canvas");
-    const second = [...canvas.querySelectorAll("text")].find(node => node.textContent === "K₂CO₃");
-    const shaft = canvas.querySelectorAll('path[fill="none"][stroke-width]')[1];
-    const mid = shaft.getPointAtLength(shaft.getTotalLength() / 2).matrixTransform(shaft.getScreenCTM());
-    return second && second.getBoundingClientRect().y > mid.y + 6;
-  });
+  await singleDraft(carbonateDraft, "K₂CO₃");
+  assert.ok((await conditionPreviewBounds(canvas)).top > (await onShaft(1))[1] + 6);
   await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
   assert.equal(await carbonateDraft.evaluate(text => getComputedStyle(text).opacity), "1");
@@ -33549,13 +33545,13 @@ test("place a condition directly on each step of a drawn route", async t => {
   await canvas.press("t");
   await caption.fill("H2O");
   const preview = canvas.locator("text").filter({ hasText: /^H2O$/ });
-  await preview.waitFor({ state: "attached" });
+  await preview.waitFor({ state: "detached" });
   await edit.getByRole("button", { name: "Format chemical formulas", exact: true }).click();
   await caption.press("Home");
   await caption.press("ArrowRight");
   await caption.press("Shift+ArrowRight");
   await edit.getByRole("button", { name: "Subscript", exact: true }).click();
-  await preview.getByText("2", { exact: true }).waitFor({ state: "attached" });
+  await caption.locator('span[data-text-face="32"]').filter({ hasText: /^2$/ }).waitFor();
   await caption.press("Control+Enter");
   await edit.waitFor({ state: "detached" });
   const edited = await save("cdxml");
@@ -33599,14 +33595,14 @@ test("place long reaction conditions clear of the neighbouring molecules", async
   const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
   const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
   await entry.fill("PCC");
-  const shortBox = await canvas.getByText("PCC", { exact: true }).boundingBox();
-  assert.ok(shortBox.y + shortBox.height > moleculeTop);
+  const shortBox = await conditionPreviewBounds(canvas);
+  assert.ok(shortBox.bottom > moleculeTop);
   const text = "Aqueous H2O2, Fe catalyst, MeCN, 0 °C to rt";
   const caption = canvas.getByText(text, { exact: true });
   await entry.fill(text);
-  const above = await caption.boundingBox();
+  const above = await conditionPreviewBounds(canvas);
   await screenshot(page, "long-condition-preview.png");
-  assert.ok(above.y + above.height < moleculeTop - 4, "long caption overlaps a reactant or product");
+  assert.ok(above.bottom < moleculeTop - 4, "long caption overlaps a reactant or product");
   assert.ok(Math.abs(above.x + above.width / 2 - axisX) < 3);
   const editorBox = await entry.boundingBox();
   const controls = await dialog.locator(".caption-tools").boundingBox();
@@ -33615,11 +33611,10 @@ test("place long reaction conditions clear of the neighbouring molecules", async
   const chooseSide = async (side, boundary) => {
     await textSettings(dialog);
     await dialog.getByRole("combobox", { name: "Condition position" }).selectOption(side);
-    await page.waitForFunction(({ text, side, boundary }) => {
-      const match = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === text);
-      const box = match?.getBoundingClientRect();
+    await page.waitForFunction(({ side, boundary }) => {
+      const box = document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect();
       return box && (side === "above" ? box.bottom < boundary : box.top > boundary);
-    }, { text, side, boundary });
+    }, { side, boundary });
   };
   await chooseSide("below", y + (y - moleculeTop));
   await screenshot(page, "long-condition-below.png");
@@ -33724,15 +33719,18 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
   const field = edit.getByRole("textbox", { name: "Caption", exact: true });
   const condition = "Pd/C, EtOH, gentle heat";
   const expanded = canvas.getByText(condition, { exact: true });
+  const beforeEdit = await conditionPreviewBounds(canvas);
   await field.fill(condition);
-  await expanded.waitFor();
+  await page.waitForFunction(top =>
+    document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().top < top, beforeEdit.top);
   const rim = await panel.locator("path").boundingBox();
-  const cleared = await expanded.boundingBox();
-  assert.ok(cleared.y + cleared.height < rim.y - 5, "the longer text should move above the painted rim");
-  near(cleared.x + cleared.width / 2, baseline.x + baseline.width / 2, 1);
+  const preview = await conditionPreviewBounds(canvas);
+  near(preview.x + preview.width / 2, baseline.x + baseline.width / 2, 1);
   await screenshot(page, "condition-clearing-svg-rim.png");
   await edit.getByRole("button", { name: "Apply", exact: true }).click();
   await edit.waitFor({ state: "detached" });
+  const cleared = await expanded.boundingBox();
+  assert.ok(cleared.y + cleared.height < rim.y - 5);
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   assert.equal(await shaft.getAttribute("d"), originalShaft);
   assert.equal(await panel.getAttribute("transform"), panelPosition);
@@ -33846,8 +33844,7 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
     await short.hover();
     await canvas.press("t");
     await edit.getByRole("textbox", { name: "Caption", exact: true }).fill(longText);
-    await long.waitFor();
-    const label = await long.boundingBox();
+    const label = await conditionPreviewBounds(canvas);
     const badge = await oval.boundingBox();
     assert.ok(label.y + label.height < badge.y - 3, "The longer caption clears the oval");
     near(label.x + label.width / 2, baseline.x + baseline.width / 2, 1);
@@ -33862,12 +33859,14 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
   near(await expand(), raised, 0.05);
   await edit.getByRole("button", { name: "Apply", exact: true }).click();
   await edit.waitFor({ state: "detached" });
+  const applied = await long.boundingBox();
+  assert.ok(applied.y + applied.height < (await oval.boundingBox()).y - 3);
   await canvas.press("ControlOrMeta+z");
   await short.waitFor();
   near((await short.boundingBox()).y, baseline.y, 0.05);
   await canvas.press("ControlOrMeta+Shift+z");
   await long.waitFor();
-  near((await long.boundingBox()).y, raised, 0.05);
+  near((await long.boundingBox()).y, applied.y, 0.05);
   assert.deepEqual(await lineGeometry(canvas), bonds);
   assert.deepEqual(await arrows(), initialArrows);
   assert.equal(await oval.getAttribute("d"), shape);
@@ -33918,20 +33917,20 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await tool("Select");
 
   // A host page's SVG styling must not paint the draft beneath the editor.
-  await page.addStyleTag({ content: "svg text { opacity: 1; }" });
+  await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
 
   const nextArrow = canvas.locator('path[fill="none"][stroke-width]').nth(1);
   await page.mouse.click(...await nextArrow.evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   }));
-  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
+  await addCondition.click();
   const freshEntry = add.getByRole("textbox", { name: "Reaction condition" });
   await freshEntry.fill("NaHCO3");
   const draft = canvas.locator("text").filter({ hasText: /^NaHCO3$/ });
-  await draft.waitFor({ state: "attached" });
-  assert.equal(await draft.evaluate(text => getComputedStyle(text).opacity), "0");
-  assert.equal(await draft.getAttribute("aria-hidden"), "true");
+  await draft.waitFor({ state: "detached" });
+  assert.equal(await freshEntry.textContent(), "NaHCO3");
   assert.equal(await freshEntry.isVisible(), true);
   await placement.waitFor({ state: "attached" });
   assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
@@ -33939,6 +33938,15 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await freshEntry.press("Escape");
   await draft.waitFor({ state: "detached" });
   await placement.waitFor({ state: "detached" });
+  await addCondition.click();
+  await freshEntry.fill("NaHCO3");
+  await draft.waitFor({ state: "detached" });
+  await freshEntry.press("Enter");
+  await add.waitFor({ state: "detached" });
+  await draft.waitFor();
+  assert.equal(await draft.count(), 1);
+  await canvas.press("ControlOrMeta+z");
+  await draft.waitFor({ state: "detached" });
 
   const dialog = page.getByRole("dialog", { name: "Edit caption" });
   const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
@@ -33952,31 +33960,27 @@ test("edit a linked condition at page fit without changing its drawing size", as
   async function change() {
     await entry.press("End");
     await page.keyboard.type(", 20 °C");
-    await changed.waitFor();
+    await changed.waitFor({ state: "detached" });
+    assert.equal(await entry.textContent(), "H2O, 20 °C");
     await textSettings(dialog);
     const points = dialog.getByRole("spinbutton", { name: "Caption size in points" });
     assert.equal(await points.inputValue(), "10");
     await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
     await page.waitForFunction(() => {
       const field = document.querySelector(".caption-input");
-      const text = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === "H2O, 20 °C");
-      return field && text && field.getBoundingClientRect().top > text.getBoundingClientRect().bottom;
+      const guide = document.querySelector("[data-caption-placement-preview]");
+      return field && guide && field.getBoundingClientRect().top > guide.getBoundingClientRect().bottom;
     });
-    assert.equal(await changed.evaluate(text => getComputedStyle(text).opacity), "0");
-    const box = await changed.boundingBox();
-    const guide = await placement.boundingBox();
-    near(guide.x, box.x, 1);
-    near(guide.y, box.y, 1);
-    near(guide.width, box.width, 1);
+    return placement.boundingBox();
   }
 
   await editOriginal();
   near(await screenSize(entry), 14, 0.05);
   near(await screenSize(entry.locator("span").filter({ hasText: /^2$/ })), 10.5, 0.05);
-  assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "0");
-  assert.equal(await original.getAttribute("aria-hidden"), "true");
+  await original.waitFor({ state: "detached" });
+  assert.equal(await entry.textContent(), "H2O");
   await placement.waitFor({ state: "attached" });
-  const [fieldBox, textBox] = await Promise.all([entry.boundingBox(), original.boundingBox()]);
+  const [fieldBox, textBox] = await Promise.all([entry.boundingBox(), placement.boundingBox()]);
   assert.ok(fieldBox.y + fieldBox.height < textBox.y);
   await screenshot(page, "condition-edit-at-fit.png");
   await change();
@@ -33987,11 +33991,15 @@ test("edit a linked condition at page fit without changing its drawing size", as
   assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
   await original.waitFor();
   await editOriginal();
-  await change();
+  const guide = await change();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await placement.waitFor({ state: "detached" });
   assert.equal(await changed.evaluate(text => getComputedStyle(text).opacity), "1");
+  const box = await changed.boundingBox();
+  near(guide.x, box.x, 1);
+  near(guide.y, box.y, 1);
+  near(guide.width, box.width, 1);
   await canvas.press("ControlOrMeta+z");
   await original.waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
@@ -34060,20 +34068,19 @@ test("edit a linked reaction condition in place and keep long text clear", async
     await entry.waitFor();
   }
   await editOriginal();
-  const padded = canvas.getByText("Heat only", { exact: true });
+  const initialDraft = await conditionPreviewBounds(canvas);
   await entry.fill("Heat only");
-  near((await padded.boundingBox()).y, old.y, 0.1);
+  await page.waitForFunction(width =>
+    document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().width > width, initialDraft.width);
+  near((await conditionPreviewBounds(canvas)).top, initialDraft.top, 0.1);
   await entry.fill(expanded);
-  await newCaption.waitFor();
   await screenshot(page, "edited-condition-preview.png");
-  assert.ok((await newCaption.boundingBox()).y + old.height < top - 4, "an edited caption overlaps the rings");
+  assert.ok((await conditionPreviewBounds(canvas)).bottom < top - 4, "an edited caption overlaps the rings");
   await textSettings(edit);
   const side = edit.getByRole("combobox", { name: "Condition position" });
   await side.selectOption("below");
-  await page.waitForFunction(({ expanded, y }) => {
-    const caption = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === expanded);
-    return caption && caption.getBoundingClientRect().y > y;
-  }, { expanded, y: 2 * shaftPoint[1] - top });
+  await page.waitForFunction(y =>
+    document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().top > y, 2 * shaftPoint[1] - top);
   await screenshot(page, "edited-condition-below-preview.png");
   await entry.press("Escape");
   await edit.waitFor({ state: "detached" });
@@ -34242,8 +34249,7 @@ test("place a reaction condition inside the clear space under a neighbouring arr
     await tool("Text");
     await page.mouse.click(...midpoint);
     await entry.fill("H2O");
-    await caption.waitFor();
-    return caption.boundingBox();
+    return conditionPreviewBounds(canvas);
   }
   async function cancel() {
     await entry.press("Escape");
@@ -34252,7 +34258,11 @@ test("place a reaction condition inside the clear space under a neighbouring arr
   }
 
   const clear = await place();
-  await cancel();
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const clearPlaced = await caption.boundingBox();
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor({ state: "detached" });
   await tool("Arrow");
   await drag([423, 322], [249, 322]);
   await shafts.nth(2).waitFor({ state: "attached" });
@@ -34304,7 +34314,7 @@ test("place a reaction condition inside the clear space under a neighbouring arr
   await caption.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
   await caption.waitFor();
-  near((await caption.boundingBox()).y, clear.y, 0.05);
+  near((await caption.boundingBox()).y, clearPlaced.y, 0.05);
   await tool("Select");
   await click(1060, 495);
   await screenshot(page, "condition-under-neighbouring-curve.png");

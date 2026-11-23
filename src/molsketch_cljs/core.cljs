@@ -2075,12 +2075,14 @@
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
-           :editing-caption (when (or condition compact?
-                                      (and (:clipped? layout)
-                                           (not (or rescaled? rotated-caption (:entry-relocated? layout)))))
+           :omit-caption (when condition id)
+           :editing-caption (when (and (not condition)
+                                       (or compact?
+                                           (and (:clipped? layout)
+                                                (not (or rescaled? rotated-caption (:entry-relocated? layout))))))
                               id)
-           :caption-placement (when (and (or condition compact?) (not remove?) (not (str/blank? value))
-                                         (:caption-outside-entry? layout))
+           :caption-placement (when (and (not remove?) (not (str/blank? value))
+                                         (or condition (and compact? (:caption-outside-entry? layout))))
                                 caption-ink))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
@@ -3951,10 +3953,12 @@
                (when (or ring-document fill-document existing-bond-preview) document))
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :editing-caption (:editing-caption caption-input)
+                                      :omit-caption (:omit-caption caption-input)
                                       :preview-bond (:bond existing-bond-preview)}]
           (when-let [[[left top] [right bottom]] (:caption-placement caption-input)]
             [:rect {:x left :y top :width (- right left) :height (- bottom top)
-                    :rx (/ 2 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1 zoom)
+                    :rx (/ 2 zoom) :fill "none" :stroke (if (:caption-outside-entry? caption-input) "#367d80" "none")
+                    :stroke-width (/ 1 zoom)
                     :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                     :pointer-events "none" :aria-hidden true :data-caption-placement-preview true}])
           (when-let [caret (get-in caption-draft [:drag :destination :caret])]
