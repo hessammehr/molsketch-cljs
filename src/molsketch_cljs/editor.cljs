@@ -122,7 +122,7 @@
         updated (h/commit history document)]
     (-> state (assoc :history updated)
         (assoc :reaction-spacing-message spacing-message)
-        (dissoc :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+        (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :molecular-properties :sdf-edit :structure-search)
         (update :selection #(m/expand-selection document (set/intersection % items)))
@@ -161,7 +161,7 @@
                                       (count (:past updated)) nil))))))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :symbol-hover :painted-ring-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+  (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search :paste-placement?)
     (:alternative-edit state) (assoc :message "R-group cancelled")
@@ -931,18 +931,20 @@
           (or (covering-object (document state) point bracket) bracket))
         (target state point) bracket)))
 
-(defn painted-ring-at [{:keys [view] :as state} point [kind id :as item]]
+(defn ring-interior-at [{:keys [view] :as state} point [kind id :as item]]
   (when (and point (not= :nodes kind))
     (let [doc (document state)]
-      (when-let [face (ring-fills/painted-shape-at doc point)]
-        (when (or (nil? item)
-                  (and (= :objects kind) (not (drawing/object-above? doc id (drawing/ring-fill-item doc (:face face)))))
-                  ;; Leave room to grab a small filled face at fit scale, while
-                  ;; giving visible bond ink and its immediate edge priority.
-                  (and (= :bonds kind)
-                       (not (selection/bond-at doc point (min (/ 3 (:zoom view))
-                                                            (/ (:bond-length (:style doc)) 6))))))
-          face)))))
+      (when-let [{:keys [face colour] :as shape} (or (ring-fills/painted-shape-at doc point)
+                                                    (ring-fills/shape-at doc point))]
+        (let [layer (if colour (drawing/ring-fill-item doc face) [:nodes (first face)])]
+          (when (or (nil? item)
+                    (and (= :objects kind) (not (drawing/object-above? doc id layer)))
+                    ;; Keep small faces grabbable at fit scale while giving
+                    ;; visible bond ink and its immediate edge priority.
+                    (and (= :bonds kind)
+                         (not (selection/bond-at doc point (min (/ 3 (:zoom view))
+                                                              (/ (get-in doc [:style :bond-length]) 6))))))
+            shape))))))
 
 (defn targets-at [state point]
   (let [doc (document state)
@@ -1496,7 +1498,7 @@
                       (= :ring (:tool state)) (ring-target state point)
                       :else (target state point))
         ring (when (and (= :select (:tool state)) (not (or grip handle (:pan modifiers))))
-               (painted-ring-at state point pressed))
+               (ring-interior-at state point pressed))
         covered (when-not (or handle ring) (selected-overlap state doc pressed point modifiers))
         target (when-not ring (or covered pressed))
         arrow-body? (arrow-item? doc target)
@@ -2833,7 +2835,7 @@
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
         state))
-    (let [state (track-pointer (dissoc state :symbol-hover :painted-ring-hover) point modifiers)]
+    (let [state (track-pointer (dissoc state :symbol-hover :ring-interior-hover) point modifiers)]
       (cond
         (:number-edit state) (assoc state :hover (numbering-target state point))
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
@@ -2865,9 +2867,9 @@
                           (when-let [id (annotation-target state point)] [:nodes id]))
                         (hover-target state point)))
                 ring (when (and (= :select (:tool state)) (not symbol))
-                       (painted-ring-at state point hit))]
+                       (ring-interior-at state point hit))]
             (assoc state :cursor point :symbol-hover symbol
-                   :painted-ring-hover ring :hover (when-not ring hit)))
+                   :ring-interior-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
@@ -2879,7 +2881,7 @@
 
 (defn pointer-leave [state]
   (if (:gesture state) state
-    (cond-> (dissoc state :hover :symbol-hover :painted-ring-hover :pointer-offset :pointer-modifiers)
+    (cond-> (dissoc state :hover :symbol-hover :ring-interior-hover :pointer-offset :pointer-modifiers)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (get-in state [:reaction-edit :map-hover]) (update :reaction-edit dissoc :map-hover)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
@@ -3277,7 +3279,7 @@
         (if select?
           (let [pointed (when-let [point (pointer-position state)]
                           (let [item (target state point)]
-                            (if-let [[atom] (:face (painted-ring-at state point item))]
+                            (if-let [[atom] (:face (ring-interior-at state point item))]
                               [:nodes atom]
                               item)))
                 [single & more] (:selection state)

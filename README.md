@@ -34,7 +34,7 @@ In a narrow pane the drawing buttons use symbols. At phone widths below 360 px, 
 
 Click **Ring fill**, then click or drag through exposed ring interiors. Use **Send to back** to reach a ring covered by artwork. The chevron opens fill swatches, a custom colour picker and hex field, and **Clear fill**. A drag previews each ring it reaches, then applies the stroke as one undoable edit. Fused rings can be filled individually. A bond or bridge across a painted ring divides the fill between the new faces. Erasing a dividing bond keeps the fill when the faces share a colour. If their fills differ, the merged face is clear. **Esc** cancels an active stroke or returns to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.
 
-With **Select**, click a painted ring interior to select the whole molecule or drag it to move the molecule. **Shift-click** toggles its selection and **Option/Alt-drag** makes a copy.
+With **Select**, point inside a ring to see which face you can grab. Click to select the whole molecule or drag to move it. **Shift-click** toggles its selection and **Option/Alt-drag** makes a copy. With **Lasso**, start a freehand selection inside a ring to pick individual parts.
 
 Open **Number atoms** from the chemical symbols drawer and click atoms in order. **Enter** applies the sequence as one edit. To enter a label such as `12a`, open the atom’s properties with **T** and edit **Atom number**.
 

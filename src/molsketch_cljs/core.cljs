@@ -1288,8 +1288,8 @@
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                 :stroke-opacity 0.65 :fill "none" :data-ring-fill-target true}])
    (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
-                       (get-in state [:painted-ring-hover :points]))]
-     [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-painted-ring-hover true}])
+                       (get-in state [:ring-interior-hover :points]))]
+     [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-ring-interior-hover true}])
    (for [[kind id :as item] roots :when (= :groups kind)
          :let [members (set (groups/leaves (:groups document) item))
                [l t r b] (arrange/bounds document members) padding 3]]
@@ -3233,7 +3233,7 @@
       (let [point (point session event)
             document (editor/document state)
             hit (editor/hover-target state point)
-            ring (editor/painted-ring-at state point hit)]
+            ring (editor/ring-interior-at state point hit)]
         (when-let [[kind id :as item] (if ring [:nodes (first (:face ring))] hit)]
           (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
                 extend? (.-shiftKey event)
@@ -3415,7 +3415,7 @@
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
                                  (= :erase (:tool state)) "erase"
-                                 (and (= :select (:tool state)) (:painted-ring-hover state) (nil? (:gesture state))) "ring-interior"
+                                 (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state))) "ring-interior"
                                  (and (editor/hover-symbol state) (nil? (:gesture state))) "symbol-grip"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill"
@@ -3626,8 +3626,6 @@
              (when (get-in state [:gesture :edge-pan :active?]) "Panning at canvas edge")
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
-             (when (and (= :select (:tool state)) (:painted-ring-hover state) (nil? (:gesture state)))
-               "Click to select the molecule · Drag to move it")
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
              (when-let [{:keys [preview summary pending-label]} (:structure-preview state)]
                (if preview summary pending-label))
@@ -3638,7 +3636,10 @@
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
-             (:message state) (tool-hint state))]
+             (:message state)
+             (when (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
+               "Click to select the molecule · Drag to move it")
+             (tool-hint state))]
         (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
           [:button.review-aromatic {:type "button" :on-click #(review-aromatic! session)}
            "Review aromatic bonds…"])])]))

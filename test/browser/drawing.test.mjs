@@ -781,7 +781,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
            Boolean(backdrop.compareDocumentPosition(bond) & follows) === behind;
   }, [behind, selector]);
   await checkLayer(false);
-  const paintedHover = canvas.locator("[data-painted-ring-hover]");
+  const paintedHover = canvas.locator("[data-ring-interior-hover]");
   await page.mouse.move(...await point([400, 350]));
   assert.equal(await paintedHover.count(), 0);
 
@@ -9470,6 +9470,93 @@ test("keep ring colours while drawing and removing an internal link", async t =>
   }
 });
 
+test("select and move a fused molecule from an unfilled ring interior", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const benzene = [400, 350], pentagon = [400, 293], blank = [950, 510];
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  await tool("Ring");
+  await click(760, 350);
+  await countBonds(16);
+  const original = await lineGeometry(canvas);
+
+  await tool("Select");
+  await click(...benzene);
+  const frame = canvas.locator("[data-transform-frame]");
+  const hover = canvas.locator("[data-ring-interior-hover]");
+  await frame.waitFor();
+  await page.mouse.move(...await point([benzene[0] + 1, benzene[1]]));
+  await hover.waitFor();
+  const firstFace = await hover.getAttribute("points");
+  await page.mouse.move(...await point(pentagon));
+  await page.waitForFunction(first =>
+    document.querySelector("[data-ring-interior-hover]")?.getAttribute("points") !== first, firstFace);
+  await hover.waitFor();
+  await canvas.click({ position: { x: pentagon[0], y: pentagon[1] }, modifiers: ["Shift"] });
+  await frame.waitFor({state: "detached"});
+  await canvas.press("Space");
+  await frame.waitFor();
+  await click(...blank);
+  await frame.waitFor({state: "detached"});
+
+  await tool("Lasso");
+  await drag(benzene, [315, 424]);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await tool("Select");
+  await click(...blank);
+  await drag(pentagon, [550, 430]);
+  const moved = await lineGeometry(canvas);
+  const shift = moved[0].slice(0, 2).map((value, i) => value - original[0][i]);
+  assert.ok(shift.every(value => value > 15), "Dragging the empty face moves the molecule");
+  assert.deepEqual(moved.slice(-6), original.slice(-6));
+  moved.slice(0, -6).forEach((line, i) => line.forEach((value, j) =>
+    near(value - original[i][j], shift[j % 2], 0.0001)));
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), moved);
+  await screenshot(page, "drag-unfilled-fused-ring.png");
+
+  await tool("Text");
+  await click(749, 354);
+  const editor = page.getByRole("dialog", { name: "Place caption" });
+  await editor.getByRole("textbox", { name: "Caption" }).fill("Note");
+  await editor.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.getByText("Note", { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  await click(...blank);
+  const { x, y, width, height } = await caption.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await hover.waitFor({ state: "detached" });
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 88, y + height / 2 - 32, { steps: 5 });
+  await page.mouse.up();
+  near((await caption.boundingBox()).x, x + 88, 0.05);
+  assert.deepEqual(await lineGeometry(canvas), moved);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  near((await caption.boundingBox()).x, x, 0.05);
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor({ state: "detached" });
+
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "drag-unfilled-fused-ring", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    assert.equal((await saveChainFixture(page, tools, "drag-unfilled-fused-ring", "smiles")).buffer.toString().trim(),
+      "C1CCCCC1.c1ccc2c(c1)CCC2");
+  }
+});
+
 test("select and move a filled fused molecule from its painted interior", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350], pentagon = [400, 293], plain = [755, 365];
@@ -9489,7 +9576,7 @@ test("select and move a filled fused molecule from its painted interior", async 
   const fills = canvas.locator("[data-ring-fill]");
   await fills.nth(1).waitFor();
   await tool("Select");
-  const hover = canvas.locator("[data-painted-ring-hover]");
+  const hover = canvas.locator("[data-ring-interior-hover]");
   const frame = canvas.locator("[data-transform-frame]");
   await click(900, 500);
   await frame.waitFor({ state: "detached" });
@@ -9497,7 +9584,7 @@ test("select and move a filled fused molecule from its painted interior", async 
   await hover.waitFor();
   assert.equal(await hover.getAttribute("points"),
     await canvas.locator(`[data-ring-fill][fill="${blue}" i]`).getAttribute("points"));
-  await screenshot(page, "painted-ring-hover.png");
+  await screenshot(page, "ring-interior-hover.png");
   await page.mouse.wheel(0, 1600);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.6);
   await hover.waitFor();
@@ -9509,7 +9596,7 @@ test("select and move a filled fused molecule from its painted interior", async 
   await frame.waitFor({ state: "detached" });
   await canvas.press("Space");
   await frame.waitFor();
-  await click(...plain);
+  await click(900, 500);
   await frame.waitFor({ state: "detached" });
   await hover.waitFor({ state: "detached" });
 
@@ -9526,7 +9613,7 @@ test("select and move a filled fused molecule from its painted interior", async 
   await canvas.dblclick({ position: { x: benzene[0], y: benzene[1] } });
   await frame.waitFor();
   await tool("Select");
-  await click(...plain);
+  await click(900, 500);
   await frame.waitFor({ state: "detached" });
 
   const [dx, dy] = await canvas.locator("[data-canvas-layer]").evaluate(layer => {
