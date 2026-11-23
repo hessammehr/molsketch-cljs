@@ -1078,11 +1078,13 @@
       (nth ["scale-ew" "scale-nesw" "scale-ns" "scale-nwse"] (mod (js/Math.round (/ angle 45)) 4)))
     (if (even? id) "scale-nwse" "scale-nesw")))
 
-(defn transform-overlay [{:keys [corners top handles outline-only? caption?]} zoom]
+(defn transform-overlay [{:keys [corners top handles outline-only? caption? rotation-pivot]} zoom]
   (let [[x y] (:point (peek handles))
         s (/ editor/transform-grip-half-size zoom)]
     [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ editor/transform-outline-width zoom)}
      [:polygon {:points (drawing/points corners) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]
+     (when-let [[px py] rotation-pivot]
+       [:circle {:cx px :cy py :r (/ 4 zoom) :data-rotation-pivot true}])
      (when-not outline-only?
        [:<>
         (drawing/line top [x y] {})
@@ -4127,6 +4129,7 @@
                  (= :clean (:operation branch)) (or (get-in branch [:side :error])
                                                      (if (:preview branch) "Both attachment ends stay fixed · Enter applies · Esc cancels"
                                                        "Checking branch geometry…"))
+                 (:on-pivot? branch) "Move away from the pivot to rotate"
                  (:obstacles branch) (editor/branch-clearance-note "Branch" (:obstacles branch))
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))

@@ -1170,16 +1170,21 @@
       (update-in document item m/transform-object
                  #(to-world (v/transform-with-origin stretch (to-local %) fixed))))))
 
+(defn pointer-rotation [pivot from to minimum-radius]
+  (let [initial (v/displacement pivot from)
+        offset (v/displacement pivot to)]
+    (when (and (> (v/len-squared offset) (* minimum-radius minimum-radius))
+               (pos? (v/len-squared initial)))
+      (v/signed-angle (- (v/angle offset) (v/angle initial))))))
+
 (defn frame-transform [{:keys [center zoom pair caption? shape]} {:keys [operation point opposite anchor axis-index] :as grip}
                       start end {:keys [alt shift]}]
   (let [delta (v/displacement start end)
         to (v/translate point delta)]
     (case operation
-      :rotate (let [axis (v/displacement center to)]
-                (when (> (* zoom (v/len axis)) 2)
-                  (let [angle (- (mod (+ 180 (- (v/angle axis) (v/angle (v/displacement center point)))) 360) 180)
-                        step (if shift 45 15)]
-                    {:pivot center :operation :rotate :value (if alt angle (* step (js/Math.round (/ angle step))))})))
+      :rotate (when-let [angle (pointer-rotation center point to (/ 2 zoom))]
+                (let [step (if shift 45 15)]
+                  {:pivot center :operation :rotate :value (if alt angle (* step (js/Math.round (/ angle step))))}))
       :scale (let [pivot (if alt center opposite)
                    axis (v/displacement pivot (if caption? anchor point))
                    raw (+ 1 (/ (v/inner-product axis delta) (v/len-squared axis)))

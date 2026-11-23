@@ -2897,6 +2897,20 @@ test("drag a selected ethyl branch without stretching its attachment", async t =
 
   await moveBranch();
   await pivot.waitFor();
+  await page.mouse.move(...await point([401, 250]));
+  await page.getByRole("status").getByText("Move away from the pivot to rotate", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  await drag([423, 209], [497, 270]);
+  await frame.waitFor();
+
+  await moveBranch();
+  await pivot.waitFor();
   const free = await lineGeometry(canvas);
   await page.keyboard.down("Alt");
   await countBonds(9);
@@ -5072,6 +5086,16 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   await page.keyboard.up("Alt");
   await waitForAngle(30);
   await screenshot(page, "rotate-ethyl-branch-preview.png");
+  await page.mouse.move(...await point([401, 250]));
+  await waitForAngle(0);
+  await page.mouse.click(...await point([401, 250]));
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await open(419, 250);
+  await rotate.click();
+  await controls.waitFor();
+  await page.mouse.move(...aim);
+  await waitForAngle(30);
   await controls.getByRole("button", { name: "Switch end" }).click();
   await canvas.locator(`[data-branch-moving="${initialPivot}"]`).waitFor();
   await canvas.press("ArrowLeft");
@@ -5649,6 +5673,18 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await waitAngle(0);
+  await turn();
+  const pivot = canvas.locator("[data-rotation-pivot]");
+  await pivot.waitFor();
+  await page.mouse.move(cx, cy, { steps: 5 });
+  await waitAngle(0);
+  await page.mouse.move(...target, { steps: 5 });
+  await waitAngle(30);
+  await page.mouse.move(cx, cy);
+  await waitAngle(0);
+  await page.mouse.up();
+  await pivot.waitFor({ state: "detached" });
+  assert.equal(await angle(), 0);
   await turn();
   await page.mouse.up();
   await waitAngle(30);

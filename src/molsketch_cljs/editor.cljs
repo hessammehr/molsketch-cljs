@@ -1208,7 +1208,7 @@
     (if (= 2 (count sides))
       (let [next-side (first (remove #(= (:moving side) (:moving %)) sides))]
         (update state :branch-edit #(-> % (assoc :side next-side :angle 0 :preview (:preview next-side))
-                                        (dissoc :pointing? :limited? :reaction-spacing-message
+                                        (dissoc :pointing? :on-pivot? :limited? :reaction-spacing-message
                                                 :clearance :obstacles :allow-overlap?))))
       state)))
 
@@ -1233,20 +1233,22 @@
   (update state :branch-edit #(branch-motion (:base %) % requested allow-overlap?)))
 
 (defn- preview-branch [state point {:keys [alt align]}]
-  (let [{:keys [base side operation]} (:branch-edit state)
+  (let [{:keys [base side operation pointing?]} (:branch-edit state)
         {:keys [fixed moving]} side
         pivot (get-in base [:nodes fixed :pos])
-        offset (when (and point (= operation :rotate)) (v/displacement pivot point))]
-    (if (and offset (> (v/len offset) (/ 4 (get-in state [:view :zoom]))))
-      (let [initial (v/displacement pivot (get-in base [:nodes moving :pos]))
-            delta (v/signed-angle (- (v/angle offset) (v/angle initial)))]
-        (set-branch-angle (assoc-in state [:branch-edit :pointing?] true)
-                          (if alt delta (* 30 (js/Math.round (/ delta 30)))) align))
-      state)))
+        aiming? (and point pivot (= operation :rotate))
+        angle (when aiming? (arrange/pointer-rotation pivot (get-in base [:nodes moving :pos]) point
+                                                     (/ 4 (get-in state [:view :zoom]))))]
+    (cond
+      (some? angle) (set-branch-angle (update state :branch-edit assoc :pointing? true :on-pivot? false)
+                                     (if alt angle (* 30 (js/Math.round (/ angle 30)))) align)
+      (and aiming? pointing?) (update state :branch-edit #(-> % (assoc :on-pivot? true :angle 0)
+                                                               (dissoc :preview :limited? :obstacles :reaction-spacing-message)))
+      :else state)))
 
 (defn step-branch-angle [state delta]
   (let [angle (get-in state [:branch-edit :angle])]
-    (set-branch-angle (update state :branch-edit dissoc :pointing?) (+ angle delta) false)))
+    (set-branch-angle (update state :branch-edit dissoc :pointing? :on-pivot?) (+ angle delta) false)))
 
 (defn place-branch [state]
   (let [{:keys [base preview angle operation]} (:branch-edit state)]
@@ -1526,14 +1528,15 @@
         [(get-in (document state) [:nodes start :pos]) point]))))
 
 (defn selection-frame [state]
-  (let [{:keys [mode frame transformation selection]} (:gesture state)]
+  (let [{:keys [mode frame transformation selection grip]} (:gesture state)]
     (cond
       (= :transform mode)
-      (cond
-        (or (:pair frame) (:caption? frame) (:shape frame))
-        (arrange/selection-frame (document state) selection (:zoom frame))
-        transformation (arrange/moved-frame frame transformation (document state) selection)
-        :else frame)
+      (cond-> (cond
+                (or (:pair frame) (:caption? frame) (:shape frame))
+                (arrange/selection-frame (document state) selection (:zoom frame))
+                transformation (arrange/moved-frame frame transformation (document state) selection)
+                :else frame)
+        (= :rotate (:operation grip)) (assoc :rotation-pivot (:center frame)))
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
       (arrange/selection-frame (document state) (or (get-in state [:gesture :selection-preview]) (:selection state))
                                (get-in state [:view :zoom])))))
@@ -2352,7 +2355,7 @@
                     (let [clearance @(:clearance terminal)]
                       (clearance (:document motion))))
         clearance-error (or mechanism-error (:error separator) (branch-clearance-note "Bond" obstacles))]
-    (update state :gesture assoc :branch-preview nil :guides (:guides guided) :spacing (:spacing guided) :join-preview join
+    (update state :gesture assoc :branch-preview nil :on-pivot? false :guides (:guides guided) :spacing (:spacing guided) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
@@ -2396,21 +2399,18 @@
 
 (defn- preview-branch-drag [state {:keys [base start view branch-side branch-preview]} point {:keys [shift align]}]
   (let [pivot (get-in base [:nodes (:fixed branch-side) :pos])
-        from (v/displacement pivot start)
-        to (v/displacement pivot point)
-        delta (if (and (> (v/len to) (/ 4 (:zoom view))) (pos? (v/len-squared from)))
-                (v/signed-angle (- (v/angle to) (v/angle from)))
-                (:delta branch-preview 0))
-        requested (if shift (* 30 (js/Math.round (/ delta 30))) delta)
+        angle (arrange/pointer-rotation pivot start point (/ 4 (:zoom view)))
         draft (or branch-preview {:side branch-side :angle 0 :preview base})
         {:keys [preview limited? reaction-spacing-message obstacles] :as motion}
-        (branch-motion base draft requested align)
+        (when (some? angle)
+          (branch-motion base draft (if shift (* 30 (js/Math.round (/ angle 30))) angle) align))
         clearance-note (branch-clearance-note "Branch" obstacles)]
-    (update state :gesture assoc :guides nil :spacing nil :join-preview nil :selection-preview nil :plus-obstacles nil
+    (update state :gesture assoc :on-pivot? (nil? angle)
+            :guides nil :spacing nil :join-preview nil :selection-preview nil :plus-obstacles nil
             :preview preview :clearance-error clearance-note
-            :branch-preview (assoc motion :delta delta)
+            :branch-preview (or motion {:side branch-side :angle 0 :preview base})
             :reaction-spacing-message reaction-spacing-message
-            :drag-hint (or clearance-note reaction-spacing-message
+            :drag-hint (or (when (nil? angle) "Move away from the pivot to rotate") clearance-note reaction-spacing-message
                            (if limited? "Rotation limited by stereochemistry"
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 
@@ -3154,7 +3154,8 @@
     (place-armed-template state base start snap direction modifiers)))
 
 (defn preview-transform [state gesture point modifiers]
-  (let [{:keys [base selection frame grip start]} gesture]
+  (let [{:keys [base selection frame grip start]} gesture
+        state (update state :gesture dissoc :error :on-pivot? :preview :transformation)]
     (if-let [{:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)]
       (try
         (let [preview (case operation
@@ -3163,18 +3164,19 @@
                         :wrap (arrange/wrap-caption base selection value)
                         :stretch (brackets/stretch-pair base (:pair frame) value pivot)
                         :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot))]
-          (update state :gesture #(assoc (dissoc % :error) :transformation transform :preview preview)))
+          (update state :gesture assoc :transformation transform :preview preview))
         (catch :default error
           (if (= :mechanism-clearance (:feature (ex-data error)))
-            (update state :gesture #(assoc (dissoc % :preview :transformation) :error (.-message error)))
+            (assoc-in state [:gesture :error] (.-message error))
             (throw error))))
-      state)))
+      (assoc-in state [:gesture :on-pivot?] true))))
 
 (defn transform-status [state]
-  (let [{:keys [mode transformation error]} (:gesture state)
+  (let [{:keys [mode transformation error on-pivot?]} (:gesture state)
         {:keys [operation value]} transformation]
     (when (= :transform mode)
       (or error
+          (when on-pivot? "Move away from the pivot to rotate")
           (when value
             (case operation
               :rotate (str "Rotation " (js/Math.round value) "°")
@@ -3522,9 +3524,10 @@
                           (update state :reaction-edit reaction-edit/change reaction-edit/apply-map map-preview)
                           (update state :reaction-edit reaction-edit/change reaction-edit/pick [:nodes map-atom]))
                         state))
-      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error]} (:gesture state)
+      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error on-pivot?]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]
               (cond
+                (and moved? on-pivot?) (cancel state)
                 (and moved? (or clearance-error error)) (assoc (cancel state) :message (or clearance-error error))
                 (and moved? target) (-> state (commit doc)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
