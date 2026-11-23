@@ -10,6 +10,8 @@ The carbene sheet pairs a singlet colon with two separately positioned dots on c
 
 The SVG vertex-marker sheet combines clipped arrowheads, tangent ticks and fixed-angle diamonds on cubic curves, an elliptical arc, a polyline and two closed subpaths. The standalone walkthrough reopens the SVG beside editable benzene and checks the EMF contains vector paint records. Inkscape and WordCraft render the marks from that EMF.
 
+The masked carbonyl fixture comes from a standalone bond edit through a luminance-mask opening. Its expected render also records the small restored island and the separate alpha-mask diamond. The browser checks the original artwork and editable carbonyl after SVG reopen, and both Inkscape and WordCraft render the transparent openings from EMF.
+
 The PDF placement fixture starts with a clipped curve and spaced text, a rotated page and a blank page. The standalone test places all three beside editable benzene, and the headless test reads the source PDF directly. Both check original dimensions and vector SVG output.
 
 The carbonyl addition fixture comes from the standalone pointer walkthrough. ChemDraw 18 re-saved its CDX and CDXML, renumbering both arrows and adding legacy graphics. The reimport tests check all four attachments, the bond contact fraction, and motion of the attacking arrow when the methoxide moves.

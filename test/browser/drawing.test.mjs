@@ -1052,6 +1052,77 @@ test("pick chemistry through a transparent gap in embedded SVG hatching", async 
     .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
 });
 
+test("edit a carbonyl through an SVG mask and export the open window as vectors", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  const source = await readFile(new URL("../fixtures/transfer/binary-mask-artwork.svg", import.meta.url), "utf8");
+  const save = format => saveChainFixture(page, tools, "carbonyl-through-vector-mask", format);
+  const figure = canvas.locator("[data-svg-artwork]");
+  const masks = figure.locator("mask");
+  const checkMasks = async () => {
+    await masks.last().waitFor({ state: "attached" });
+    assert.equal(await masks.count(), 2);
+    assert.equal(await masks.last().evaluate(mask => getComputedStyle(mask).maskType), "alpha");
+  };
+  const bond = canvas.locator("[data-bond]");
+  const at = fraction => bond.locator("line").first().evaluate((line, t) => {
+    const xy = line.getPointAtLength(t * line.getTotalLength()).matrixTransform(line.getScreenCTM());
+    return [xy.x, xy.y];
+  }, fraction);
+
+  await tool("Bond");
+  await drag([382, 332], [418, 332]);
+  await countBonds(1);
+  await page.mouse.move(...await at(1));
+  await canvas.press("o");
+  await canvas.locator("text").filter({ hasText: /^(HO|OH)$/ }).waitFor();
+  await tool("Select");
+  const [clientX, clientY] = await at(0.5);
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "masked-overlay.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await dataTransfer.dispose();
+  await checkMasks();
+  const painted = await figure.locator("svg").evaluate(svg => {
+    const { x, y } = new DOMPoint(18, 13).matrixTransform(svg.getScreenCTM());
+    return [x, y];
+  });
+  await page.mouse.click(...painted, { button: "right" });
+  const objectOptions = page.getByRole("menu", { name: "Drawing object options", exact: true });
+  await objectOptions.waitFor();
+  await page.keyboard.press("Escape");
+  await objectOptions.waitFor({ state: "detached" });
+  await canvas.click({ position: { x: 570, y: 485 } });
+  await page.mouse.click(clientX, clientY, { button: "right" });
+  await page.getByRole("menu", { name: "Bond options", exact: true })
+    .getByRole("menuitem", { name: "Double", exact: true }).click();
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await canvas.press("Control+z");
+  await bond.locator("line").nth(1).waitFor({ state: "detached" });
+  await canvas.press("Control+Shift+z");
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await screenshot(page, "carbonyl-through-vector-mask.png");
+
+  const emf = emfRecords((await save("emf")).buffer);
+  const brushes = emf.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
+  assert.ok(brushes.includes(0x887d40) && brushes.includes(0x247cad));
+  assert.equal(emf.filter(record => record.kind === 67).length, 3);
+  assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
+  const svg = await save("svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tool("New drawing");
+  await countBonds(0);
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ ...svg, mimeType: "image/svg+xml" });
+  await countBonds(1);
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await checkMasks();
+  await page.mouse.click(...await at(0.5), { button: "right" });
+  await page.getByRole("menu", { name: "Bond options", exact: true }).waitFor();
+});
+
 test("export clipped and dashed SVG gradient strokes as vectors", t => checkVectorClipExport(t, {
   fixture: "gradient-stroke-artwork.svg", filename: "Benzene with gradient strokes",
   sourceSelector: "path[pathLength][stroke-dashoffset]", clipCount: 2, fillColours: [0xadaea4, 0x887e3b],

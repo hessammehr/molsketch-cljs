@@ -214,6 +214,66 @@
                 (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
         (rseq shapes)))
 
+(deftest binary-svg-masks-agree-in-vector-transfer-and-picking
+  (let [source [:g {:transform "translate(10 20)"}
+                [:defs
+                 [:clipPath {:id "crop"} [:rect {:width 50 :height 32}]]
+                 [:mask {:id "ordered" :maskUnits "userSpaceOnUse" :x 0 :y 0 :width 52 :height 40}
+                  [:rect {:width 70 :height 40 :fill "white"}]
+                  [:path {:d "M22 0V40" :fill "none" :stroke "black" :stroke-width 8}]
+                  [:rect {:x 21 :y 17 :width 4 :height 6 :fill "white"}]]
+                 [:mask {:id "relative" :mask-type "alpha" :maskContentUnits "objectBoundingBox"
+                         :x "10%" :y "10%" :width "60%" :height "80%"}
+                  [:path {:d "M0 0H1V1H0Z M.30 .30H.50V.70H.30Z" :fill-rule "evenodd" :fill "#223e30"}]]]
+                [:g {:mask "url(#ordered)" :clip-path "url(#crop)"}
+                 [:rect {:width 60 :height 40 :fill "#407d88"}]]
+                [:rect {:x 60 :y 5 :width 40 :height 30 :mask "url(#relative)" :fill "#ad7c24"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! (constantly {}))
+        transferred (emf-clip/prepare scene warn! (constantly {}))
+        shapes (filterv #(= :path (:kind %)) (tree-seq :items :items {:items transferred}))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
+    (is (= [:clip :clip] (mapv :kind transferred)))
+    (doseq [[position colour] [[[20 30] [64 125 136]]
+                               [[32 30] nil]
+                               [[32 40] [64 125 136]]
+                               [[20 54] nil]
+                               [[73 39] nil]
+                               [[75 39] [173 124 36]]
+                               [[86 40] nil]
+                               [[95 47] [173 124 36]]
+                               [[100 47] nil]]]
+      (is (= colour (shade-at shapes position)) (str position))
+      (is (= (some? colour) (v/inside-polygon? edges position)) (str position)))))
+
+(deftest a-mask-on-a-nested-svg-uses-the-nested-viewbox
+  (let [source [:svg {:width 160 :height 80}
+                [:defs
+                 [:mask {:id "pane" :maskUnits "userSpaceOnUse" :x 0 :y 0 :width 50 :height 20}
+                  [:rect {:x 10 :width 20 :height 20 :fill "white"}]]]
+                [:svg {:x 40 :y 20 :width 100 :height 40 :viewBox "0 0 50 20" :mask "url(#pane)"}
+                 [:rect {:width 50 :height 20 :fill "#407d88"}]]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! (constantly {}))
+        points (mapcat identity (emf-clip/painted-polygons scene))]
+    (is (= [60 20 100 60] (v/points-box points)))))
+
+(deftest unsupported-mask-paint-reports-a-specific-vector-export-omission
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40'><defs>"
+                    "<mask id='gray'><rect width='50' height='40' fill='#808080'/></mask>"
+                    "<mask id='fade' mask-type='alpha'><rect width='50' height='40' opacity='.5'/></mask>"
+                    "<mask id='cycle'><rect width='50' height='40' fill='white' mask='url(#cycle)'/></mask>"
+                    "</defs><rect width='44' height='40' fill='#407d88' mask='url(#gray)'/>"
+                    "<rect width='41' height='38' fill='#407d88' mask='url(#fade)'/>"
+                    "<rect width='39' height='34' fill='#407d88' mask='url(#cycle)'/>"
+                    "<rect x='70' width='30' height='40' fill='#ad7c24'/></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        types (map first (records bytes))]
+    (is (= 1 (count warnings)))
+    (doseq [reason ["intermediate colours" "partial SVG opacity" "circular SVG mask references"]]
+      (is (some #(str/includes? % reason) warnings) reason))
+    (is (= 1 (count (filter #{(emf/record-types :fill-path)} types))))))
+
 (deftest svg-patterns-repeat-in-their-own-space-and-retain-transparent-gaps
   (let [source [:svg {:width 270 :height 100 :viewBox "0 0 270 100" :overflow "visible"}
                 [:defs

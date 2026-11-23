@@ -1,5 +1,5 @@
 (ns molsketch-cljs.formats.emf-clip
-  "Apply SVG clips to vector ink for readers that ignore EMF clip records."
+  "Resolve SVG clips and binary masks into vector ink."
   (:require ["clipper-lib" :as clipper]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.polygon-clip :refer [combine integer-path intersection point precision]]
@@ -270,10 +270,12 @@
 (def ^:private pattern-tile-limit 4096)
 
 (defn- transform-item [matrix {:keys [kind] :as item}]
-  (if (= kind :clip)
-    (-> item (update :paths #(mapv (partial transform-item matrix) %))
-        (update :items #(mapv (partial transform-item matrix) %)))
-    (update item :matrix #(svg/multiply matrix %))))
+  (let [transform (partial transform-item matrix)
+        transform-all #(mapv transform %)]
+    (case kind
+      :clip (-> item (update :paths transform-all) (update :items transform-all))
+      :mask (-> item (update :area transform) (update :mask-items transform-all) (update :items transform-all))
+      (update item :matrix #(svg/multiply matrix %)))))
 
 (defn- pattern-tiles [polygons {:keys [size items] :as pattern} parent budget]
   (when (and (seq polygons) (seq items))
@@ -300,6 +302,40 @@
         polygons (outline dashes style error)]
     (into-array (map #(integer-path (map (comp (partial svg/project matrix) point) (array-seq %)))
                      (array-seq polygons)))))
+
+(declare mask-region)
+
+(defn- mask-operation [type colour]
+  (if (= type :alpha)
+    (.. clipper -ClipType -ctUnion)
+    (case colour
+      "#ffffff" (.. clipper -ClipType -ctUnion)
+      "#000000" (.. clipper -ClipType -ctDifference)
+      (throw (ex-info "SVG luminance masks with intermediate colours" {})))))
+
+(defn- mask-path-layers [{:keys [style] :as item} type]
+  (let [{:keys [fill stroke fill-rule stroke-first?]} style]
+    (when (some style [:fill-pattern :fill-gradient :stroke-pattern :stroke-gradient])
+      (throw (ex-info "SVG masks painted with gradients or patterns" {})))
+    (let [fills (when fill [[(mask-operation type fill) (region-paths (assoc item :rule fill-rule))]])
+          strokes (when stroke [[(mask-operation type stroke) (stroke-region item)]])]
+      (if stroke-first? (concat strokes fills) (concat fills strokes)))))
+
+(defn- mask-layers [{:keys [kind paths items] :as item} type]
+  (case kind
+    :path (mask-path-layers item type)
+    (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths) (mask-region item))]
+                    (for [child items
+                          [operation polygons] (mask-layers child type)]
+                      [operation (intersection polygons extent nil)]))
+    (throw (ex-info "SVG masks with text or raster content" {}))))
+
+(defn- mask-region [{:keys [type mask-items area]}]
+  (let [;; A luminance mask can knock out a hole and then paint back into it.
+        visible (reduce (fn [visible [operation polygons]]
+                          (combine operation visible polygons nil))
+                        #js [] (mapcat #(mask-layers % type) mask-items))]
+    (intersection visible (region-paths area) nil)))
 
 (declare clip-items)
 
@@ -367,16 +403,18 @@
             (if (:stroke-first? style) (concat strokes fills) (concat fills strokes)))
           [item])))))
 
+(defn- clip-group [items local paths clip options]
+  (let [effective (clipped-region local clip)]
+    (when (seq effective)
+      ;; Readers that honor the EMF clip record need the same outline as the vector paths.
+      (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
+                       [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
+        [{:kind :clip :paths contours :items (clip-items items (region effective) options)}]))))
+
 (defn- clip-item [{:keys [kind paths items matrix style text] :as item} clip {:keys [warn! measure-text] :as options}]
   (case kind
-    :clip (let [local (clip-region paths)
-                effective (if clip (intersection local (:paths clip) nil) local)]
-            (when (seq effective)
-              ;; A compound clip needs the same resolved silhouette in the EMF
-              ;; clip record as in the paths already clipped for other readers.
-              (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
-                               [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
-                [(assoc item :paths contours :items (clip-items items (region effective) options))])))
+    :clip (clip-group items (clip-region paths) paths clip options)
+    :mask (clip-group items (mask-region item) nil clip options)
     :path (path-items item clip options)
     :image [(assoc item :clip clip)]
     :text (let [ink (:box (measure-text style text))]
@@ -404,6 +442,7 @@
 (defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
     :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths) nil))
+    :mask (array-seq (intersection (painted-region items pattern-budget) (mask-region item) nil))
     :path (let [paint (fn [polygons pattern]
                         (if pattern
                           (into [] (mapcat (fn [[local visible]]

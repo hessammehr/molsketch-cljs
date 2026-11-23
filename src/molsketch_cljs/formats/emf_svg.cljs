@@ -413,7 +413,7 @@
                         (-> run (update :style #(-> % (dissoc :text-anchor) (update :x - shift))))))))
           (partition-by :chunk items))))
 
-(declare walk with-clip)
+(declare walk with-clip with-paint-boundaries)
 
 (defn- child-items [context children]
   (into [] (mapcat #(walk context %)) children))
@@ -489,7 +489,7 @@
                            (assoc context :viewport (subvec box 2)
                                   :matrix (multiply local (viewport-map [w h] box (:preserveAspectRatio attrs))))
                            (assoc context :viewport [w h] :matrix local))
-            items (with-clip view-context (:clip-path attrs) #(child-items % children))]
+            items (with-paint-boundaries view-context attrs #(child-items % children))]
         (if (or measure? (empty? items) (= "visible" (:overflow attrs)))
           items
           (viewport-clip local w h items))))))
@@ -544,6 +544,53 @@
                 paths (with-clip clip-context (:clip-path attrs) #(child-items % children))]
             (when (seq paths) [{:kind :clip :paths paths :items items}])))))))
 
+(defn- mask-area [matrix [width height] attrs]
+  (let [x (length-in (:x attrs "-10%") width)
+        y (length-in (:y attrs "-10%") height)
+        w (length-in (:width attrs "120%") width)
+        h (length-in (:height attrs "120%") height)]
+    (when-let [rectangle (rectangle-path x y w h 0 0)]
+      {:kind :path :matrix matrix :segments (path-segments rectangle)})))
+
+(defn- with-mask [{:keys [ids matrix viewport measure? clip-shape? mask-stack] :as context} source render]
+  (let [items (render context)
+        [_ id] (when (and (seq items) (not (or measure? clip-shape?)))
+                 (some->> source (re-matches #"url\(#([^)]+)\)")))]
+    (cond
+      (nil? id) items
+      (mask-stack id) (throw (ex-info "circular SVG mask references" {}))
+      :else
+      (let [{:keys [node style]} (ids id)
+            [tag attrs children] (some-> node node-parts)
+            extent-relative? (not= "userSpaceOnUse" (:maskUnits attrs))
+            content-relative? (= "objectBoundingBox" (:maskContentUnits attrs))
+            bounds (when (or extent-relative? content-relative?)
+                     (some->> (bounding-box-matrix context render) (multiply matrix)))
+            extent-matrix (if extent-relative? bounds matrix)
+            content-matrix (if content-relative? bounds matrix)
+            opacity (alpha (:opacity attrs))]
+        (when-not (= tag :mask) (throw (ex-info "missing SVG mask" {})))
+        (when (and extent-matrix content-matrix (pos? opacity))
+          (when-let [area (mask-area extent-matrix (if extent-relative? [1 1] viewport) attrs)]
+            (when (< opacity 1)
+              (throw (ex-info "partial SVG mask opacity" {})))
+            (let [mask-context (assoc context :matrix content-matrix
+                                      :viewport (if content-relative? [1 1] viewport)
+                                      :style (merge default-style style)
+                                      :mask-stack (conj mask-stack id)
+                                      :warn! #(throw (ex-info % {})))
+                  content (try
+                            (with-clip mask-context (:clip-path attrs) #(child-items % children))
+                            (catch cljs.core.ExceptionInfo error
+                              (throw (ex-info (str "SVG mask paint: " (ex-message error)) {}))))]
+              (when (seq content)
+                [{:kind :mask :area area :mask-items content
+                  :type (if (= "alpha" (or (get-in attrs [:style :mask-type]) (:mask-type attrs))) :alpha :luminance)
+                  :items items}]))))))))
+
+(defn- with-paint-boundaries [context attrs render]
+  (with-mask context (:mask attrs) #(with-clip % (:clip-path attrs) render)))
+
 (def ^:private shapes #{:path :line :polygon :polyline :rect :ellipse :circle})
 
 (defn- use-items [{:keys [ids visiting warn! clip-shape?] :as context} attrs]
@@ -588,7 +635,6 @@
 (defn- element-items [{:keys [viewport warn! measure? clip-shape?] :as context} tag attrs children]
   (cond
     (#{:defs :symbol :mask :clipPath :marker :linearGradient :radialGradient :pattern} tag) nil
-    (and (not (or measure? clip-shape?)) (:mask attrs) (not= "none" (:mask attrs))) (warn! "masked SVG elements")
     (= :g tag) (child-items context children)
     (= :use tag) (use-items context attrs)
     (and clip-shape? (not (shapes tag))) (warn! "unsupported SVG clipping geometry")
@@ -612,13 +658,14 @@
                 local (if (= :use tag)
                         (multiply local (translation (length-in (:x attrs) w) (length-in (:y attrs) h)))
                         local)
-                context (assoc context :matrix local :style (inherit style attrs))]
+                context (assoc context :matrix local :style (inherit style attrs))
+                render #(element-items % tag attrs children)]
             (when (and (not (or measure? clip-shape?)) (< (alpha (:opacity attrs)) 1)
                        (not (#{:defs :symbol :image} tag)))
               (warn! "partial SVG opacity"))
-            (with-clip
-              context (when (not= :svg tag) (:clip-path attrs))
-              #(element-items % tag attrs children))))
+            (if (= :svg tag)
+              (render context)
+              (with-paint-boundaries context attrs render))))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error)))))))
 
@@ -631,6 +678,6 @@
 
 (defn scene [node warn! measure-text]
   (walk {:matrix identity-matrix :viewport [300 150] :ids (into {} (references {} node)) :visiting #{} :clip-stack #{}
-         :pattern-stack #{}
+         :pattern-stack #{} :mask-stack #{}
          :warn! warn! :measure-text measure-text
          :style default-style} node))

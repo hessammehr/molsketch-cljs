@@ -26,7 +26,7 @@
 
 (def ^:private presentation-attributes
   (into #{"fill" "stroke" "color" "stop-color" "color-interpolation" "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
-          "clip-path" "mask" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
+          "clip-path" "mask" "mask-type" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
           "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-variant" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
           "overflow" "transform" "white-space"}
@@ -178,13 +178,14 @@
 
 (defn- svg-node [{:keys [name attrs children] :as node} ids prefix]
   (if (string? node) node
-    (let [attributes (into {}
+    (let [css (select-keys attrs ["font-kerning" "mask-type"])
+          attributes (into {}
                            (keep (fn [[key value]]
                                    (cond
                                      (= key "id") [:id (str prefix (ids value))]
                                      (= key "xml:space") [:xml-space value]
                                      (= key "white-space") nil
-                                     (= key "font-kerning") [:style {:font-kerning value}]
+                                     (contains? css key) nil
                                      (and (= name "image") (= key "xlink:href")) [:xlink-href value]
                                      (#{"href" "xlink:href"} key) (when-let [id (ids (local-ref value))]
                                                                    [(if (= key "href") :href :xlink-href) (str "#" prefix id)])
@@ -194,6 +195,7 @@
                                      :else [(keyword key) value])))
                            attrs)
           attributes (cond-> attributes
+                       (seq css) (assoc :style (update-keys css keyword))
                        (attrs "white-space")
                        (assoc :xml-space (if (= "pre" (attrs "white-space")) "preserve" "default")))
           attributes (if (= "marker" name)
