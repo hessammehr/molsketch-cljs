@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -28,7 +29,7 @@
 
 (defn- query-graph? [graph]
   (boolean (or (some (some-fn :query-order :topology) (vals (:bonds graph)))
-               (some (some-fn :element-list :ring-bond-count :unsaturation) (vals (:nodes graph))))))
+               (some (some-fn :element-list :ring-bond-count :unsaturation :substitution-count) (vals (:nodes graph))))))
 
 (defn- molecule-json [^js molecule]
   (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true))
@@ -37,27 +38,42 @@
   (first (keep-indexed #(when (= "rdkitQueries" (:name %2)) %1)
                        (get-in data [:molecules 0 :extensions]))))
 
-(defn- minimum-ring-bonds [^js toolkit]
-  (let [^js predicate (.get_qmol toolkit "[x{4-}]")]
+(defn- query-atom-data [^js toolkit pattern]
+  (let [^js predicate (.get_qmol toolkit pattern)]
     (try
       (let [data (molecule-json predicate)]
         (get-in data [:molecules 0 :extensions (query-extension data) :atomQueries 0]))
       (finally (.delete predicate)))))
 
+(defn- substitution-predicate [toolkit document id {:keys [exact maximum minimum as-drawn]}]
+  (let [exact (if as-drawn (atom-query/heavy-degree document id) exact)
+        constraints (cond-> []
+                      (some? exact) (conj (str "D" exact))
+                      (some? maximum) (conj (str "D{-" maximum "}"))
+                      minimum (conj (str "D{" minimum "-}")))
+        predicate (query-atom-data toolkit (str "[" (str/join "&" constraints) "]"))]
+    (walk/postwalk (fn [part]
+                     (if (string? (:descr part))
+                       ;; Count non-hydrogen neighbours even if an isotope remains explicit in the target graph.
+                       (update part :descr str/replace "AtomExplicitDegree" "AtomHeavyAtomDegree")
+                       part)) predicate)))
+
 (defn- use-search-query [toolkit graph input f]
-  (let [atoms (keep-indexed (fn [index [_ node]]
+  (let [atoms (keep-indexed (fn [index [id node]]
                               (let [spiro? (= :four-or-more (:ring-bond-count node))
-                                    saturated? (= :saturated (:unsaturation node))]
-                                (when (or spiro? saturated?) [index spiro? saturated?])))
+                                    saturated? (= :saturated (:unsaturation node))
+                                    substitution (:substitution-count node)]
+                                (when (or spiro? saturated? substitution) [index spiro? saturated? id substitution])))
                             (sort-by key (:nodes graph)))]
     (rdkit/use-molecule toolkit input
       (fn [query]
         (if (seq atoms)
           (let [data (update-in (molecule-json query) [:molecules 0] dissoc :conformers)
-                minimum (when (some second atoms) (minimum-ring-bonds toolkit))
+                minimum (when (some second atoms) (query-atom-data toolkit "[x{4-}]"))
                 path [:molecules 0 :extensions (query-extension data) :atomQueries]
-                data (reduce (fn [data [index spiro? saturated?]]
-                               (update-in data (conj path index)
+                data (reduce (fn [data [index spiro? saturated? id substitution]]
+                               (let [substitution (when substitution (substitution-predicate toolkit graph id substitution))]
+                                 (update-in data (conj path index)
                                           (fn [predicate]
                                             (walk/postwalk
                                              (fn [part]
@@ -65,18 +81,19 @@
                                                  ;; RDKit reads MDL's r4 code as exactly four.
                                                  (and spiro? (= "AtomRingBondCount" (:descr part)) (= 4 (:val part))) minimum
                                                  (and saturated? (= "AtomUnsaturated" (:descr part))) (assoc part :negated true)
+                                                 (and substitution (= "AtomExplicitDegree" (:descr part))) substitution
                                                  :else part))
-                                             predicate))))
+                                             predicate)))))
                              data atoms)]
             (rdkit/use-molecule toolkit (js/JSON.stringify (clj->js data)) f))
           (f query))))))
 
 (defn- query-input [graph mode]
   (let [graph (chemistry/check-expanded-graph graph mode)]
-    ;; The MOL query is temporary. Negate the native unsaturation predicate
-    ;; before handing the query to RDKit's matcher.
+    ;; The temporary MOL supplies predicates that can be replaced in RDKit's query tree.
     (molfile/write (update graph :nodes update-vals
-                           #(cond-> % (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated))))))
+                           #(cond-> % (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated)
+                                      (:substitution-count %) (assoc :substitution-count {:exact 1}))))))
 
 (defn- match-component [toolkit document component query query-charges]
   (try

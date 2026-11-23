@@ -49,6 +49,7 @@
                                 6 "SquarePlanar" 7 "Tetrahedral" 8 "TrigonalBipyramidal" 9 "SquarePyramidal" 10 "5Ligand" 11 "Octahedral" 12 "6Ligand"}]
    [0x431 "BondOrdering" :ids] [0x432 "Attachments" :counted-ids] [0x433 "GenericNickname" :string]
    [0x434 "AltGroupID" :u32]
+   [0x435 "SubstituentsUpTo" :u8] [0x436 "SubstituentsExactly" :u8]
    [0x437 "AS" :enum8 stereo/atom-descriptors]
    [0x439 "AtomNumber" :string] [0x43a "ShowAtomQuery" :bool] [0x43b "ShowAtomStereo" :bool] [0x43c "ShowAtomNumber" :bool]
    [0x442 "ShowTerminalCarbonLabels" :implied] [0x443 "ShowNonTerminalCarbonLabels" :implied]

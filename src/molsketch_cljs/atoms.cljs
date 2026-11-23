@@ -150,6 +150,7 @@
    :atom-number (:atom-number node "") :show-atom-number (not (:atom-number-hidden? node))
    :ring-bond-count (or (some-> (:ring-bond-count node) name) "")
    :unsaturation (or (some-> (:unsaturation node) name) "")
+   :substitution-count (atom-query/substitution-text (:substitution-count node))
    :label-font "" :label-size "" :typeface ""}
     (:mol-alias node) (assoc :mol-alias (:mol-alias node))))
 
@@ -159,7 +160,7 @@
                    :radical (str (:radical parsed 0)) :hydrogens (str (:hydrogen-count parsed ""))})))
 
 (defn properties [{:keys [label charge isotope radical hydrogens visibility alignment show-hydrogens
-                          atom-number show-atom-number ring-bond-count unsaturation]}]
+                          atom-number show-atom-number ring-bond-count unsaturation substitution-count]}]
   (let [parsed (parse-label label)
         props (assoc parsed :label (:label parsed) :charge (integer charge -128 127 "Charge")
                             :radical (integer radical 0 3 "Radical type")
@@ -171,6 +172,7 @@
                             :atom-number-hidden? (when (and (not (str/blank? atom-number)) (false? show-atom-number)) true)
                             :ring-bond-count (some-> (not-empty ring-bond-count) keyword)
                             :unsaturation (some-> (not-empty unsaturation) keyword)
+                            :substitution-count (atom-query/parse-substitution substitution-count)
                             :label-alignment (when-not (= alignment "auto") (keyword alignment)))]
     (when-not (and (#{:auto :show} (:label-visibility props))
                    (contains? #{nil :left :right :above :below} (:label-alignment props)))

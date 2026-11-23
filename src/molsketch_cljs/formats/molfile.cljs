@@ -69,8 +69,8 @@
     id (assoc :items #{[:nodes id]})))
 
 (defn- query-warnings [text]
-  (when (or (re-find #"(?m)^M  (?:RGP|LOG|SUB|LIN)\b" text)
-            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|HCOUNT)=" text))
+  (when (or (re-find #"(?m)^M  (?:RGP|LOG|LIN)\b" text)
+            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|HCOUNT)=" text))
     [{:kind :unsupported-mol :message "Some query information is not yet represented in the editor."}]))
 
 (defn- read-ring-bond-count [document id code]
@@ -82,10 +82,10 @@
             {:kind :unsupported-mol :feature :ring-bond-count :items #{[:nodes id]}
              :message "A MOL ring-bond count is unsupported. The original file retains its value."})))
 
-(defn- warn-unsaturation [document id]
+(defn- warn-atom-query [document id feature description]
   (update document :warnings (fnil conj [])
-          (cond-> {:kind :unsupported-mol :feature :unsaturation
-                   :message "A MOL atom unsaturation query is unsupported. The original file retains its value."}
+          (cond-> {:kind :unsupported-mol :feature feature
+                   :message (str "A MOL atom " description " query is unsupported. The original file retains its value.")}
             (contains? (:nodes document) id) (assoc :items #{[:nodes id]}))))
 
 (defn- read-unsaturation [document id code]
@@ -93,7 +93,14 @@
     (if (= 1 code)
       (assoc-in document [:nodes id :unsaturation] :unsaturated)
       (update-in document [:nodes id] dissoc :unsaturation))
-    (warn-unsaturation document id)))
+    (warn-atom-query document id :unsaturation "unsaturation")))
+
+(defn- read-substitution [document id code]
+  (let [query (atom-query/mdl-substitution code)]
+    (if (and (contains? (:nodes document) id) (or query (zero? code)))
+      (if query (assoc-in document [:nodes id :substitution-count] query)
+          (update-in document [:nodes id] dissoc :substitution-count))
+      (warn-atom-query document id :substitution-count "substitution count"))))
 
 (defn- v2000-properties [document lines]
   ;; Alias and legacy group labels occupy a whole line, even if the text
@@ -177,15 +184,19 @@
         [doc properties] (v2000-properties doc tail)]
     (validate
      (reduce (fn [doc line]
-               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD|RBC|UNS)\s+(.*)" line)]
+               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD|RBC|UNS|SUB)\b\s*(.*)" line)]
                  (let [values (map number-field (str/split (str/trim values) #"\s+"))
                        property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)
                        pairs (partition 2 (rest values))]
                    (case kind
                      "RBC" (reduce (fn [doc [id value]] (read-ring-bond-count doc id value)) doc pairs)
-                     "UNS" (if (and (<= 1 (first values) 8) (= (* 2 (first values)) (dec (count values))))
-                             (reduce (fn [doc [id value]] (read-unsaturation doc id value)) doc pairs)
-                             (warn-unsaturation doc nil))
+                     ("UNS" "SUB")
+                     (let [unsaturation? (= kind "UNS")
+                           read-query (if unsaturation? read-unsaturation read-substitution)]
+                       (if (and (<= 1 (first values) 8) (= (* 2 (first values)) (dec (count values))))
+                         (reduce (fn [doc [id value]] (read-query doc id value)) doc pairs)
+                         (if unsaturation? (warn-atom-query doc nil :unsaturation "unsaturation")
+                             (warn-atom-query doc nil :substitution-count "substitution count"))))
                      (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc pairs)))
                  doc))
              (-> doc
@@ -267,6 +278,8 @@
                                (read-ring-bond-count id (get attrs "RBCNT" js/NaN))
                                (some #(str/starts-with? % "UNSAT=") attributes)
                                (read-unsaturation id (get attrs "UNSAT" js/NaN))
+                               (some #(str/starts-with? % "SUBST=") attributes)
+                               (read-substitution id (get attrs "SUBST" js/NaN))
                                (and query-atom (not query)) (update :warnings (fnil conj []) (query-warning id)))))
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
@@ -337,7 +350,10 @@
 (defn- check-atom-query-export [document]
   (when (some #(= :saturated (:unsaturation %)) (vals (:nodes document)))
     (fail "MOL and SDF cannot require saturated atoms. Use CDX, CDXML or editable SVG to retain this query."
-          {:kind :unsaturation})))
+          {:kind :unsaturation}))
+  (when (some #(nil? (atom-query/substitution-mdl-code %)) (keep :substitution-count (vals (:nodes document))))
+    (fail "MOL and SDF support exact substitution counts from 0 to 5, as drawn, and 6 or more. Use CDX, CDXML or editable SVG for this count."
+          {:kind :substitution-count})))
 
 (defn- unsaturation-code [node]
   (when (= :unsaturated (:unsaturation node)) 1))
@@ -372,6 +388,7 @@
                       (property-lines nodes mapping :radical "RAD")
                       (property-lines nodes mapping #(get-in atom-query/ring-bond-counts [(:ring-bond-count %) :mdl]) "RBC")
                       (property-lines nodes mapping unsaturation-code "UNS")
+                      (property-lines nodes mapping (comp atom-query/substitution-mdl-code :substitution-count) "SUB")
                       (for [[id {{:keys [elements exclude?]} :element-list}] nodes :when (seq elements)]
                         (str "M  ALS " (pad (mapping id) 3) (pad (count elements) 3) (if exclude? " T " " F ")
                              (apply str (map #(.padEnd (name %) 4 " ") elements))))
@@ -411,6 +428,7 @@
                                     :let [valence (export-valence document id)
                                           props (assoc node :valence (if (= 0 valence) -1 valence)
                                                             :unsaturation (unsaturation-code node)
+                                                            :substitution-count (atom-query/substitution-mdl-code (:substitution-count node))
                                                             :ring-bond-count (get-in atom-query/ring-bond-counts
                                                                                     [(:ring-bond-count node) :mdl]))
                                           atom-type (if element-list
@@ -421,7 +439,7 @@
                                      " 0 " (or atom-map 0)
                                      (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD"
                                                                  :valence "VAL" :mol-parity "CFG" :ring-bond-count "RBCNT"
-                                                                 :unsaturation "UNSAT"}
+                                                                 :unsaturation "UNSAT" :substitution-count "SUBST"}
                                                       :let [value (get props key)] :when (some? value)]
                                                   (str " " code "=" value))))))
                       ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
@@ -445,7 +463,7 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :element-list :ring-bond-count :unsaturation :mol-alias :charge :isotope :radical :valence :hydrogen-count
+                       properties [:elem :element-list :ring-bond-count :unsaturation :substitution-count :mol-alias :charge :isotope :radical :valence :hydrogen-count
                                    :mol-parity :mass-difference :atom-map :stereo-group :tetrahedral-order]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)

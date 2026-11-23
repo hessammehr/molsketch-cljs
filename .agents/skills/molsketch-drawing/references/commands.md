@@ -170,6 +170,8 @@ Use `number-atoms` for drawing annotations. In `set-atom`, `atom-number` takes t
 
 In `set-atom`, set `properties.unsaturation` to `"unsaturated"` to require an unsaturated bond, `"saturated"` to exclude all unsaturated bonds, or null to clear the constraint. Select the query atom in `find-structure` to use it alone or as part of a larger fragment. CDX, CDXML and editable SVG carry both modes. MOL and SDF carry the unsaturated mode.
 
+Set `properties.substitution-count` to an exact count such as `"2"`, a maximum such as `"<=2"`, `"6+"`, `"*"` for as drawn, or null to clear it. `find-structure` counts non-hydrogen neighbours, including when isotopic hydrogens are drawn explicitly. CDX and CDXML preserve exact and maximum counts and convert as drawn to the current exact count. MOL and SDF support exact counts from zero to five, six or more and as drawn. Editable SVG retains all modes.
+
 For legacy MOL and SDF atom aliases, set `properties.mol-alias` to one line of literal text or null to clear it. The recorded atom remains under the alias. Set `properties.label` explicitly to resolve the alias into an element or a recognised group before SMILES export.
 
 Use `set-atom` with `{"label-face":3,"style":{"font":"Arial","font-size":12.5}}` in `properties` to style the whole atom label. The face values are 0 for regular, 1 for bold, 2 for italic and 3 for bold italic. Formula scripts and chemical identity are retained.

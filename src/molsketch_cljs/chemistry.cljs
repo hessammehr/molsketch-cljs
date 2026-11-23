@@ -170,6 +170,12 @@
                           :properties "Resolve atom unsaturation queries before calculating molecular properties"
                           "Use a query format such as CDX or CDXML to retain atom unsaturation constraints")
                         {:kind :unsaturation})))
+      (when (some :substitution-count (vals (:nodes document)))
+        (throw (ex-info (case mode
+                          :geometry "Resolve substitution count queries before geometry cleanup"
+                          :properties "Resolve substitution count queries before calculating molecular properties"
+                          "Use a query format or editable SVG to retain substitution count constraints")
+                        {:kind :substitution-count})))
       (when-let [query (some #(when (some % (vals (:bonds document))) %)
                              [:query-order :topology])]
         (let [description (if (= query :topology) "bond topology queries" "bond order queries")]

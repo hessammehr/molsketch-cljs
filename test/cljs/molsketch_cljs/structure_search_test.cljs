@@ -24,6 +24,31 @@
         (.catch (fn [error] (is false (str error))))
         (.finally done))))
 
+(deftest drawn-substitution-queries-count-heavy-neighbours-and-follow-connectivity
+  (async done
+    (-> (chemistry/read-smiles "C.CC.[2H]CC.CCC.CC(C)C.CO.CCO.[P-](F)(F)(F)(F)(F)F.[P-](F)(F)(F)F")
+        (.then (fn [document]
+                 (let [[carbon-query carbon] (m/add-atom document [100 190] {:elem :* :element-list {:elements [:C]}})
+                       count-matches (fn [doc id query]
+                                       (search/find-matches (assoc-in doc [:nodes id :substitution-count] query)
+                                                            #{[:nodes id]} ""))
+                       [phosphorus-query phosphorus] (m/add-atom document [100 180] {:elem :P :charge -1})
+                       [drawn c] (m/add-atom document [100 180] {:elem :C :substitution-count {:as-drawn true}})
+                       [drawn o] (m/add-atom drawn [115 180] {:elem :O})
+                       drawn (m/connect drawn c o)]
+                   (js/Promise.all
+                    #js [(count-matches carbon-query carbon {:exact 2})
+                         (count-matches carbon-query carbon {:maximum 1})
+                         (count-matches carbon-query carbon {:exact 2 :maximum 1})
+                         (count-matches phosphorus-query phosphorus {:minimum 6})
+                         (search/find-matches drawn #{[:nodes c] [:nodes o]} "")]))))
+        (.then (fn [results]
+                 (is (every? :drawn-query? (array-seq results)))
+                 (is (every? (comp zero? :skipped) (array-seq results)))
+                 (is (= [2 12 0 1 1] (mapv (comp count :matches) (array-seq results))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
 (deftest drawn-atom-lists-can-search-for-concrete-molecules
   (async done
     (-> (chemistry/read-smiles "CF.CCl.CBr")

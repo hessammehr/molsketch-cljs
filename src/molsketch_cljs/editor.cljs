@@ -4446,6 +4446,7 @@
    :atom-number [:atom-number :atom-number-hidden?] :show-atom-number [:atom-number-hidden?]
    :ring-bond-count [:ring-bond-count]
    :unsaturation [:unsaturation]
+   :substitution-count [:substitution-count]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]

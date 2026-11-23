@@ -39188,6 +39188,77 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
   await screenshot(page, "atom-unsaturation-query.png");
 });
 
+test("edit atom substitution counts and search for their heavy neighbours", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([310, 345], [346, 345]);
+  await tool("Ring");
+  await click(540, 345);
+  await tool("Benzene");
+  await click(765, 345);
+  await countBonds(13);
+
+  const origin = [160, 220];
+  await tool("Oxygen (O)");
+  await click(...origin);
+  await tool("Select");
+  await page.mouse.move(...await point(origin));
+  await canvas.press("c");
+  await click(...origin);
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const field = inspector.getByRole("textbox", { name: "Substituents (query)", exact: true });
+  const marker = canvas.locator("[data-atom-substitution]");
+  const markerText = text => marker.filter({ hasText: text });
+  const search = page.getByRole("search", { name: "Find structure" });
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  async function edit(value, text, apply = true) {
+    await canvas.press("Enter");
+    await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+    await field.fill(value);
+    await markerText(text).waitFor();
+    await inspector.getByRole("button", { name: apply ? "Apply" : "Cancel", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+  }
+  async function find(count) {
+    await marker.click();
+    await canvas.press("ControlOrMeta+f");
+    await search.getByText(`1 of ${count} matches`, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  }
+  async function reopen(format, name, text, matches) {
+    const saved = await saveChainFixture(page, tools, `atom-substitution-${name}`, format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+    await markerText(text).waitFor();
+    await find(matches);
+  }
+  await edit("2", "s2");
+  await find(12);
+  await marker.click();
+  await edit("<=1", "s≤1", false);
+  await markerText("s2").waitFor();
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) await reopen(format, "exact", "s2", 12);
+
+  await marker.click();
+  await edit("<=1", "s≤1");
+  await find(2);
+  await canvas.press("ControlOrMeta+z");
+  await markerText("s2").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await markerText("s≤1").waitFor();
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("mol");
+  await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
+  await status.getByText(/MOL and SDF support exact substitution counts from 0 to 5/).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) await reopen(format, "maximum", "s≤1", 2);
+  await page.mouse.move(...await point([900, 480]));
+  await screenshot(page, "atom-substitution-query.png");
+});
+
 test("edit alternative bond orders and find their matching structures", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

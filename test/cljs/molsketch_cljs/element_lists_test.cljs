@@ -50,6 +50,42 @@
         (is (= :unsaturation (:feature (first (:warnings unsupported)))))))
     (is (thrown-with-msg? js/Error #"retain atom unsaturation" (chemistry/write-smiles document)))))
 
+(deftest substitution-count-query-transfer-preserves-format-semantics
+  (let [count-at #(get-in % [:nodes 1 :substitution-count])
+        document (assoc m/blank :nodes {1 {:pos [15 15] :elem :C}})
+        with-count #(assoc-in document [:nodes 1 :substitution-count] %)
+        native-binary #(-> % chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (doseq [[query code] [[{:exact 0} -1] [{:exact 2} 2] [{:as-drawn true} -2] [{:minimum 6} 6]]]
+      (let [v2 (molfile/write-v2000 (with-count query))
+            v3 (molfile/write-v3000 (with-count query))]
+        (is (str/includes? v2 (str "M  SUB  1   1" (molfile/pad code 4))))
+        (is (str/includes? v3 (str "SUBST=" code)))
+        (doseq [source [v2 v3]]
+          (let [readback (chemistry/read-mol source)
+                cleared (update-in readback [:nodes 1] dissoc :substitution-count)]
+            (is (= query (count-at readback)))
+            (is (empty? (:warnings readback)))
+            (is (nil? (count-at (chemistry/read-mol (chemistry/write-mol cleared)))))))))
+    (doseq [query [{:exact 0} {:exact 7} {:maximum 0} {:maximum 2} {:exact 3 :maximum 2}]]
+      (let [xml (cdxml/read (cdxml/write (with-count query)))
+            cleared (update-in xml [:nodes 1] dissoc :substitution-count)]
+        (is (= query (count-at xml)))
+        (is (= query (count-at (native-binary (with-count query)))))
+        (is (nil? (count-at (cdxml/read (cdxml/write cleared)))))
+        (is (nil? (count-at (native-binary cleared))))))
+    (let [drawn (-> (with-count {:as-drawn true}) (assoc-in [:nodes 2] {:pos [30 15] :elem :O})
+                    (m/connect 1 2))]
+      (is (= {:exact 1} (count-at (native-binary drawn))))
+      (is (some #(str/includes? % "current exact count") (chemdraw/export-warnings drawn))))
+    (let [invalid (str/replace (molfile/write-v3000 (with-count {:exact 1})) "SUBST=1" "SUBST=bad")]
+      (is (= :substitution-count (:feature (first (:warnings (chemistry/read-mol invalid)))))))
+    (is (thrown-with-msg? js/Error #"cannot require six or more" (cdxml/write (with-count {:minimum 6}))))
+    (doseq [query [{:maximum 2} {:exact 6} {:exact 3 :maximum 2}]]
+      (is (thrown-with-msg? js/Error #"support exact substitution counts from 0 to 5"
+                            (chemistry/write-sdf (with-count query)))))
+    (is (thrown-with-msg? js/Error #"retain substitution count constraints"
+                          (chemistry/write-smiles (with-count {:exact 2}))))))
+
 (deftest ctfile-element-lists-have-query-semantics
   (async done
     (let [source (fixture)
@@ -85,7 +121,7 @@
                    (str/replace #"(?m)^M  ALS.*\n" "")
                    (str/replace "M  END" "  7 F    3   9  17  35\n  8 T    2   7   8\nM  END"))
         unsupported (chemistry/read-mol (str/replace source "Cl  Br" "Cl  Q"))
-        other-query (chemistry/read-mol (str/replace source "M  END" "M  SUB  1   7   2\nM  END"))
+        other-query (chemistry/read-mol (str/replace source "M  END" "M  LIN  1   7   2   6   1\nM  END"))
         auto-v3000 (molfile/write
                     (assoc-in (chemistry/read-mol source) [:nodes 7 :element-list :elements]
                               (subvec atoms/elements 1 31)))]

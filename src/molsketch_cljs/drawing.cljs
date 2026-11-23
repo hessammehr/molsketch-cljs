@@ -59,7 +59,7 @@
       (seq label-runs) (or (when facing (formula-in-style label-runs facing)) label-runs)
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
-      :else (let [h (if (or (:ring-bond-count node) (:unsaturation node))
+      :else (let [h (if (or (:ring-bond-count node) (:unsaturation node) (:substitution-count node))
                       (:hydrogen-count node 0)
                       (m/hydrogens document id))]
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
@@ -1391,7 +1391,9 @@
                   [:number id (:atom-number node)])
         queries (for [[id node] nodes
                       :let [markers (keep identity [(get-in atom-query/ring-bond-counts [(:ring-bond-count node) :marker])
-                                                    (get-in atom-query/unsaturation-modes [(:unsaturation node) :marker])])]
+                                                    (get-in atom-query/unsaturation-modes [(:unsaturation node) :marker])
+                                                    (when-let [query (:substitution-count node)]
+                                                      (str "s" (atom-query/substitution-text query)))])]
                       :when (seq markers)]
                   [:query id (str/join " " markers)])
         notes (sort-by (juxt first second) (concat numbers queries))]
@@ -1467,7 +1469,8 @@
                 (for [[id {:keys [style runs pos]}] query
                       :let [node (get-in document [:nodes id])
                             attrs (cond-> {} (:ring-bond-count node) (assoc :data-atom-ring-query id)
-                                             (:unsaturation node) (assoc :data-atom-unsaturation id))]]
+                                             (:unsaturation node) (assoc :data-atom-unsaturation id)
+                                             (:substitution-count node) (assoc :data-atom-substitution id))]]
                   [[:nodes id] (with-meta (update (typography/text style {} runs pos) 1 merge attrs)
                                  {:key (str "atom-query" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]

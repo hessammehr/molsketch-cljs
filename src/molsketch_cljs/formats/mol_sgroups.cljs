@@ -32,6 +32,7 @@
 (defn v2000-entry [groups line]
   (let [[_ kind value] (re-matches #"M  (S[A-Z]{2})\s+(.*)" line)]
     (case kind
+      "SUB" groups
       "STY" (v2000-scalar groups :type identity (tokens value))
       "SCN" (v2000-scalar groups :connectivity connection-codes (tokens value))
       "SBT" (v2000-scalar groups :shape {"0" :square "1" :round} (tokens value))
