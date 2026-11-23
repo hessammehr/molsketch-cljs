@@ -14159,6 +14159,92 @@ test("link three imported rings through two oxygen atoms", async t => {
   }
 });
 
+test("place cage templates and attach nortropane through its bridge nitrogen", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const status = page.getByRole("status");
+  const choose = async (query, name) => {
+    await canvas.press("Shift+t");
+    await library.getByRole("searchbox").fill(query);
+    await library.getByRole("button", { name, exact: true }).click();
+    await library.waitFor({ state: "detached" });
+  };
+  await tool("Benzene");
+  await click(420, 455);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  for (const [query, template, x, total] of [
+    ["oxanor", "7-Oxanorbornane", 205, 14],
+    ["adama", "Adamantane", 420, 26],
+    ["cub", "Cubane", 635, 38],
+  ]) {
+    await choose(query, template);
+    await click(x, 218);
+    await status.getByText(`Placed ${template}`, { exact: true }).waitFor();
+    await countBonds(total);
+  }
+  const frame = canvas.locator("[data-transform-frame]");
+  await frame.waitFor();
+
+  const armNitrogen = async () => {
+    await choose("nortro", "Nortropane");
+    await page.getByRole("button", { name: "Choose join site…", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Template join site" });
+    await picker.getByRole("button", { name: "N atom 8", exact: true }).click();
+    await picker.waitFor({ state: "detached" });
+    await page.mouse.move(...await point([456, 455]));
+    await countBonds(48);
+    assert.equal(await canvas.locator("[data-atom-highlight]").count(), 1);
+  };
+  const detached = await lineGeometry(canvas);
+  await armNitrogen();
+  await screenshot(page, "nortropane-attachment.png");
+  await canvas.press("Escape");
+  await countBonds(38);
+  await frame.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), detached);
+  await armNitrogen();
+  await click(456, 455);
+  await countBonds(48);
+  const attached = await lineGeometry(canvas);
+  assert.deepEqual(attached.slice(0, original.length), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(38);
+  assert.deepEqual(await lineGeometry(canvas), detached);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(48);
+  assert.deepEqual(await lineGeometry(canvas), attached);
+  await screenshot(page, "cage-templates.png");
+
+  const save = format => saveChainFixture(page, tools, "cage-templates", format);
+  const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const atoms = Array.from(xml.getElementsByTagName("n"));
+  const bonds = Array.from(xml.getElementsByTagName("b"));
+  assert.equal(atoms.length, 39);
+  assert.equal(bonds.length, 48);
+  const n = atoms.find(atom => atom.getAttribute("Element") === "7").getAttribute("id");
+  assert.equal(bonds.filter(bond => ["B", "E"].some(end => bond.getAttribute(end) === n)).length, 3);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "C12C3C4C1C1C2C3C41.C1C2CC3CC1CC(C2)C3.C1CC2CCC1O2.c1ccc(N2C3CCCC2CC3)cc1");
+  const openDrawing = async drawing => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(48);
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await openDrawing(await save(format));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  for (const extension of ["cdx", "cdxml"]) {
+    const name = `cage-templates-resaved.${extension}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    await openDrawing({ name, mimeType: "application/octet-stream", buffer });
+    assert.equal((await save("smiles")).buffer.toString().trim(),
+      "C12[C@@H]3[C@H]4C5[C@H]([C@@H]14)[C@H]2[C@@H]53.C1C2CC3CC1CC(C2)C3.C1CC2CCC1O2.c1ccc(N2C3CCCC2CC3)cc1");
+  }
+});
+
 test("build, adjust, export and reopen a bridged alcohol with the pointer", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   assert.ok((await tools.boundingBox()).height <= 46);

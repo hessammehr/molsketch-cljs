@@ -48,19 +48,49 @@
               [w 0.5] [h 1] [0 0.5] [(- h) 1] [(- w) 0.5]]
      :bonds (conj (mapv vector (range 10) [1 2 3 4 5 6 7 8 9 0]) [2 7])}))
 
-(defn- bridged-hexagon [id name length sweep]
+(defn- bridged-hexagon [definition length sweep]
   (let [ring (construction/ring-points [-1 0] 6 1 0)
         bridge (bridges/bridge-points (ring 0) (ring 3) length sweep :left)
         path (concat [0] (range 6 (+ 5 length)) [3])]
-    {:id id :name name
-     :points (into ring (subvec bridge 1 length))
-     :bonds (into [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0]] (map vector path (rest path)))}))
+    (assoc definition
+           :points (into ring (subvec bridge 1 length))
+           :bonds (into [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0]] (map vector path (rest path))))))
 
-(def norbornane (bridged-hexagon :norbornane "Norbornane" 2 76))
+(def norbornane (bridged-hexagon {:id :norbornane :name "Norbornane"} 2 76))
 
 (def bicyclo-octane
-  (assoc (bridged-hexagon :bicyclo-2-2-2-octane "Bicyclo[2.2.2]octane" 3 126)
-         :anchor 1 :point-units :bond-length))
+  (bridged-hexagon {:id :bicyclo-2-2-2-octane :name "Bicyclo[2.2.2]octane"
+                   :anchor 1 :point-units :bond-length} 3 126))
+
+(def oxanorbornane
+  (bridged-hexagon {:id :7-oxanorbornane :name "7-Oxanorbornane" :anchor 1 :elements {6 :O}} 2 76))
+
+(def nortropane
+  {:id :nortropane :name "Nortropane" :anchor 8 :elements {7 :N}
+   ;; Keep the nitrogen on the outside face so its third bond can leave the cage.
+   :points [[-0.95 0] [-0.48 0.42] [0.48 0.42] [0.95 0]
+            [0.92 0.99] [0 1.46] [-0.92 0.99] [0 -0.79]]
+   :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 6] [6 0] [0 7] [7 3]]})
+
+(def adamantane
+  (let [h (/ (js/Math.sqrt 3) 2)
+        rim [[0 -1] [h -0.5] [h 0.5] [0 1] [(- h) 0.5] [(- h) -0.5]]
+        link [-0.33 -0.54]
+        ;; Three bent paths connect alternating rim carbons to the fourth
+        ;; bridgehead. Each bend makes the intervening carbon visible.
+        inner (map #(v/rotate-degrees link %) [0 -120 120])]
+    {:id :adamantane :name "Adamantane" :anchor 1 :point-units :bond-length
+     :points (into (conj rim [0 0]) inner)
+     :bonds [[0 1] [1 2] [2 3] [3 4] [4 5] [5 0]
+             [0 7] [7 6] [2 8] [8 6] [4 9] [9 6]]}))
+
+(def cubane
+  (let [face [[-0.5 -0.5] [0.5 -0.5] [0.5 0.5] [-0.5 0.5]]]
+    {:id :cubane :name "Cubane" :anchor 8 :point-units :bond-length
+     :points (into (mapv #(v/translate % [0.48 -0.42]) face) face)
+     ;; Paint the front face last at the two projected crossings.
+     :bonds [[0 1] [1 2] [2 3] [3 0] [0 4] [1 5] [2 6] [3 7]
+             [4 5] [5 6] [6 7] [7 4]]}))
 
 (def androstane
   (let [h (/ (js/Math.sqrt 3) 2)
@@ -140,7 +170,11 @@
   [{:id :cyclohexane-chair :name "Cyclohexane chair" :points chair-points :bonds chair-bonds}
    {:id :oxane-chair :name "Oxane chair" :points chair-points :bonds chair-bonds :elements {2 :O}}
    norbornane
+   oxanorbornane
+   nortropane
    bicyclo-octane
+   adamantane
+   cubane
    spiro-heptane
    decalin
    androstane

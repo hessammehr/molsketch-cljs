@@ -213,6 +213,8 @@ With `bond`, set `reverse: true` to swap the endpoints of the chosen template ed
 
 Template names include `cyclohexane-chair`, `oxane-chair`, `norbornane`, `bicyclo-2-2-2-octane`, `spiro-3-3-heptane`, `decalin`, `5alpha-androstane`, `alpha-d-glucose`, `beta-d-glucose`, `indole`, `benzofuran`, `benzothiophene`, `quinoline`, `isoquinoline`, `naphthalene`, `morpholine`, `piperazine`, `ouabagenin`, and `alpha-l-rhamnose`. Bicyclo[2.2.2]octane attaches at bridgehead 1. Spiro[3.3]heptane attaches at the outer vertex of its first square, local atom 3. Attachment replaces counted hydrogens where a new bond needs the room. The default morpholine and piperazine attachment is a nitrogen. Use quinoline local atom 9 for C2 or indole local atom 7 for C3.
 
+The cage templates `7-oxanorbornane` and `adamantane` default to bridgehead 1. `nortropane` uses the bridge nitrogen at local atom 8. `cubane` uses the outside corner of the front face at local atom 8.
+
 The aromatic ring templates are `pyrrole`, `furan`, `thiophene`, `imidazole`, `pyrazole`, `oxazole`, `thiazole`, `pyridine`, `pyrimidine`, `pyridazine`, and `pyrazine`. Their default anchor is the first carbon following the initial heteroatom or adjacent pair. For example, `{"op":"template","name":"thiophene","bond":"benzene-edge"}` fuses thiophene to a compatible edge of benzene.
 
 Automatic attachment searches nearby angles when the usual direction would cross a bond or crowd an atom. It leaves the host structure and the template's internal geometry intact. An explicit `angle` can place an intentional crossing. Preview the result against the surrounding artwork.

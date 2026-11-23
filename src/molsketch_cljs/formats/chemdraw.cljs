@@ -1969,7 +1969,10 @@
                                            object (case kind :nodes (node-tree document resources id entity)
                                                         :bonds (bond-tree resources id entity) (object-tree document resources id entity))]
                                        (update-in tree (conj parent :children) conj object))))
-                               tree (kind document))) tree [:nodes :bonds :objects])
+                               ;; Without Z, ChemDraw draws newly written bonds in connection-table order.
+                               ;; Use the same ID order as the canvas rather than the map's iteration order.
+                               tree (cond->> (kind document) (= :bonds kind) (sort-by key))))
+                     tree [:nodes :bonds :objects])
         present (m/all-items document)
         rewired (rewired-atom-references document baseline)
         joined (into (set (vals rewired)) (cross-fragment-link-targets document baseline))

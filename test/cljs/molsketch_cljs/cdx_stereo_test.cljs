@@ -59,6 +59,32 @@
           (.then (fn [identities] (is (= (repeat 5 identity) (seq identities))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest chem-draw-cage-saves-retain-crossings-and-coupled-stereo
+  (async done
+    (let [load-xml #(cdxml/read (fs/readFileSync % "utf8"))
+          source (load-xml "test/fixtures/transfer/cage-templates.cdxml")
+          native [(-> (fs/readFileSync "test/fixtures/native/cage-templates-resaved.cdx") cdx/read chemdraw/read)
+                  (load-xml "test/fixtures/native/cage-templates-resaved.cdxml")]
+          crossings #(mapv (juxt :under :over) (drawing/bond-crossings %))
+          topology #(into {} (map (fn [[id bond]] [id [(:nodes bond) (:order bond)]])) (:bonds %))
+          identity "C12[C@@H]3[C@H]4C5[C@H]([C@@H]14)[C@H]2[C@@H]53.C1C2CC3CC1CC(C2)C3.C1CC2CCC1O2.c1ccc(N2C3CCCC2CC3)cc1"]
+      (doseq [drawing native]
+        (is (= 39 (count (:nodes drawing))))
+        (is (= 48 (count (:bonds drawing))))
+        (is (= [[60 67] [61 66]] (crossings source) (crossings drawing)))
+        (is (= (topology source) (topology drawing)))
+        (is (= 6 (count (filter (partial m/tetrahedral-order drawing) (keys (:nodes drawing))))))
+        (is (not-any? m/wedged-atom (vals (:bonds drawing))))
+        (is (every? (fn [[id {:keys [pos]}]]
+                      (< (v/distance pos (get-in drawing [:nodes id :pos])) 0.007))
+                    (:nodes source))))
+      (-> (js/Promise.all
+           (into-array (concat (map chemistry/write-smiles native)
+                               [(-> (chemistry/export-ctfile (first native) :mol)
+                                    (.then (comp chemistry/write-smiles molfile/read :text)))])))
+          (.then (fn [results] (is (= (repeat 3 identity) (seq results))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest batch-inversion-shows-ordered-stereocentres
   (async done
     (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/ordered-stereocentres.cdxml" "utf8"))

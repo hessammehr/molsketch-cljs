@@ -1194,7 +1194,9 @@
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
-        selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join? (#{:ring :ring-fill} (:tool state)))
+        placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
+        selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join?
+                               placing-template? (#{:ring :ring-fill} (:tool state)))
                    (or (get-in state [:gesture :selection-preview]) (:selection state)))
         linked-arrow (:id (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))

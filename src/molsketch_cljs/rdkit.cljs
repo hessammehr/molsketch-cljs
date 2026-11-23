@@ -26,7 +26,10 @@
                   :else (js/Promise.reject (js/Error. "The chemistry toolkit has not loaded. Refresh the page and try again.")))
                 ((js/require "@rdkit/rdkit")))
               (catch :default error (js/Promise.reject error)))]
-        (reset! pending (.then promise (fn [toolkit] (reset! runtime toolkit))
+        (reset! pending (.then promise (fn [^js toolkit]
+                                        ;; Recognize dependent ring configurations retained in native files.
+                                        (.use_legacy_stereo_perception toolkit false)
+                                        (reset! runtime toolkit))
                                (fn [error] (reset! pending nil) (throw error)))))))
 
 (defn use-molecule [^js toolkit input f]
