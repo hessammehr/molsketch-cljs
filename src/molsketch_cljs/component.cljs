@@ -38,23 +38,44 @@
       (when-let [parent (some-> element .-parentElement)]
         ;; Consume canvas navigation before the page can scroll or zoom.
         (.addEventListener element "wheel" wheel! #js {:passive false})
-        (let [measure! (fn []
-                         (let [width (.-clientWidth parent) height (.-clientHeight parent)]
-                           (when (and (pos? width) (pos? height))
-                             (let [size [width height]
-                                   fit-initial? @fit?]
-                               (reset! fit? false)
-                               (swap! app-state
-                                      (fn [state]
-                                        (cond
-                                          fit-initial? (core/update-viewport state element (editor/fitted-view (drawing/bounds (editor/document state)) size) size)
-                                          (not= size (:size state)) (core/update-viewport state element (:view state) size)
-                                          :else state)))))))]
+        (let [pane (.-parentElement parent)
+              previous (volatile! nil)
+              measure! (fn []
+                         (let [width (.-clientWidth parent)
+                               height (.-clientHeight parent)
+                               pane-height (.-clientHeight pane)
+                               top (.-offsetTop parent)
+                               compact? (.hasAttribute pane "data-compact-caption-edit")
+                               [old-top old-compact? caption-offset] @previous
+                               ;; Keep the drawing at the same screen position when the toolbar is hidden or restored.
+                               shift (cond
+                                       (= compact? old-compact?) 0
+                                       compact? (/ (- top (or old-top top)) (get-in @app-state [:view :zoom]))
+                                       :else (- (or caption-offset 0)))
+                               visible? (and (pos? width) (pos? height))
+                               fit-initial? (and visible? @fit?)]
+                           (vreset! previous [top compact? (when compact? (+ (or caption-offset 0) shift))])
+                           (when fit-initial? (reset! fit? false))
+                           (swap! app-state
+                                  (fn [state]
+                                    (let [state (assoc state :pane-height pane-height)
+                                          size (if visible? [width height] (:size state))
+                                          view (:view state)]
+                                      (cond
+                                        fit-initial?
+                                        (core/update-viewport state element (editor/fitted-view (drawing/bounds (editor/document state)) size) size)
+
+                                        (or (not= size (:size state)) (not (zero? shift)))
+                                        (core/update-viewport state element (update view :y + shift) size)
+
+                                        :else state))))
+                           (when-not (zero? shift) (r/flush))))]
           (measure!)
           (when (exists? js/ResizeObserver)
             (let [resize (js/ResizeObserver. measure!)]
               (reset! observer resize)
-              (.observe resize parent))))))))
+              (.observe resize parent)
+              (.observe resize pane))))))))
 
 (defn create-session [^js props id-prefix]
   (let [standalone? (boolean (.-standalone props))

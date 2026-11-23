@@ -1988,7 +1988,8 @@
      [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
-(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition base id preview remove? settings?]}]
+(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition base id preview remove? settings?]}
+                             compact?]
   (let [value (captions/text runs)
         display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
         run-size (some :size display-runs)
@@ -1998,12 +1999,13 @@
                   style))
         [x y] (:pos positioned)
         zoom (get-in state [:view :zoom])
-        text-zoom (max zoom (/ minimum-inline-font-size (:font-size style)))
-        enlarged? (> text-zoom zoom)
+        text-zoom (cond-> (max zoom (/ minimum-inline-font-size (:font-size style)))
+                    compact? (min (/ 18 (:font-size style))))
+        rescaled? (not= text-zoom zoom)
         rotated-caption (when-not (zero? (:rotation positioned 0)) positioned)
         caption-points (drawing/caption-corners base positioned)
         caption-ink (mapv vec (partition 2 (v/points-box caption-points)))
-        ink (when (or enlarged? rotated-caption)
+        ink (when (or rescaled? rotated-caption)
               (let [arrow-points (when-let [arrow (:arrow condition)]
                                    (v/box-corners (picking/object-box base arrow)))]
                 (mapv vec (partition 2 (v/points-box (into caption-points arrow-points))))))
@@ -2029,17 +2031,17 @@
                                                             (mapv vec (partition 2
                                                               (drawing/bounds base (distinct (m/step-atoms step))
                                                                               (remove #{id} (m/step-objects step))))))))
-                                    :rotated-caption (when-not enlarged? rotated-caption)
+                                    :rotated-caption (when-not rescaled? rotated-caption)
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
-           :editing-caption (when (or condition
+           :editing-caption (when (or condition compact?
                                       (and (:clipped? layout)
-                                           (not (or enlarged? rotated-caption (:entry-relocated? layout)))))
+                                           (not (or rescaled? rotated-caption (:entry-relocated? layout)))))
                               id)
-           :condition-placement (when (and condition (not remove?) (not (str/blank? value))
-                                           (:caption-outside-entry? layout))
-                                  caption-ink))))
+           :caption-placement (when (and (or condition compact?) (not remove?) (not (str/blank? value))
+                                         (:caption-outside-entry? layout))
+                                caption-ink))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition error base id remove?
@@ -3780,7 +3782,9 @@
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         caption-draft (:text-edit state)
-        caption-input (when caption-draft (caption-input-layout state caption-draft))
+        compact-caption? (and caption-draft (:pane-height state)
+                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
+        caption-input (when caption-draft (caption-input-layout state caption-draft compact-caption?))
         ring-document (get-in state [:ring-preview :document])
         fill-target (editor/ring-fill-target state)
         state (assoc state :ring-fill-target fill-target)
@@ -3800,7 +3804,8 @@
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
-    [:div.molsketch-editor {:on-key-down #(key-down! session %)
+    [:div.molsketch-editor {:data-compact-caption-edit (when compact-caption? true)
+                           :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
                            :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
@@ -3899,11 +3904,11 @@
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :editing-caption (:editing-caption caption-input)
                                       :preview-bond (:bond existing-bond-preview)}]
-          (when-let [[[left top] [right bottom]] (:condition-placement caption-input)]
+          (when-let [[[left top] [right bottom]] (:caption-placement caption-input)]
             [:rect {:x left :y top :width (- right left) :height (- bottom top)
                     :rx (/ 2 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1 zoom)
                     :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
-                    :pointer-events "none" :aria-hidden true :data-condition-caption-preview true}])
+                    :pointer-events "none" :aria-hidden true :data-caption-placement-preview true}])
           (when-let [caret (get-in caption-draft [:drag :destination :caret])]
             [caption-drop-caret caret])
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)

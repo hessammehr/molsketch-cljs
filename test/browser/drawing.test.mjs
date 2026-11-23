@@ -6150,6 +6150,120 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
   }
 });
 
+test("keep a linked condition editable in a shallow pane with the drawing stationary", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 840, height: 540 },
+  });
+  const artwork = canvas.locator("[data-canvas-layer]");
+  const origin = () => artwork.evaluate(layer => {
+    const { e, f } = layer.getScreenCTM();
+    return [e, f];
+  });
+  const waitForOrigin = expected => page.waitForFunction(([x, y]) => {
+    const { e, f } = document.querySelector("[data-canvas-layer]").getScreenCTM();
+    return Math.abs(e - x) < 0.1 && Math.abs(f - y) < 0.1;
+  }, expected);
+  const toolbarHeight = () => page.locator(".toolbox").evaluate(node => node.getBoundingClientRect().height);
+  await tool("Benzene");
+  for (const x of [56, 244]) await click(x, 42);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([56, 42], [244, 42]);
+  const originalBonds = await lineGeometry(canvas);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const shape = await shaft.getAttribute("d");
+  const caption = canvas.locator("text").filter({ hasText: /EtOH, H2O/ });
+  await tool("Text");
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight < 90);
+  const originalOrigin = await origin();
+  const originalToolbar = await toolbarHeight();
+  const at = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...at);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const controls = dialog.getByRole("group", { name: "Text formatting", exact: true });
+  const place = controls.getByRole("button", { name: "Place", exact: true });
+  await field.fill("Discard this draft");
+  await page.locator("[data-compact-caption-edit]").waitFor();
+  await field.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await tools.waitFor();
+  await waitForOrigin(originalOrigin);
+  assert.equal(await toolbarHeight(), originalToolbar);
+  assert.equal(await canvas.getByText("Discard this draft", { exact: true }).count(), 0);
+  await page.mouse.click(...at);
+  const text = ["EtOH, H2O", "CaCO3", "23 °C", "Reflux for 12 h", "Cool to 5 °C", "Filter", "Rinse with MeOH", "Dry under vacuum"].join("\n");
+  await field.fill(text);
+  await page.waitForFunction(() => {
+    const button = document.querySelector('.caption-editor button[type="submit"]');
+    if (!button || button.disabled) return false;
+    const r = button.getBoundingClientRect();
+    return [[r.left + 2, r.top + 2], [r.right - 2, r.bottom - 2]]
+      .every(([x, y]) => button.contains(document.elementFromPoint(x, y)));
+  });
+  assert.equal(await toolbarHeight(), 0);
+  await waitForOrigin(originalOrigin);
+  await textSettings(dialog);
+  const side = dialog.getByRole("combobox", { name: "Condition position" });
+  await side.selectOption("below");
+  await page.setViewportSize({ width: 220, height: 230 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 220);
+  const size = dialog.getByRole("spinbutton", { name: "Caption size in points" });
+  await size.fill("12");
+  near(await field.evaluate(node => parseFloat(getComputedStyle(node).fontSize)), 18, 0.05);
+  await field.press("End");
+  await page.evaluate(() => {
+    const field = document.querySelector(".caption-input");
+    field.focus();
+    const selection = document.getSelection();
+    selection.selectAllChildren(field);
+    selection.collapseToEnd();
+  });
+  await field.press("Shift+Enter");
+  await page.keyboard.type("Record yield");
+  await page.waitForFunction(() => {
+    const field = document.querySelector(".caption-input");
+    const range = document.getSelection()?.getRangeAt(0);
+    const box = field.getBoundingClientRect();
+    const caret = range?.getBoundingClientRect();
+    return caret && caret.top >= box.top && caret.bottom <= box.bottom + 1;
+  });
+  await screenshot(page, "short-pane-condition-edit.png");
+  await place.click();
+  await dialog.waitFor({ state: "detached" });
+  await caption.waitFor({ state: "attached" });
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight < 90);
+  assert.equal(await toolbarHeight(), originalToolbar);
+  await waitForOrigin(originalOrigin);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.equal(await shaft.getAttribute("d"), shape);
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption.waitFor({ state: "attached" });
+
+  await page.setViewportSize({ width: 840, height: 540 });
+  const save = format => saveChainFixture(page, tools, "short-pane-linked-condition", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    const { buffer } = await save("cdxml");
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const id = xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsBelowArrow");
+    const textNode = Array.from(xml.getElementsByTagName("t")).find(node => node.getAttribute("id") === id);
+    assert.equal(textNode?.textContent.replace(/\r\n?/g, "\n"), text + "\nRecord yield");
+    assert.ok(Array.from(textNode.getElementsByTagName("s")).every(run => Number(run.getAttribute("size")) === 12));
+  }
+});
+
 test("edit an imported variable-spacing caption at its painted baseline", async t => {
   const { page, canvas, tools } = await drawing(t);
   const source = Buffer.from(`<CDXML CaptionFont="3" CaptionSize="18">
@@ -33479,7 +33593,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await add.getByRole("button", { name: "Place", exact: true }).click();
   const original = canvas.locator("text").filter({ hasText: /^H2O$/ });
   const changed = canvas.locator("text").filter({ hasText: /^H2O, 20 °C$/ });
-  const placement = canvas.locator("[data-condition-caption-preview]");
+  const placement = canvas.locator("[data-caption-placement-preview]");
   await original.hover();
   await page.mouse.wheel(0, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
