@@ -462,6 +462,28 @@
       (let [shortcut (e/bond-shortcut (assoc flipped :hover [:bonds 3]) properties)]
         (is (= (e/document applied) (e/document shortcut)))))))
 
+(deftest a-directional-brush-previews-the-closer-end-before-a-click
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [18 0]}})
+                 (m/connect 2 1))
+        target (fn [display document] (assoc (e/create document) :tool :bond
+                                             :bond-properties {:order 1 :display display}))
+        hover (fn [state point] (e/bond-hover-preview (e/pointer-move state point {})))
+        click (fn [state point] (-> state (e/pointer-down point {}) (e/pointer-up point {})))
+        display #(get-in % [:bonds 3 :display])]
+    (doseq [[start end] [[:wedge :wedge-end] [:hash :hash-end] [:hollow :hollow-end] [:dative :dative-end]]
+            [point expected] [[[13 0] start] [[5 0] end]]]
+      (let [state (target start base)
+            preview (hover state point)
+            applied (click state point)]
+        (is (= 3 (:bond preview)))
+        (is (= expected (display (:document preview)) (display (e/document applied))))
+        (is (= base (e/document state) (e/document (e/undo applied))))
+        (is (nil? (hover applied point)))))
+    (let [edited (e/document (click (target :wedge base) [5 0]))
+          hollow (target :hollow edited)]
+      (is (= 1 (m/wedged-atom (get-in (e/document (click hollow [13 0])) [:bonds 3]))))
+      (is (= :wedge-end (display (e/document (click (target :wedge-end base) [13 0]))))))))
+
 (deftest drawing-bonds-snaps-at-the-same-screen-distance-at-different-zooms
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [48 0]}})]
     (doseq [zoom [0.5 2.5 10]]

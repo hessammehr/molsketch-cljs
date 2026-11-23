@@ -18868,6 +18868,87 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   await canvas.locator("text").filter({ hasText: "15N" }).waitFor();
 });
 
+test("aim a wedge at either end of an existing bond before painting", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "pointed-wedge", format);
+  await tool("5-ring");
+  await click(360, 240);
+  await tool("Bond");
+  await drag([416, 204], [384.8, 222]);
+  await countBonds(6);
+  await tool("Nitrogen (N)");
+  await click(329.4, 240);
+  const branch = canvas.locator("[data-bond]").last();
+  const bondId = await branch.getAttribute("data-bond");
+  const wedge = canvas.locator(`[data-bond="${bondId}"] polygon`);
+  const preview = canvas.locator(`[data-bond="${bondId}"][data-bond-hover-preview]`);
+  const axis = await branch.locator("line").evaluate(line => [0.31, 0.68].map(t => {
+    const p = new DOMPoint(line.x1.baseVal.value * (1 - t) + line.x2.baseVal.value * t,
+      line.y1.baseVal.value * (1 - t) + line.y2.baseVal.value * t).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await tool("Wedge bond");
+  await page.mouse.move(...axis[0]);
+  await preview.waitFor();
+  const first = await wedge.getAttribute("points");
+  await page.mouse.move(...axis[1]);
+  await page.waitForFunction(({ bondId, first }) => {
+    const points = document.querySelector(`[data-bond="${bondId}"][data-bond-hover-preview] polygon`)?.getAttribute("points");
+    return points && points !== first;
+  }, { bondId, first });
+  const second = await wedge.getAttribute("points");
+  assert.notEqual(first, second);
+  await page.mouse.move(...await point([670, 335]));
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await wedge.count(), 0);
+  await page.mouse.move(...axis[1]);
+  await preview.waitFor();
+  await screenshot(page, "pointed-wedge-preview.png");
+  await page.mouse.click(...axis[1]);
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await wedge.getAttribute("points"), second);
+  await tool("Select");
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await wedge.count(), 0);
+  await canvas.press("Control+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await wedge.getAttribute("points"), second);
+
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tool("Hollow wedge");
+  const ringEnd = axis[1];
+  await page.mouse.move(...ringEnd);
+  await preview.waitFor();
+  const hollow = await wedge.getAttribute("points");
+  await page.mouse.move(...axis[0]);
+  await preview.waitFor();
+  assert.equal(await wedge.getAttribute("points"), hollow);
+  await page.mouse.click(...axis[0]);
+  assert.equal(await wedge.getAttribute("fill"), "none");
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tool("Bromine (Br)");
+  await click(416, 204);
+  await tool("Select");
+  await screenshot(page, "pointed-wedge-committed.png");
+  const identity = "Br[C@H]1CCNC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml"]) exports.push(await save(format));
+  const xml = new DOMParser().parseFromString(exports.at(-1).buffer.toString(), "application/xml");
+  assert.equal(xml.getElementById(bondId).getAttribute("Display"), "HollowWedgeEnd");
+  for (const source of exports) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await wedge.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("draw and reverse a hollow wedge, then reopen the chiral structure", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
@@ -19023,16 +19104,24 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   }));
   const distance = ([x, y], [u, v]) => Math.hypot(x - u, y - v);
   let methyl;
-  for (const [center, other, shortcut] of stereo) {
-    const from = await point(atom(center));
-    const to = await point(atom(other));
-    const match = edges.find(({ ends: [a, b] }) =>
-      (distance(a, from) < 8 && distance(b, to) < 8) || (distance(b, from) < 8 && distance(a, to) < 8));
-    assert.ok(match, `expected a visible bond at ${center}–${other}`);
-    const hotspot = mid(...match.ends);
-    await page.mouse.move(...hotspot);
-    await canvas.press(distance(match.ends[0], from) < 8 ? shortcut : `Shift+${shortcut}`);
-    if (center === 6) methyl = { id: match.id, hotspot };
+  for (const [brush, name] of [["w", "Wedge bond"], ["h", "Hashed wedge"]]) {
+    if (brush === "h") await tools.getByLabel("Bond options", { exact: true }).click();
+    await tool(name);
+    for (const [center, other] of stereo.filter(([, , display]) => display === brush)) {
+      const from = await point(atom(center));
+      const to = await point(atom(other));
+      const match = edges.find(({ ends: [a, b] }) =>
+        (distance(a, from) < 8 && distance(b, to) < 8) || (distance(b, from) < 8 && distance(a, to) < 8));
+      assert.ok(match, `expected a visible bond at ${center}–${other}`);
+      const [a, b] = distance(match.ends[0], from) < 8 ? match.ends : [...match.ends].reverse();
+      const aim = a.map((value, i) => value * 0.68 + b[i] * 0.32);
+      const preview = canvas.locator(`[data-bond="${match.id}"][data-bond-hover-preview]`);
+      await page.mouse.move(...aim);
+      await preview.waitFor();
+      await page.mouse.click(...aim);
+      await preview.waitFor({ state: "detached" });
+      if (center === 6) methyl = { id: match.id, hotspot: mid(a, b) };
+    }
   }
   await tool("Wedge bond");
   const wedge = canvas.locator(`[data-bond="${methyl.id}"] polygon`);

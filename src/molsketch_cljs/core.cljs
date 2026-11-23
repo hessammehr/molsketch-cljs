@@ -1223,7 +1223,9 @@
         roots (when-not frame (if (seq editing-bonds) selected (groups/roots (:groups document) selected)))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
-        hover (when-not (or bridge? editing? editing-bonds painting-bond? curve-start menu-target) (:hover state))]
+        bond-preview (:bond-hover-preview state)
+        hover (when-not (or bridge? editing? editing-bonds painting-bond? curve-start menu-target (:existing? bond-preview))
+                (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
      (let [chosen (editor/selected-symbol state)
@@ -1235,8 +1237,8 @@
               :data-erase-target (when erase? (name (:symbol mark)))
               :stroke (when erase? "#B53D36")}
           (text-highlight (into a b) zoom nil (if erase? "#B53D36" "#367d80"))])))
-   (when-let [bond (get-in state [:bond-hover-preview :bond])]
-     (let [[_ _ strokes] (drawing/bond (get-in state [:bond-hover-preview :document]) bond)]
+   (when-let [bond (when-not (:existing? bond-preview) (:bond bond-preview))]
+     (let [[_ _ strokes] (drawing/bond (:document bond-preview) bond)]
        [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
@@ -3099,6 +3101,7 @@
               preview-error preview-error
               (editor/brush-reversal (editor/document state) (:hover state) (:display properties))
               (if (m/dative-bond? properties) "Click to reverse the coordinate bond" "Click to reverse the wedge direction")
+              (get-in state [:bond-hover-preview :existing?]) "Click to apply the shown bond"
               (= :bonds (first (:hover state))) "Click a bond, or sweep through its stroke and others"
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))
@@ -3408,6 +3411,7 @@
         state (assoc state :ring-preview (editor/ring-preview state) :curve-start (editor/curve-start-contact state)
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state))
         document (editor/document state)
+        existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         caption-draft (:text-edit state)
         caption-input (when caption-draft (caption-input-layout state caption-draft))
@@ -3517,13 +3521,15 @@
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")}
-          [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document document)
+          [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document
+                                 (:document existing-bond-preview) document)
            (or (:base alignment) (:base branch) (:base spacing) (when picking-participant? (:base placement))
                (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
-               (when (or ring-document fill-document) document))
+               (when (or ring-document fill-document existing-bond-preview) document))
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
-                                      :editing-caption (:editing-caption caption-input)}]
+                                      :editing-caption (:editing-caption caption-input)
+                                      :preview-bond (:bond existing-bond-preview)}]
           (when-let [caret (get-in caption-draft [:drag :destination :caret])]
             [caption-drop-caret caret])
           (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)

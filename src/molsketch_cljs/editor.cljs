@@ -2281,6 +2281,24 @@
     (if (and (not (:query-order old)) (= properties (select-keys old (keys properties)))) document
       (construction/change-bond document id properties))))
 
+(defn- directional-brush? [display]
+  (contains? opposite-bond-brush display))
+
+(defn- brush-click-properties [document id point {:keys [display] :as properties}]
+  (let [bond (get-in document [:bonds id])
+        [a b] (m/ends bond)
+        position #(get-in document [:nodes % :pos])
+        wedge (m/wedged-atom bond)
+        at-end? (if (and (m/opposite-wedge-end display) wedge)
+                  (= wedge b)
+                  (< (v/distance-squared point (position b))
+                     (v/distance-squared point (position a))))]
+    (if-let [reversed (brush-reversal document [:bonds id] display)]
+      (assoc properties :display reversed)
+      (cond-> properties
+        (and (#{:wedge :hash :hollow :dative} display) at-end?)
+        (assoc :display (opposite-bond-brush display))))))
+
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties painted-bonds swept?]} gesture
         [kind id] target
@@ -2288,9 +2306,9 @@
     (if (= kind :bonds)
       {:document (cond
                    swept? (reduce #(paint-bond %1 %2 bond-properties) base (sort painted-bonds))
-                   click? (let [reversed (brush-reversal base target (:display bond-properties))
-                                properties (cond-> bond-properties reversed (assoc :display reversed))]
-                            (paint-bond base id properties))
+                   click? (paint-bond base id (if (directional-brush? (:display bond-properties))
+                                                (brush-click-properties base id start bond-properties)
+                                                bond-properties))
                    :else base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
@@ -2306,16 +2324,32 @@
                 (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
               {:document (construction/extend-bond doc a end bond-properties (not (:alt modifiers)))})))))))
 
+(defonce ^:private directed-bond-previews (js/WeakMap.))
+
+(defn- directed-bond-preview [document id properties]
+  (let [key [id properties]
+        [previous preview] (.get directed-bond-previews document)]
+    (if (= key previous) preview
+      (let [painted (paint-bond document id properties)
+            preview (when-not (identical? document painted)
+                      {:document painted :bond id :existing? true})]
+        (.set directed-bond-previews document [key preview])
+        preview))))
+
 (defn bond-hover-preview [state]
-  (let [[kind atom] (:hover state)]
-    (when (and (= :bond (:tool state)) (= :nodes kind) (pointer-position state)
-               (not (:item-menu state)) (not (editing? state)))
-      (let [base (document state)
-            properties (:bond-properties state {:order 1 :display :solid})]
+  (when (and (= :bond (:tool state)) (not (:item-menu state)) (not (editing? state)))
+    (when-let [point (pointer-position state)]
+      (let [[kind id :as target] (:hover state)
+            base (document state)
+            {:keys [display] :as properties} (:bond-properties state {:order 1 :display :solid})]
         (try
-          (let [next (construction/sprout-bond base atom properties)
-                id (first (remove (:bonds base) (keys (:bonds next))))]
-            (when id {:document (colour-new-items state base next) :bond id}))
+          (case kind
+            :nodes (let [next (construction/sprout-bond base id properties)
+                         bond (first (remove (:bonds base) (keys (:bonds next))))]
+                     (when bond {:document (colour-new-items state base next) :bond bond}))
+            :bonds (when (and (directional-brush? display) (not (brush-reversal base target display)))
+                     (directed-bond-preview base id (brush-click-properties base id point properties)))
+            nil)
           (catch :default error {:error (.-message error)}))))))
 
 (defn build-chain [document options]
