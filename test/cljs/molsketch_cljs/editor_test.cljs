@@ -1255,9 +1255,12 @@
         fragment (-> ethanol
                      (update :style assoc :bond-length 20 :line-width 1.5 :font "Arial" :font-size 12)
                      (assoc-in [:bonds 4 :style] {:color "#21773F" :bond-spacing-abs 3.2})
-                     (assoc-in [:objects 10] {:kind :text :pos [0 25] :text "Sample"
+                     (assoc-in [:objects 10] {:kind :text :pos [0 25] :text "Sample" :wrap-width 120
+                                              :style {:line-spacing 18}
                                               :runs [{:text "Sam" :font "Arial" :size 16 :face 1}
-                                                     {:text "ple" :size 8 :color "#E54438"}]}))
+                                                     {:text "ple" :size 8 :color "#E54438"}]})
+                     (assoc-in [:objects 11] {:kind :arrow :arrow-type :equilibrium :from [50 0] :to [105 0]
+                                              :shaft-spacing 4.5 :style {:line-width 2 :head-length 11.26}}))
         initial (assoc (e/create base) :selection #{[:nodes 1]})
         aim [65 55]
         preview (e/arm-import initial fragment aim)
@@ -1281,6 +1284,11 @@
     (is (= [{:text "Sam" :font "Helvetica" :size (* 16 (/ 10 12)) :face 1}
             {:text "ple" :font "Helvetica" :size (* 8 (/ 10 12)) :color "#E54438"}]
            (get-in styled [:objects 10 :runs])))
+    (is (= 100 (get-in styled [:objects 10 :wrap-width])))
+    (is (= 15 (get-in styled [:objects 10 :style :line-spacing])))
+    (let [ratio (/ (get-in base [:style :line-width]) 2)]
+      (is (= (* 11.26 ratio) (get-in styled [:objects 11 :style :head-length])))
+      (is (= (* 4.5 ratio) (get-in styled [:objects 11 :shaft-spacing]))))
     (is (= expected inserted))
     (is (= aim (get-in placed [:last-insert :pos])))
     (is (= 1 (count (get-in placed [:history :past]))))

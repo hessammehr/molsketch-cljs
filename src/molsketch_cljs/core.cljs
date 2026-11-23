@@ -2859,15 +2859,8 @@
       {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
-(defn tool-options [{:keys [app-state] :as session} state]
-  (case (:tool state)
-    :template (when (editor/import-placement? state)
-                [menu-action session "Match drawing style" #(swap! app-state editor/toggle-import-style) {:title "Shift-M"}])
-    nil))
-
 (defn tools-menu [{:keys [app-state] :as session} state document compact?]
-  (let [options (tool-options session state)
-        arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
+  (let [arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
     [toolbox-menu (utility-label "Tools" :more) "tools-menu"
      [:div.toolbox-popover.toolbox-columns
       (when compact?
@@ -2878,7 +2871,6 @@
        (when compact?
          [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
           {:title "?" :dialog? true}])
-       (when options [:<> [:h3 "Current tool"] options [:div.toolbox-rule]])
        [:h3 "Draw"]
        [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
         {:title "⌘/Ctrl-K" :dialog? true}]
@@ -3167,20 +3159,26 @@
 (defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
   (case (:tool state)
     :template
-    (when (and (get-in state [:template :snap?])
-               (not (:condition-drop (or (:gesture state) (:template-preview state)))))
-      [:div.tool-controls
-       (if (get-in state [:template :branch])
-         [toolbar-button session (if (get-in state [:template :relocate]) "Cancel move" "Done copying")
-          "Esc" false editor/disarm-template]
-         [:<>
-          [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
-          (when (editor/template-fusion-available? (:template state))
-            [toolbar-button session [tool-icons/icon :reverse-fusion] "X" (get-in state [:template :reverse-fusion?])
-             editor/reverse-template-fusion {:description "Reverse fusion"}])
-          (when (editor/template-share-available? (:template state))
-            [toolbar-button session "Share atom" nil (get-in state [:template :share-atom?])
-             editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])])])
+    (let [{:keys [snap? branch relocate matched? reverse-fusion? share-atom?] :as template} (:template state)
+          importing? (editor/import-placement? state)
+          join-controls? (and snap? (not (:condition-drop (or (:gesture state) (:template-preview state)))))]
+      (when (or importing? join-controls?)
+        [:div.tool-controls
+         (when importing?
+           [toolbar-button session "Match style" "Shift-M" matched? editor/toggle-import-style
+            {:compact "Style" :description "Match drawing style"
+             :title (if matched? "Restore source style (Shift-M)" "Match drawing style (Shift-M)")}])
+         (when join-controls?
+           (if branch
+             [toolbar-button session (if relocate "Cancel move" "Done copying") "Esc" false editor/disarm-template]
+             [:<>
+              [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
+              (when (editor/template-fusion-available? template)
+                [toolbar-button session [tool-icons/icon :reverse-fusion] "X" reverse-fusion?
+                 editor/reverse-template-fusion {:description "Reverse fusion"}])
+              (when (editor/template-share-available? template)
+                [toolbar-button session "Share atom" nil share-atom?
+                 editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]))
     (:select :lasso)
     (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit :math-edit])
       (if-let [{:keys [symbol]} (editor/selected-symbol state)]

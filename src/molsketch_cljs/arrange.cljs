@@ -1031,7 +1031,7 @@
           (assoc-in document [:objects id]
                     (cond-> scaled
                       (:wrap-width caption)
-                      (update :wrap-width #(min captions/max-wrap-width (max 1 (js/Math.round (* % factor))))))))
+                      (update :wrap-width captions/scaled-wrap-width factor))))
         (transform-artwork document (transform-items document selection stationary) resize stationary)))))
 
 (defn scale [document selection factor origin & [stationary]]

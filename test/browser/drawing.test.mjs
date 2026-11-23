@@ -13967,6 +13967,121 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
 });
 
+test("match the style of a pasted reaction from its placement preview", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t,
+    { permissions: ["clipboard-read", "clipboard-write"] });
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(195, 280);
+  await tool("Ring");
+  await click(506, 280);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([250, 280], [450, 280]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const host = await lineGeometry(canvas);
+  const source = `<CDXML BondLength="20" LineWidth="1.6" LabelFont="3" LabelSize="16" CaptionFont="3" CaptionSize="16">
+    <fonttable><font id="3" name="Helvetica" charset="utf-8"/></fonttable>
+    <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0.1294" g="0.4667" b="0.2471"/></colortable>
+    <page id="50">
+      <fragment id="10"><n id="1" p="20 90"/><n id="2" p="40 90"/><n id="3" Element="8" p="50 72.6795"/>
+        <b id="7" B="1" E="2"/><b id="8" B="2" E="3"/></fragment>
+      <fragment id="11"><n id="4" p="154 90"/><n id="5" p="174 90"/><n id="6" Element="8" p="184 72.6795"/>
+        <b id="9" B="4" E="5"/><b id="14" B="5" E="6" Order="2"/></fragment>
+      <arrow id="12" Tail3D="64 90 0" Head3D="144 90 0" ArrowheadHead="Full" ArrowheadType="Solid"
+        HeadSize="563" ArrowheadCenterSize="493" ArrowheadWidth="284" color="4"/>
+      <t id="15" p="104 25" Justification="Center" InterpretChemically="no" WordWrapWidth="112" CaptionLineHeight="20">
+        <s font="3" size="16" color="4">Stir overnight at room temperature</s>
+      </t>
+      <scheme id="20"><step id="21" ReactionStepReactants="10" ReactionStepProducts="11" ReactionStepArrows="12"
+        ReactionStepObjectsAboveArrow="15"/></scheme>
+    </page></CDXML>`;
+  await page.evaluate(text => navigator.clipboard.writeText(text), source);
+  const position = await point([755, 510]);
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const match = page.getByRole("button", { name: "Match drawing style", exact: true });
+  async function begin() {
+    await page.mouse.move(...position);
+    await canvas.press("ControlOrMeta+Shift+v");
+    await ghost.waitFor();
+  }
+  const metrics = () => ghost.evaluate(group => {
+    const shaft = group.querySelector('path[fill="none"][stroke-width]');
+    const head = group.querySelector('path[fill]:not([fill="none"])');
+    const caption = Array.from(group.querySelectorAll("text")).find(text => text.textContent.startsWith("Stir"));
+    const rows = [...caption.querySelectorAll("tspan")];
+    return {
+      width: Number(shaft.getAttribute("stroke-width")), head: head.getBBox().width,
+      colour: head.getAttribute("fill"), size: Number(rows[0].getAttribute("font-size")),
+      spacing: Number(rows[1].getAttribute("y")) - Number(rows[0].getAttribute("y")),
+      lines: rows.map(row => row.textContent),
+    };
+  });
+  const waitForWidth = width => page.waitForFunction(width =>
+    Number(document.querySelector('[data-template-free-preview] path[fill="none"][stroke-width]')?.getAttribute("stroke-width")) === width,
+  width);
+  const hostWidth = 0.907073974609375;
+  await begin();
+  const sourceMetrics = await metrics();
+  near(sourceMetrics.width, 1.6);
+  near(sourceMetrics.spacing, 20);
+  assert.equal(sourceMetrics.colour, "#21773f");
+  await canvas.press("Shift+m");
+  await waitForWidth(hostWidth);
+  const matched = await metrics();
+  near(matched.size, 10);
+  near(matched.spacing, 12.5);
+  near(matched.head, sourceMetrics.head * hostWidth / sourceMetrics.width, 0.002);
+  assert.deepEqual(matched.lines, sourceMetrics.lines);
+  assert.equal(matched.colour, sourceMetrics.colour);
+  await match.waitFor();
+  assert.equal(await match.getAttribute("aria-pressed"), "true");
+  await screenshot(page, "matched-reaction-import-preview.png");
+
+  await match.click();
+  await waitForWidth(sourceMetrics.width);
+  assert.deepEqual(await metrics(), sourceMetrics);
+  await match.click();
+  await waitForWidth(hostWidth);
+  assert.deepEqual(await metrics(), matched);
+  await canvas.press("Escape");
+  await ghost.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), host);
+
+  await begin();
+  await match.click();
+  await waitForWidth(hostWidth);
+  await canvas.press("Enter");
+  await ghost.waitFor({ state: "detached" });
+  await countBonds(16);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, host.length), host);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), host);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(16);
+  const save = format => saveChainFixture(page, tools, "matched-pasted-reaction", format);
+  const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const caption = [...xml.getElementsByTagName("t")].find(text => text.textContent.trimStart().startsWith("Stir"));
+  assert.ok(caption);
+  assert.equal(caption.getAttribute("WordWrapWidth"), "70");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/).sort(),
+      ["CCO>>CC=O", "c1ccccc1>>C1CCCCC1"]);
+    const head = canvas.locator(`path[fill="${matched.colour}" i]`);
+    near(await head.evaluate(path => path.getBBox().width), matched.head, 0.002);
+    const rows = canvas.locator("text").filter({ hasText: /^Stir/ }).locator("tspan");
+    assert.deepEqual(await rows.allTextContents(), matched.lines);
+    const baselines = await rows.evaluateAll(items => items.map(row => Number(row.getAttribute("y"))));
+    near(baselines[1] - baselines[0], matched.spacing, 0.001);
+  }
+});
+
 test("paste and place a copied ring onto a drawn seam", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t,
     { permissions: ["clipboard-read", "clipboard-write"] });

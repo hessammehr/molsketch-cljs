@@ -20,6 +20,9 @@
 (defn wrap-width? [width]
   (and (integer? width) (<= 1 width max-wrap-width)))
 
+(defn scaled-wrap-width [width factor]
+  (min max-wrap-width (max 1 (js/Math.round (* width factor)))))
+
 (defn with-wrap-width [caption width]
   (let [caption (dissoc caption :wrap-breaks)]
     (if width (assoc caption :wrap-width width) (dissoc caption :wrap-width))))

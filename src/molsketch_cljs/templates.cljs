@@ -1,8 +1,10 @@
 (ns molsketch-cljs.templates
   (:require [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.chair-templates :as chair-templates]
             [molsketch-cljs.constants :as const]
             [molsketch-cljs.construction :as construction]
@@ -254,8 +256,10 @@
         font-ratio (if (pos? (:font-size source)) (/ (:font-size target) (:font-size source)) 1)
         geometry-style #(merge (dissoc % :bond-spacing-abs) geometry)
         text-style (fn [style]
-                     (assoc (geometry-style style) :font (:font target)
-                            :font-size (* font-ratio (or (:font-size style) (:font-size source)))))
+                     (cond-> (assoc (geometry-style style) :font (:font target)
+                                    :font-size (* font-ratio (or (:font-size style) (:font-size source))))
+                       (number? (:line-spacing style))
+                       (update :line-spacing #(min captions/max-fixed-spacing (max captions/min-fixed-spacing (* % font-ratio))))))
         text-entity (fn [entity run-key]
                       (cond-> (update entity :style text-style)
                         (seq (get entity run-key))
@@ -263,6 +267,21 @@
                                           (mapv (fn [run]
                                                   (cond-> (assoc (dissoc run :font-id) :font (:font target))
                                                     (:size run) (update :size * font-ratio))) runs)))))
+        object-style (fn [object]
+                       (let [styled (text-entity object :runs)]
+                         (case (:kind object)
+                           :text (if-let [width (:wrap-width object)]
+                                   (captions/with-wrap-width styled (captions/scaled-wrap-width width font-ratio))
+                                   styled)
+                           :arrow (let [original (drawing/style fragment object)
+                                        width (:line-width original)
+                                        ratio (if (pos? width) (/ (:line-width target) width) 1)
+                                        dimensions (select-keys original arrows/head-dimensions)]
+                                    (cond-> styled
+                                      (seq dimensions) (update :style merge (update-vals dimensions #(* % ratio)))
+                                      (:shaft-spacing object) (update :shaft-spacing * ratio)
+                                      (:no-go-size object) (update :no-go-size * ratio)))
+                           styled)))
         circle-style (fn [system]
                        (cond-> system
                          (:circle-style system) (assoc-in [:circle-style :line-width] (:line-width target))
@@ -275,7 +294,7 @@
           (update :style text-style)
           (update :nodes #(update-vals % (fn [node] (text-entity (dissoc node :label-pos :label-box) :label-runs))))
           (update :bonds #(update-vals % (fn [bond] (update bond :style geometry-style))))
-          (update :objects #(update-vals % (fn [object] (text-entity object :runs))))
+          (update :objects update-vals object-style)
           (cond-> (seq (:aromatic scaled))
             (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle-style systems)))) %)))))))
 

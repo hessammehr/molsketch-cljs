@@ -80,6 +80,7 @@
      ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
      ["Copy for ChemDraw" "⌘/Ctrl + Alt + C"]
      ["Paste and place" "⌘/Ctrl + Shift + V"]
+     ["Match or restore the drawing style during placement" "Shift + M"]
      ["Insert SMILES or MOL" "⌘/Ctrl + K"]
      ["Preview a dropped molecule on an atom or bond" "Shift + drop"]
      ["Preview a dropped molecule or salt as a reaction reagent" "Shift + drop beside an arrow"]
