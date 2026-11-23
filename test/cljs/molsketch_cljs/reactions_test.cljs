@@ -1781,6 +1781,46 @@
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
 
+(deftest recover-parallel-steps-when-the-native-table-collapses-them
+  (let [arrow (fn [y] {:kind :arrow :from [191 y] :to [248 y] :arrow-type :normal})
+        step (fn [id arrow] {:id id :arrows [arrow] :reactants [] :products [[3]]})
+        document (assoc m/blank
+                        :nodes {1 {:elem :N :pos [60 105]} 2 {:elem :O :pos [170 105]}
+                                3 {:elem :S :pos [273 105]}}
+                        :objects {10 {:kind :arrow :from [82 105] :to [148 105] :arrow-type :normal}
+                                  11 (arrow 101) 12 (arrow 105) 13 (arrow 109)}
+                        :schemes {20 [{:id 21 :arrows [10] :reactants [[1]] :products [[2]]}]
+                                  22 [(step 23 11)] 24 [(step 25 12)] 26 [(step 27 13)]})
+        tree (chemdraw/write-for-transfer document)
+        before (chemdraw/read tree)
+        raw-product (some #(when (= 21 (:id %)) (get-in % [:properties 0xc02])) (native-steps tree))
+        collapse (fn [add-reactant? map-step]
+                   (letfn [(visit [{:keys [id children] :as object}]
+                             (when-not (#{22 26} id)
+                               (cond-> object
+                                 (and (= 25 id) add-reactant?) (assoc-in [:properties 0xc01] raw-product)
+                                 (= map-step id) (assoc-in [:properties 0xc00]
+                                                           (if (= 21 id) [1 0 0 0 2 0 0 0] [2 0 0 0 3 0 0 0]))
+                                 (seq children) (assoc :children (into [] (keep visit) children)))))]
+                     (chemdraw/read (visit tree))))
+        roles #(mapv (fn [step] (select-keys step [:arrows :reactants :products]))
+                     (reaction-smiles/steps %))
+        collapsed (collapse true nil)
+        mapped-upstream (collapse true 21)
+        notice? #(some (fn [warning] (str/includes? warning "close parallel arrows")) %)]
+    (is (seq raw-product))
+    (is (= 4 (count (roles before))))
+    (is (= (roles before) (roles collapsed)))
+    (is (some #(= :restored-reaction-routes (:kind %)) (:warnings collapsed)))
+    (is (= (roles before) (roles (cdxml/read (cdxml/write-for-transfer collapsed)))))
+    (is (= 2 (count (roles (collapse false nil)))))
+    (is (= 2 (count (roles (collapse true 25)))))
+    (is (= (roles before) (roles mapped-upstream)))
+    (is (= [[1 2]] (:atom-map (first (reaction-smiles/steps mapped-upstream)))))
+    (doseq [warnings [cdxml/export-warnings chemdraw/export-warnings]]
+      (is (notice? (warnings document)))
+      (is (not (notice? (warnings (m/delete-selection document #{[:objects 11] [:objects 13]}))))))))
+
 (deftest chem-draw-resave-recovers-the-roles-of-an-inserted-intermediate
   (let [transfer "test/fixtures/transfer/insert-reaction-intermediate.cdxml"
         native "test/fixtures/native/insert-reaction-intermediate-resaved.cdx"

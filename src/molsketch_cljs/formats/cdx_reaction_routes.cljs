@@ -97,32 +97,68 @@
                 (every? #(set/subset? (component-of %) members) ids)))
             molecules)))
 
-(defn- adjacent-shaft? [document saved native]
-  (when (= 1 (count (:arrows saved)) (count (:arrows native)))
-    (let [{:keys [from to] :as original} (get-in document [:objects (first (:arrows saved))])
-          updated (get-in document [:objects (first (:arrows native))])
-          gap (* 0.65 (get-in document [:style :bond-length]))]
-      (and from to (:from updated) (:to updated)
-           (not-any? #(some % [:arc :control :control2 :beziers]) [original updated])
-           (= (:arrow-type original :normal) (:arrow-type updated :normal))
-           (< (v/distance from (:from updated)) gap)
-           (< (v/distance (v/displacement from to) (v/displacement (:from updated) (:to updated))) 0.02)
-           (every? (fn [role]
-                     (let [recorded (reactions/molecule-sets saved role)
-                           assigned (reactions/molecule-sets native role)]
-                       (and (= (empty? recorded) (empty? assigned))
-                            (set/subset? assigned recorded))))
-                   m/reaction-molecule-roles)))))
+(defn- adjacent-shafts? [document left right]
+  (let [{:keys [from to] :as original} (get-in document [:objects left])
+        updated (get-in document [:objects right])
+        gap (* 0.65 (get-in document [:style :bond-length]))]
+    (and (not= left right) (= :arrow (:kind original) (:kind updated))
+         from to (:from updated) (:to updated)
+         (not-any? #(some % [:arc :control :control2 :beziers]) [original updated])
+         (= (:arrow-type original :normal) (:arrow-type updated :normal))
+         (< (v/distance from (:from updated)) gap)
+         (< (v/distance (v/displacement from to) (v/displacement (:from updated) (:to updated))) 0.02))))
+
+(defn parallel-step-arrows?
+  "Detect nearby straight shafts of the same direction and length near a reaction step."
+  [document]
+  (let [linked (into #{} (mapcat :arrows) (mapcat val (:schemes (m/retain-schemes document))))
+        arrows (into [] (keep (fn [[id object]] (when (= :arrow (:kind object)) id))) (:objects document))]
+    (some (fn [id] (some #(adjacent-shafts? document id %) arrows)) linked)))
+
+(defn- adjacent-step? [document saved native]
+  (and (= 1 (count (:arrows saved)) (count (:arrows native)))
+       (adjacent-shafts? document (first (:arrows saved)) (first (:arrows native)))
+       (every? (fn [role]
+                 (let [recorded (reactions/molecule-sets saved role)
+                       assigned (reactions/molecule-sets native role)]
+                   (and (= (empty? recorded) (empty? assigned))
+                        (set/subset? assigned recorded))))
+               m/reaction-molecule-roles)))
 
 (defn- substituted-shafts [document recorded native known keyed]
   ;; ChemDraw sometimes assigns the same participants to a neighbouring parallel arrow.
   (let [unrecorded (remove #(some known (:arrows %)) native)
         missing (remove #(keyed (:arrows %)) (map :step recorded))
         candidates (keep (fn [saved]
-                           (let [[candidate & others] (filter #(adjacent-shaft? document saved %) unrecorded)]
+                           (let [[candidate & others] (filter #(adjacent-step? document saved %) unrecorded)]
                              (when (and candidate (empty? others)) (:id candidate))))
                          missing)]
     (into #{} (keep (fn [[id count]] (when (= count 1) id))) (frequencies candidates))))
+
+(defn- simple-step? [step]
+  (and (= 1 (count (:arrows step)))
+       (not-any? seq (map step (concat [:pluses] m/reaction-condition-roles m/reaction-map-roles)))))
+
+(defn- collapsed-parallel-steps [document recorded keyed]
+  (let [saved (map :step recorded)
+        simple (filter simple-step? saved)]
+    ;; ChemDraw can collapse parallel steps with one side specified and supply
+    ;; the other side from an adjacent route. Require both changes as evidence.
+    (into #{} cat
+          (for [[present absent] [[:reactants :products] [:products :reactants]]
+                :let [partial (filter #(and (empty? (% absent)) (seq (% present))) simple)
+                      missing (remove #(keyed (:arrows %)) partial)
+                      available (into #{} (mapcat #(reactions/molecule-sets % present)) saved)]
+                step partial
+                :let [[native & others] (keyed (:arrows step))
+                      molecules (reactions/molecule-sets step present)
+                      added (reactions/molecule-sets native absent)]
+                :when (and native (empty? others) (simple-step? native) (seq added)
+                           (= molecules (reactions/molecule-sets native present)) (set/subset? added available))
+                lost missing
+                :when (and (= molecules (reactions/molecule-sets lost present))
+                           (adjacent-shafts? document (first (:arrows step)) (first (:arrows lost))))]
+            [(:arrows step) (:arrows lost)]))))
 
 (defn- restore-reagents [models keyed records]
   (let [steps (mapcat val models)
@@ -200,6 +236,8 @@
                          (= (range (count entries)) (sort (map :rank entries)))) (vals groups))
                (every? #(every? known (:arrows %)) native))
       (let [substituted (when damaged? (substituted-shafts document recorded native-steps known keyed))
+            collapsed (when damaged? (collapsed-parallel-steps document recorded keyed))
+            restore-all? (or duplicated? (seq substituted))
             component-of (into {} (for [component (m/components document) atom component] [atom component]))
             native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)
             saved-routes (into #{} (map (fn [entries] (mapv (comp :arrows :step) (sort-by :rank entries)))) (vals groups))
@@ -213,23 +251,29 @@
                                                           (restore-reagents models keyed recorded))]
         (cond
           (and intact? (or damaged? (not= saved-routes native-routes))
-               (or (not damaged?) duplicated? (seq substituted)))
+               (or (not damaged?) restore-all? (seq collapsed)))
           (let [occupied (into (or substituted #{}) (map :id) native)
                 remaining (into {} (keep (fn [[scheme steps]]
                                            (when-let [steps (not-empty (filterv #(not (occupied (:id %))) steps))]
                                              [scheme steps]))) models)
                 fresh (volatile! (m/next-id (assoc document :schemes models)))
-                routes (into {} (for [[_ entries] (sort-by key groups)]
+                recovered (if (and (seq collapsed) (not restore-all?))
+                            (filter #(let [arrows (get-in % [:step :arrows])]
+                                       (or (keyed arrows) (collapsed arrows))) recorded)
+                            recorded)
+                routes (into {} (for [[_ entries] (sort-by key (group-by :scheme recovered))]
                                   [(vswap! fresh inc)
                                    (mapv (fn [{:keys [step]}]
-                                           (let [[match & others] (keyed (:arrows step))]
-                                             (if (and match (not damaged?))
+                                           (let [arrows (:arrows step)
+                                                 [match & others] (keyed arrows)]
+                                             (if (and match (not restore-all?) (not (contains? collapsed arrows)))
                                                (if repair-step (repair-step match) match)
                                                (assoc (merge (when (empty? others) match) step)
                                                       :id (if (and match (empty? others)) (:id match) (vswap! fresh inc))))))
                                          (sort-by :rank entries))]))]
             {:schemes (merge remaining routes)
-             :restored-arrows known :restored-reagent-atoms restored-reagent-atoms
+             :restored-arrows (into #{} (mapcat (comp :arrows :step)) recovered)
+             :restored-reagent-atoms restored-reagent-atoms
              :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))})
 
           (or repair-step (seq grouped))

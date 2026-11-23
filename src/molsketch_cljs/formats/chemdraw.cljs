@@ -21,6 +21,7 @@
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
+            [molsketch-cljs.formats.cdx-reaction-routes :as routes]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-ring-fills :as fills]
             [molsketch-cljs.formats.cdx-shapes :as shapes]
@@ -1388,7 +1389,9 @@
       (some (comp seq :pluses) steps)
       (conj "ChemDraw displays plus signs as captions. New and edited native exports retain their reaction-step links for reopening in Molsketch.")
       (some (partial reaction/grouped-participants? document) steps)
-      (conj "ChemDraw can reassign reaction roles when the arrow and both sides share a group. Check the roles before using the reaction in ChemDraw."))))
+      (conj "ChemDraw can reassign reaction roles when the arrow and both sides share a group. Check the roles before using the reaction in ChemDraw.")
+      (routes/parallel-step-arrows? document)
+      (conj "ChemDraw 18 can reassign or merge steps with close parallel arrows when it re-saves this drawing."))))
 
 (declare write write-for-transfer)
 

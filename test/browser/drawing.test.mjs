@@ -27138,6 +27138,72 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   assert.equal(await identity(), before);
 });
 
+test("warn about parallel arrows in ChemDraw exports while preserving the two drawn steps", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const sites = [[166, 305], [480, 305], [810, 305]];
+  for (const [index, ring] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(ring);
+    await click(...sites[index]);
+  }
+  await countBonds(17);
+  await arrowStyle(tools, "Straight arrow");
+  for (let i = 0; i < sites.length - 1; i++) {
+    await drag(sites[i], sites[i + 1]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const content = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+    return content;
+  };
+  const first = await snapshot();
+  const step = first.schemes.flatMap(scheme => scheme.steps).at(-1);
+  const source = first.objects.find(arrow => arrow.id === step.arrows[0]);
+  const toScreen = coordinate => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, coordinate);
+  for (const offset of [-4, 4]) {
+    const far = Math.sign(offset) * 36;
+    const [from, to] = await Promise.all([source.from, source.to].map(([x, y]) => toScreen([x, y + far])));
+    await tool("Arrow");
+    await page.keyboard.down("Alt");
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await tool("Select");
+    await click(930, 470);
+    const center = [(source.from[0] + source.to[0]) / 2, source.from[1]];
+    await page.mouse.move(...await toScreen([center[0], center[1] + far]));
+    await page.mouse.down();
+    await page.mouse.move(...await toScreen([center[0], center[1] + offset]), { steps: 5 });
+    await page.mouse.up();
+  }
+  await click(916, 453);
+  const before = await snapshot();
+  assert.equal(before.objects.filter(object => object.kind === "arrow").length, 4);
+  assert.deepEqual(before.schemes, first.schemes);
+  const saved = [];
+  for (const format of ["cdx", "cdxml"]) {
+    saved.push(await saveChainFixture(page, tools, "parallel-reaction-shafts", format));
+    await status.getByText(/reassign or merge steps with close parallel arrows/).waitFor();
+  }
+  for (const file of saved) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    const result = await snapshot();
+    assert.deepEqual(result.schemes, before.schemes);
+    assert.equal(result.objects.filter(object => object.kind === "arrow").length, 4);
+    await countBonds(17);
+  }
+});
+
 test("link an existing free arrow by dragging its endpoint", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
