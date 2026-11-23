@@ -2023,6 +2023,110 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   assert.equal(requests.length, 1);
 });
 
+test("edit a formula between two reactions without covering their artwork", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const formula = canvas.locator("[data-math-formula]");
+  const initial = String.raw`\Delta G = -RT\ln K`;
+  const changed = initial + String.raw`_{\mathrm{eq}}`;
+  for (const [name, x, y] of [["Benzene", 160, 218], ["Ring", 600, 218],
+    ["Ring", 170, 320], ["Benzene", 610, 320]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await countBonds(24);
+  await tool("Arrow");
+  for (const [x, y, end] of [[160, 218, 600], [170, 320, 610]]) {
+    await drag([x, y], [end, y]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const bonds = await lineGeometry(canvas);
+  const arrows = await geometry();
+
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  const source = page.getByRole("textbox", { name: "LaTeX" });
+  const editor = page.getByRole("dialog", { name: "Edit math formula" });
+  const settings = editor.getByRole("button", { name: "Formula settings" });
+  const controls = editor.locator(".caption-tools");
+  const overlaps = overlay => overlay.evaluate(panel => {
+    const box = panel.getBoundingClientRect();
+    const paint = document.querySelectorAll('svg.canvas [data-bond] line, svg.canvas path[fill="none"][stroke-width], svg.canvas [data-math-formula]');
+    return [...paint].flatMap(piece => {
+      const rect = piece.getBoundingClientRect();
+      return Math.max(box.left, rect.left - 1) < Math.min(box.right, rect.right + 1)
+        && Math.max(box.top, rect.top - 1) < Math.min(box.bottom, rect.bottom + 1)
+        ? [piece.getAttribute("aria-label") || piece.tagName] : [];
+    });
+  });
+
+  await click(388, 320);
+  assert.deepEqual(await overlaps(source), [], "blank LaTeX field should leave the placement area visible");
+  await source.press("Escape");
+  await source.waitFor({ state: "detached" });
+  await click(388, 275);
+  await source.fill(initial);
+  await source.press("Enter");
+  await source.waitFor({ state: "detached", timeout: 10000 });
+  await formula.dblclick({ force: true });
+  const entry = await source.boundingBox();
+  await settings.click();
+  const size = editor.getByRole("spinbutton", { name: "Formula size in points" });
+  await size.waitFor();
+  await screenshot(page, "formula-between-reactions.png");
+  assert.deepEqual(await overlaps(source), [], "LaTeX field should leave both reaction shafts visible");
+  assert.deepEqual(await overlaps(controls), [], "formula settings should leave both reactions visible");
+  assert.deepEqual(await source.boundingBox(), entry);
+  assert.ok(await source.evaluate(field => field === document.activeElement));
+
+  await size.fill("12");
+  await source.fill(changed);
+  await page.waitForFunction(tex => document.querySelector("[data-math-formula]")?.getAttribute("aria-label") === tex, changed);
+  assert.deepEqual(await overlaps(source), []);
+  assert.deepEqual(await overlaps(controls), []);
+  await source.press("Enter");
+  await editor.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await geometry(), arrows);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), changed);
+  const save = format => saveChainFixture(page, tools, "formula-between-reactions", format);
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim().split("\n").sort();
+  const expected = ["C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCCC1"].sort();
+  assert.deepEqual(await chemistry(), expected);
+  const exported = await save("svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(exported);
+  await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), changed);
+  assert.deepEqual(await geometry(), arrows);
+  assert.deepEqual(await chemistry(), expected);
+
+  await page.setViewportSize({ width: 360, height: 620 });
+  await tools.locator('summary[aria-label="Tools"]').click();
+  await tool("Fit drawing");
+  await page.waitForFunction(() => {
+    const pane = document.querySelector("svg.canvas").getBoundingClientRect();
+    const box = document.querySelector("[data-math-formula]").getBoundingClientRect();
+    return box.left >= pane.left && box.right <= pane.right && box.top >= pane.top && box.bottom <= pane.bottom;
+  });
+  await formula.dblclick({ force: true });
+  await settings.click();
+  assert.equal(await size.inputValue(), "12");
+  assert.deepEqual(await overlaps(source), [], "LaTeX field should stay clear at page fit");
+  assert.deepEqual(await overlaps(controls), [], "formula settings should stay clear at page fit");
+  await screenshot(page, "formula-between-reactions-narrow.png");
+  await source.press("Escape");
+  await editor.waitFor({ state: "detached" });
+});
+
 test("a terminal atom pivots and an internal atom moves the molecule", async t => {
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t);
   await tool("Bond");

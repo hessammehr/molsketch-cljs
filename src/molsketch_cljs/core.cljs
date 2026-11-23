@@ -1627,7 +1627,7 @@
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork compact-widths]
   (let [gap 6
-        widths (distinct (map #(min 330 % (- canvas-width (* 2 gap))) (cons width compact-widths)))
+        widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
         bottom-limit (- canvas-height gap)
         [left top right bottom] field
@@ -1747,8 +1747,9 @@
                                                            (when entry-clears-artwork? obstacles))
                                          [visible-left visible-top])
         [visible-left visible-top dock]
-        (or (when (and entry-clears-artwork? ink)
-              (clear-inline-entry size [visible-left visible-top] [width height] ink obstacles))
+        (or (when entry-clears-artwork?
+              (clear-inline-entry size [visible-left visible-top] [width height]
+                                  (or ink [screen-x screen-y screen-x screen-y]) obstacles))
             [visible-left visible-top dock])
         {visible-top :top controls :controls}
         (inline-control-position canvas-height visible-top visible-height dock
@@ -1756,7 +1757,7 @@
         control-width (or control-width 336)
         controls (assoc controls :left (max 6 (min visible-left (- canvas-width control-width))))
         controls (if obstacles
-                   (clear-inline-controls size controls [control-width control-height]
+                   (clear-inline-controls size controls [(min 330 control-width) control-height]
                      [visible-left visible-top (+ visible-left visible-width) (+ visible-top visible-height)]
                      obstacles compact-control-widths)
                    controls)]
@@ -1785,13 +1786,15 @@
               boxes))]
     (into molecules cat (vals (dissoc objects edited)))))
 
-(defn- math-input-layout [state {:keys [center id preview tex settings?]}]
-  (let [[x y] center
-        equation (get-in preview [:objects id])
-        ink (when equation (mapv vec (partition 2 (picking/object-box preview id))))]
-    (inline-text-layout state [x y] {:font "Helvetica" :font-size minimum-inline-font-size}
+(defn- math-input-layout [state {:keys [center id base preview tex settings?]}]
+  (let [formula-box (when (get-in preview [:objects id]) (picking/object-box preview id))
+        obstacles (cond-> (inline-control-boxes base id) formula-box (conj formula-box))]
+    (inline-text-layout state center {:font "Helvetica" :font-size minimum-inline-font-size}
                         (if (empty? tex) "LaTeX" tex) :center 214
-                        {:avoid-ink ink :reserve-controls? true :wrap-to-view? true :text-zoom 1
+                        {:avoid-ink (when formula-box (mapv vec (partition 2 formula-box)))
+                         :reserve-controls? true :wrap-to-view? true :text-zoom 1
+                         :control-obstacles obstacles
+                         :entry-clears-artwork? true
                          :control-height (if settings? 78 40) :control-width (if settings? 170 70)})))
 
 (defn- atom-input-layout [state]
