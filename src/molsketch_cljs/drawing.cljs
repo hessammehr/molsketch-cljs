@@ -1102,7 +1102,10 @@
       :plus (plus-artwork obj s)
       :arrow (arrows/render obj s)
       :bracket (bracket-artwork document id obj s)
-      :shape (assoc-in (shapes/artwork obj s) [1 :data-shape] id)
+      :shape (let [outline (assoc-in (shapes/artwork obj s) [1 :data-shape] id)]
+               (if (and (:filled? obj) (= :hatched (:fill-effect obj)))
+                 (shapes/hatch obj s outline (str "curve-hatch-" prefix "-" id))
+                 outline))
       :svg-artwork (assoc-in (svg-artwork/render obj (str "svg-artwork-" prefix "-" id "-")) [1 :data-svg-artwork] id)
       :raster-artwork (assoc-in (raster-artwork/render obj) [1 :data-raster-artwork] id)
       :math-formula (update (svg-artwork/render obj (str "math-" prefix "-" id "-")) 1
@@ -1839,5 +1842,7 @@
       (conj "The vector artwork omits some repeat brackets. CDX and CDXML retain complete repeat units.")
       (some #(= :unsupported-graphic (:kind %)) (:warnings document))
       (conj "The vector artwork omits unsupported graphics retained in the ChemDraw source.")
+      (some :fill-effect (vals (:objects document)))
+      (conj "Vector artwork approximates shaded and hatched ChemDraw fills. CDX and CDXML preserve their styling.")
       (some #(= :unsupported-curve-style (:kind %)) (:warnings document))
       (conj "The vector artwork approximates some native closed-curve styles. CDX and CDXML retain the source styling."))))

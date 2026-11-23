@@ -224,7 +224,7 @@
   (if (keyword? tag)
     (let [[attrs children] (if (map? (first content)) [(first content) (rest content)] [{} content])]
       (case tag
-        :g (if (or (:data-svg-artwork attrs) (:data-math-formula attrs))
+        :g (if (or (:data-svg-artwork attrs) (:data-math-formula attrs) (:data-curve-hatch attrs))
              (svg-records frame node)
              (mapcat #(artwork-records frame %) children))
         :text (if (:transform attrs)

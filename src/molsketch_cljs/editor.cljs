@@ -153,7 +153,9 @@
   (let [doc (document state)
         shape (get-in doc target)]
     (if (= :shape (:kind shape))
-      (commit state (assoc-in doc target (if (flag shape) (dissoc shape flag) (assoc shape flag true))))
+      (commit state (assoc-in doc target (if (flag shape)
+                                         (cond-> (dissoc shape flag) (= flag :filled?) (dissoc :fill-effect))
+                                         (assoc shape flag true))))
       state)))
 
 (defn replace-document [state document]

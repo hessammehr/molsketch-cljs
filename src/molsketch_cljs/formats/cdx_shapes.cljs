@@ -73,28 +73,44 @@
   (let [field #(cdx/integer (get properties % [0]) false)
         flags (field 0xa08)
         fill (field 0xa37)
-        filled? (or (= fill 2) (pos? (bit-and flags 128)))]
+        effect (case fill
+                 4 :hatched
+                 3 :shaded
+                 (when (pos? (bit-and flags 256)) :shaded))
+        filled? (or effect (= fill 2) (pos? (bit-and flags 128)))]
     (when (and (seq beziers)
-               (<= fill 2) (zero? (bit-and flags (bit-not 135)))
+               (<= fill 4) (zero? (bit-and flags (bit-not 0x187)))
                (#{0 1 2} (field 0xa01)))
       (let [axes (oval-from-cubics beziers)]
         (cond-> (merge axes {:kind :shape :shape (if axes :oval :closed-curve)
                              :beziers beziers :outer-controls outer-controls})
           filled? (assoc :filled? true)
+          effect (assoc :fill-effect effect)
           (or (= line-type :dash) (pos? (bit-and flags 2))) (assoc :dashed? true)
           (or (= line-type :bold) (pos? (bit-and flags 4))) (assoc :bold? true))))))
 
-(defn curve-properties [{:keys [beziers outer-controls filled? dashed? bold?] :as object} style color-id]
+(defn curve-properties [{:keys [beziers outer-controls filled? fill-effect dashed? bold?] :as object} style color-id]
   (let [path (or beziers (shapes/path object style))
         start (ffirst path) end (peek (peek path))
         points (concat [(:from outer-controls start) start]
                        (mapcat rest path) [(:to outer-controls end)])
-        flags (bit-or 1 (if filled? 128 0) (if dashed? 2 0) (if bold? 4 0))]
+        fill-flag (when filled? (case fill-effect :shaded 256 :hatched 0 128))
+        flags (bit-or 1 (or fill-flag 0) (if dashed? 2 0) (if bold? 4 0))]
     (cond-> {0xa08 (cdx/bytes flags 2)
              0xa23 (into (cdx/bytes (count points) 2) (mapcat cdx/point) points)
              0x301 (cdx/bytes color-id 2)}
       ;; ChemDraw uses the foreground colour for both paint operations.
-      filled? (assoc 0xa37 [2 0]))))
+      filled? (assoc 0xa37 [(case fill-effect :shaded 3 :hatched 4 2) 0]))))
+
+(defn preserve-curve-fill [properties source]
+  ;; Preserve the fill bits and optional FillType independently.
+  (let [flags (cdx/integer (get properties 0xa08 [0]) false)
+        source-flags (cdx/integer (get source 0xa08 [0]) false)
+        fill-mask (bit-or 128 256)]
+    (-> properties
+        (assoc 0xa08 (cdx/bytes (bit-or (bit-and-not flags fill-mask) (bit-and source-flags fill-mask)) 2))
+        (dissoc 0xa37)
+        (merge (select-keys source [0xa37])))))
 
 (defn binary-closure [properties]
   ;; CDXML's Closed attribute shares a tag with binary CurveSpacing.

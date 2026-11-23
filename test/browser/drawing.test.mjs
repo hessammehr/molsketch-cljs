@@ -7840,6 +7840,87 @@ test("edit an imported closed shape from its fill and outline", async t => {
   }
 });
 
+test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const shapes = canvas.locator("[data-shape]");
+  const hatch = canvas.locator('[data-shape="3"]');
+  const status = page.getByRole("status");
+  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
+  async function open(source) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    assert.equal(await shapes.count(), 3);
+  }
+  const centre = () => hatch.evaluate(path => {
+    const box = path.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const fills = () => shapes.evaluateAll(paths => Object.fromEntries(paths.map(path => [
+    path.dataset.shape, path.getAttribute("fill").startsWith("url(") ? "pattern" : path.getAttribute("fill"),
+  ])));
+  const name = "closed-curve-fills.cdxml";
+  await open({ name, mimeType: "application/xml",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/transfer", name)) });
+  await tool("Select");
+  const chemistry = await lineGeometry(canvas);
+  const originalFills = await fills();
+  assert.equal(originalFills[3], "pattern");
+  for (const id of [2, 4]) assert.match(originalFills[id], /^#[0-9a-f]{6}$/i);
+  await canvas.locator("pattern").waitFor({ state: "attached" });
+  const original = await hatch.getAttribute("d");
+  const [x, y] = await centre();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 28, y - 14, { steps: 4 });
+  await page.mouse.up();
+  const moved = await hatch.getAttribute("d");
+  assert.notEqual(moved, original);
+  await page.mouse.click(...await centre(), { button: "right" });
+  await menu.getByRole("menuitem", { name: "Remove fill", exact: true }).click();
+  await menu.waitFor({ state: "detached" });
+  assert.equal(await hatch.getAttribute("fill"), "none");
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await fills(), originalFills);
+  assert.equal(await hatch.getAttribute("d"), moved);
+
+  await screenshot(page, "closed-curve-fills.png");
+  const editedBounds = await hatch.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x, y, width, height];
+  });
+  const saved = [];
+  for (const format of ["svg", "emf", "cdx", "cdxml"]) {
+    const source = await saveChainFixture(page, tools, "edited-closed-curve-fills", format);
+    if (format === "svg" || format === "emf") {
+      await status.getByText(/approximate.*shaded and hatched/i).waitFor();
+    }
+    if (format === "svg") {
+      assert.match(source.buffer.toString(), /<pattern\b/);
+    } else if (format === "emf") {
+      const records = emfRecords(source.buffer);
+      const brushes = records.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
+      assert.ok(brushes.includes(0x874f78), "The hatch ink remains a vector fill");
+      assert.ok(records.filter(record => record.kind === 61).length > 8, "The hatch contains separate clipped stripes");
+      assert.ok(!records.some(record => [81, 114].includes(record.kind)), "The shape stays vector");
+    }
+    if (format !== "emf") saved.push(source);
+  }
+  for (const source of saved) {
+    await open(source);
+    assert.deepEqual(await fills(), originalFills);
+    assert.deepEqual(await lineGeometry(canvas), chemistry);
+    const actualBounds = await hatch.evaluate(path => {
+      const { x, y, width, height } = path.getBBox();
+      return [x, y, width, height];
+    });
+    actualBounds.forEach((value, index) => near(value, editedBounds[index], 0.02));
+  }
+});
+
 test("draw a frame and a circle with live constraints and reopen the artwork", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const shapes = canvas.locator("[data-shape]");

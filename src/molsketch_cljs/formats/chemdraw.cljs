@@ -794,6 +794,7 @@
                         (when (and closed? (nil? shape))
                           (swap! result update :warnings (fnil conj [])
                                  {:kind :unsupported-curve-style
+                                  :items #{[:objects id]}
                                   :message "A closed curve's native styling is approximated. CDX and CDXML retain the original style."}))
                         (swap! result assoc-in [:objects id]
                                (if shape (merge common shape)
@@ -1319,6 +1320,10 @@
 
 (defn patch-shape [document resources object before after]
   (let [{:keys [tag properties]} (shape-tree document resources (:id object) after)
+        properties (if (and (= tag 0x8008) (:fill-effect before) (:filled? after)
+                            (= (:fill-effect before) (:fill-effect after)))
+                     (shapes/preserve-curve-fill properties (:properties object))
+                     properties)
         managed (cond-> [0xa3c 0xa37] (= tag 0x8008) (conj 0xa01))]
     (-> (patch-geometry-style object (:style before) (:style after))
         (assoc :tag tag)

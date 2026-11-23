@@ -1206,8 +1206,8 @@
                      (if-let [contours (when painted? (:contours (picking/painted-svg-outline object)))]
                        [:path (assoc attrs :d (str/join " " (map #(str "M" (drawing/points %) "Z") contours)))]
                        [:polygon (assoc attrs :points (drawing/points (shapes/corners object)))]))
-                   :shape (let [[tag attrs] (drawing/object document id)]
-                            [tag (-> attrs (dissoc :data-shape :stroke-dasharray)
+                   :shape (let [[tag attrs] (shapes/artwork object (drawing/style document object))]
+                            [tag (-> attrs (dissoc :stroke-dasharray)
                                      (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
                                             :data-shape-highlight id))])
                    nil))

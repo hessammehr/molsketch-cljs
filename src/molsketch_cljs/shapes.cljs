@@ -1,5 +1,6 @@
 (ns molsketch-cljs.shapes
-  (:require [molsketch-cljs.curves :as curves]
+  (:require ["colord" :as colour]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
 (defn from-corners [shape [x1 y1 :as from] [x2 y2 :as to]]
@@ -15,7 +16,7 @@
 (defn stroke-width [shape style]
   (cond
     (:bold? shape) (:bold-width style)
-    (:filled? shape) 0.05
+    (and (:filled? shape) (nil? (:fill-effect shape))) 0.05
     :else (:line-width style)))
 
 (defn corners [{:keys [center major minor]}]
@@ -54,9 +55,30 @@
         r (/ (stroke-width object style) 2)]
     (mapcat #(map (partial v/translate %) [[(- r) (- r)] [r r]]) outline)))
 
+(defn- tint [color amount]
+  (let [rgb (.toRgb (colour/colord color))
+        channel (fn [value] (+ (* amount value) (* (- 1 amount) 255)))]
+    (.toHex (colour/colord #js {:r (channel (.-r rgb)) :g (channel (.-g rgb)) :b (channel (.-b rgb))}))))
+
 (defn artwork [object {:keys [color hash-spacing] :as style}]
   [:path (cond-> {:d (str (curves/data (path object style)) " Z")
-                  :fill (if (:filled? object) color "none")
+                  :fill (if (:filled? object)
+                          (case (:fill-effect object)
+                            :shaded (tint color 0.22)
+                            :hatched (tint color 0.06)
+                            color)
+                          "none")
                   :stroke color
                   :stroke-width (stroke-width object style)}
            (:dashed? object) (assoc :stroke-dasharray (str hash-spacing " " hash-spacing)))])
+
+(defn hatch [object style [tag {:keys [d fill stroke] :as attrs}] id]
+  (let [[left top right bottom] (v/points-box (curves/bounds-points (path object style)))
+        ;; A full-length stripe keeps vector export proportional to the number of strokes.
+        height (+ (- right left) (- bottom top) 4)]
+    [:g {:data-curve-hatch true}
+     [:defs
+      [:pattern {:id id :patternUnits "userSpaceOnUse" :patternTransform "rotate(45)" :width 4 :height height}
+       [:rect {:x 1 :width 0.45 :height height :fill stroke}]]]
+     [:path {:d d :fill fill :stroke "none"}]
+     [tag (assoc attrs :fill (str "url(#" id ")"))]]))

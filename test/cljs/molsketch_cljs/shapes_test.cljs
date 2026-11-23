@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
@@ -193,11 +194,48 @@
         (is (nil? (get-in (source-record restored id) [:properties 0xa01]))))
       (doseq [restored (reopens (editor/document toggled))]
         (is (= (artwork (editor/document toggled) id) (artwork restored id)))))
-    (let [shaded (cdxml/read (str/replace input "CurveType=\"135\"" "CurveType=\"257\""))]
-      (is (= :arrow (get-in shaded (conj target :kind))))
-      (is (= [1 1] (get-in (source-record shaded id) [:properties 0xa08])))
-      (is (seq (drawing/artwork-warnings shaded)))
-      (is (str/includes? (cdxml/write shaded) "CurveType=\"257\"")))))
+    (let [doubled (cdxml/read (str/replace input "CurveType=\"135\"" "CurveType=\"513\""))]
+      (is (= :arrow (get-in doubled (conj target :kind))))
+      (is (= [1 2] (get-in (source-record doubled id) [:properties 0xa08])))
+      (is (seq (drawing/artwork-warnings doubled)))
+      (is (str/includes? (cdxml/write doubled) "CurveType=\"513\"")))))
+
+(deftest native-curve-fills-survive-shape-edits
+  (let [input (fs/readFileSync "test/fixtures/transfer/closed-curve-fills.cdxml" "utf8")
+        document (cdxml/read input)
+        picks (into #{} (map #(vector :objects %)) [2 3 4])
+        shifted (m/transform-selection document picks #(v/translate % [12 7]))
+        edited (editor/document (editor/toggle-shape-style (editor/create shifted) [:objects 2] :bold?))
+        reopens (fn [doc] [(-> doc cdxml/write-for-transfer cdxml/read)
+                           (-> doc chemdraw/write-binary cdx/read chemdraw/read)])
+        fill-fields (fn [doc id] (get-in (source-record doc id) [:properties 0xa37]))]
+    (is (= input (cdxml/write document)))
+    (is (= [nil [4 0] [3 0]] (mapv (partial fill-fields document) [2 3 4])))
+    (is (empty? (:warnings document)))
+    (doseq [restored (reopens edited)]
+      (is (= 1 (count (drawing/artwork-warnings restored))))
+      (is (= [nil [4 0] [3 0]] (mapv (partial fill-fields restored) [2 3 4])))
+      (is (= [5 1] (get-in (source-record restored 2) [:properties 0xa08])))
+      (is (= [1 0] (get-in (source-record restored 3) [:properties 0xa08])))
+      (is (= (:bonds document) (:bonds restored)))
+      (doseq [[id effect] [[2 :shaded] [3 :hatched] [4 :shaded]]]
+        (let [object (get-in restored [:objects id])]
+          (is (= [:shape :closed-curve true effect] ((juxt :kind :shape :filled? :fill-effect) object)))
+          (is (< (path-difference (get-in edited [:objects id :beziers]) (:beziers object)) 0.001)))))
+    (let [without-fill (reduce #(editor/toggle-shape-style %1 %2 :filled?) (editor/create document) picks)
+          solid (editor/document (editor/toggle-shape-style without-fill [:objects 2] :filled?))]
+      (doseq [restored (reopens solid)]
+        (is (empty? (drawing/artwork-warnings restored)))
+        (is (= [2 0] (fill-fields restored 2)))
+        (is (= [129 0] (get-in (source-record restored 2) [:properties 0xa08])))
+        (is (false? (boolean (get-in restored [:objects 3 :filled?]))))))))
+
+(deftest page-sized-hatching-keeps-its-vector-fills
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/closed-curve-fills.cdxml" "utf8"))
+        enlarged (m/transform-selection document #{[:objects 3]} #(v/scale % 6))
+        {:keys [warnings bytes]} (emf/export enlarged)]
+    (is (empty? warnings))
+    (is (> (.-length bytes) 1200))))
 
 (deftest transfer-keeps-nearby-free-ovals-out-of-the-connection-table
   (let [xml (fs/readFileSync "test/fixtures/transfer/circle-near-molecule.cdxml" "utf8")
