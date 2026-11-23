@@ -1055,22 +1055,24 @@
       (let [next-side (first (remove #(= (:moving side) (:moving %)) sides))]
         (update state :branch-edit #(-> % (assoc :side next-side :angle 0 :preview (:preview next-side))
                                         (dissoc :pointing? :limited? :reaction-spacing-message
-                                                :label-clearance :label-obstacles :allow-overlap?))))
+                                                :clearance :obstacles :allow-overlap?))))
       state)))
 
-(def branch-label-warning "Branch would cross an atom label · ⌘/Ctrl allows overlap")
+(defn branch-clearance-note [subject obstacles]
+  (when-let [obstruction (arrange/branch-obstruction obstacles)]
+    (str subject " would cross " obstruction " · ⌘/Ctrl allows overlap")))
 
-(defn- branch-motion [base {:keys [side angle label-clearance] :as draft} requested allow-overlap?]
+(defn- branch-motion [base {:keys [side angle clearance] :as draft} requested allow-overlap?]
   (let [adjusted (arrange/branch-rotation-angle requested (:limits side))
         limited? (> (abs (v/signed-angle (- adjusted requested))) 1e-6)]
     (if (and (= angle adjusted) (= (boolean (:allow-overlap? draft)) (boolean allow-overlap?)))
       (assoc draft :limited? limited?)
       (let [rotated (arrange/rotate-branch base side adjusted)
-            clearance (or label-clearance (arrange/branch-label-clearance base side))
-            labels (when-not allow-overlap? (clearance rotated))
-            {:keys [document] :as reflow} (when-not labels (reaction-geometry/reflow-edited-participants base rotated))]
+            clearance (or clearance (arrange/branch-clearance base side))
+            obstacles (when-not allow-overlap? (clearance rotated))
+            {:keys [document] :as reflow} (when-not obstacles (reaction-geometry/reflow-edited-participants base rotated))]
         (assoc draft :angle adjusted :preview document :limited? limited? :allow-overlap? allow-overlap?
-               :label-clearance clearance :label-obstacles labels
+               :clearance clearance :obstacles obstacles
                :reaction-spacing-message (reaction-spacing-message reflow))))))
 
 (defn- set-branch-angle [state requested allow-overlap?]
@@ -1450,8 +1452,8 @@
             (cond-> {:position position}
               (> length 1e-8) (assoc :pivot pivot :length length
                                      :limits (arrange/rotation-limits document fixed id 30)
-                                     :label-clearance (delay (arrange/branch-label-clearance document
-                                                               {:fixed fixed :atoms #{id}})))))
+                                     :clearance (delay (arrange/branch-clearance document
+                                                         {:fixed fixed :atoms #{id}})))))
         (let [molecule (m/molecular-items document (m/component document id))]
           {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
 
@@ -2074,16 +2076,16 @@
                    (arrange/translation working moving (or (:delta pivot) delta)))
         spacing (reaction-spacing-message motion)
         mechanism-error (some-> (:mechanism-error motion) .-message)
-        labels (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
-                          (not= [0 0] (:delta pivot)))
-                 (let [clearance @(:label-clearance terminal)]
-                   (clearance (:document motion))))
-        clearance-error (or mechanism-error (when labels "Bond would cross an atom label · ⌘/Ctrl allows overlap"))]
+        obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
+                             (not= [0 0] (:delta pivot)))
+                    (let [clearance @(:clearance terminal)]
+                      (clearance (:document motion))))
+        clearance-error (or mechanism-error (branch-clearance-note "Bond" obstacles))]
     (update state :gesture assoc :branch-preview nil :guides (:guides guided) :spacing (:spacing guided) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator)
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
-            :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-labels labels
+            :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-obstacles obstacles
             :drag-hint (or clearance-error spacing
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (:spacing guided) "Equal gaps · Release ⌘/Ctrl for free placement"
@@ -2117,13 +2119,14 @@
                 (:delta branch-preview 0))
         requested (if shift (* 30 (js/Math.round (/ delta 30))) delta)
         draft (or branch-preview {:side branch-side :angle 0 :preview base})
-        {:keys [preview limited? reaction-spacing-message label-obstacles] :as motion}
-        (branch-motion base draft requested align)]
+        {:keys [preview limited? reaction-spacing-message obstacles] :as motion}
+        (branch-motion base draft requested align)
+        clearance-note (branch-clearance-note "Branch" obstacles)]
     (update state :gesture assoc :guides nil :spacing nil :join-preview nil :selection-preview nil
-            :preview preview :clearance-error (when label-obstacles branch-label-warning)
+            :preview preview :clearance-error clearance-note
             :branch-preview (assoc motion :delta delta)
             :reaction-spacing-message reaction-spacing-message
-            :drag-hint (or (when label-obstacles branch-label-warning) reaction-spacing-message
+            :drag-hint (or clearance-note reaction-spacing-message
                            (if limited? "Rotation limited by stereochemistry"
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 

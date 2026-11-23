@@ -210,7 +210,7 @@
         fixed-click (e/pointer-up drag [-30 0] {})
         joined (e/pointer-up drag [16 16] {})]
     (is (= base (e/document blocked)))
-    (is (contains? (get-in blocked [:gesture :atom-pivot-labels]) 3))
+    (is (contains? (get-in blocked [:gesture :atom-pivot-obstacles :nodes]) 3))
     (is (nil? (get-in blocked [:gesture :join-preview])))
     (is (= [16 16] (get-in (e/document swung) [:nodes 1 :pos])))
     (is (= [16 0] (get-in (e/document swung) [:nodes 2 :pos])))

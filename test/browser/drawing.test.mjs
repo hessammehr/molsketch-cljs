@@ -4497,6 +4497,134 @@ test("preview branch rotation clear of a neighbouring atom label", async t => {
   }
 });
 
+test("rotate a branch through clear space in a foreground figure", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const options = page.getByRole("menu", { name: "Bond options" });
+  const controls = page.getByRole("group", { name: "Rotate branch" });
+  const open = async () => {
+    await canvas.click({ button: "right", position: { x: 419, y: 250 } });
+    await options.getByRole("menuitem", { name: "Rotate branch…" }).click();
+    await controls.waitFor();
+  };
+  const atAngle = angle => page.waitForFunction(angle => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+    const dx = line.x2.baseVal.value - line.x1.baseVal.value;
+    const dy = line.y2.baseVal.value - line.y1.baseVal.value;
+    return Math.abs(Math.atan2(dy, dx) * 180 / Math.PI - angle) < 0.002;
+  }, angle);
+  const blockedAim = await point([501, 423]);
+  const clearAim = await point([501, 192]);
+  await open();
+  await page.mouse.move(...blockedAim);
+  await atAngle(60);
+  const [a, b] = await Promise.all([lineEnd(canvas, 7, 1), lineEnd(canvas, 7, 2)]);
+  const [x, y] = a.map((coordinate, i) => (coordinate + b[i]) / 2);
+  await canvas.press("Escape");
+  const transfer = await page.evaluateHandle(() => {
+    const source = '<svg xmlns="http://www.w3.org/2000/svg" width="34pt" height="80pt" viewBox="0 0 34 80">' +
+      '<path d="M2 2H32V3H2Z M2 77H32V78H2Z" fill="#91A8A8"/>' +
+      '<rect x="13.5" y="36" width="7" height="8" rx="1" fill="#697C8F"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([source], "sparse-figure.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX: x, clientY: y });
+  await transfer.dispose();
+  const figure = canvas.locator("[data-svg-artwork]");
+  await figure.waitFor();
+  const figureFrame = await figure.boundingBox();
+  const blocked = canvas.locator("[data-branch-artwork]");
+  const status = page.getByRole("status");
+
+  await open();
+  await page.mouse.move(...blockedAim);
+  await blocked.waitFor();
+  await status.getByText(/Branch would cross foreground artwork/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.equal(await controls.getByRole("button", { name: "Apply" }).isEnabled(), false);
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await atAngle(60);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await screenshot(page, "branch-pivot-figure-blocked.png");
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await open();
+  await page.mouse.move(...clearAim);
+  await atAngle(-30);
+  await blocked.waitFor({ state: "detached" });
+  const [endX, endY] = await lineEnd(canvas, 7, 2);
+  assert.ok(endX > figureFrame.x && endX < figureFrame.x + figureFrame.width);
+  assert.ok(endY > figureFrame.y && endY < figureFrame.y + figureFrame.height);
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, 6), before.slice(0, 6));
+  after.forEach((line, index) => near(bondLength(line), bondLength(before[index])));
+  assert.deepEqual(await figure.boundingBox(), figureFrame);
+  await canvas.press("ControlOrMeta+z");
+  await atAngle(0);
+
+  const origin = await point([401, 250]);
+  const grab = await lineEnd(canvas, 7, 2);
+  const [dx, dy] = grab.map((coordinate, i) => coordinate - origin[i]);
+  const angle = Math.PI / 3;
+  const blockedDrag = [origin[0] + dx * Math.cos(angle) - dy * Math.sin(angle),
+    origin[1] + dx * Math.sin(angle) + dy * Math.cos(angle)];
+  await drag([503, 220], [421, 262]);
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(...blockedDrag, { steps: 5 });
+  await blocked.waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Escape");
+
+  const terminal = canvas.locator("[data-atom-pivot-artwork]");
+  const [pivotX, pivotY] = await lineEnd(canvas, 7, 1);
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.mouse.move(pivotX, pivotY + 85, { steps: 5 });
+  await terminal.waitFor();
+  await status.getByText(/Bond would cross foreground artwork/).waitFor();
+  await page.keyboard.down("Control");
+  await terminal.waitFor({ state: "detached" });
+  const overlapping = (await lineGeometry(canvas))[7];
+  near(bondLength(overlapping), bondLength(before[7]));
+  assert.ok(overlapping[3] > overlapping[1]);
+  await page.keyboard.up("Control");
+  await terminal.waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await canvas.press("ControlOrMeta+Shift+z");
+  await atAngle(-30);
+
+  const save = format => saveChainFixture(page, tools, "branch-pivot-figure", format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCCC1");
+  await screenshot(page, "branch-pivot-figure-clear.png");
+  const svg = await save("svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator('input[type=file]').setInputFiles(svg);
+  await status.getByText(`Opened ${svg.name}`, { exact: false }).waitFor();
+  await figure.waitFor();
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), after);
+});
+
 test("rotate an ethyl branch without moving the ring or stretching a bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

@@ -760,9 +760,12 @@
                         (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                         (require! (<= (abs (v/signed-angle (- adjusted angle))) 1e-6)
                                   "The rotation would cross a stereochemical limit at the fixed atom")
-                        (let [rotated (arrange/rotate-branch document side adjusted)]
-                          (require! (or allow-overlap? (nil? ((arrange/branch-label-clearance document side) rotated)))
-                                    "Branch would cross an atom label. Choose another angle or set allow-overlap to true.")
+                        (let [rotated (arrange/rotate-branch document side adjusted)
+                              obstruction (when-not allow-overlap?
+                                            (arrange/branch-obstruction ((arrange/branch-clearance document side) rotated)))]
+                          (when obstruction
+                            (throw (ex-info (str "Branch would cross " obstruction
+                                                 ". Choose another angle or set allow-overlap to true.") {})))
                           (assoc context :document rotated)))
       "resize-bond" (let [bond (reference context :bonds (:bond command))
                             length (finite-number (:length command) "Bond length")

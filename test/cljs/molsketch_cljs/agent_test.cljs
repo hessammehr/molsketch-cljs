@@ -46,6 +46,22 @@
     (is (= (select-keys (:nodes document) [1 4])
            (select-keys (get-in clear [:document :nodes]) [1 4])))))
 
+(deftest branch-rotation-respects-the-artwork-layer
+  (let [figure (assoc (shapes/from-corners :rectangle [-3 19] [3 23]) :filled? true)
+        document (-> m/blank
+                     (assoc :nodes {1 {:pos [0 0]} 2 {:pos [14 0]} 3 {:pos [28 0]}})
+                     (m/connect 1 2) (m/connect 2 3)
+                     (assoc-in [:objects 6] figure))
+        context {:document document :selection #{} :ids {}}
+        command {:op "rotate-branch" :bond 4 :fixed 1 :angle -90}
+        allowed (:document (agent/execute context (assoc command :allow-overlap true)))
+        backdrop (:document (agent/execute (assoc-in context [:document :objects 6 :layer] -1) command))]
+    (is (thrown-with-msg? js/Error #"Branch would cross foreground artwork" (agent/execute context command)))
+    (is (< (v/distance [0 28] (get-in allowed [:nodes 3 :pos])) 1e-6))
+    (is (= (:nodes allowed) (:nodes backdrop)))
+    (is (= figure (get-in allowed [:objects 6])))
+    (is (= (assoc figure :layer -1) (get-in backdrop [:objects 6])))))
+
 (deftest edit-exact-mechanism-attachments-with-commands
   (let [commands (agent/parse (fs/readFileSync ".agents/skills/molsketch-drawing/references/mechanism.json" "utf8"))
         {:keys [ids] :as context} (reduce agent/execute {:document m/blank :selection #{} :ids {}} commands)

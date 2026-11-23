@@ -2834,7 +2834,14 @@
       ^{:key id} [:g {attr id :pointer-events "none" :fill "none" :stroke colour :stroke-width (/ 1.4 zoom)}
                   (text-highlight (into a b) zoom nil colour)])))
 
-(defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation label-obstacles]} zoom]
+(defn- branch-obstruction-overlay [document {:keys [nodes objects]} label-attr artwork-attr zoom]
+  [:g {:pointer-events "none"}
+   (atom-label-obstruction-overlay document nodes label-attr zoom)
+   (for [id objects]
+     ^{:key id} [:g {artwork-attr id :stroke "#A86B00" :stroke-width (/ 1.4 zoom)}
+                 (text-highlight (picking/object-box document id) zoom id "#A86B00")])])
+
+(defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
         [end-x end-y] (get-in document [:nodes moving :pos])]
     [:g {:pointer-events "none" :fill "none" :stroke "#178478" :stroke-width (/ 1.4 zoom)}
@@ -2843,7 +2850,7 @@
        [:line {:data-branch-reflection-axis true :x1 x :y1 y :x2 end-x :y2 end-y
                :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}])
      [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]
-     (atom-label-obstruction-overlay document label-obstacles :data-branch-label zoom)]))
+     (when obstacles (branch-obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
   (when-let [id (editor/selected-equilibrium state)]
@@ -3528,8 +3535,8 @@
                     fill-target]
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
-                   (atom-label-obstruction-overlay document (get-in state [:gesture :atom-pivot-labels])
-                                                   :data-atom-pivot-label zoom)])])]
+                   (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
+                     (branch-obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])])]
       (when atom-input [atom-editor session atom-input])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
@@ -3611,7 +3618,7 @@
                  (= :clean (:operation branch)) (or (get-in branch [:side :error])
                                                      (if (:preview branch) "Both attachment ends stay fixed · Enter applies · Esc cancels"
                                                        "Checking branch geometry…"))
-                 (:label-obstacles branch) editor/branch-label-warning
+                 (:obstacles branch) (editor/branch-clearance-note "Branch" (:obstacles branch))
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))

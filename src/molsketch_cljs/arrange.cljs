@@ -977,15 +977,34 @@
           rotated (rotate document selection angle origin)]
       (drawing/reflow-imported-labels document rotated #{fixed}))))
 
-(defn branch-label-clearance [document {:keys [fixed atoms]}]
+(defn branch-clearance [document {:keys [fixed atoms]}]
   (let [bonds (into [] (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id))) (:bonds document))
         attached (conj atoms fixed)
-        contacts (fn [drawing]
-                   (drawing/atom-label-contact document (mapcat #(drawing/bond-paint-regions drawing %) bonds) attached))
+        artwork? (some m/layerable-artwork? (vals (:objects document)))
+        contacts (fn [candidate]
+                   (let [strokes (into [] (mapcat #(drawing/bond-paint-regions candidate %)) bonds)
+                         labels (when artwork?
+                                  (keep (fn [id]
+                                          (let [{:keys [runs box]} (drawing/label-layout candidate id)]
+                                            (when (seq runs) {:box (into (first box) (second box))})))
+                                        attached))]
+                     {:nodes (drawing/atom-label-contact document strokes attached)
+                      :objects (when artwork?
+                                 (drawing/foreground-artwork-contact document (into strokes labels)))}))
         existing (delay (contacts document))]
     (fn [rotated]
       (when-not (identical? rotated document)
-        (not-empty (set/difference (contacts rotated) @existing))))))
+        (let [{:keys [nodes objects]} (contacts rotated)
+              labels (set/difference nodes (:nodes @existing))
+              ;; A linked condition that already followed the branch is checked by reaction layout.
+              artwork (into #{} (filter #(= (get-in document [:objects %]) (get-in rotated [:objects %])))
+                            (set/difference objects (:objects @existing)))]
+          (when (or (seq labels) (seq artwork))
+            {:nodes labels :objects artwork}))))))
+
+(defn branch-obstruction [{:keys [nodes objects]}]
+  (cond (seq nodes) "an atom label"
+        (seq objects) "foreground artwork"))
 
 (defn- scale-artwork [document selection factor origin stationary]
   (if (= 1 factor) document
