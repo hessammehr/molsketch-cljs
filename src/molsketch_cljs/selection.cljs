@@ -1,5 +1,6 @@
 (ns molsketch-cljs.selection
-  (:require [molsketch-cljs.arrows :as arrows]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
@@ -142,6 +143,19 @@
     (enclosed-items document inside?
       (fn [id object]
         (every? inside? (box-corners (or (:box (painted-svg-outline object)) (object-box document id))))))))
+
+(defn subtract-items [document selected enclosed]
+  ;; Explicitly selected bonds carry both endpoints into copies and transforms.
+  ;; Remove any that would otherwise bring an excluded atom back into the selection.
+  (loop [excluded (m/expand-selection document enclosed)]
+    (let [incident (into #{} (filter (fn [[kind id]]
+                                       (and (= :bonds kind)
+                                            (some #(excluded [:nodes %]) (get-in document [:bonds id :nodes])))))
+                         selected)
+          removed (into excluded (m/expand-selection document incident))]
+      (if (= excluded removed)
+        (set/difference selected removed)
+        (recur removed)))))
 
 (defonce ^:private object-picking-cache (js/WeakMap.))
 

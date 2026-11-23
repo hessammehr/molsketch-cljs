@@ -96,6 +96,16 @@
 (defn atom-roles [step]
   (mapv #(set (mapcat identity (get step %))) m/reaction-molecule-roles))
 
+(defn grouped-participants? [document {:keys [arrows] :as step}]
+  (when (seq (:groups document))
+    (let [roles (atom-roles step)
+          participants (apply set/union roles)]
+      (and (every? seq roles)
+           (some (fn [arrow]
+                   (let [members (m/expand-selection document #{[:objects arrow]})]
+                     (set/subset? participants (m/selection-nodes document members))))
+                 arrows)))))
+
 (defn molecule-sets [step role]
   (into #{} (map set) (get step role)))
 

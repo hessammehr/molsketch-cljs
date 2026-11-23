@@ -1781,6 +1781,38 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-native-save-can-collapse-both-sides-of-a-grouped-reaction-into-a-condition
+  (let [path "test/fixtures/native/grouped-reaction-control"
+        xml (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+        tree (cdx/read (fs/readFileSync (str path ".cdx")))
+        binary (chemdraw/read tree)
+        without-mark (fn visit [object]
+                       (update object :children
+                               (fn [children]
+                                 (->> children
+                                      (remove #(and (= 0x8011 (:tag %))
+                                                    (str/starts-with? (apply str (map char (get-in % [:properties 0x8])))
+                                                                      native-reactions/unassigned-tag-prefix)))
+                                      (mapv visit)))))
+        roles (fn [document]
+                (let [[step] (reaction-smiles/steps document)]
+                  (select-keys step [:reactants :products :above :below])))
+        expected {:reactants [[1 2 3 4 5 6]] :products [[13 14 15 16 17 18]] :above [] :below []}]
+    (is (= [] (native-reactions/native-ids (first (native-steps tree)) :reactants)))
+    (is (= [41] (native-reactions/native-ids (first (native-steps tree)) :products)))
+    (doseq [document [xml binary]]
+      (is (= 18 (count (:bonds document))))
+      (is (= 2 (count (:groups document))))
+      (is (= expected (roles document)))
+      (is (some #(= :restored-reaction-routes (:kind %)) (:warnings document)))
+      (is (some #(str/includes? % "both sides share a group") (chemdraw/reaction-warnings document)))
+      (is (= expected (roles (cdxml/read (cdxml/write document)))))
+      (is (= expected (roles (-> document chemdraw/write-binary cdx/read chemdraw/read)))))
+    (let [native (roles (chemdraw/read (without-mark tree)))]
+      (is (= [] (:reactants native)))
+      (is (= [[25 26 27 28 29 30]] (:products native)))
+      (is (= [{:atoms (vec (concat (range 1 7) (range 13 19)))}] (:above native))))))
+
 (deftest native-resave-orients-the-atom-pairs-of-a-prepended-step
   (async done
     (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/precursor-route.cdxml" "utf8"))

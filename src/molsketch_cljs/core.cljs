@@ -1193,6 +1193,7 @@
         menu (:item-menu state)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
+        region-colour (if (get-in state [:gesture :subtract-selection?]) "#B53D36" "#367d80")
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
         selected (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join?
@@ -1398,10 +1399,11 @@
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        [:rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))
-               :stroke-dasharray "2 2" :fill "#367d80" :fill-opacity 0.06}]))
+               :stroke-dasharray "2 2" :stroke region-colour :fill region-colour :fill-opacity 0.06}]))
    (when (= :lasso (get-in state [:gesture :mode]))
      [:polygon {:points (drawing/points (get-in state [:gesture :points]))
-                :stroke-dasharray "2 2" :fill "#367d80" :fill-rule "evenodd" :fill-opacity 0.06}])]))
+                :stroke-dasharray "2 2" :stroke region-colour :fill region-colour
+                :fill-rule "evenodd" :fill-opacity 0.06}])]))
 
 (def arrangement-options
   [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]
@@ -3022,8 +3024,10 @@
                 (cond
                   (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
                   (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
+                  (and (seq (:selection state)) (nil? (:hover state)))
+                  "Drag from blank space · Shift adds · Alt removes"
                   :else "Double-click an atom or bond to select its molecule · Enter to edit"))
-    :lasso (or (bracket-hint state) "Drag around artwork to select")
+    :lasso (or (bracket-hint state) "Drag around artwork · Shift adds · Alt removes")
     :bracket-annotation (case (:bracket-annotation-brush state)
                           :overall-plus "Click a bracket to increase its charge"
                           :overall-minus "Click a bracket to decrease its charge"

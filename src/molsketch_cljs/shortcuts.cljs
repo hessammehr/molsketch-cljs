@@ -34,6 +34,7 @@
      ["Switch aromatic ring depiction" "M"]]]
    ["Selection and view"
     [["Select / lasso" "V / U"]
+     ["Add or remove items with rectangle or lasso" "Shift / Option/Alt + drag from blank space"]
      ["Select molecule" "Double-click / Space"]
      ["Preview inversion of selected stereocentres" "Shift + I"]
      ["Options for an atom, bond, ring or object" "Right-click / Shift + F10 / Touch and hold"]

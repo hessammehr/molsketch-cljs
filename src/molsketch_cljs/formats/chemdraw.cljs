@@ -1374,8 +1374,12 @@
     ["ChemDraw 18 can reinterpret triplets as singlets or doublets. Molsketch restores supported triplets on reopen when both saved dots and the atom chemistry still match."]))
 
 (defn reaction-warnings [document]
-  (when (some (comp seq :pluses) (mapcat val (:schemes document)))
-    ["ChemDraw displays plus signs as captions. New and edited native exports retain their reaction-step links for reopening in Molsketch."]))
+  (let [steps (mapcat val (:schemes document))]
+    (cond-> []
+      (some (comp seq :pluses) steps)
+      (conj "ChemDraw displays plus signs as captions. New and edited native exports retain their reaction-step links for reopening in Molsketch.")
+      (some (partial reaction/grouped-participants? document) steps)
+      (conj "ChemDraw can reassign reaction roles when the arrow and both sides share a group. Check the roles before using the reaction in ChemDraw."))))
 
 (declare write write-for-transfer)
 

@@ -10529,6 +10529,90 @@ test("keep the lasso preview and its selection in sync when a trace doubles back
   assert.equal(await selected.locator("[data-bond]").count(), 6);
 });
 
+test("subtract a grouped control from a reaction with the rectangle and lasso", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 180], ["Ring", 390], ["Ring", 646]]) {
+    await tool(name);
+    await click(x, 270);
+  }
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([180, 270], [390, 270]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Text");
+  await click(625, 355);
+  await page.getByRole("textbox", { name: "Caption", exact: true }).fill("Control");
+  await page.getByRole("button", { name: "Place", exact: true }).click();
+  await tool("Select");
+  await drag([570, 190], [755, 400]);
+  await canvas.press("ControlOrMeta+g");
+  const groups = canvas.locator("[data-group-id]");
+  await groups.first().waitFor();
+  assert.equal(await groups.first().locator("[data-bond]").count(), 6);
+  const geometry = async () => (await lineGeometry(canvas)).sort((a, b) =>
+    a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]);
+  const original = await geometry();
+
+  const preview = (atoms, groups) => page.waitForFunction(({ atoms, groups }) => {
+    const labels = new Set(Array.from(document.querySelectorAll("svg.canvas [data-atom-highlight]"),
+      element => element.getAttribute("data-atom-highlight")));
+    return labels.size === atoms && document.querySelectorAll("svg.canvas [data-selected-group]").length === groups;
+  }, { atoms, groups });
+  const control = [[580, 326], [729, 326], [729, 396], [580, 396]];
+  await canvas.press("ControlOrMeta+a");
+  await page.mouse.move(...await point(control[0]));
+  await page.mouse.down();
+  await page.mouse.move(...await point(control[2]), { steps: 4 });
+  await preview(0, 1);
+  await page.keyboard.down("Shift");
+  await preview(12, 1);
+  await page.keyboard.up("Shift");
+  await preview(0, 1);
+  await page.keyboard.down("Alt");
+  await preview(12, 0);
+  await page.getByRole("status").getByText("Release to deselect", { exact: false }).waitFor();
+  await page.keyboard.up("Alt");
+  await preview(0, 1);
+  await page.keyboard.down("Alt");
+  await preview(12, 0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+
+  await tool("Lasso");
+  await page.keyboard.down("Alt");
+  await page.mouse.move(...await point(control[0]));
+  await page.mouse.down();
+  for (const corner of [...control.slice(1), control[0]]) await page.mouse.move(...await point(corner), { steps: 3 });
+  await preview(12, 0);
+  await screenshot(page, "subtract-control-lasso.png");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await canvas.press("ControlOrMeta+g");
+  await groups.nth(1).waitFor();
+  const groupSizes = () => groups.evaluateAll(groups => groups.map(g => g.querySelectorAll("[data-bond]").length).sort((a,b) => a-b));
+  assert.deepEqual(await groupSizes(), [6, 12]);
+  assert.deepEqual(await geometry(), original);
+
+  await canvas.press("ControlOrMeta+z");
+  await groups.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await groupSizes(), [6]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await groups.nth(1).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "subtract-control-from-reaction", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await groups.nth(1).waitFor();
+    assert.deepEqual(await groupSizes(), [6, 12]);
+    await countBonds(18);
+    const reopened = await geometry();
+    assert.equal(reopened.length, original.length);
+    reopened.forEach((line, i) => line.forEach((value, j) => near(value, original[i][j], 0.001)));
+  }
+});
+
 test("lasso a mechanism arrow closely, add a molecule with Shift and move them together", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

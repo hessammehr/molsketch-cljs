@@ -150,7 +150,31 @@
         {:repair-step repair-step
          :restored-reagent-atoms (into #{} (mapcat (fn [[_ _ entry]] (:atoms entry))) (mapcat val repairs))}))))
 
-(defn restore [document models marks]
+(defn- grouped-repair [document saved native unassigned]
+  (let [participants (apply set/union (reactions/atom-roles saved))
+        collapsed? #(= participants (set (:atoms %)))
+        conditions (mapcat native m/reaction-condition-roles)
+        added (set/difference (apply set/union (reactions/atom-roles native)) participants)]
+    ;; A native re-save can treat both molecules in the arrow's group as one reagent.
+    (when (and (not= (reactions/atom-roles native) (reactions/atom-roles saved))
+               (reactions/grouped-participants? document saved)
+               (some collapsed? conditions)
+               (empty? (:pluses native))
+               (empty? (reactions/mapped-pairs native))
+               (every? @unassigned added))
+      (merge native saved
+             (into {} (map (fn [role] [role (filterv (complement collapsed?) (native role))]))
+                   m/reaction-condition-roles)))))
+
+(defn- grouped-repairs [document keyed recorded unassigned]
+  (into {} (keep (fn [{saved :step}]
+                   (let [[native & others] (keyed (:arrows saved))]
+                     (when (and native (empty? others))
+                       (when-let [repaired (grouped-repair document saved native unassigned)]
+                         [(:id native) repaired])))))
+        recorded))
+
+(defn restore [document models marks unassigned]
   (let [marks (group-by (comp first second) marks)
         ids (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
         recorded (when ids
@@ -180,6 +204,11 @@
             native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)
             saved-routes (into #{} (map (fn [entries] (mapv (comp :arrows :step) (sort-by :rank entries)))) (vals groups))
             intact? (every? #(matches-participants? component-of (:step %)) recorded)
+            grouped (when (and intact? (seq (:groups document)))
+                      (grouped-repairs document keyed recorded unassigned))
+            apply-grouped (fn [step] (get grouped (:id step) step))
+            models (if (seq grouped) (update-vals models #(mapv apply-grouped %)) models)
+            keyed (if (seq grouped) (update-vals keyed #(mapv apply-grouped %)) keyed)
             {:keys [repair-step restored-reagent-atoms]} (when (and intact? (not damaged?))
                                                           (restore-reagents models keyed recorded))]
         (cond
@@ -203,5 +232,7 @@
              :restored-arrows known :restored-reagent-atoms restored-reagent-atoms
              :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))})
 
-          repair-step {:schemes (update-vals models #(mapv repair-step %))
-                       :restored-reagent-atoms restored-reagent-atoms})))))
+          (or repair-step (seq grouped))
+          {:schemes (if repair-step (update-vals models #(mapv repair-step %)) models)
+           :restored-arrows (into #{} (mapcat :arrows) (vals grouped))
+           :restored-reagent-atoms restored-reagent-atoms})))))

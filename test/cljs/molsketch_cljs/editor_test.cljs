@@ -30,6 +30,17 @@
     (is (= (:selection initial) (:selection done)))
     (is (nil? (:touch done)))))
 
+(deftest subtracting-an-atom-also-removes-selected-bonds-that-would-carry-it
+  (let [selected (m/all-items ethanol)
+        grouped (assoc-in ethanol [:groups 6] #{[:nodes 2] [:bonds 5]})
+        oxygen #{[:nodes 3]}
+        ungrouped (selection/subtract-items ethanol selected oxygen)
+        remaining (selection/subtract-items grouped selected oxygen)]
+    (is (= #{[:nodes 1] [:nodes 2] [:bonds 4]} ungrouped))
+    (is (= #{1 2} (m/selection-nodes ethanol ungrouped)))
+    (is (= #{[:nodes 1]} remaining))
+    (is (= #{1} (m/selection-nodes grouped remaining)))))
+
 (deftest pointer-targets-drawn-bond-strokes
   (let [base (assoc m/blank :nodes {1 {:pos [0 -18]} 2 {:pos [0 18]}
                                    3 {:pos [-18 0]} 4 {:pos [18 0]}})

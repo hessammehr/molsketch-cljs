@@ -1510,13 +1510,6 @@
                        :else #{})
         already-selected? (if ring (set/subset? target-items (:selection state))
                             (contains? (:selection state) target))
-        selection (cond (or (:pan modifiers) grip (= :bridge (:tool state))) (:selection state)
-                        (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
-                        (= :shape (:tool state)) #{}
-                        (:shift modifiers) (into (:selection state) target-items)
-                        (and ring already-selected?) (:selection state)
-                        (in-selection? doc (:selection state) target) (:selection state)
-                        :else target-items)
         mode (cond (:pan modifiers) :pan
                    grip :transform
                    handle :arrow-handle
@@ -1529,6 +1522,14 @@
                    (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
                    (or target ring) :move (= :lasso (:tool state)) :lasso :else :box)
+        subtracting? (and (#{:box :lasso} mode) (:alt modifiers))
+        selection (cond (or (:pan modifiers) grip subtracting? (= :bridge (:tool state))) (:selection state)
+                        (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
+                        (= :shape (:tool state)) #{}
+                        (:shift modifiers) (into (:selection state) target-items)
+                        (and ring already-selected?) (:selection state)
+                        (in-selection? doc (:selection state) target) (:selection state)
+                        :else target-items)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
@@ -1582,7 +1583,7 @@
                                   grip (assoc :frame frame :grip grip)))
                   (#{:arrow :shape} (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
-      (if (or (#{:ring :template :bridge} mode) (get-in state [:gesture :painted-bonds]))
+      (if (or subtracting? (#{:ring :template :bridge} mode) (get-in state [:gesture :painted-bonds]))
         (pointer-move (dissoc state :template-preview) point modifiers)
         state))))
 
@@ -2746,9 +2747,12 @@
               :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
               :scale (str "Scale " (js/Math.round (* value 100)) "%")))))))
 
-(defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift]}]
-  (assoc-in state [:gesture :selection-preview]
-            (into (if shift before-selection #{}) (m/expand-selection base enclosed))))
+(defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift alt]}]
+  (let [preview (if alt
+                  (selection/subtract-items base before-selection enclosed)
+                  (into (if shift before-selection #{}) (m/expand-selection base enclosed)))]
+    (update state :gesture assoc :selection-preview preview :subtract-selection? alt
+            :drag-hint (when alt "Release to deselect · Esc cancels"))))
 
 (defn- preview-shape [state {:keys [base start view]} point {:keys [shift alt]}]
   (let [[dx dy :as drag] (v/displacement start point)

@@ -546,9 +546,8 @@
                       [(:id step) atoms]))))
         routes))
 
-(defn- restore-participants [tree document index schemes]
+(defn- restore-participants [tree document index schemes unassigned]
   (let [marks (vals (group-by :key (participant-marks tree document index)))
-        unassigned (delay (marked-unassigned-atoms tree document))
         candidates (for [group marks
                          :let [owners (distinct (filter :arrow group))]
                          :when (= 1 (count owners))
@@ -659,10 +658,11 @@
                         (comp (filter (partial inferred-mechanism-step? tree document)) (map :id)) (mapcat val models))
           retained (:schemes (m/map-scheme-steps (assoc document :schemes models)
                                                  #(when-not (ignored (:id %)) %)))
+          unassigned (delay (marked-unassigned-atoms tree document))
           {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms]}
-          (routes/restore document retained (route-witnesses tree index))
+          (routes/restore document retained (route-witnesses tree index) unassigned)
           separated (restore-separators tree document index (or restored-routes retained))
-          {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated)
+          {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated unassigned)
           restored (restore-following tree document index restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
           {restored :schemes :keys [restored-captions free-captions]} (restore-conditions tree document index restored)
