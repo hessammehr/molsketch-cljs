@@ -23543,6 +23543,119 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   }
 });
 
+test("nudge a selected lone pair while keeping its mechanism arrow attached", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [376, 268], acceptor = [570, 278];
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const selected = page.getByRole("button", { name: "Remove lone pair", exact: true });
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "nudged-lone-pair", format);
+  const centre = (screen = false) => pair.evaluate((mark, screen) => {
+    const { x, y, width, height } = mark.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2);
+    const result = screen ? p.matrixTransform(mark.getScreenCTM()) : p;
+    return [result.x, result.y];
+  }, screen);
+  const waitAt = expected => page.waitForFunction(([x, y]) => {
+    const mark = document.querySelector('svg.canvas [data-chemical-symbol="lone-pair"]');
+    const box = mark?.getBBox();
+    return box && Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y) < 0.005;
+  }, expected);
+  const readArrow = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const commands = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    const arrow = snapshot.objects.find(object => object.kind === "arrow");
+    const donor = snapshot.nodes.find(node => node.id === arrow.anchors.from.item[1]);
+    const mark = donor["chemical-symbols"].find(mark => mark.symbol === "lone-pair");
+    assert.equal(arrow.anchors.from["pair-id"], mark["pair-id"]);
+    return arrow;
+  };
+
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await countBonds(1);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await tool("Double bond");
+  await drag(acceptor, [570, 242]);
+  await countBonds(2);
+  await page.mouse.move(...await point([570, 242]));
+  await canvas.press("o");
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(donor, [donor[0], donor[1] - 38]);
+  await pair.waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...await centre(true));
+  await canvas.locator('[data-curve-start="lone-pair"]').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point(acceptor), { steps: 4 });
+  await page.mouse.up();
+  await shaft.waitFor();
+  const original = await readArrow();
+  const originalPath = await shaft.getAttribute("d");
+  const [x, y] = await centre();
+  const bonds = await lineGeometry(canvas);
+  assert.equal(original.anchors.from["pair-id"], 1);
+
+  await tool("Select");
+  await page.mouse.click(...await centre(true));
+  await selected.waitFor();
+  await page.getByRole("status").getByText("Arrow keys move · Shift for larger steps · Delete removes").waitFor();
+  await page.keyboard.down("ArrowRight");
+  await waitAt([x + 1, y]);
+  await page.keyboard.down("ArrowRight");
+  await waitAt([x + 2, y]);
+  assert.notEqual(await shaft.getAttribute("d"), originalPath);
+  await page.keyboard.press("Escape");
+  await waitAt([x, y]);
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  await waitAt([x, y]);
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+  await selected.waitFor();
+
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  await waitAt([x + 2, y]);
+  await selected.waitFor();
+  await canvas.press("Shift+ArrowRight");
+  await waitAt([x + 12, y]);
+  const moved = await readArrow();
+  assert.notDeepEqual(moved.from, original.from);
+  assert.deepEqual(moved.to, original.to);
+  assert.deepEqual(moved.anchors, original.anchors);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await waitAt([x + 2, y]);
+  await canvas.press("ControlOrMeta+z");
+  await waitAt([x, y]);
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitAt([x + 12, y]);
+  await screenshot(page, "nudged-lone-pair.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const drawingFile of files) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawingFile);
+    await page.getByRole("status").getByText(`Opened ${drawingFile.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await waitAt([x + 12, y]);
+    const reopened = await readArrow();
+    assert.deepEqual(reopened.anchors.from.item, moved.anchors.from.item);
+    assert.deepEqual(reopened.anchors.to, moved.anchors.to);
+    for (const end of ["from", "to"]) reopened[end].forEach((value, i) => near(value, moved[end][i], 0.02));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=O.CO");
+  }
+});
+
 test("keep an attached lone pair in place when dragging it would crowd the arrow", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [439, 305];

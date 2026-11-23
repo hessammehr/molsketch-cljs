@@ -891,7 +891,7 @@
             (= key "Escape")
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
-                                   (:nudge state) editor/cancel
+                                   (:nudge state) editor/cancel-nudge
                                    (:molecular-properties state) #(dissoc % :molecular-properties)
                                    (:pending-open state)
                                    #(-> % (dissoc :pending-open) (assoc :message "Open cancelled"))
@@ -3197,7 +3197,8 @@
 
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
-      (when-let [{:keys [symbol]} (or (editor/selected-symbol state) (editor/hover-symbol state))]
+      (when (editor/selected-symbol state) "Arrow keys move · Shift for larger steps · Delete removes")
+      (when-let [{:keys [symbol]} (editor/hover-symbol state)]
         (case (:tool state)
           :annotation "Drag to reposition · Use Select to remove a mark"
           :erase (when-not (:gesture state) (str "Click to erase the " (annotations/mark-name symbol)))

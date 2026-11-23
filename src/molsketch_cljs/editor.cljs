@@ -189,7 +189,7 @@
     (assoc :selection (get-in state [:gesture :before-selection]))))
 
 (defn nudge-ready? [state]
-  (and (seq (:selection state)) (#{:select :lasso} (:tool state))
+  (and (or (seq (:selection state)) (:symbol-selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit
                         :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search])))
@@ -377,10 +377,16 @@
       preview (assoc (commit state preview) :message (if editing? "Repeat unit updated" "Repeat unit added"))
       :else state)))
 
+(defn cancel-nudge [state]
+  (cond-> (cancel state)
+    (:symbol-selection state) (assoc :symbol-selection (:symbol-selection state))))
+
 (defn finish-nudge [state]
-  (if-let [preview (get-in state [:nudge :preview])]
-    (assoc (commit state preview) :message "Selection moved")
-    state))
+  (let [{:keys [preview mark]} (:nudge state)]
+    (if preview
+      (cond-> (assoc (commit state preview) :message (if mark "Atom symbol moved" "Selection moved"))
+        mark (assoc :symbol-selection mark))
+      state)))
 
 (defn nudge [state key delta repeat?]
   (let [continuing? (and repeat? (= key (get-in state [:nudge :key])))]
@@ -388,11 +394,18 @@
       (let [state (if continuing? state (finish-nudge state))
             base (get-in state [:history :present])
             selection (m/expand-selection base (:selection state))
-            offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)
-            {:keys [document mechanism-error]} (arrange/translation base selection offset)]
-        (if mechanism-error (assoc state :message (.-message mechanism-error))
-          (assoc state :nudge {:key key :offset offset :preview document}
-                 :message "Moving selection · Esc cancels")))
+            mark (when (empty? selection) (annotations/resolve-mark base (:symbol-selection state)))
+            offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
+        (try
+          (if-let [preview (cond mark (annotations/move-mark base mark offset)
+                                 (seq selection) (arrange/translate base selection offset))]
+            (assoc state :nudge {:key key :offset offset :preview preview :mark mark}
+                   :message (if mark "Moving atom symbol · Esc cancels" "Moving selection · Esc cancels"))
+            state)
+          (catch :default error
+            (if (= :mechanism-clearance (:feature (ex-data error)))
+              (assoc state :message (.-message error))
+              (throw error)))))
       state)))
 
 (defn reaction-selection [document selection hover]

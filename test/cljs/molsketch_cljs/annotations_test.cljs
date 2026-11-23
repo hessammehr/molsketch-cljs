@@ -163,6 +163,35 @@
       (is (<= (v/len (:offset (last (pairs (annotations/set-lone-pair wide-label 1 [120 80] true)))))
               (annotations/attachment-reach wide-label 1))))))
 
+(deftest a-keyboard-nudge-moves-only-the-selected-atom-mark
+  (let [charge (annotations/adjust-charge (site {:elem :O} [1]) 1 -1 true)
+        label {:text "NH•" :size 12 :face 1 :color "#287080"}
+        radical (site {:elem :N :radical 2 :hydrogen-count 1 :label "NH•" :label-runs [label]
+                       :label-anchor :end :label-pos [69 60]} [1])]
+    (doseq [[document symbol] [[charge :circle-minus] [radical :electron]]]
+      (let [target {:atom 1 :symbol symbol}
+            before (annotations/resolve-mark document target)
+            state (assoc (editor/create document) :symbol-selection before)
+            step (fn [state repeat?] (editor/nudge state "ArrowDown" [0 1] repeat?))
+            preview (-> state (step false) (step true))
+            pending (editor/document preview)
+            committed (editor/finish-nudge preview)
+            moved (editor/document committed)
+            mark (editor/selected-symbol committed)
+            beyond (reduce (fn [state _] (editor/nudge state "ArrowDown" [0 10] true))
+                           (editor/nudge committed "ArrowDown" [0 10] false) (range 4))]
+        (is (= document (editor/document (editor/cancel-nudge preview))))
+        (is (= before (editor/selected-symbol (editor/cancel-nudge preview))))
+        (is (= pending moved))
+        (is (< (v/distance (v/translate (:pos before) [0 2]) (:pos mark)) 1e-8))
+        (is (= (:bonds document) (:bonds moved)))
+        (is (= (update-vals (:nodes document) :pos) (update-vals (:nodes moved) :pos)))
+        (is (= (select-keys (get-in document [:nodes 1]) [:charge :radical :hydrogen-count])
+               (select-keys (get-in moved [:nodes 1]) [:charge :radical :hydrogen-count])))
+        (is (<= (v/len (get-in (editor/document beyond) [:nodes 1 :chemical-symbols 0 :offset]))
+                (+ 1e-8 (annotations/attachment-reach moved 1))))
+        (is (= document (editor/document (editor/undo committed))))))))
+
 (deftest an-inline-electron-keeps-the-rest-of-its-styled-label-fixed-when-detached
   (let [label {:text "NH•" :size 12 :face 1 :color "#287080"}
         document (site {:elem :N :radical 2 :hydrogen-count 1 :label "NH•" :label-runs [label]

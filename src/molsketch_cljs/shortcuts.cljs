@@ -47,7 +47,7 @@
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Allow overlap when pivoting a bond or branch" "⌘/Ctrl + drag"]
      ["Group / ungroup" "⌘/Ctrl + G / ⌘/Ctrl + Shift + G"]
-     ["Nudge selection" "Arrow keys"]
+     ["Nudge selection, lone pair, charge or radical dot" "Arrow keys / Shift + Arrow keys for larger steps"]
      ["Exact position, rotation and scale" "Shift + D"]
      ["Clean molecular geometry" "L"]
      ["Undo / redo" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
