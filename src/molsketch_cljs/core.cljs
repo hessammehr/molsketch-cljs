@@ -1306,9 +1306,9 @@
            (if (seq runs)
              (text-highlight (into (first box) (second box)) zoom id colour)
              [:circle {:cx x :cy y :r (/ 5 zoom)}])])]))
-   (when-let [{:keys [mark link]} (:plus-preview state)]
+   (when-let [{:keys [mark link error]} (:plus-preview state)]
      [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> link :role name)}
-      (drawing/plus-artwork mark (drawing/style document mark))
+      (drawing/plus-artwork mark (cond-> (drawing/style document mark) error (assoc :color "#A86B00")))
       (separator-highlights document link zoom)])
    (when-let [link (get-in state [:gesture :plus-drop])]
      [:g {:opacity 0.65 :data-plus-drop (name (:role link))}
@@ -3313,13 +3313,16 @@
                "Click for a horizontal arrow · Drag between molecules to link · Alt draws freely"
                (#{:none :wavy} (:arrow-style state)) "Drag to draw a line"
                :else "Click for a horizontal arrow · Drag to aim · Alt frees the angle"))
-    :plus (if-let [{:keys [role molecule]} (get-in state [:plus-preview :link])]
-            (str (cond
-                   (nil? molecule) "Click to link the plus sign"
-                   (= role :reactants) "Click to add this reactant"
-                   :else "Click to add this product")
-                 " · Shift places a free plus sign")
-            "Click between molecules to place the plus sign · Esc to cancel")
+    :plus (let [{:keys [error link]} (:plus-preview state)
+                {:keys [role molecule]} link]
+            (cond
+              error (str error " · Shift places a free sign")
+              link (str (cond
+                          (nil? molecule) "Click to link the plus sign"
+                          (= role :reactants) "Click to add this reactant"
+                          :else "Click to add this product")
+                        " · Shift places a free plus sign")
+              :else "Click between molecules to place the plus sign · Esc to cancel"))
     :text (if (and (not (get-in state [:pointer-modifiers :alt]))
                    (editor/condition-target (editor/document state) (:hover state)))
             "Click to add a reaction condition · Alt-click for a free caption"
@@ -3751,6 +3754,9 @@
                                              removal [:bonds (:bond removal)]))))
                             (get-in state [:structure-preview :circle-edit]) (assoc :selection #{}))
                     fill-target]
+                   (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
+                                            (get-in state [:gesture :plus-obstacles]))]
+                     (branch-obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]

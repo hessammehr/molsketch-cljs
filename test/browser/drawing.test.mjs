@@ -29060,6 +29060,155 @@ test("transfer a linked plus sign between two steps in one drag", async t => {
   }
 });
 
+test("link a reaction separator through clear vector artwork and block painted obstructions", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "separator-clear-svg-gap", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split("\n");
+  const separatorSteps = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("step"), step => Boolean(step.getAttribute("ReactionStepPlusses")));
+  };
+  for (const [name, x] of [["5-ring", 95], ["Ring", 260], ["Benzene", 515], ["5-ring", 785], ["Ring", 955]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(28);
+  const bonds = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([260, 350], [515, 350]);
+  await drag([515, 350], [785, 350]);
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  await plus.click();
+  await click(175, 343);
+  await status.getByText("Reactant and plus sign linked", { exact: true }).waitFor();
+  const before = await identity();
+  const strokes = canvas.locator('[data-canvas-layer] line:not([data-bond] line, [data-plus-preview] line)');
+  assert.equal(await strokes.count(), 2);
+  const signCentre = () => strokes.first().evaluate(line => {
+    const box = line.parentElement.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  const origin = await signCentre();
+  const right = await point([867, 350]);
+  await plus.click();
+  await page.mouse.move(...right);
+  const link = canvas.locator('[data-plus-link="products"]');
+  await link.waitFor();
+  const [clientX, clientY] = await link.locator("line").first().evaluate(line => {
+    const box = line.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  await canvas.press("Escape");
+  await tool("Select");
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24pt" height="20pt" viewBox="0 0 24 20">' +
+      '<path d="M0 0H24V20H0Z M2 2H22V18H2Z" fill="#E7EEE1" fill-rule="evenodd"/>' +
+      '<rect x="14.5" y="8" width="2" height="4" fill="#3B7E88"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "separator-frame.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const panel = canvas.locator("[data-svg-artwork]");
+  await panel.waitFor();
+  const blocked = canvas.locator("[data-separator-artwork]");
+  const destination = canvas.locator('[data-plus-drop="products"]');
+
+  await tool("Arrow");
+  await plus.click();
+  await page.mouse.move(...right);
+  await link.waitFor({ state: "detached" });
+  await blocked.waitFor();
+  await page.keyboard.down("Shift");
+  await blocked.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await blocked.waitFor();
+  await status.getByText("Foreground artwork covers this reaction gap · Shift places a free sign", { exact: true }).waitFor();
+  await page.mouse.click(...right);
+  assert.equal(await strokes.count(), 2);
+  await canvas.press("Escape");
+  assert.deepEqual(await identity(), before);
+  assert.deepEqual(await separatorSteps(), [true, false]);
+
+  await tool("Select");
+  const aim = async () => {
+    await page.mouse.move(...await signCentre());
+    await page.mouse.down();
+    await page.mouse.move(...right, { steps: 8 });
+  };
+  await aim();
+  await blocked.waitFor();
+  await destination.waitFor({ state: "detached" });
+  assert.deepEqual(await signCentre(), origin);
+  await screenshot(page, "covered-plus-transfer.png");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual(await signCentre(), origin);
+  assert.deepEqual(await identity(), before);
+  assert.deepEqual(await separatorSteps(), [true, false]);
+
+  await aim();
+  await blocked.waitFor();
+  await page.keyboard.down("Shift");
+  await blocked.waitFor({ state: "detached" });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  assert.notDeepEqual(await signCentre(), origin);
+  assert.deepEqual(await separatorSteps(), [true, false]);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await separatorSteps(), [true, false]);
+  assert.deepEqual(await signCentre(), origin);
+
+  const bounds = await panel.boundingBox();
+  const grip = [bounds.x + bounds.width / 2, bounds.y + 2];
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(grip[0], grip[1] + 9, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(top =>
+    Math.abs(document.querySelector("svg.canvas [data-svg-artwork]").getBoundingClientRect().top - top) < 0.05,
+  bounds.y + 9);
+  await tool("Arrow");
+  await plus.click();
+  const painted = await panel.locator('rect[fill="#3B7E88" i]').boundingBox();
+  await page.mouse.move(painted.x + painted.width / 2, painted.y + painted.height / 2);
+  await blocked.waitFor();
+  await page.mouse.move(...right);
+  await link.waitFor();
+  await blocked.waitFor({ state: "detached" });
+  await canvas.press("Escape");
+  await tool("Select");
+  await aim();
+  await destination.waitFor();
+  await blocked.waitFor({ state: "detached" });
+  await screenshot(page, "clear-plus-transfer.png");
+  await page.mouse.up();
+  await status.getByText("Plus sign transferred · Product linked", { exact: true }).waitFor();
+  const after = await identity();
+  assert.deepEqual(after, [before[0], "c1ccccc1>>C1CCCC1.C1CCCCC1"]);
+  assert.deepEqual(await separatorSteps(), [false, true]);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await identity(), before);
+  assert.deepEqual(await separatorSteps(), [true, false]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await identity(), after);
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const source of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    assert.deepEqual(await identity(), after);
+    assert.deepEqual(await separatorSteps(), [false, true]);
+  }
+});
+
 test("drag a free plus sign to add a coproduct without redrawing the route", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 140], ["Ring", 420], ["5-ring", 700], ["Benzene", 880]]) {

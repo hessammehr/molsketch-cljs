@@ -1673,6 +1673,11 @@
         points (stroke/paint-polygons part)]
     (paint-region points)))
 
+(defn plus-paint-regions [document mark]
+  (for [line (rest (plus-artwork mark (style document mark)))
+        [_ points] (crossings/ink line true)]
+    (paint-region points)))
+
 (defn bond-paint-regions [document id]
   (for [primitive (bond-primitives (bond document id))
         [_ points] (crossings/ink primitive true)]
