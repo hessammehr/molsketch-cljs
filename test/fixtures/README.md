@@ -192,6 +192,8 @@ The native graphic control records four rectangles, two circles, and an angled o
 
 The drawn-shapes case uses a ChemDraw CDX re-save of the standalone drawing. It records a teal frame and a plum circle centred on cyclohexane. The exported closed curve keeps the circle separate from the six single bonds. The browser walkthrough also reopens each of its editable exports to check all three outlines and their colours.
 
+The closed-shape-styles input pairs three synthetic curves with a separate carbonyl. Its ChemDraw 18 SVG records the foreground colour for both paint operations, the 0.05 pt filled outline and the combination of bold and dashed outlines. The standalone walkthrough moves a curve, edits its appearance and reopens all three editable exports.
+
 The six-seven-ring-fusion case uses a ChemDraw CDX re-save of the ring drawn after switching to the clear side of a shared edge. The native save retains all 11 positions and 12 single bonds. The browser workflow verifies the occupied face preview, live Option override, Undo, Redo and both editable reopens.
 
 The duplicate-route case records the ChemDraw CDX re-save of two mapped routes drawn and duplicated in the standalone editor. Each route has its own shared intermediate, two conditions and a mapped atom pair. The browser test reopens the native file alongside both exports and checks that each map points to its own molecules.

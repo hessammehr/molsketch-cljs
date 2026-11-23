@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML LineWidth="2" BoldWidth="3" HashSpacing="3" color="0" bgcolor="1">
+  <colortable>
+    <color r="1" g="1" b="1"/>
+    <color r="0" g="0" b="0"/>
+    <color r="1" g="0" b="0"/>
+    <color r="0" g="0.499" b="0"/>
+    <color r="0" g="0" b="1"/>
+  </colortable>
+  <page id="1" BoundingBox="0 0 440 260">
+    <curve id="2" Z="1" CurveType="129" Closed="yes" FillType="None" color="4" bgcolor="5"
+           CurvePoints="38 38 38 38 56 23 86 23 104 38 108 53 83 73 71 71 50 74 37 52 38 38 38 38"/>
+    <curve id="3" Z="2" CurveType="131" Closed="yes" FillType="Solid" LineType="Dashed" color="5" bgcolor="4"
+           CurvePoints="142 38 142 38 160 23 190 23 208 38 212 53 187 73 175 71 154 74 141 52 142 38 142 38"/>
+    <curve id="4" Z="3" CurveType="135" Closed="yes" FillType="Solid" LineType="Dashed" color="6" bgcolor="5"
+           CurvePoints="246 38 246 38 264 23 294 23 312 38 316 53 291 73 279 71 258 74 245 52 246 38 246 38"/>
+    <fragment id="5" Z="4">
+      <n id="6" p="60 115"/>
+      <n id="7" p="76 115" Element="8"/>
+      <b id="8" B="6" E="7" Order="2"/>
+    </fragment>
+  </page>
+</CDXML>

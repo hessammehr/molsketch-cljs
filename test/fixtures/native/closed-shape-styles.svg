@@ -1,0 +1,14 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="282px" height="98px" viewBox="0 0 282 98" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 38.5039 95.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -34 -23)" d="M 1409.03,2230 L 1409.03,2270 L 1200,2270 L 1200,2230 L 1409.03,2230 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -34 -23)" d="M 1409.03,2330 L 1409.03,2370 L 1200,2370 L 1200,2330 L 1409.03,2330 Z " />
+<path stroke="transparent" fill="#ff0000" transform="matrix(0.05 0 0 0.05 -34 -23)" d="M 760,760 C 1120,460 1720,460 2080,760 C 2160,1060 1660,1460 1420,1420 C 1000,1480 740,1040 760,760 C 760,760 760,760 760,760 " />
+<path stroke="#ff0000" stroke-width="1" fill="transparent" transform="matrix(0.05 0 0 0.05 -34 -23)" d="M 760,760 C 1120,460 1720,460 2080,760 C 2160,1060 1660,1460 1420,1420 C 1000,1480 740,1040 760,760 C 760,760 760,760 760,760 " />
+<path stroke="transparent" fill="#007f00" transform="matrix(0.05 0 0 0.05 -34 -23)" d="M 2840,760 C 3200,460 3800,460 4160,760 C 4240,1060 3740,1460 3500,1420 C 3080,1480 2820,1040 2840,760 C 2840,760 2840,760 2840,760 " />
+<path stroke="#007f00" stroke-width="1" fill="transparent" transform="matrix(0.05 0 0 0.05 -34 -23)" stroke-dasharray="60" d="M 2840,760 C 3200,460 3800,460 4160,760 C 4240,1060 3740,1460 3500,1420 C 3080,1480 2820,1040 2840,760 C 2840,760 2840,760 2840,760 " />
+<path stroke="transparent" fill="#0000ff" transform="matrix(0.05 0 0 0.05 -34 -23)" d="M 4920,760 C 5280,460 5880,460 6240,760 C 6320,1060 5820,1460 5580,1420 C 5160,1480 4900,1040 4920,760 C 4920,760 4920,760 4920,760 " />
+<path stroke="#0000ff" stroke-width="60" fill="transparent" transform="matrix(0.05 0 0 0.05 -34 -23)" stroke-dasharray="60" d="M 4920,760 C 5280,460 5880,460 6240,760 C 6320,1060 5820,1460 5580,1420 C 5160,1480 4900,1040 4920,760 C 4920,760 4920,760 4920,760 " />
+</svg>

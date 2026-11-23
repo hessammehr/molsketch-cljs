@@ -64,16 +64,19 @@
           (when (every? #(< % 0.02) (map v/distance (mapcat identity segments) (mapcat identity expected)))
             axes))))))
 
-(defn read-closed-curve [properties {:keys [beziers outer-controls head tail line-type]}]
+(defn closed-outline? [properties {:keys [head tail]}]
+  (and (= head tail :none)
+       (or (odd? (cdx/integer (get properties 0xa08 [0]) false))
+           (= [1] (properties 0xa38)))))
+
+(defn read-closed-curve [properties {:keys [beziers outer-controls line-type]}]
   (let [field #(cdx/integer (get properties % [0]) false)
         flags (field 0xa08)
         fill (field 0xa37)
-        filled? (or (= fill 2) (and (zero? fill) (pos? (bit-and flags 128))))
-        closed? (or (odd? flags) (= 1 (field 0xa38)))]
-    (when (and (seq beziers) closed? (= head tail :none)
+        filled? (or (= fill 2) (pos? (bit-and flags 128)))]
+    (when (and (seq beziers)
                (<= fill 2) (zero? (bit-and flags (bit-not 135)))
-               (#{0 1 2} (field 0xa01))
-               (or (not filled?) (nil? (properties 0x302)) (= (field 0x301) (field 0x302))))
+               (#{0 1 2} (field 0xa01)))
       (let [axes (oval-from-cubics beziers)]
         (cond-> (merge axes {:kind :shape :shape (if axes :oval :closed-curve)
                              :beziers beziers :outer-controls outer-controls})
@@ -86,11 +89,12 @@
         start (ffirst path) end (peek (peek path))
         points (concat [(:from outer-controls start) start]
                        (mapcat rest path) [(:to outer-controls end)])
-        flags (bit-or 1 (if filled? 128 0) (if (and dashed? (not filled?)) 2 0) (if bold? 4 0))
-        color (cdx/bytes color-id 2)]
+        flags (bit-or 1 (if filled? 128 0) (if dashed? 2 0) (if bold? 4 0))]
     (cond-> {0xa08 (cdx/bytes flags 2)
-             0xa23 (into (cdx/bytes (count points) 2) (mapcat cdx/point) points) 0x301 color}
-      filled? (assoc 0xa37 [2 0] 0x302 color))))
+             0xa23 (into (cdx/bytes (count points) 2) (mapcat cdx/point) points)
+             0x301 (cdx/bytes color-id 2)}
+      ;; ChemDraw uses the foreground colour for both paint operations.
+      filled? (assoc 0xa37 [2 0]))))
 
 (defn binary-closure [properties]
   ;; CDXML's Closed attribute shares a tag with binary CurveSpacing.

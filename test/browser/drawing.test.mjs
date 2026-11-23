@@ -7461,6 +7461,97 @@ test("open different versions of a route without refitting the saved arrow", asy
   assert.deepEqual(await geometry(), shiftedOnBlank);
 });
 
+test("edit an imported closed shape from its fill and outline", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const shape = canvas.locator('[data-shape="4"]');
+  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  async function open(source) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await shape.waitFor();
+    await countBonds(1);
+  }
+  async function site(interior = true) {
+    return shape.evaluate((path, interior) => {
+      const box = path.getBBox();
+      const point = interior ? new DOMPoint(box.x + box.width / 2, box.y + box.height / 2)
+        : path.getPointAtLength(path.getTotalLength() / 4);
+      const screen = point.matrixTransform(path.getScreenCTM());
+      return [screen.x, screen.y];
+    }, interior);
+  }
+  async function choose(label, interior = true) {
+    await page.mouse.click(...await site(interior), { button: "right" });
+    await menu.getByRole("menuitem", { name: label, exact: true }).click();
+    await menu.waitFor({ state: "detached" });
+  }
+  const appearance = () => shape.evaluate(path => ["fill", "stroke", "stroke-width", "stroke-dasharray"]
+    .map(attribute => path.getAttribute(attribute)));
+  const bounds = () => shape.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x, y, width, height];
+  });
+
+  const name = "closed-shape-styles.cdxml";
+  await open({ name, mimeType: "application/xml",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/transfer", name)) });
+  await tool("Select");
+  assert.equal(await canvas.locator("[data-shape]").count(), 3);
+  const chemistry = await lineGeometry(canvas);
+  const baseline = ["#0000ff", "#0000ff", "3", "3 3"];
+  assert.deepEqual(await appearance(), baseline);
+  const original = await shape.getAttribute("d");
+  const [x, y] = await site();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 32, y - 14, { steps: 4 });
+  await page.mouse.up();
+  const moved = await shape.getAttribute("d");
+  assert.notEqual(moved, original);
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await shape.getAttribute("d"), original);
+  await canvas.press("Control+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await shape.getAttribute("d"), moved);
+
+  await choose("Use solid outline");
+  assert.deepEqual(await appearance(), ["#0000ff", "#0000ff", "3", null]);
+  await choose("Remove fill");
+  const centre = await site();
+  await page.mouse.click(...centre);
+  await page.mouse.click(...centre, { button: "right" });
+  assert.equal(await menu.count(), 0);
+  await choose("Use regular outline", false);
+  const edited = ["none", "#0000ff", "2", null];
+  assert.deepEqual(await appearance(), edited);
+  await canvas.press("Control+z");
+  await canvas.press("Control+z");
+  await page.waitForFunction(() => document.querySelector('[data-shape="4"]')?.getAttribute("fill") === "#0000ff");
+  assert.deepEqual(await appearance(), ["#0000ff", "#0000ff", "3", null]);
+  await canvas.press("Control+Shift+z");
+  await canvas.press("Control+Shift+z");
+  await page.waitForFunction(() => document.querySelector('[data-shape="4"]')?.getAttribute("stroke-width") === "2");
+  assert.deepEqual(await appearance(), edited);
+  await page.mouse.click(...centre);
+  await screenshot(page, "closed-shape-styles.png");
+  const expectedBounds = await bounds();
+  const saved = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    saved.push(await saveChainFixture(page, tools, "edited-closed-shape-styles", format));
+  }
+  for (const source of saved) {
+    await open(source);
+    assert.equal(await canvas.locator("[data-shape]").count(), 3);
+    assert.deepEqual(await appearance(), edited);
+    assert.deepEqual(await lineGeometry(canvas), chemistry);
+    (await bounds()).forEach((value, index) => near(value, expectedBounds[index], 0.02));
+  }
+});
+
 test("draw a frame and a circle with live constraints and reopen the artwork", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const shapes = canvas.locator("[data-shape]");

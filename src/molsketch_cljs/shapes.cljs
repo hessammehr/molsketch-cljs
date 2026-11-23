@@ -13,7 +13,10 @@
         {:kind :shape :shape shape :center center :major major :minor minor}))))
 
 (defn stroke-width [shape style]
-  (if (:bold? shape) (:bold-width style) (:line-width style)))
+  (cond
+    (:bold? shape) (:bold-width style)
+    (:filled? shape) 0.05
+    :else (:line-width style)))
 
 (defn corners [{:keys [center major minor]}]
   (let [u (v/displacement center major)
@@ -48,12 +51,12 @@
 
 (defn bounds-points [object style]
   (let [outline (curves/bounds-points (path object style))
-        r (if (:filled? object) 0 (/ (stroke-width object style) 2))]
+        r (/ (stroke-width object style) 2)]
     (mapcat #(map (partial v/translate %) [[(- r) (- r)] [r r]]) outline)))
 
 (defn artwork [object {:keys [color hash-spacing] :as style}]
   [:path (cond-> {:d (str (curves/data (path object style)) " Z")
                   :fill (if (:filled? object) color "none")
-                  :stroke (if (:filled? object) "none" color)
+                  :stroke color
                   :stroke-width (stroke-width object style)}
            (:dashed? object) (assoc :stroke-dasharray (str hash-spacing " " hash-spacing)))])

@@ -348,7 +348,7 @@
                  :arrow "Arrow"
                  :text (or (not-empty (:text entity)) "Caption")
                  :plus "Plus sign"
-                 :shape (if (= :oval (:shape entity)) "Oval" "Rectangle")
+                 :shape (case (:shape entity) :oval "Oval" :rectangle "Rectangle" "Closed curve")
                  :bracket "Bracket"
                  :svg-artwork "SVG artwork"
                  :raster-artwork "Image"
@@ -413,6 +413,16 @@
                :on-click #(change editor/toggle-transition-state false)}
       "Toggle transition-state double dagger"]]))
 
+(defn- shape-actions [{:keys [app-state] :as session} target shape autofocus?]
+  [:<>
+   (for [[flag label inverse] [[:filled? "Fill shape" "Remove fill"]
+                               [:dashed? "Use dashed outline" "Use solid outline"]
+                               [:bold? "Use bold outline" "Use regular outline"]]]
+     ^{:key flag}
+     [:button {:type "button" :role "menuitem" :auto-focus (and autofocus? (= flag :filled?))
+               :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-shape-style target flag)) false)}
+      (if (flag shape) inverse label)])])
+
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring circle-face crossings] :as menu}
              options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [document (editor/document @app-state)
@@ -445,6 +455,7 @@
                          :on-click #(do (close! session) (aromatic! ring))}
                 "Switch aromatic depiction"])
        :bracket [bracket-actions session target repeat? (not multiple?)]
+       :shape [shape-actions session target (get-in document target) (not multiple?)]
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
@@ -467,7 +478,7 @@
                                        (fn [] (swap! app-state editor/arrange-selection :layer direction)) false)}
           label]))
      (when (and (not repeat?) (or multiple? (not basic?)))
-       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (#{:text :math-formula} kind)))
+       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (#{:text :shape :math-formula} kind)))
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
                                    :math-formula "formula" "item"))])]))

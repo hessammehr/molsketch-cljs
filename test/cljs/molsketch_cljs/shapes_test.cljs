@@ -153,6 +153,52 @@
 (defn- source-record [document id]
   (first (filter #(= id (:id %)) (source/objects (get-in document [:cdx-source :tree])))))
 
+(deftest native-closed-shapes-retain-independent-fill-and-outline-options
+  (let [input (fs/readFileSync "test/fixtures/transfer/closed-shape-styles.cdxml" "utf8")
+        document (cdxml/read input)
+        native-file "test/fixtures/native/closed-shape-styles.svg"
+        outlines (native-cubic-paths native-file)
+        native-paths (vec (array-seq (.getElementsByTagName (xml/parse (fs/readFileSync native-file "utf8")) "path")))
+        stroke-width (fn [path] (* 0.05 (js/Number (.getAttribute path "stroke-width"))))
+        artwork #(second (drawing/object %1 %2))
+        id 4
+        target [:objects id]]
+    (is (= #{2 3 4} (set (keys (:objects document)))))
+    (doseq [[id index] [[2 3] [3 5] [4 7]]
+            :let [object (get-in document [:objects id])
+                  native-stroke (native-paths index)
+                  native-dash (.getAttribute native-stroke "stroke-dasharray")
+                  attrs (artwork document id)]]
+      (is (= :closed-curve (:shape object)))
+      (is (:filled? object))
+      (is (= (.getAttribute (native-paths (dec index)) "fill") (:fill attrs)))
+      (is (= (.getAttribute native-stroke "stroke") (:stroke attrs)))
+      (is (= (stroke-width native-stroke) (:stroke-width attrs)))
+      (is (= (when native-dash (str (* 0.05 (js/Number native-dash)) " " (* 0.05 (js/Number native-dash))))
+             (:stroke-dasharray attrs)))
+      (is (< (path-difference (:beziers object) (outlines index)) 0.001)))
+    (let [initial (editor/create document)
+          toggled (editor/toggle-shape-style initial target :dashed?)
+          unfilled (editor/toggle-shape-style toggled target :filled?)
+          regular (editor/toggle-shape-style unfilled target :bold?)
+          edited (editor/document regular)
+          reopens (fn [doc] [(-> doc cdxml/write-for-transfer cdxml/read)
+                             (-> doc chemdraw/write-binary cdx/read chemdraw/read)])]
+      (is (= [0 id] (selection/object-hit document [275 44] 2)))
+      (is (= [2 nil] (selection/object-hit edited [275 44] 2)))
+      (is (= (editor/document unfilled) (editor/document (editor/undo regular))))
+      (doseq [restored (reopens edited)]
+        (is (= (:bonds edited) (:bonds restored)))
+        (is (= (artwork edited id) (artwork restored id)))
+        (is (nil? (get-in (source-record restored id) [:properties 0xa01]))))
+      (doseq [restored (reopens (editor/document toggled))]
+        (is (= (artwork (editor/document toggled) id) (artwork restored id)))))
+    (let [shaded (cdxml/read (str/replace input "CurveType=\"135\"" "CurveType=\"257\""))]
+      (is (= :arrow (get-in shaded (conj target :kind))))
+      (is (= [1 1] (get-in (source-record shaded id) [:properties 0xa08])))
+      (is (seq (drawing/artwork-warnings shaded)))
+      (is (str/includes? (cdxml/write shaded) "CurveType=\"257\"")))))
+
 (deftest transfer-keeps-nearby-free-ovals-out-of-the-connection-table
   (let [xml (fs/readFileSync "test/fixtures/transfer/circle-near-molecule.cdxml" "utf8")
         document (cdxml/read xml)

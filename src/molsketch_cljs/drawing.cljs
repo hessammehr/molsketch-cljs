@@ -1796,4 +1796,6 @@
                    (or unrendered-brackets? (not-any? #(every? % items) depictions)))) (:warnings document))
       (conj "The vector artwork omits some repeat brackets. CDX and CDXML retain complete repeat units.")
       (some #(= :unsupported-graphic (:kind %)) (:warnings document))
-      (conj "The vector artwork omits unsupported graphics retained in the ChemDraw source."))))
+      (conj "The vector artwork omits unsupported graphics retained in the ChemDraw source.")
+      (some #(= :unsupported-curve-style (:kind %)) (:warnings document))
+      (conj "The vector artwork approximates some native closed-curve styles. CDX and CDXML retain the source styling."))))

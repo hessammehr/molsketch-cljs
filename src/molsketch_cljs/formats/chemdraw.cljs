@@ -784,10 +784,16 @@
                   0x8008
                   (when-let [arrow (read-curve object (:style @result))]
                     (when (pos? (number-prop object 0x11 1))
-                      (swap! result assoc-in [:objects id]
-                             (if-let [shape (shapes/read-closed-curve (:properties object) arrow)]
-                               (merge common shape)
-                               (merge common arrow {:style (merge (:style common) (:style arrow))})))))
+                      (let [properties (:properties object)
+                            closed? (shapes/closed-outline? properties arrow)
+                            shape (when closed? (shapes/read-closed-curve properties arrow))]
+                        (when (and closed? (nil? shape))
+                          (swap! result update :warnings (fnil conj [])
+                                 {:kind :unsupported-curve-style
+                                  :message "A closed curve's native styling is approximated. CDX and CDXML retain the original style."}))
+                        (swap! result assoc-in [:objects id]
+                               (if shape (merge common shape)
+                                 (merge common arrow {:style (merge (:style common) (:style arrow))}))))))
                   (if restored-curve
                     (swap! result assoc-in [:objects id] (merge common restored-curve))
                     (do
@@ -1306,10 +1312,11 @@
       (seq (m/bracket-crossings after)) (#(write-bracket-label document resources % after)))))
 
 (defn patch-shape [document resources object before after]
-  (let [{:keys [tag properties]} (shape-tree document resources (:id object) after)]
+  (let [{:keys [tag properties]} (shape-tree document resources (:id object) after)
+        managed (cond-> [0xa3c 0xa37] (= tag 0x8008) (conj 0xa01))]
     (-> (patch-geometry-style object (:style before) (:style after))
         (assoc :tag tag)
-        (update :properties #(merge (dissoc % 0xa3c 0xa37) properties)))))
+        (update :properties #(merge (apply dissoc % managed) properties)))))
 
 (defn patch-arrow [document resources id original object]
   (let [generated (object-tree document resources id object)

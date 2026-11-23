@@ -144,6 +144,13 @@
     (cond-> (record-document state document spacing)
       removed-maps? (assoc :message "Incompatible atom maps removed"))))
 
+(defn toggle-shape-style [state target flag]
+  (let [doc (document state)
+        shape (get-in doc target)]
+    (if (= :shape (:kind shape))
+      (commit state (assoc-in doc target (if (flag shape) (dissoc shape flag) (assoc shape flag true))))
+      state)))
+
 (defn replace-document [state document]
   ;; Object IDs identify edits within a drawing. A file may reuse the same IDs.
   (let [history (:history state)

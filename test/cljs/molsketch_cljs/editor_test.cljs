@@ -109,7 +109,7 @@
             :let [rotate #(v/rotate-degrees % angle)
                   turned (m/transform-selection covered #{} rotate)]]
       (is (empty? (selection/swept-bonds turned (rotate [8 0]) (rotate [22 0])))))
-    (is (= #{3} (swept (assoc-in covered [:objects 5] (panel 15.025 24)))))
+    (is (= #{3} (swept (assoc-in covered [:objects 5] (panel 15.075 24)))))
     (is (= #{3} (swept (assoc-in covered [:objects 5 :layer] -1))))
     (is (= #{3} (swept (assoc base :objects {4 (frame 6 24)}))))
     (is (empty? (swept arrow)))

@@ -1330,7 +1330,7 @@
         above (assoc (shapes/from-corners :rectangle [(- l 200) (- t 200)] [(+ r 200) (+ t 7 (- gap))]) :filled? true)
         source (update before :objects assoc 5 left 6 above)
         {:keys [document offset]} (layout/preview-reaction source steps)]
-    (is (< (v/distance [3.01 7.01] offset) 1e-7))
+    (is (< (v/distance [3.035 7.035] offset) 1e-7))
     (is (= left (get-in document [:objects 5])))
     (is (= above (get-in document [:objects 6])))
     (is (< (v/distance (v/translate (get-in nominal [:nodes 1 :pos]) offset) (get-in document [:nodes 1 :pos])) 1e-7))))
