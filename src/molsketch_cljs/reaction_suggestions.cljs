@@ -124,7 +124,6 @@
         uses (frequencies (mapcat :arrows steps))]
     (assoc (direct-context document boxes)
            :boxes boxes :claimed (into #{} (mapcat m/step-atoms) steps)
-           :claimed-objects (into #{} (mapcat m/step-objects) steps)
            :steps (vec (for [[scheme steps] (:schemes document)
                              [index step] (map-indexed vector steps)
                              :let [arrow (reactions/single-participant-arrow document step)

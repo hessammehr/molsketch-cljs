@@ -1569,10 +1569,14 @@
         (.set separator-contexts document context)
         context)))
 
-(defn- free-plus-drag [document id]
-  (when (and (seq (:schemes document)) (reactions/plus-sign? (get-in document [:objects id]))
-             (not ((:claimed-objects (separator-context document)) id)))
-    {:id id :box (drawing/bounds document [] [id])}))
+(defn- separator-drag [document id]
+  (when (and (seq (:schemes document)) (reactions/plus-sign? (get-in document [:objects id])))
+    (let [claims (filter #{id} (mapcat m/step-objects (mapcat val (:schemes document))))
+          linked? (boolean (seq claims))]
+      (when (or (not linked?) (and (nil? (next claims)) (seq (reactions/plus-links document id))))
+        (let [unlinked (if linked? (reactions/unlink-plus document id) document)]
+          {:id id :box (drawing/bounds document [] [id]) :linked? linked?
+           :unlinked unlinked :context (delay (separator-context unlinked))})))))
 
 (defn- selected-overlap [state document pressed point modifiers]
   (let [items (:selection state)]
@@ -1634,7 +1638,7 @@
         atom (when (= mode :move) (atom-drag doc moving target))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
         single-object (when (and (= mode :move) (= :objects (first target)) (= #{target} moving)) (second target))
-        plus-drag (when single-object (free-plus-drag doc single-object))
+        plus-drag (when single-object (separator-drag doc single-object))
         condition (when (and (= mode :move) (seq (:schemes doc)) (nil? plus-drag))
                     (let [items (or (:molecule atom) moving)
                           entry (cond single-object {:object single-object}
@@ -1948,8 +1952,9 @@
     link (update-in (conj path :pluses) (fnil conj []) id)
     molecule (update-in (conj path role) conj molecule)))
 
-(defn- separator-message [{:keys [role molecule] :as link}]
+(defn- separator-message [{:keys [role molecule transferred?] :as link}]
   (cond
+    transferred? (str "Plus sign transferred" (when molecule (if (= role :reactants) " · Reactant linked" " · Product linked")))
     molecule (if (= role :reactants) "Reactant and plus sign linked" "Product and plus sign linked")
     link "Plus sign linked"))
 
@@ -1972,11 +1977,13 @@
         doc (attach-separator (document state) id mark link)]
     (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil :message (separator-message link)))))
 
-(defn- separator-drop [document {:keys [id box]} offset]
+(defn- separator-drop [document {:keys [id box linked? unlinked context]} offset]
   (let [box (arrange/translated-box box offset)]
-    (when-let [link (reaction-suggestions/separator-link (separator-context document) id box)]
-      (let [mark (update (get-in document [:objects id]) :pos v/translate offset)]
-        {:link link :document (attach-separator document id (centered-separator mark box link) link)}))))
+    (when-let [{:keys [path] :as link} (reaction-suggestions/separator-link @context id box)]
+      (when-not (some #{id} (get-in document (conj path :pluses)))
+        (let [mark (update (get-in document [:objects id]) :pos v/translate offset)]
+          {:link (assoc link :transferred? linked?)
+           :document (attach-separator unlinked id (centered-separator mark box link) link)})))))
 
 (defn begin-alternative-group [state query]
   (let [state (cancel state)
@@ -2226,8 +2233,12 @@
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring-interior? "Moving the molecule · Alt to duplicate"
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
-                                 separator "Release to link the plus sign · Shift bypasses linking"
-                                 plus-drag "Drag between molecules to link the plus sign · Alt duplicates"
+                                 separator (if (get-in separator [:link :transferred?])
+                                             "Release to transfer the plus sign · Shift keeps its current step"
+                                             "Release to link the plus sign · Shift bypasses linking")
+                                 plus-drag (if (:linked? plus-drag)
+                                             "Drag into another reaction gap to transfer the plus sign"
+                                             "Drag between molecules to link the plus sign · Alt duplicates")
                                  condition-drag
                                  (cond (get-in condition-drag [:source :entry :atoms])
                                        "Drag near a reaction arrow to place the reagent · Shift bypasses"
