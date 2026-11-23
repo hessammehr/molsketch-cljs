@@ -1515,6 +1515,8 @@
     (conj "ChemDraw export omits SDF record titles and fields. Save SDF or editable SVG to retain them.")
     (some #(= :unsupported-mol (:kind %)) (:warnings document))
     (conj "Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them.")
+    (some #(seq (get-in % [:abbreviation :mol-display-vectors])) (vals (:nodes document)))
+    (conj "CDX/CDXML use the drawing's abbreviation positions. Save MOL, SDF or editable SVG to retain the imported attachment vectors.")
     (some :mol-alias (abbreviations/chemical-nodes document))
     (conj "ChemDraw receives atom aliases as labels and may interpret them as chemistry. Keep MOL, SDF or editable SVG to retain their source atom data.")
     (some #(get-in % [:substitution-count :as-drawn]) (abbreviations/chemical-nodes document))

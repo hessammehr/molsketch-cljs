@@ -173,7 +173,15 @@
 (defn drawing-record [document]
   (cond-> {:name (:name document) :properties (:properties document)
            :mol-chiral (:mol-chiral document 0) :nodes (set (keys (:nodes document)))}
-    (:mol-version document) (assoc :mol-version (:mol-version document))))
+    (:mol-version document) (assoc :mol-version (:mol-version document))
+    (:mol-scale document) (assoc :mol-scale (:mol-scale document))))
+
+(defn rescale-mol-units
+  "Keep file units constant when normalizing the drawing's point scale on import."
+  [document factor]
+  (let [rescale #(cond-> % (:mol-scale %) (update :mol-scale * factor))]
+    (cond-> (rescale document)
+      (seq (:records document)) (update :records #(mapv rescale %)))))
 
 (defn drawing-records [document]
   (if (contains? document :records)

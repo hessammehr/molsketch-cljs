@@ -2,11 +2,13 @@
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -47,7 +49,8 @@
   (let [[_ linker] (molfile/sdf-records (fs/readFileSync fixture "utf8"))
         text (-> (get-in linker [:mol-source :text])
                  (str/replace #"(?m)^M  V30 1 1 1 2$" "M  V30 70 1 1 2")
-                 (str/replace "XBONDS=(2 1 5)" "XBONDS=(2 70 5)"))
+                 (str/replace "XBONDS=(2 1 5)" "XBONDS=(2 70 5)")
+                 (str/replace "CSTATE=(4 1 " "CSTATE=(4 70 "))
         original (molfile/read text)
         display (chemistry/read-mol text)
         expanded (abbreviations/expand-all display)
@@ -57,7 +60,7 @@
                          "Ethylene glycol linker (two attachments)")
         output (molfile/write-v3000 (chemistry/mol-graph edited))
         restored (chemistry/read-mol output)]
-    (is (empty? (:warnings display)))
+    (is (= [:mol-sgroup-label-placement] (mapv :kind (:warnings display))))
     (is (= #{"OCH2CH2O"} (labels display)))
     (is (= text (chemistry/write-mol display)))
     (is (= 6 (count (axis normalized)) (count (axis expanded))))
@@ -77,14 +80,72 @@
         (is (= source (molfile/write document)))
         (is (thrown-with-msg? js/Error #"unsupported MOL" (chemistry/write-mol document)))))))
 
-(deftest abbreviation-vector-loss-is-reported-on-rewrite
-  (let [[boc linker] (molfile/sdf-records (fs/readFileSync fixture "utf8"))]
-    (doseq [text [(str/replace (get-in boc [:mol-source :text]) "M  END" "M  SBV   1   7    1.0000    0.0000\nM  END")
-                  (str/replace (get-in linker [:mol-source :text]) " LABEL=" " CSTATE=(4 1 1 0 0) LABEL=")]]
-      (let [document (chemistry/read-mol text)
-            moved (m/transform-selection document #{} #(v/translate % [3 4]))]
-        (is (= [:mol-sgroup-display] (mapv :kind (:warnings document))))
-        (is (= text (chemistry/write-mol document)))
-        (is (empty? (chemistry/mol-warnings document :mol)))
-        (is (seq (chemistry/mol-warnings moved :mol)))
-        (is (= (labels document) (labels (chemistry/read-mol (chemistry/write-mol moved)))))))))
+(defn- attachment-vectors [document]
+  (into {} (for [{:keys [atoms label vectors]} (get-in document [:mol-source :groups])
+                 [bond xyz] vectors
+                 :let [outer (first (remove (set atoms) (get-in document [:bonds bond :ends])))]]
+             [[label (get-in document [:nodes outer :isotope])] xyz])))
+
+(defn- check-vectors [before after transform]
+  (is (= (set (keys before)) (set (keys after))))
+  (doseq [[side xyz] before]
+    (let [result (after side)]
+      (is (and (= 3 (count result)) (every? #(< (abs %) 1e-8) (map - (transform xyz) result))) (str side)))))
+
+(deftest abbreviation-vectors-follow-their-attachments-through-edits
+  (let [[boc linker] (molfile/sdf-records (fs/readFileSync fixture "utf8"))
+        linker-text (str/replace (get-in linker [:mol-source :text]) #"(?m)^M  V30 6 C .+$" #(str % " MASS=13"))
+        boc-text (get-in boc [:mol-source :text])
+        [boc linker :as documents] (mapv chemistry/read-mol [boc-text linker-text])
+        combined (chemistry/combine-records documents)]
+    (is (= boc-text (chemistry/write-mol boc)))
+    (is (= linker-text (chemistry/write-mol linker)))
+    (doseq [[doc expected] [[boc {["Boc" nil] [1.125 -0.875 0]}]
+                            [linker {["OCH2CH2O" nil] [1.25 0.5 0.125] ["OCH2CH2O" 13] [-2.5 -0.75 0]}]]]
+      (let [selection (m/all-items doc)
+            [link] (abbreviations/expandable-ids doc selection)
+            moved (m/transform-selection doc selection #(v/translate % [3 4]))
+            turned (arrange/rotate moved selection 90 [0 0])
+            reflected (arrange/reflect doc selection :x)
+            scaled (arrange/scale doc selection 2 [0 0])]
+        (doseq [[drawing transform] [[moved identity] [turned (fn [[x y z]] [(- y) x z])]
+                                     [reflected (fn [[x y z]] [(- x) y z])] [scaled #(mapv (partial * 2) %)]]]
+          (let [restored (svg/read (svg/write drawing))
+                rewritten (molfile/read (chemistry/write-mol restored))]
+            (is (seq (get-in restored [:nodes link :abbreviation :mol-display-vectors])))
+            (is (= (:mol-version doc) (:mol-version rewritten)))
+            (is (empty? (chemistry/mol-warnings drawing :mol)))
+            (check-vectors expected (attachment-vectors rewritten) transform)))))
+    (doseq [drawing [combined (templates/match-import-style (assoc-in m/blank [:style :bond-length] 23) combined)]]
+      (let [[boc linker] (molfile/sdf-records (chemistry/write-sdf drawing))]
+        (check-vectors {["Boc" nil] [1.125 -0.875 0]} (attachment-vectors boc) identity)
+        (check-vectors {["OCH2CH2O" nil] [1.25 0.5 0.125] ["OCH2CH2O" 13] [-2.5 -0.75 0]}
+                       (attachment-vectors linker) identity)))))
+
+(deftest abbreviation-vector-validation
+  (let [[_ linker] (molfile/sdf-records (fs/readFileSync fixture "utf8"))
+        text (get-in linker [:mol-source :text])]
+    (doseq [bad ["CSTATE=(4 5 1.25 0.5 0.125)" "CSTATE=(4 2 1.25 0.5 0.125)"
+                 "CSTATE=(4 88 1.25 0.5 0.125)" "CSTATE=(4 1 1.25 0.5 NaN)"]]
+      (let [source (str/replace text "CSTATE=(4 1 1.25 0.5 0.125)" bad)
+            document (chemistry/read-mol source)]
+        (is (empty? (labels document)))
+        (is (= [:unsupported-mol] (mapv :kind (:warnings document))))
+        (is (= source (molfile/write document)))))))
+
+(deftest abbreviation-vectors-use-fixed-width-fields-or-promote-to-v3000
+  (let [[source] (molfile/sdf-records (fs/readFileSync fixture "utf8"))
+        graph (chemistry/mol-graph (chemistry/display-mol source))
+        bond (first (get-in graph [:mol-sgroups 0 :bonds]))
+        path [:mol-sgroups 0 :vectors bond]
+        wide [-9999.9999 99999.9999 0]
+        written (molfile/write (assoc-in graph path wide))]
+    (is (str/includes? written "V2000"))
+    (is (= {["Boc" nil] wide} (attachment-vectors (molfile/read written))))
+    (doseq [vector [[-10000 0 0] [1.12345678 -0.875 0] [0 1 0.125]]]
+      (let [graph (assoc-in graph path vector)
+            text (molfile/write graph)]
+        (is (str/includes? text "V3000"))
+        (is (= {["Boc" nil] vector} (attachment-vectors (molfile/read text))))
+        (is (thrown-with-msg? js/Error #"Use V3000 to retain the abbreviation bond vectors"
+                              (molfile/write-v2000 graph)))))))

@@ -527,7 +527,10 @@
       (-> node (assoc :replace-source-atom? true)
           (update-in [:abbreviation :nodes] #(update-vals % (fn [atom] (m/transform-node atom reflect))))
           (update-in [:abbreviation :bonds] #(update-vals % m/reflect-bond))
-          (cond-> (:ports group) (update-in [:abbreviation :ports] #(mapv (fn [port] (update port :pos reflect)) %)))))
+          (cond-> (:ports group) (update-in [:abbreviation :ports] #(mapv (fn [port] (update port :pos reflect)) %))
+                  (:mol-display-vectors group)
+                  (update-in [:abbreviation :mol-display-vectors] update-vals
+                             (fn [[x y z]] (conj (reflect [x y]) z))))))
     node))
 
 (defn expandable-ids [document items]

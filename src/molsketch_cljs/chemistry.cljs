@@ -29,12 +29,41 @@
 (defn normalize-display [document length]
   (if-let [actual (m/median-bond-length document)]
     (-> (m/normalize-bonds document length)
-        (assoc :mol-scale (* (molfile/scale-factor document) (/ length actual)))) document))
+        (assoc :mol-scale (molfile/scale-factor document))
+        (m/rescale-mol-units (/ length actual))) document))
 
 (defn mol-display-geometry [document]
   (let [brackets (into {} (filter (fn [[_ object]] (= :bracket (:kind object)))) (:objects document))]
     (cond-> (select-keys document [:nodes :bonds :name :mol-chiral :mol-scale])
       (seq brackets) (assoc :brackets brackets))))
+
+(defn- abbreviation-vector-frame [document id]
+  (let [{:keys [point]} (abbreviations/placement document id)]
+    (v/scale (v/displacement (point [0 0]) (point [1 0])) (/ 1 (molfile/scale-factor document)))))
+
+(defn- attachment-port [document id bond]
+  (or (m/bond-port (get-in document [:bonds bond]) id) 0))
+
+(defn- store-abbreviation-vectors [document id vectors]
+  (let [axis (abbreviation-vector-frame document id)
+        local (v/xform-from-to axis [1 0])
+        length (v/len axis)]
+    (assoc-in document [:nodes id :abbreviation :mol-display-vectors]
+              (into {} (map (fn [[bond [x y z]]]
+                              ;; CTfile y increases upwards. Store offsets in the same frame as the hidden atoms.
+                              [(attachment-port document id bond) (conj (local [x (- y)]) (/ z length))]))
+                    vectors))))
+
+(defn- abbreviation-vectors [document id]
+  (when-let [vectors (get-in document [:nodes id :abbreviation :mol-display-vectors])]
+    (let [axis (abbreviation-vector-frame document id)
+          world (v/xform-from-to [1 0] axis)
+          length (v/len axis)]
+      (into {} (keep (fn [[bond _]]
+                       (when-let [[x y z] (vectors (attachment-port document id bond))]
+                         (let [[x y] (world [x y])]
+                           [bond [x (- y) (* z length)]]))))
+            (abbreviations/external-bonds document id)))))
 
 (defn display-mol
   ([document] (display-mol document (:bond-length m/default-style)))
@@ -43,11 +72,14 @@
          groups (get-in document [:mol-source :groups])]
      (if (and (seq groups) (not-any? #(= :unsupported-mol (:kind %)) (:warnings document)))
        (try
-         (let [displayed (reduce (fn [doc {:keys [type label atoms] :as group}]
-                                   (if (= "SRU" type)
-                                     (mol-repeats/display doc group)
-                                     (first (abbreviations/condense doc (into #{} (map #(vector :nodes %)) atoms) label nil))))
-                                 document groups)]
+         (let [[displayed vectors] (reduce (fn [[doc pending] {:keys [type label atoms vectors] :as group}]
+                                             (if (= "SRU" type)
+                                               [(mol-repeats/display doc group) pending]
+                                               (let [selection (into #{} (map #(vector :nodes %)) atoms)
+                                                     [doc id] (abbreviations/condense doc selection label nil)]
+                                                 [doc (cond-> pending (seq vectors) (assoc id vectors))])))
+                                           [document {}] groups)
+               displayed (reduce-kv store-abbreviation-vectors displayed vectors)]
            (assoc-in displayed [:mol-source :display-baseline] (mol-display-geometry displayed)))
          (catch ExceptionInfo error
            (update document :warnings conj {:kind :unsupported-mol
@@ -985,13 +1017,18 @@
   (mapv (fn [[ids records]]
           (let [record (or (first records)
                            (some #(when (set/subset? ids (:nodes %)) %) (m/drawing-records document)))
-                title (or (:name record) (when-not (map? (:properties document)) (:name document)) "molsketch")]
+                title (or (:name record) (when-not (map? (:properties document)) (:name document)) "molsketch")
+                graph-scale (molfile/scale-factor document)
+                record-scale (or (when (<= (count records) 1) (:mol-scale record)) graph-scale)
+                coordinate-ratio (/ graph-scale record-scale)]
             (cond-> (-> (m/selected-document document (into #{} (map #(vector :nodes %)) ids))
-                        (assoc :objects {} :mol-chiral (m/component-chiral-flag document ids)
+                        (assoc :objects {} :mol-chiral (m/component-chiral-flag document ids) :mol-scale record-scale
                                :name title
                                :properties (apply merge (map :properties (rseq records)))))
               (seq (:mol-sgroups document))
-              (assoc :mol-sgroups (filterv #(set/subset? (:atoms %) ids) (:mol-sgroups document))))))
+              (assoc :mol-sgroups (into [] (comp (filter #(set/subset? (:atoms %) ids))
+                                                (map #(sgroups/rescale-coordinates % coordinate-ratio)))
+                                         (:mol-sgroups document))))))
         (sdf-record-parts document)))
 
 (defn mol-label-supported? [document id]
@@ -1042,12 +1079,19 @@
       (conj "V3000 stereo groups preserve the legacy chiral flags of the combined source records."))))
 
 (defn mol-graph [document]
-  (let [ids (abbreviations/expandable-ids document (m/all-items document))
+  (let [[record & other] (m/drawing-records document)
+        document (cond-> document
+                   (and (empty? other) (:mol-scale record) (= (:nodes record) (set (keys (:nodes document)))))
+                   (assoc :mol-scale (:mol-scale record)))
+        ids (abbreviations/expandable-ids document (m/all-items document))
         supported (set (filter #(mol-label-supported? document %) ids))
         [expanded groups] (reduce (fn [[doc groups] id]
                                     (let [label (get-in doc [:nodes id :label])
+                                          vectors (when (supported id) (abbreviation-vectors document id))
                                           [doc members] (abbreviations/expand-with-members doc id)]
-                                      [doc (cond-> groups (supported id) (conj {:atoms members :label (str/trim label)}))]))
+                                      [doc (cond-> groups
+                                             (supported id) (conj (cond-> {:atoms members :label (str/trim label)}
+                                                                    (seq vectors) (assoc :vectors vectors))))]))
                                   [document []] ids)
         repeats (mol-repeats/export-groups expanded)
         _ (when-not (mol-repeats/represented? expanded repeats)

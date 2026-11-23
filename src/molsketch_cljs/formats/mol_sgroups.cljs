@@ -29,6 +29,21 @@
                     (assoc-in result [id property] parsed)))))
             groups (partition 2 entries))))
 
+(defn- add-vector [group bond fields]
+  (when-let [[x y z] (numbers fields)]
+    (when (and (some? y) (not (contains? (:vectors group) bond)))
+      (assoc-in group [:vectors bond] [x y (or z 0)]))))
+
+(defn- v2000-vector-fields [line value]
+  (let [fields (tokens value)]
+    (if (<= 4 (count fields) 5)
+      fields
+      (when (= 34 (count line))
+        (mapv (fn [[from to]] (str/trim (subs line from to))) [[6 10] [10 14] [14 24] [24 34]])))))
+
+(defn- remap-vectors [vectors bond-id]
+  (into {} (map (fn [[bond xyz]] [(bond-id bond) xyz])) vectors))
+
 (defn v2000-entry [groups line]
   (let [[_ kind value] (re-matches #"M  (S[A-Z]{2})\s+(.*)" line)]
     (case kind
@@ -50,11 +65,10 @@
               (let [id (js/Number id)]
                 (when-not (get-in groups [id :label])
                   (assoc-in groups [id :label] (str/trim label)))))
-      "SBV" (let [[id bond & vector] (tokens value)]
-              (when-let [[id bond] (and (<= 2 (count vector) 3)
-                                        (every? #(js/Number.isFinite (js/Number %)) vector)
-                                        (indices [id bond]))]
-                (update-in groups [id :vectors] (fnil conj []) bond)))
+      "SBV" (when-let [[id bond & xyz] (v2000-vector-fields line value)]
+              (when-let [[id bond] (indices [id bond])]
+                (when-let [group (add-vector (get groups id) bond xyz)]
+                  (assoc groups id group))))
       nil)))
 
 (defn read-v2000 [tail atom-count]
@@ -63,7 +77,7 @@
       (mapv (fn [[_ group]]
               (cond-> group
                 (:bonds group) (update :bonds #(mapv (partial + atom-count) %))
-                (:vectors group) (update :vectors #(mapv (partial + atom-count) %))))
+                (:vectors group) (update :vectors remap-vectors (partial + atom-count))))
             (sort-by key groups)))))
 
 (def v3000-attribute #"\s+([A-Z]+)=(\([^()]*\)|\"(?:[^\"]|\"\")*\"|[^\s()\"]+)")
@@ -103,10 +117,8 @@
                           (update group :brackets (fnil conj []) bracket))
                         (= key "CSTATE")
                         (when-let [[bond & xyz] (counted 1 list)]
-                          (when-let [[bond] (and (= 3 (count xyz))
-                                                (every? #(js/Number.isFinite (js/Number %)) xyz)
-                                                (indices [bond]))]
-                            (update group :vectors (fnil conj []) bond)))
+                          (when-let [[bond] (and (= 3 (count xyz)) (indices [bond]))]
+                            (add-vector group bond xyz)))
                         :else nil))))
                 {:id (js/Number id) :type type} attributes)))))
 
@@ -123,7 +135,7 @@
       (mapv (fn [group]
               (cond-> group
                 (:bonds group) (update :bonds #(mapv bond-ids %))
-                (:vectors group) (update :vectors #(mapv bond-ids %))
+                (:vectors group) (update :vectors remap-vectors bond-ids)
                 (:head-bonds group) (update :head-bonds #(mapv bond-ids %))
                 (:bond-pairs group) (update :bond-pairs #(mapv (fn [pair] (mapv bond-ids pair)) %))))
             groups))))
@@ -144,7 +156,7 @@
                    (and (seq ids) (every? (:nodes document) ids)
                         (or (nil? bonds) (and (= (count bonds) (count crossing)) (= (set bonds) crossing)))
                         (case type
-                          "SUP" (and (display-label? label) (every? crossing vectors)
+                          "SUP" (and (display-label? label) (every? crossing (keys vectors))
                                      (not-any? some? [brackets connectivity shape head-bonds bond-pairs]))
                           "SRU" (and (<= 2 (count crossing)) (nil? vectors)
                                      (or (nil? label) (display-label? label))
@@ -155,6 +167,26 @@
                           false))))
                groups)))
 
+(defn- v2000-coordinate [value]
+  (let [text (.toFixed value 4)]
+    (when (and (<= (count text) 10) (re-matches #"-?\d+\.\d{4}" text))
+      (.padStart text 10 " "))))
+
+(defn- exact-v2000-coordinate? [value]
+  (when-let [text (v2000-coordinate value)]
+    (< (abs (- value (js/Number text))) 1e-9)))
+
+(defn v3000-vectors? [group]
+  (some (fn [[x y z]] (or (not (zero? z)) (not (every? exact-v2000-coordinate? [x y]))))
+        (vals (:vectors group))))
+
+(defn rescale-coordinates [group factor]
+  (if (= factor 1) group
+    (let [point #(mapv (partial * factor) %)]
+      (cond-> group
+        (:vectors group) (update :vectors update-vals point)
+        (:brackets group) (update :brackets #(mapv (fn [bracket] (mapv point bracket)) %))))))
+
 (defn v2000-lines [groups atom-ids bond-ids]
   (let [pad #(.padStart (str %1) %2 " ")
         indexed (map-indexed (fn [i group] [(inc i) group]) groups)
@@ -163,14 +195,18 @@
                        (str "M  " code (pad id 4) (pad (count entries) 3) (apply str (map #(pad % 4) entries)))))]
     (when (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) groups)
       (throw (ex-info "Use V3000 to retain the repeat bond correspondence" {})))
+    (when (some v3000-vectors? groups)
+      (throw (ex-info "Use V3000 to retain the abbreviation bond vectors" {})))
     (concat
      (for [batch (partition-all 8 indexed)]
        (str "M  STY" (pad (count batch) 3)
             (apply str (for [[id {:keys [type] :or {type "SUP"}}] batch] (str (pad id 4) " " type)))))
-     (mapcat (fn [[id {:keys [atoms bonds label brackets connectivity shape]}]]
+     (mapcat (fn [[id {:keys [atoms bonds label brackets connectivity shape vectors]}]]
                (concat (list-lines "SAL" id (sort (map atom-ids atoms)))
                        (list-lines "SBL" id (sort (map bond-ids bonds)))
                        (when label [(str "M  SMT" (pad id 4) " " label)])
+                       (for [[bond [x y]] (sort-by (comp bond-ids key) vectors)]
+                         (str "M  SBV" (pad id 4) (pad (bond-ids bond) 4) (v2000-coordinate x) (v2000-coordinate y)))
                        (when connectivity [(str "M  SCN  1" (pad id 4) " " (connection-values connectivity))])
                        (when (= :round shape) [(str "M  SBT  1" (pad id 4) "   1")])
                        (for [bracket brackets]
@@ -191,11 +227,13 @@
     (concat ["M  V30 BEGIN SGROUP"]
             (mapcat continued-lines
                     (map-indexed
-                     (fn [i {:keys [type atoms bonds label brackets connectivity shape head-bonds bond-pairs] :or {type "SUP"}}]
+                     (fn [i {:keys [type atoms bonds label brackets connectivity shape head-bonds bond-pairs vectors] :or {type "SUP"}}]
                        (str (inc i) " " type " 0 ATOMS=" (v3000-list (sort (map atom-ids atoms)))
                             (when (seq bonds) (str " XBONDS=" (v3000-list (sort (map bond-ids bonds)))))
                             (when connectivity (str " CONNECT=" (connection-values connectivity)))
                             (when label (str " LABEL=\"" (str/replace label "\"" "\"\"") "\""))
+                            (apply str (for [[bond xyz] (sort-by (comp bond-ids key) vectors)]
+                                         (str " CSTATE=" (v3000-list (into [(bond-ids bond)] xyz)))))
                             (when (= :round shape) " BRKTYP=PAREN")
                             (apply str (for [[[x1 y1] [x2 y2]] brackets]
                                          (str " BRKXYZ=" (v3000-list [x1 y1 0 x2 y2 0 0 0 0]))))

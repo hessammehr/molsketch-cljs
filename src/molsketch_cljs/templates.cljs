@@ -287,7 +287,9 @@
                          (:circle-style system) (assoc-in [:circle-style :line-width] (:line-width target))
                          (:face-styles system)
                          (update :face-styles update-vals #(cond-> % (:line-width %) (assoc :line-width (:line-width target))))))
-        scaled (if (= 1 factor) fragment (m/transform-selection fragment #{} #(v/scale % factor)))]
+        scaled (if (= 1 factor) fragment
+                 (-> (m/transform-selection fragment #{} #(v/scale % factor))
+                     (m/rescale-mol-units factor)))]
     (if (= :generated (m/import-style-mode fragment))
       (assoc scaled :style target)
       (-> scaled

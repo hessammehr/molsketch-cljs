@@ -20410,6 +20410,66 @@ test("switch aromatic depiction directly on one connected system", async t => {
   }
 });
 
+test("keep SDF abbreviation attachment vectors after reflecting and reopening a drawing", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const { default: initRDKitModule } = await import("@rdkit/rdkit");
+  const rdkit = await initRDKitModule();
+  const readGroups = buffer => buffer.toString().trimEnd().split(/\$\$\$\$\s*/).filter(Boolean).map(record => {
+    const mol = rdkit.get_mol(record);
+    assert.ok(mol, "RDKit can read each exported connection table");
+    try {
+      const { substanceGroups: [group], conformers: [{ coords }], bonds } = JSON.parse(mol.get_json()).molecules[0];
+      const states = group.cstates;
+      assert.deepEqual(states.map(({ bond }) => bond).sort(), group.bonds.sort());
+      const vectors = states.map(({ vector }) => vector.map(value => Number(value.toFixed(9)) || 0));
+      const lengths = states.map(({ bond }) => {
+        const [from, to] = bonds[bond].atoms.map(atom => coords[atom]);
+        return Math.hypot(...to.map((value, i) => value - from[i]));
+      });
+      lengths.forEach(length => near(length, 1.5, 0.001));
+      return [group.properties.LABEL, vectors.sort((a, b) => a[0] - b[0]), mol.get_smiles()];
+    } finally {
+      mol.delete();
+    }
+  });
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${typeof source === "string" ? source.split(sep).at(-1) : source.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+  }
+  const save = (format, selection) => saveChainFixture(page, tools, "reflected-abbreviation-attachments", format, selection);
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/ctfile-abbreviations.sdf"));
+  const original = readGroups((await save("sdf")).buffer);
+  assert.deepEqual(original.map(([label, vectors]) => [label, vectors]), [
+    ["Boc", [[1.125, -0.875, 0]]], ["OCH2CH2O", [[-2.5, -0.75, 0], [1.25, 0.5, 0.125]]],
+  ]);
+  await canvas.press("ControlOrMeta+a");
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Arrange selection").selectOption("flip-x");
+  await canvas.press("Escape");
+  const reflected = [
+    ["Boc", [[-1.125, -0.875, 0]], original[0][2]],
+    ["OCH2CH2O", [[-1.25, 0.5, 0.125], [2.5, -0.75, 0]], original[1][2]],
+  ];
+  assert.deepEqual(readGroups((await save("sdf")).buffer), reflected);
+
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(readGroups((await save("sdf")).buffer), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  const editable = await save("svg");
+  await open(editable);
+  const rewritten = await save("sdf");
+  assert.deepEqual(readGroups(rewritten.buffer), reflected);
+  await open(rewritten);
+  await screenshot(page, "reflected-abbreviation-attachments.png");
+
+  await canvas.locator("text").filter({ hasText: /^Boc$/ }).dblclick();
+  assert.deepEqual(readGroups((await save("mol", true)).buffer), [reflected[0]]);
+});
+
 test("edit SDF data from a retained counterion and author a new record", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

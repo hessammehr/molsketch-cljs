@@ -31,6 +31,7 @@ M  STY  1   1 SUP
 M  SAL   1  7   1   2   3   4   5   6   7
 M  SBL   1  1   7
 M  SMT   1 Boc
+M  SBV   1   7    1.1250   -0.8750
 M  END
 >  <sample>
 Boc amino acid
@@ -58,7 +59,8 @@ M  V30 4 1 4 5
 M  V30 5 1 5 6
 M  V30 END BOND
 M  V30 BEGIN SGROUP
-M  V30 1 SUP 0 ATOMS=(4 2 3 4 5) XBONDS=(2 1 5) LABEL=OCH2CH2O
+M  V30 1 SUP 0 ATOMS=(4 2 3 4 5) XBONDS=(2 1 5) LABEL=OCH2CH2O -
+M  V30 CSTATE=(4 1 1.25 0.5 0.125) CSTATE=(4 5 -2.5 -0.75 0)
 M  V30 END SGROUP
 M  V30 END CTAB
 M  END

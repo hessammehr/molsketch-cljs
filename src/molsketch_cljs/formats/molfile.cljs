@@ -306,7 +306,8 @@
     (nil? groups)
     (conj {:kind :unsupported-mol :message "Some MOL Sgroups could not be represented. Their annotations are retained in the original file."})
     (some (comp seq :vectors) groups)
-    (conj {:kind :mol-sgroup-display :message "MOL abbreviation bond vectors are retained in the original file. The editor lays out the label using atom coordinates."})))
+    (conj {:kind :mol-sgroup-label-placement
+           :message "MOL/SDF export retains abbreviation bond vectors. The editor places these labels using the expanded atom coordinates."})))
 
 (defn read [text]
   (let [lines (str/split (str/replace text "\r\n" "\n") #"\n" -1)
@@ -480,7 +481,7 @@
       (some m/dative-bond? (vals (:bonds document)))
       (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
       (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
-      (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) (:mol-sgroups document))))
+      (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %)) (sgroups/v3000-vectors? %)) (:mol-sgroups document))))
 
 (defn write [document]
   (if (and (not (contains? document :mol-sgroups))
