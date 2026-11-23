@@ -867,38 +867,72 @@
                                 vertices typography/ink-plane-angles)]
         (> (abs (aromatic/signed-area-twice overlap)) 1e-8)))))
 
-(defn- clear-stereo-label [document id other endpoint ink margin]
-  ;; Preserve the axis trim unless the painted taper or hollow border reaches ink.
-  (let [glyphs (label-glyphs document id nil)]
-    (if (some (fn [vertices]
-                (let [bounds (v/points-box vertices)]
-                  (some #(overlaps-glyph? vertices bounds %) glyphs))) ink)
-      (let [origin (get-in document [:nodes id :pos])
-            toward (get-in document [:nodes other :pos])
-            axis (v/normalize (v/displacement origin toward) 1)
-            across (arrows/normal axis)
-            vertices (mapcat identity ink)
-            width (* 2 (reduce max 0 (map #(abs (crossings/projection origin across %)) vertices)))
-            along #(crossings/projection origin axis %)
-            extension (max 0 (- (along endpoint) (apply min (map along vertices))))
-            trimmed (v/translate (clip-label document id toward width margin) (v/scale axis extension))]
-        (if (> (along trimmed) (along endpoint)) trimmed endpoint))
-      endpoint)))
+(defn- overlaps-label? [ink glyphs]
+  (when (seq glyphs)
+    (some (fn [vertices]
+            (let [bounds (v/points-box vertices)]
+              (some #(overlaps-glyph? vertices bounds %) glyphs)))
+          ink)))
 
-(defn- stereo-bond [document bond [p q :as axis] s attrs]
+(defn- primitive-ink [primitives]
+  (map second (mapcat #(crossings/ink % false) primitives)))
+
+(defn- clear-shaped-label [document id other endpoint ink margin]
+  ;; Preserve the axis trim unless the painted stroke reaches the label ink.
+  (if (overlaps-label? ink (label-glyphs document id nil))
+    (let [origin (get-in document [:nodes id :pos])
+          toward (get-in document [:nodes other :pos])
+          axis (v/normalize (v/displacement origin toward) 1)
+          across (arrows/normal axis)
+          vertices (mapcat identity ink)
+          width (* 2 (reduce max 0 (map #(abs (crossings/projection origin across %)) vertices)))
+          along #(crossings/projection origin axis %)
+          extension (max 0 (- (along endpoint) (apply min (map along vertices))))
+          trimmed (v/translate (clip-label document id toward width margin) (v/scale axis extension))]
+      (if (> (along trimmed) (along endpoint)) trimmed endpoint))
+    endpoint))
+
+(defn- trim-shaped-bond [document bond [p q :as axis] primitives]
   (let [[a b] (m/ends bond)
-        initial (stereo-primitives document bond p q s attrs)]
+        initial (primitives p q)]
     (if (or (seq (atom-runs document a)) (seq (atom-runs document b)))
-      (let [ink (mapv second (mapcat #(crossings/ink % false) initial))
+      (let [ink (vec (primitive-ink initial))
             margin (get-in bond [:style :margin])
-            start (clear-stereo-label document a b p ink margin)
-            end (clear-stereo-label document b a q ink margin)]
+            start (clear-shaped-label document a b p ink margin)
+            end (clear-shaped-label document b a q ink margin)]
         (cond
           (= [start end] axis) {:axis axis :primitives initial}
           (pos? (v/inner-product (v/displacement p q) (v/displacement start end)))
-          {:axis [start end] :primitives (stereo-primitives document bond start end s attrs)}
+          {:axis [start end] :primitives (primitives start end)}
           :else {:axis [p p]}))
       {:axis axis :primitives initial})))
+
+(defn- wave-primitives [style attrs p q]
+  (let [wave (arrows/wavy-path [(curves/line q p)] style true)]
+    (list (with-meta [:path (assoc attrs :d (curves/data wave))] {:key :wave ::crossings/curve wave}))))
+
+(defn- wavy-bond [document bond axis style attrs]
+  (let [glyphs (mapcat #(label-glyphs document % nil) (m/ends bond))
+        fit (fn [width]
+              (let [primitives (partial wave-primitives (assoc style :bold-width width) attrs)
+                    shape (trim-shaped-bond document bond axis primitives)
+                    ink (:primitives shape)]
+                ;; A shortened span can change the phase or number of lobes near a label.
+                (when (and (seq ink) (not (overlaps-label? (primitive-ink ink) glyphs))) shape)))
+        fits? (fn [width shape]
+                (and shape (or (= axis (:axis shape)) (>= (apply v/distance (:axis shape)) width))))
+        width (:bold-width style)
+        normal (fit width)]
+    ;; Keep the wave legible when label clipping would compress a whole lobe.
+    (if (fits? width normal)
+      normal
+      (let [minimum (min width (:line-width style))
+            smaller #(/ % (js/Math.sqrt 2))
+            widths (take-while #(> % minimum) (iterate smaller (smaller width)))]
+        (or (some (fn [width] (let [candidate (fit width)] (when (fits? width candidate) candidate))) widths)
+            (fit minimum)
+            normal
+            {:axis [(first axis) (first axis)]})))))
 
 (defn bond [document id]
   (let [b (get-in document [:bonds id]) [a z] (m/ends b)
@@ -907,11 +941,15 @@
         margin (get-in b [:style :margin])
         s (style document b) color (:color s) width (:line-width s)
         order (bond-draw-order b) display (:display b :solid)
-        stereo? (#{:wedge :wedge-end :hash :hash-end :hollow :hollow-end} display)
         visible (visible-bond-axis document a z (bond-clearance-width b s) margin)
         attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
-        stereo (when (and stereo? visible) (stereo-bond document b visible s attrs))
-        [p q :as axis] (or (:axis stereo) visible [pa pa])
+        shaped (when visible
+                 (case display
+                   (:wedge :wedge-end :hash :hash-end :hollow :hollow-end)
+                   (trim-shaped-bond document b visible #(stereo-primitives document b %1 %2 s attrs))
+                   :wavy (when-not (m/crossed-double? b) (wavy-bond document b visible s attrs))
+                   nil))
+        [p q :as axis] (or (:axis shaped) visible [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
         shift #(v/translate %1 (v/scale normal %2))]
@@ -933,7 +971,7 @@
                  ^{:key :head} [:polygon {:fill color
                                           :points (points [tip (local -10 2.5825) rear (local -10 -2.5825)])}]))
 
-         stereo? (:primitives stereo)
+         shaped (:primitives shaped)
          (and (= 1 order) (#{:solid :bold} display))
          (let [stroke-width (if (= :bold display) (:bold-width s) width)
                start (shared-bond-cap document a normal)
@@ -959,9 +997,6 @@
                 (when (pos? (v/inner-product direction (v/displacement from to)))
                   (with-meta (line from to attrs) {:key i}))))
             [offset (- offset)]))
-         (= display :wavy)
-         (let [wave (arrows/wavy-path [(curves/line q p)] s true)]
-           (with-meta [:path (assoc attrs :d (curves/data wave))] {::crossings/curve wave}))
          :else
          (let [spacing (bond-separation document b)
                side (if (> order 1) (double-side document b) 0)

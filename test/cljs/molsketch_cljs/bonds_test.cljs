@@ -80,6 +80,27 @@
     (is (< (v/distance (first actual) (get-in document [:nodes a :pos])) 1e-8))
     (is (< (v/distance (peek actual) (second (drawing/visible-bond-axis document a b nil))) 1e-8))))
 
+(deftest a-compact-labelled-wave-fits-without-losing-the-bond-or-its-style
+  (let [start [20 20]
+        end (v/translate start (v/rotate-degrees [14.4 0] -67))
+        style {:bold-width 5 :margin 0.75}
+        document (assoc m/blank
+                        :nodes {1 {:pos start :elem :O :hydrogen-count 1}
+                                2 {:pos end :elem :N :hydrogen-count 2 :isotope 15}}
+                        :bonds {3 {:ends [1 2] :nodes #{1 2} :order 1 :display :wavy :style style}})
+        stroke #(drawing/bond % 3)
+        wave (stroke document)
+        [from to] (::drawing/axis (meta wave))
+        [dx dy] (v/normalize (v/displacement from to) 1)
+        [[tag attrs]] (drawing/bond-primitives wave)
+        points (mapv vec (partition 2 (path-numbers (:d attrs))))
+        excursion (apply max (map #(abs (v/inner-product [(- dy) dx] (v/displacement from %))) points))]
+    (is (= :path tag))
+    (is (> (v/distance from to) 3.5))
+    (is (< 0.5 excursion 2.49) "A full-size lobe would touch the nitrogen label")
+    (is (= style (get-in (cdxml/read (cdxml/write document)) [:bonds 3 :style])))
+    (is (= :wavy (get-in (chemdraw/read (chemdraw/write document)) [:bonds 3 :display])))))
+
 (deftest snapped-indane-side-chain-matches-the-native-hydroxyl-bond
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/local-bond-snap.cdxml" "utf8"))
         [native-tip native-start] (:ends (last (native-bond-strokes "test/fixtures/native/local-bond-snap.svg")))

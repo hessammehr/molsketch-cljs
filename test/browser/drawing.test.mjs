@@ -8908,6 +8908,79 @@ test("a widened crossed double bond clears its isotope label", async t => {
   }
 });
 
+test("a wide wavy bond clears both labels in the editor's exported drawing", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const start = [433, 210], end = [447, 243];
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag(start, end);
+  await page.keyboard.up("Alt");
+  await countBonds(1);
+
+  await tool("Text");
+  const entry = page.getByRole("textbox", { name: "Atom or label" });
+  for (const [position, formula] of [[start, "OH"], [end, "¹⁵NH₂"]]) {
+    await click(...position);
+    await entry.fill(formula);
+    await entry.press("Enter");
+    await entry.waitFor({ state: "detached" });
+  }
+  const label = canvas.getByText(/^(15NH2|H215N)$/);
+  const oxygenLabel = canvas.getByText(/^(OH|HO)$/);
+  await label.waitFor();
+  await oxygenLabel.waitFor();
+
+  await tool("Select");
+  const line = canvas.locator("[data-bond] line");
+  const middle = await line.evaluate(line => {
+    const result = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [result.x, result.y];
+  });
+  await page.mouse.move(...middle);
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond" });
+  const wave = canvas.locator('[data-bond] path[fill="none"]');
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Length (pt)", { exact: true }).fill("14.4");
+  await edit.getByLabel("Label margin (pt)", { exact: true }).fill("0.75");
+  await edit.getByLabel("Bold width (pt)", { exact: true }).fill("5");
+  await edit.getByLabel("Stroke", { exact: true }).selectOption({ label: "Wavy" });
+  await wave.waitFor({ state: "attached" });
+  const wide = await wave.getAttribute("d");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  await click(801, 508);
+  await screenshot(page, "wide-wavy-isotope.png");
+  await canvas.press("ControlOrMeta+z");
+  await wave.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await wave.waitFor({ state: "attached" });
+  assert.equal(await wave.getAttribute("d"), wide);
+
+  const save = format => saveChainFixture(page, tools, "wide-wavy-isotope", format);
+  const svg = await save("svg");
+  for (const text of [await label.textContent(), await oxygenLabel.textContent()]) {
+    assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
+      bondSelector: '[data-bond]:has(path[fill="none"])', labelText: text,
+    }), 0, `The wide wave clears ${text} in the SVG download`);
+  }
+
+  for (const source of [svg, await save("cdx"), await save("cdxml")]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await wave.waitFor({ state: "attached" });
+    const expected = pathPoints(wide).flat();
+    const reopened = pathPoints(await wave.getAttribute("d")).flat();
+    assert.equal(reopened.length, expected.length);
+    reopened.forEach((position, i) => near(position, expected[i], 0.002));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "[15NH2]O");
+  }
+});
+
 test("a widened hollow wedge clears the isotope ink and retains its stereochemistry", async t => {
   const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
   await tool("Bond");
