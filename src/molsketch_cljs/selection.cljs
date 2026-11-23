@@ -341,8 +341,7 @@
         (.set sweep-artwork-cache document artwork)
         artwork)))
 
-(defn sweep-visibility
-  "Return a predicate for whether any part of an item's contact interval is exposed."
+(defn- first-exposed-contact
   [document from to]
   (let [slop (/ boundary-slop (max 1 (v/distance from to)))
         covers (delay (sort-by (comp first second)
@@ -354,20 +353,28 @@
         (loop [remaining (seq @covers) exposed enter]
           (if-let [[id [a b]] (first remaining)]
             (cond
-              (> a (+ exposed slop)) true
+              (> a (+ exposed slop)) exposed
               (or (< b exposed) (not (drawing/object-above? document id item))) (recur (next remaining) exposed)
-              (>= (+ b slop) exit) false
+              (>= (+ b slop) exit) nil
               :else (recur (next remaining) b))
-            true))))))
+            exposed))))))
 
-(defn swept-bonds
-  "Find exposed portions of bond strokes touched by a straight pointer segment."
+(defn sweep-visibility
+  "Return a predicate for whether any part of an item's contact interval is exposed."
   [document from to]
-  (let [exposed? (sweep-visibility document from to)]
-    (into #{}
-          (keep (fn [{:keys [id] :as outline}]
-                  (when (some #(exposed? [:bonds id] %) (polygon-intervals from to outline)) id)))
-          (bond-brush-outlines document))))
+  (let [contact (first-exposed-contact document from to)]
+    (fn [item interval] (some? (contact item interval)))))
+
+(defn swept-bond-contacts
+  "Find the first exposed point on each bond touched by a straight pointer segment."
+  [document from to]
+  (let [contact (first-exposed-contact document from to)
+        entries (reduce (fn [entries {:keys [id] :as outline}]
+                          (if-let [t (some #(contact [:bonds id] %) (polygon-intervals from to outline))]
+                            (assoc entries id (min t (get entries id js/Infinity)))
+                            entries))
+                        {} (bond-brush-outlines document))]
+    (update-vals entries #(curves/interpolate from to %))))
 
 (defn alternative-at [document point radius]
   (second (reduce (fn [[nearest _ :as best] definition]

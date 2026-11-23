@@ -1696,7 +1696,7 @@
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
-                                  (and (= mode :bond) (= :bonds (first target))) (assoc :painted-bonds #{(second target)})
+                                  (and (= mode :bond) (= :bonds (first target))) (assoc :painted-bonds {(second target) point})
                                   reaction-drag? (assoc :reaction-source reaction-source)
                                   (or reaction-drag? link-existing?)
                                   (assoc :reaction-context (delay (reaction-edit/direct-link-context doc)))
@@ -2423,7 +2423,7 @@
 (defn- directional-brush? [display]
   (contains? opposite-bond-brush display))
 
-(defn- brush-click-properties [document id point {:keys [display] :as properties}]
+(defn- pointed-bond-properties [document id point {:keys [display] :as properties} & [swept?]]
   (if-not (directional-brush? display)
     properties
     (let [bond (get-in document [:bonds id])
@@ -2435,7 +2435,7 @@
                     (< (v/distance-squared point (position b))
                        (v/distance-squared point (position a))))]
       (if-let [reversed (brush-reversal document [:bonds id] display)]
-        (assoc properties :display reversed)
+        (assoc properties :display (if swept? (:display bond) reversed))
         (cond-> properties
           (and (#{:wedge :hash :hollow :dative} display) at-end?)
           (assoc :display (opposite-bond-brush display)))))))
@@ -2446,8 +2446,10 @@
         click? (<= (* (v/distance start point) (:zoom view)) 3)]
     (if (= kind :bonds)
       {:document (cond
-                   swept? (reduce #(paint-bond %1 %2 bond-properties) base (sort painted-bonds))
-                   click? (paint-bond base id (brush-click-properties base id start bond-properties))
+                   swept? (reduce (fn [document [id contact]]
+                                    (paint-bond document id (pointed-bond-properties base id contact bond-properties swept?)))
+                                  base (sort-by key painted-bonds))
+                   click? (paint-bond base id (pointed-bond-properties base id start bond-properties))
                    :else base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
@@ -2485,7 +2487,7 @@
                        bond (first (remove (:bonds base) (keys (:bonds next))))]
                    (when bond {:document (colour-new-items state base next) :bond bond}))
           :bonds (when-not (and (= target (:bond-preview-paused state)) (brush-reversal base target display))
-                   (changed-bond-preview base id (brush-click-properties base id point properties)))
+                   (changed-bond-preview base id (pointed-bond-properties base id point properties)))
           nil)))))
 
 (defn bond-hover-preview [state]
@@ -3017,7 +3019,8 @@
     (let [sweep? (or swept? (> (* (:zoom view) (v/distance start point)) 3))
           from (if swept? last start)
           painted (if (and sweep? (not= from point))
-                    (into painted-bonds (selection/swept-bonds base from point)) painted-bonds)
+                    (merge (selection/swept-bond-contacts base from point) painted-bonds)
+                    painted-bonds)
           key [painted sweep? bond-properties]]
       (if (= bond-preview-key key) state
         (let [state (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)]

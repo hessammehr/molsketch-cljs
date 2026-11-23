@@ -138,9 +138,9 @@
     (is (= [[:bonds 5] [:bonds 6]] (e/targets-at state [0 0])))
     (is (= [[:nodes 1]] (e/targets-at state [0 -18])))
     (is (= [:nodes 2] (e/hit crossed [0 18] 4)))
-    (is (= #{5} (selection/swept-bonds crossed [-1.25 -0.35] [1.25 0.35])))
-    (is (= #{6} (selection/swept-bonds reversed [-0.35 -1.25] [0.35 1.25])))
-    (is (empty? (selection/swept-bonds crossed [-5 17] [5 17]))))
+    (is (= #{5} (set (keys (selection/swept-bond-contacts crossed [-1.25 -0.35] [1.25 0.35])))))
+    (is (= #{6} (set (keys (selection/swept-bond-contacts reversed [-0.35 -1.25] [0.35 1.25])))))
+    (is (empty? (selection/swept-bond-contacts crossed [-5 17] [5 17]))))
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [32 0]}
                                    3 {:pos [0 4]} 4 {:pos [32 4]}})
         parallel (-> base
@@ -159,16 +159,18 @@
                  (m/connect 1 2))
         frame (fn [left right] (shapes/from-corners :rectangle [left -2] [right 2]))
         panel (fn [left right] (assoc (frame left right) :filled? true))
-        swept #(selection/swept-bonds % [8 0] [22 0])
+        swept #(set (keys (selection/swept-bond-contacts % [8 0] [22 0])))
         covered (assoc base :objects {4 (panel 6 15) 5 (panel 15 24)})
+        gap (assoc-in covered [:objects 5] (panel 15.075 24))
         arrow (assoc base :objects {4 {:kind :arrow :from [5 0] :to [25 0]}})]
-    (is (= #{3} (swept base)))
+    (is (= {3 [8 0]} (selection/swept-bond-contacts base [8 0] [22 0])))
     (is (empty? (swept covered)))
     (doseq [angle [17 43 68 129 217 311]
             :let [rotate #(v/rotate-degrees % angle)
                   turned (m/transform-selection covered #{} rotate)]]
-      (is (empty? (selection/swept-bonds turned (rotate [8 0]) (rotate [22 0])))))
-    (is (= #{3} (swept (assoc-in covered [:objects 5] (panel 15.075 24)))))
+      (is (empty? (selection/swept-bond-contacts turned (rotate [8 0]) (rotate [22 0])))))
+    (is (< (v/distance [15.025 0] (get (selection/swept-bond-contacts gap [8 0] [22 0]) 3)) 1e-8))
+    (is (< (v/distance [15.05 0] (get (selection/swept-bond-contacts gap [22 0] [8 0]) 3)) 1e-8))
     (is (= #{3} (swept (assoc-in covered [:objects 5 :layer] -1))))
     (is (= #{3} (swept (assoc base :objects {4 (frame 6 24)}))))
     (is (empty? (swept arrow)))
@@ -198,7 +200,7 @@
     (is (= [:nodes 1] (hit mixed [0 0])))
     (is (= [:objects 9] (hit mixed [20 0]) (hit mixed [40 0])))))
 
-(deftest a-bond-sweep-uses-the-brush-direction-while-a-click-can-reverse
+(deftest a-click-reverses-a-matching-directional-bond-and-a-repeated-sweep-is-idempotent
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 -10]} 2 {:pos [0 10]}
                                        3 {:pos [26 -10]} 4 {:pos [26 10]}})
                  (m/connect 1 2 {:display :wedge}) (m/connect 3 4))
@@ -207,14 +209,14 @@
         initial (assoc (e/create base) :tool :bond :bond-properties wedge)
         pressed (e/pointer-down initial [0 0] {})
         clicked (e/pointer-up pressed [0 0] {})
-        preview (e/pointer-move pressed [31 0] {})
+        preview (e/pointer-move pressed [31 3] {})
         changed (e/change-gesture-bond preview hash {})
-        edited (e/pointer-up changed [31 0] {})
-        repeated (-> edited (e/pointer-down [0 0] {}) (e/pointer-up [31 0] {}))
+        edited (e/pointer-up changed [31 3] {})
+        repeated (-> edited (e/pointer-down [0 0] {}) (e/pointer-up [31 3] {}))
         displays (fn [state] (mapv #(get-in (e/document state) [:bonds % :display] :solid) [5 6]))]
     (is (= [:wedge-end :solid] (displays clicked)))
-    (is (= [:wedge :wedge] (displays preview)))
-    (is (= [:hash :hash] (displays changed) (displays edited)))
+    (is (= [:wedge :wedge-end] (displays preview)))
+    (is (= [:hash :hash-end] (displays changed) (displays edited)))
     (is (= (:nodes base) (:nodes (e/document edited))))
     (is (identical? (:history initial) (:history changed)))
     (is (identical? (:history edited) (:history repeated)))

@@ -20828,6 +20828,86 @@ test("choose either fishhook barb and flip it without bending the arrow", async 
   assert.equal(await head.getAttribute("d"), shape);
 });
 
+test("sweep wedge bonds from the pointed ends and keep them through brush changes", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([260, 240], [260, 276]);
+  await drag([620, 288], [620, 252]);
+  for (const [centre, left, right] of [
+    [[260, 276], [229, 294], [291, 294]],
+    [[620, 252], [589, 234], [651, 234]],
+  ]) {
+    await drag(centre, left);
+    await drag(centre, right);
+  }
+  await countBonds(6);
+  for (const [element, positions] of [
+    ["Chlorine (Cl)", [[229, 294], [589, 234]]],
+    ["Bromine (Br)", [[291, 294], [651, 234]]],
+  ]) {
+    await tools.getByLabel("More elements", { exact: true }).click();
+    await tool(element);
+    for (const position of positions) await click(...position);
+  }
+  await canvas.getByText("Br", { exact: true }).nth(1).waitFor();
+  await canvas.getByText("Cl", { exact: true }).nth(1).waitFor();
+
+  const bonds = canvas.locator("[data-bond]");
+  const ids = await bonds.evaluateAll(items => items.slice(0, 2).map(bond => bond.dataset.bond));
+  const wedge = id => canvas.locator(`[data-bond="${id}"] polygon`);
+  const preview = canvas.locator(`[data-bond="${ids[0]}"][data-bond-hover-preview]`);
+  const start = await point([260, 264]);
+  const end = await point([660, 264]);
+  await tool("Wedge bond");
+  await page.mouse.move(...start);
+  await preview.waitFor();
+  const firstAim = await wedge(ids[0]).getAttribute("points");
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 1 });
+  await wedge(ids[1]).waitFor();
+  assert.equal(await wedge(ids[0]).getAttribute("points"), firstAim, "drag starts with the wedge that was previewed");
+  const vertexY = index => wedge(ids[1]).first().evaluate((polygon, index) => {
+    const point = polygon.points.getItem(index < 0 ? polygon.points.numberOfItems + index : index);
+    const tip = new DOMPoint(point.x, point.y).matrixTransform(polygon.getScreenCTM());
+    return tip.y;
+  }, index);
+  assert.ok(await vertexY(-2) < end[1], "the second wedge is narrow at the nearest, upper end");
+  const placed = await Promise.all(ids.map(id => wedge(id).getAttribute("points")));
+
+  await page.keyboard.press("h");
+  await wedge(ids[1]).nth(1).waitFor();
+  assert.ok(await vertexY(0) < end[1], "the hash starts narrow at the same end");
+  await page.mouse.move(...await point([660, 278]));
+  await page.mouse.move(...await point([230, 249]), { steps: 1 });
+  await page.keyboard.press("w");
+  await wedge(ids[1]).nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await Promise.all(ids.map(id => wedge(id).getAttribute("points"))), placed);
+  await page.mouse.up();
+  await tool("Select");
+  await canvas.press("ControlOrMeta+z");
+  await wedge(ids[0]).waitFor({ state: "detached" });
+  await wedge(ids[1]).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await wedge(ids[1]).waitFor();
+  assert.deepEqual(await Promise.all(ids.map(id => wedge(id).getAttribute("points"))), placed);
+  await screenshot(page, "directional-sweep.png");
+  const save = format => saveChainFixture(page, tools, "directional-sweep", format);
+  const identity = "C[C@@H](Cl)Br.C[C@H](Cl)Br";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const cdxml = await save("cdxml");
+  const xml = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const displays = [...xml.getElementsByTagName("b")].map(bond => bond.getAttribute("Display"));
+  assert.deepEqual(displays.filter(display => display !== "Solid"), ["WedgeEnd", "WedgeEnd"]);
+  for (const source of [cdxml, await save("cdx"), await save("svg")]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal(await canvas.locator("[data-bond] polygon").count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("sweep the bond brush through three alcohols to draw ketones", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   await tool("Ring");
