@@ -1053,8 +1053,8 @@
 
 (defn transform-overlay [{:keys [corners top handles outline-only? caption?]} zoom]
   (let [[x y] (:point (peek handles))
-        s (/ 4 zoom)]
-    [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ 1.25 zoom)}
+        s (/ editor/transform-grip-half-size zoom)]
+    [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ editor/transform-outline-width zoom)}
      [:polygon {:points (drawing/points corners) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]
      (when-not outline-only?
        [:<>
@@ -1076,6 +1076,8 @@
                                                         :fill "white" :data-transform-handle id}
                          [:title (cond
                                    (= operation :stretch) "Resize brackets · Alt from centre · Shift keeps proportions"
+                                   (some? (:axis-index handle)) (str "Resize " (if (zero? (:axis-index handle)) "width" "height")
+                                                                     " · Alt from centre · Shift keeps proportions")
                                    (= operation :resize-shape) "Resize shape · Alt from centre · Shift keeps proportions"
                                    caption? "Resize text · Alt from centre · Shift for 10% steps"
                                    :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))

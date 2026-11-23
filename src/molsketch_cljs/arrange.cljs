@@ -1077,13 +1077,26 @@
              :handles (conj grips {:id :rotation :operation :rotate :point (point [x (- (second top) (/ 16 zoom))])})}
       pair (assoc :pair pair))))
 
+(defn- shape-side-grips [handles]
+  (mapv (fn [[id axis i j]]
+          (let [a (handles i) b (handles j)
+                midpoint #(curves/interpolate (% a) (% b) 0.5)]
+            {:id id :axis-index axis :operation :resize-shape
+             :point (midpoint :point) :anchor (midpoint :anchor) :opposite (midpoint :opposite)}))
+        [["top" 1 0 1] ["right" 0 1 2] ["bottom" 1 2 3] ["left" 0 3 0]]))
+
 (defn- artwork-frame [object zoom & [shape-item]]
   (when-let [{:keys [axes to-world] :as basis} (curves/ellipse-basis object)]
     (let [[w h] (mapv v/len axes)
           frame (box-frame [(- w) (- h) w h] zoom nil
                            (fn [[x y]] (to-world [(/ x w) (/ y h)]))
                            (when shape-item :resize-shape))]
-      (cond-> frame shape-item (assoc :shape {:item shape-item :basis basis})))))
+      (if shape-item
+        (-> frame
+            (assoc :shape {:item shape-item :basis basis})
+            (update :handles (fn [handles]
+                               (conj (into (pop handles) (shape-side-grips handles)) (peek handles)))))
+        frame))))
 
 (defn- caption-frame [document {:keys [pos rotation wrap-width text-anchor]
                                :or {rotation 0 text-anchor "start"} :as caption} zoom]
@@ -1132,16 +1145,20 @@
         [factor factor])
       (mapv (fn [axis limit] (max limit (/ (v/inner-product axis to) (v/inner-product axis from)))) axes minimum))))
 
-(defn- shape-factors [{:keys [axes to-local]} zoom pivot anchor delta proportional?]
-  (let [minimum (mapv #(min 1 (/ 3 (* zoom (v/len %)))) axes)]
-    (if proportional?
-      (let [from (v/displacement pivot anchor)
-            factor (max (apply max minimum) (+ 1 (/ (v/inner-product from delta) (v/len-squared from))))]
-        [factor factor])
-      (let [fixed (to-local pivot)
-            from (v/displacement fixed (to-local anchor))
-            to (v/displacement fixed (to-local (v/translate anchor delta)))]
-        (mapv #(max %1 (/ %2 %3)) minimum to from)))))
+(defn- shape-factors [{:keys [axes to-local]} zoom pivot anchor delta proportional? axis-index]
+  (let [minimum (mapv #(min 1 (/ 3 (* zoom (v/len %)))) axes)
+        fixed (to-local pivot)
+        from (v/displacement fixed (to-local anchor))
+        to (v/displacement fixed (to-local (v/translate anchor delta)))
+        ratio #(/ (to %) (from %))]
+    (cond
+      proportional? (let [world (v/displacement pivot anchor)
+                          raw (if (some? axis-index) (ratio axis-index)
+                                (+ 1 (/ (v/inner-product world delta) (v/len-squared world))))
+                          factor (max (apply max minimum) raw)]
+                      [factor factor])
+      (some? axis-index) (assoc [1 1] axis-index (max (minimum axis-index) (ratio axis-index)))
+      :else (mapv #(max (minimum %) (ratio %)) [0 1]))))
 
 (defn resize-shape [document item factors pivot]
   (if (= [1 1] factors) document
@@ -1151,7 +1168,7 @@
       (update-in document item m/transform-object
                  #(to-world (v/transform-with-origin stretch (to-local %) fixed))))))
 
-(defn frame-transform [{:keys [center zoom pair caption? shape]} {:keys [operation point opposite anchor] :as grip}
+(defn frame-transform [{:keys [center zoom pair caption? shape]} {:keys [operation point opposite anchor axis-index] :as grip}
                       start end {:keys [alt shift]}]
   (let [delta (v/displacement start end)
         to (v/translate point delta)]
@@ -1173,7 +1190,7 @@
                   :value (bracket-factors pair zoom from (v/translate from delta) shift)})
       :resize-shape (let [pivot (if alt center opposite)]
                       {:pivot pivot :operation :resize-shape
-                       :value (shape-factors (:basis shape) zoom pivot anchor delta shift)})
+                       :value (shape-factors (:basis shape) zoom pivot anchor delta shift axis-index)})
       :wrap (let [{:keys [axis width saved-width centred?]} grip
                   travel (v/inner-product axis delta)
                   resized (+ width (* travel (if centred? 2 1)))]

@@ -1485,10 +1485,34 @@
       (arrange/selection-frame (document state) (or (get-in state [:gesture :selection-preview]) (:selection state))
                                (get-in state [:view :zoom])))))
 
-(defn transform-handle [frame point]
-  (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
-
 (declare visible-symbol-at)
+
+(def transform-grip-half-size 4)
+(def transform-outline-width 1.25)
+
+(defn- grip-face? [{origin :point :keys [operation rotation]} point zoom]
+  (let [half (/ transform-grip-half-size zoom)
+        border (/ transform-outline-width (* 2 zoom))
+        offset (v/displacement origin point)]
+    (case operation
+      :rotate (<= (v/len offset) (+ half border))
+      :wrap (let [[x y] (v/rotate-degrees offset rotation)]
+              (<= (v/len [x (max 0 (- (abs y) half))]) (+ (/ half 2) border)))
+      (every? #(<= (abs %) (+ half border)) offset))))
+
+(defn- transform-handle [state {:keys [zoom handles outline-only?]} point]
+  (when (and (seq handles) (not outline-only?))
+    (let [nearby (sort-by second (keep (fn [handle]
+                                       (let [distance (v/distance point (:point handle))]
+                                         (when (<= distance (/ 7 zoom)) [handle distance])))
+                                     handles))]
+      (or (some (fn [[grip]] (when (grip-face? grip point zoom) grip)) nearby)
+          (when (seq nearby)
+            ;; The extra click area is useful in clear space and should leave nearby ink pickable.
+            (let [doc (document state)]
+              (when-not (or (hit doc point (/ 0.75 zoom) (complement selection/painted-svg-outline))
+                            (visible-symbol-at doc point zoom))
+                (ffirst nearby))))))))
 
 (defn handle-at [state point]
   (when (and point (#{:select :lasso :arrow} (:tool state)))
@@ -1611,7 +1635,7 @@
   (let [state (cond-> state (not (:pan modifiers)) (dissoc :symbol-selection))
         doc (document state)
         frame (when-not (:pan modifiers) (selection-frame state))
-        grip (transform-handle frame point)
+        grip (transform-handle state frame point)
         handle (when-not frame (handle-at state point))
         pressed (cond (or grip (= :shape (:tool state))) nil
                       handle [:objects (first handle)]
@@ -1901,7 +1925,7 @@
 (defn- pointed-symbol [state point]
   (when (and (#{:select :lasso :annotation} (:tool state))
              (not (handle-at state point))
-             (not (transform-handle (selection-frame state) point)))
+             (not (transform-handle state (selection-frame state) point)))
     (visible-symbol-at (document state) point (get-in state [:view :zoom]))))
 
 (defn selected-symbol [state]
