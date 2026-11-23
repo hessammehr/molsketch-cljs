@@ -126,7 +126,7 @@
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
-                :stereocentre-edit :alternative-edit :math-edit :molecular-properties :sdf-edit :structure-search)
+                :stereocentre-edit :alternative-edit :math-edit :molecular-properties :sdf-edit :structure-search :bond-preview-paused)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -175,7 +175,8 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search :paste-placement?)
+                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search
+                  :paste-placement? :bond-preview-paused)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -2483,7 +2484,7 @@
           :nodes (let [next (construction/sprout-bond base id properties)
                        bond (first (remove (:bonds base) (keys (:bonds next))))]
                    (when bond {:document (colour-new-items state base next) :bond bond}))
-          :bonds (when-not (brush-reversal base target display)
+          :bonds (when-not (and (= target (:bond-preview-paused state)) (brush-reversal base target display))
                    (changed-bond-preview base id (brush-click-properties base id point properties)))
           nil)))))
 
@@ -3133,7 +3134,9 @@
             (assoc state :cursor point :symbol-hover symbol
                    :ring-interior-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
-          :bond (assoc state :cursor point :hover (target state point) :message nil)
+          :bond (let [hover (target state point)]
+                  (cond-> (assoc state :cursor point :hover hover :message nil)
+                    (not= hover (:bond-preview-paused state)) (dissoc :bond-preview-paused)))
           :text (assoc state :cursor point :hover (target state point true) :message nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
@@ -3145,7 +3148,7 @@
 
 (defn pointer-leave [state]
   (if (:gesture state) state
-    (cond-> (dissoc state :hover :symbol-hover :ring-interior-hover :pointer-offset :pointer-modifiers)
+    (cond-> (dissoc state :hover :symbol-hover :ring-interior-hover :pointer-offset :pointer-modifiers :bond-preview-paused)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (get-in state [:reaction-edit :map-hover]) (update :reaction-edit dissoc :map-hover)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
@@ -3279,6 +3282,24 @@
        (= kind :bonds) (assoc (cancel state) :message "Click a bond end to change its atom")
        :else (-> state cancel (assoc :selection #{} :hover nil) (set-element element start))))))
 
+(defn- hold-bond-direction [state before item]
+  (let [edited (document state)
+        display (get-in state [:bond-properties :display])]
+    (cond-> state
+      (and (= :bond (:tool state)) (brush-reversal edited item display)
+           (not= (get-in before item) (get-in edited item)))
+      (assoc :hover item :bond-preview-paused item))))
+
+(defn- finish-bond [state preview point]
+  (let [{:keys [base bond-properties error]} (:gesture state)
+        display (:display bond-properties)]
+    (if error (cancel state)
+      (let [state (commit state preview)]
+        (if (directional-brush? display)
+          ;; A sweep can finish away from the bond at which it started.
+          (hold-bond-direction (dissoc state :hover) base (target state point))
+          state)))))
+
 (defn pointer-up [state point modifiers]
   (let [{:keys [mode base start last drag-pan] :as gesture} (:gesture state)
         state (if drag-pan (update (pointer-move state point modifiers) :gesture dissoc :drag-pan) state)
@@ -3313,7 +3334,7 @@
                         click-selection (assoc :selection click-selection)
                         (and (get-in gesture [:modifiers :shift]) (:toggle-selection? gesture))
                         (update :selection set/difference (:target-items gesture)))))
-      :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
+      :bond (finish-bond state doc point)
       :chain (if (and moved? (not (get-in state [:gesture :error])))
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
       :arrow (let [{:keys [reaction-link curve-error preview]} (:gesture state)
@@ -4298,9 +4319,10 @@
   (reduce #(construction/change-bond %1 %2 properties) document ids))
 
 (defn set-bond [state properties & [ids]]
-  (let [ids (or ids (keep (fn [[kind id]] (when (= kind :bonds) id)) (active-selection state)))]
+  (let [ids (or ids (keep (fn [[kind id]] (when (= kind :bonds) id)) (active-selection state)))
+        base (document state)]
     (try
-      (commit state (change-bonds (document state) ids properties))
+      (hold-bond-direction (commit state (change-bonds base ids properties)) base (:hover state))
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn set-crossing-order [state over under]

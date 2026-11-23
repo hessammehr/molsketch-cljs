@@ -533,11 +533,22 @@
             [point expected] [[[13 0] start] [[5 0] end]]]
       (let [state (target start base)
             preview (hover state point)
-            applied (click state point)]
+            applied (click state point)
+            reversed (if (= expected start) end start)
+            left (e/pointer-move applied [30 20] {})
+            keyboard (e/bond-shortcut applied {:order 1 :display reversed})
+            swept (-> applied (e/pointer-move point {}) (e/pointer-down point {})
+                      (e/pointer-move [30 20] {}) (e/pointer-up [30 20] {}))]
         (is (= 3 (:bond preview)))
         (is (= expected (display (:document preview)) (display (e/document applied))))
         (is (= base (e/document state) (e/document (e/undo applied))))
-        (is (nil? (hover applied point)))))
+        (is (nil? (hover applied point)))
+        (is (nil? (hover keyboard point)))
+        (is (nil? (e/bond-hover-preview swept)))
+        (is (= reversed
+               (display (:document (hover left point)))
+               (display (e/document keyboard))
+               (display (e/document (click applied point)))))))
     (let [edited (e/document (click (target :wedge base) [5 0]))
           hollow (target :hollow edited)]
       (is (= 1 (m/wedged-atom (get-in (e/document (click hollow [13 0])) [:bonds 3]))))
