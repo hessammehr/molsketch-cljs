@@ -5,6 +5,13 @@
   {:plus 1 :circle-plus 1 :minus -1 :circle-minus -1})
 
 (def circled-charges #{:circle-plus :circle-minus})
+(def circled-charge-scale 1.35)
+
+(defn unit-charge-symbol [charge circled?]
+  (case charge
+    1 (if circled? :circle-plus :plus)
+    -1 (if circled? :circle-minus :minus)
+    nil))
 
 (def radical-glyph {1 ":" 2 "•" 3 "••"})
 (def radical-literal {":" 1 "•" 2 "·" 2 "••" 3})

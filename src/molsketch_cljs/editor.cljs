@@ -4338,11 +4338,17 @@
 (defn toggle-charge-notation [state]
   (let [document (document state)
         ids (charge-notation-targets state)
+        picked (selected-symbol state)
         circled? (not-every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)]
     (if (seq ids)
-      (let [updated (reduce #(annotations/set-charge-notation %1 %2 circled?) document ids)]
+      (let [updated (reduce #(annotations/set-charge-notation %1 %2 circled?) document ids)
+            replacement (when (symbols/charge-signs (:symbol picked))
+                          (let [atom (:atom picked)
+                                symbol (symbols/unit-charge-symbol (get-in updated [:nodes atom :charge]) circled?)]
+                            (annotations/resolve-mark updated {:atom atom :symbol symbol})))]
         (cond-> (assoc (commit state updated) :hover nil)
-          (empty? (:selection state)) (assoc :selection (set (map #(vector :nodes %) ids)))))
+          replacement (assoc :symbol-selection replacement)
+          (and (nil? replacement) (empty? (:selection state))) (assoc :selection (set (map #(vector :nodes %) ids)))))
       state)))
 
 (defn toggle-transition-state [state & [bracket-item]]

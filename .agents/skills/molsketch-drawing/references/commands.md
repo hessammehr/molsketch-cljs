@@ -146,6 +146,8 @@ Atom properties include `elem` (element symbol, default carbon), `charge` (-128�
 
 Use `{"op":"adjust-charge","id":"acid-oxygen","delta":-1}` to get the effect of pressing **−** on that atom. A formula whose counted hydrogens match the usual valence updates with its charge, so a carboxylic OH becomes O⁻. Use `set-atom` with explicit `charge` and `hydrogen-count` when you need exact fields.
 
+Use `{"op":"adjust-charge","id":"acid-oxygen","delta":0,"circled":true}` to change a unit charge to a circled sign. Set `circled` to `false` for a plain sign. A positioned mark keeps its centre. The atom's charge and hydrogen count are preserved.
+
 Use `{"op":"rotate-branch","bond":59,"fixed":54,"angle":-30}` to pivot a branch clockwise about atom 54. Omit `fixed` to rotate the smaller eligible side. This preserves the bond lengths and the position of the fixed side. A rotation beyond the stereochemical limits or through an atom label or foreground artwork rejects the plan. Set `"allow-overlap":true` for deliberate visual overlaps. Read the actual bond and atom IDs from the current snapshot.
 
 Use `{"op":"flip-alkene","bond":59,"fixed":54}` to reflect the branch opposite atom 54 across the double bond. Both ends of the double bond stay in place. Omit `fixed` to use the smaller eligible branch. The command rejects flips that change neighbouring stereochemistry.

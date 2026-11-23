@@ -506,10 +506,15 @@
                         (assoc context :document (editor/replace-group document atom-id (atom-properties {:label label}))))
       "adjust-charge" (let [atom-id (reference context :nodes id)
                             {:keys [delta circled]} command]
-                        (require! (#{-1 1} delta) "Charge delta must be -1 or 1")
+                        (require! (or (#{-1 1} delta) (and (= 0 delta) (boolean? circled)))
+                                  "Charge delta must be -1 or 1, or 0 with a notation choice")
                         (when (contains? command :circled)
                           (require! (boolean? circled) "circled must be true or false"))
-                        (update context :document annotations/adjust-charge atom-id delta circled))
+                        (if (zero? delta)
+                          (do (require! (= 1 (abs (get-in document [:nodes atom-id :charge] 0)))
+                                        "Choose a formal charge of +1 or −1")
+                              (update context :document annotations/set-charge-notation atom-id circled))
+                          (update context :document annotations/adjust-charge atom-id delta circled)))
       "crossing-order" (update context :document drawing/set-crossing-order
                                (reference context :bonds (:over command))
                                (reference context :bonds (:under command)))

@@ -12,16 +12,17 @@
 
 (defn- charge-notation [node circled?]
   (let [charge (:charge node 0)
-        circled? (and circled? (= 1 (abs charge)))
-        signs (filter (comp symbols/charge-signs :symbol) (:chemical-symbols node))
-        glyph (if circled? (if (pos? charge) :circle-plus :circle-minus))
-        matching (first (filter #(= glyph (:symbol %)) signs))]
-    (if (and matching (= 1 (count signs))) node
-      (let [marks (filterv (complement (comp symbols/charge-signs :symbol)) (:chemical-symbols node))]
-        (assoc node :chemical-symbols (cond-> marks glyph (conj (or matching {:symbol glyph}))))))))
-
-(defn set-charge-notation [document id circled?]
-  (m/edit-atom document id (charge-notation (get-in document [:nodes id]) circled?)))
+        charge-mark? (comp symbols/charge-signs :symbol)
+        signs (filter charge-mark? (:chemical-symbols node))
+        existing (first (filter #(= charge (charge-mark? %)) signs))
+        glyph (symbols/unit-charge-symbol charge circled?)
+        replacement (when (and glyph (or circled? (:offset existing)))
+                      (cond-> (assoc existing :symbol glyph)
+                        (and (:span existing) (not= (boolean (symbols/circled-charges (:symbol existing))) circled?))
+                        (update :span v/scale (if circled? symbols/circled-charge-scale (/ 1 symbols/circled-charge-scale)))))]
+    (if (= signs (if replacement [replacement] [])) node
+        (assoc node :chemical-symbols (cond-> (filterv (complement charge-mark?) (:chemical-symbols node))
+                                       replacement (conj replacement))))))
 
 (defn adjust-charge [document id delta circled?]
   (let [node (atoms/adjust-charge document id delta)]
@@ -279,6 +280,15 @@
         updated (cond-> (-> node (update :chemical-symbols (fnil conj []) mark) (dissoc :label-box))
                   runs (assoc :label-runs runs :label (apply str (map :text runs))))]
     (keep-label-position document id updated #(= (:text run) (js/String.fromCodePoint %)))))
+
+(defn set-charge-notation [document id circled?]
+  (let [node (get-in document [:nodes id])
+        inline (when (and circled? (seq (:label-runs node))) (drawing/inline-unit-charge document id))
+        node (if inline
+               (separate-charge document id node inline
+                                (v/displacement (:pos node) (v/box-center (apply into (:box inline)))))
+               node)]
+    (m/edit-atom document id (charge-notation node circled?))))
 
 (defn- separate-electron [document id node {:keys [box run]} offset]
   (let [span (apply v/displacement box)

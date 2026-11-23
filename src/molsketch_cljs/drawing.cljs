@@ -359,7 +359,7 @@
             electron-index (volatile! -1)]
         (mapv (fn [{:keys [offset span symbol] :as mark}]
                 (let [circled? (symbols/circled-charges symbol)
-                      diameter (if circled? (* 1.35 size) size)
+                      diameter (if circled? (* symbols/circled-charge-scale size) size)
                       span (or span [diameter diameter])
                       width (if circled? (first span) size)
                       electron (when (= symbol :electron) (vswap! electron-index inc))]

@@ -232,6 +232,7 @@
           pick (annotations/at document pos 2.5)
           moved (annotations/move-mark document pick [3 -8])
           [graphic] (drawing/atom-symbols moved 1)
+          circled-symbol (symbols/unit-charge-symbol charge true)
           glyphs #(mapv :pos (drawing/label-glyphs % 1 (fn [code] (not= sign (js/String.fromCodePoint code)))))]
       (testing (str charge " " anchor)
         (is (= symbol (:symbol pick) (:symbol graphic)))
@@ -241,7 +242,21 @@
         (is (< (v/distance (v/translate pos [3 -8]) (:pos graphic)) 1e-8))
         (is (= "#287080" (:color (drawing/style moved graphic))))
         (is (= [charge hydrogens] ((juxt :charge :hydrogen-count) (get-in moved [:nodes 1]))))
-        (is (= (:bonds document) (:bonds moved)))))))
+        (is (= (:bonds document) (:bonds moved)))
+        (doseq [[source expected] [[document pos] [moved (:pos graphic)]]]
+          (let [circled (annotations/set-charge-notation source 1 true)
+                plain (annotations/set-charge-notation circled 1 false)
+                [circle-mark] (drawing/atom-symbols circled 1)
+                [plain-mark] (drawing/atom-symbols plain 1)]
+            (is (= [circled-symbol symbol] (mapv :symbol [circle-mark plain-mark])))
+            (is (every? #(< % 1e-8) (map #(v/distance expected (:pos %)) [circle-mark plain-mark])))
+            (is (every? #(< % 1e-8) (map v/distance (glyphs document) (glyphs circled))))
+            (is (= formula (drawing/atom-runs circled 1) (drawing/atom-runs plain 1)))
+            (is (every? #(< % 1e-8) (map #(abs (- %1 (* symbols/circled-charge-scale %2)))
+                                        (:span circle-mark) (:span plain-mark))))
+            (is (= "#287080" (:color (drawing/style circled circle-mark)) (:color (drawing/style plain plain-mark))))
+            (is (= [charge hydrogens] ((juxt :charge :hydrogen-count) (get-in plain [:nodes 1]))))
+            (is (= (:bonds document) (:bonds circled) (:bonds plain)))))))))
 
 (deftest unit-charge-preference-keeps-multiple-charges-in-formula-notation
   (let [initial (assoc (editor/create (site {:elem :Fe} [])) :selection #{[:nodes 1]})

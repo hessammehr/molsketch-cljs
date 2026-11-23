@@ -3259,11 +3259,11 @@
     [toolbar-button session [tool-icons/icon :flip-barb] nil false editor/flip-fishhook
      {:description "Flip fishhook barb"}]))
 
-(defn- floating-tools-style [{:keys [view size]} bounds width height & [beside?]]
+(defn- floating-tools-style [{:keys [view size]} bounds width height & [beside? obstacles]]
   (let [[canvas-width canvas-height] size
         {:keys [x y zoom]} view
-        [left top right bottom] (mapv (fn [value origin] (* zoom (- value origin)))
-                                      bounds [x y x y])
+        to-screen #(mapv (fn [value origin] (* zoom (- value origin))) % [x y x y])
+        [left top right bottom :as target] (to-screen bounds)
         width (min width (- canvas-width 12))
         below (+ bottom 12)
         above (- top height 12)
@@ -3272,9 +3272,13 @@
                (some #(when (<= 6 % edge) %) [(+ right 12) (- left width 12)]))
         y (cond side (/ (- (+ top bottom) height) 2)
                 (<= (+ below height) canvas-height) below
-                :else above)]
-    {:left (or side (max 6 (min (- (/ (+ left right) 2) (/ width 2)) edge)))
-     :top (max 6 (min y (- canvas-height height 6)))}))
+                :else above)
+        style {:left (or side (max 6 (min (- (/ (+ left right) 2) (/ width 2)) edge)))
+               :top (max 6 (min y (- canvas-height height 6)))}]
+    (if (seq obstacles)
+      (clear-inline-controls size (assoc style :max-height height) [width height] target
+                             (mapv to-screen obstacles) {:minimum-height height})
+      style)))
 
 (defn bridge-controls [{:keys [app-state svg-element]} state]
   (let [{:keys [start end result]} (:bridge state)
@@ -3312,7 +3316,10 @@
       (let [document (editor/document state)
             circled? (every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)
             selected (into (:selection state) (map #(vector :nodes %)) ids)
-            style (floating-tools-style state (arrange/bounds document selected) 40 38 true)]
+            bounds (if-let [box (:box (editor/selected-symbol state))]
+                     (apply into box)
+                     (arrange/bounds document selected))
+            style (floating-tools-style state bounds 40 38 true (inline-control-boxes document nil))]
         [:div.inline-text-tools.caption-tools {:role "group" :aria-label "Charge notation" :style style}
          [:div.caption-controls
           [toolbar-button session [tool-icons/icon :circle-charge] nil circled? editor/toggle-charge-notation

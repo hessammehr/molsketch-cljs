@@ -24301,17 +24301,44 @@ test("drag fixed inline charges without shifting the labelled ions", async t => 
   };
   const charges = canvas.locator("text tspan").filter({ hasText: /^[+−-]$/ });
   const signs = canvas.locator('[data-chemical-symbol="plus"], [data-chemical-symbol="minus"]');
-  const startDrag = async (glyph, distance) => {
-    const centre = await glyph.evaluate(element => {
+  const centreOf = glyph => glyph.evaluate(element => {
       const box = element.getBBox();
       const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(element.getScreenCTM());
       return [point.x, point.y];
-    });
+  });
+  const startDrag = async (glyph, distance) => {
+    const centre = await centreOf(glyph);
     await page.mouse.move(...centre);
     await canvas.locator("[data-symbol-hover]").waitFor();
     await page.mouse.down();
     await page.mouse.move(centre[0] + 8, centre[1] + distance, { steps: 5 });
   };
+  const notation = page.getByRole("button", { name: "Circled formal charge", exact: true });
+  const circled = canvas.locator('[data-chemical-symbol="circle-plus"]');
+  const inlineCentre = await centreOf(charges.first());
+  await page.mouse.click(...inlineCentre);
+  await notation.click();
+  await circled.waitFor();
+  assert.equal(await charges.count(), 1);
+  await checkDrawing(0.025);
+  const changedCentre = await circled.locator("ellipse").evaluate(ellipse => [ellipse.cx.baseVal.value, ellipse.cy.baseVal.value]);
+  const coversBond = await notation.evaluate(button => {
+    const box = button.closest(".caption-tools").getBoundingClientRect();
+    return [...document.querySelectorAll("svg.canvas [data-bond] line")].some(line => {
+      const stroke = line.getBoundingClientRect();
+      return box.left < stroke.right && stroke.left < box.right && box.top < stroke.bottom && stroke.top < box.bottom;
+    });
+  });
+  assert.equal(coversBond, false);
+  await screenshot(page, "fixed-charge-notation.png");
+  const notationFiles = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    notationFiles.push(await saveChainFixture(page, tools, "fixed-charge-notation", format));
+  }
+  await canvas.press("ControlOrMeta+z");
+  await circled.waitFor({ state: "detached" });
+  assert.equal(await charges.count(), 2);
+
   await startDrag(charges.first(), -38);
   await signs.first().waitFor();
   await checkDrawing(0.025);
@@ -24372,6 +24399,18 @@ test("drag fixed inline charges without shifting the labelled ions", async t => 
   const nativeCentres = [[54.44, 82.99], [173.04, 97.10]];
   (await marks()).forEach((p, i) => p.forEach((value, axis) => near(value, nativeCentres[i][axis], 0.006)));
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const saved of notationFiles) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await circled.waitFor();
+    assert.equal(await charges.count(), 1);
+    const translation = await checkDrawing(0.028, true);
+    const reopened = await circled.locator("ellipse").evaluate(ellipse => [ellipse.cx.baseVal.value, ellipse.cy.baseVal.value]);
+    reopened.forEach((value, axis) => near(value - translation[axis], changedCentre[axis], 0.025));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
 });
 
 test("drag existing chemical symbols without moving their atoms", async t => {
@@ -24430,6 +24469,19 @@ test("drag existing chemical symbols without moving their atoms", async t => {
   await waitForCentre("circle-plus", start);
   await canvas.press("Control+Shift+z");
   await waitForCentre("circle-plus", [start[0], start[1] - 9]);
+
+  const notation = page.getByRole("button", { name: "Circled formal charge", exact: true });
+  const positioned = await centre(circle);
+  await page.mouse.click(...positioned);
+  await notation.click();
+  await waitForCentre("plus", positioned);
+  await canvas.locator("[data-symbol-selected]").waitFor();
+  await notation.click();
+  await waitForCentre("circle-plus", positioned);
+  await canvas.press("ControlOrMeta+z");
+  await waitForCentre("plus", positioned);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForCentre("circle-plus", positioned);
 
   const lonePair = mark("lone-pair");
   const pairStart = await centre(lonePair);

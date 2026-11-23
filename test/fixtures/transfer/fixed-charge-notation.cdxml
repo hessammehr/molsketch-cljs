@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BondLength="14.40" LabelFont="21" LabelSize="12" LineWidth="0.907" MarginWidth="1.60"><colortable>
+    <color b="1" g="1" r="1"></color>
+    <color b="0" g="0" r="0"></color>
+    <color b="0.502" g="0.439" r="0.157"></color>
+  </colortable><fonttable><font charset="utf-8" id="21" name="Helvetica"></font></fonttable>
+  <page id="20">
+    <fragment id="1">
+      <n id="2" p="109.4 92"></n>
+      <n Charge="1" Element="7" Isotope="15" NumHydrogens="3" id="3" p="83.4 92">
+        <t BoundingBox="56.29420471191406 86.71968078613281 86.97242736816406 100.20819091796875" Justification="Right" LabelAlignment="Right" LabelJustification="Right" p="87.74 97.29">
+        <s color="4" face="64" font="21" size="12">15</s><s color="4" face="97" font="21" size="12">NH3</s></t>
+      </n>
+      <b B="2" E="3" id="4"></b>
+    <graphic BoundingBox="52.83644104003906 90.59199523925781 56.60081481933594 94.35636901855469" GraphicType="Symbol" LineWidth="0.9069976806640625" SymbolType="CirclePlus" color="4" id="21"><objecttag Name="/molsketch/circled-charge/1.0251865840913998/1.0251865840913998" Persistent="yes" TagType="String"></objecttag><represent attribute="Charge" object="3"></represent></graphic></fragment>
+    <fragment id="5">
+      <n id="6" p="140 92"></n>
+      <n Charge="-1" Element="7" NumHydrogens="1" id="7" p="154.4 92">
+        <t Justification="Center" LabelAlignment="Left" LabelJustification="Center" p="162.7 96.2">
+          <s color="0" face="97" font="21" size="12">NH−</s>
+        </t>
+      </n>
+      <b B="6" E="7" id="8"></b>
+    </fragment>
+  </page>
+</CDXML>
