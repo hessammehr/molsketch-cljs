@@ -17254,6 +17254,103 @@ test("size picker uses its own bond pattern and previews new double strokes", as
   await countBonds(21);
 });
 
+test("preview single and triple bond changes on a drawn fused-ring structure", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(340, 255);
+  await tool("5-ring");
+  await click(340, 224);
+  await countBonds(10);
+  const scaffold = await lineGeometry(canvas);
+  const seam = canvas.locator('[data-bond="11"]');
+  const strokes = bond => bond.locator("line");
+  const geometry = bond => strokes(bond).evaluateAll(lines => lines.map(line =>
+    ["x1", "y1", "x2", "y2"].map(key => Number(line.getAttribute(key)))));
+  const middle = (bond, index = 0) => strokes(bond).nth(index).evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const tip = () => canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const points = lines.flatMap(line => [1, 2].map(end =>
+      new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value).matrixTransform(line.getScreenCTM())));
+    const top = points.reduce((first, next) => first.y < next.y ? first : next);
+    return [top.x, top.y];
+  });
+  const preview = id => canvas.locator(`[data-bond="${id}"][data-bond-hover-preview]`);
+  const blank = await point([760, 370]);
+  const innerStroke = await middle(seam, 1);
+  await tool("Bond");
+  await page.mouse.move(...innerStroke);
+  await preview(11).waitFor({ state: "attached" });
+  await strokes(seam).nth(1).waitFor({ state: "detached" });
+  const single = await geometry(seam);
+  await page.mouse.move(...blank);
+  await preview(11).waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), scaffold);
+  await page.mouse.move(...innerStroke);
+  await preview(11).waitFor({ state: "attached" });
+  await page.mouse.click(...innerStroke);
+  await preview(11).waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(seam), single);
+  await canvas.press("ControlOrMeta+z");
+  await strokes(seam).nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), scaffold);
+
+  await page.mouse.click(...await tip());
+  await countBonds(11);
+  const straightStart = await tip();
+  const stem = canvas.locator("[data-bond]").last().locator("line");
+  const length = await stem.evaluate(line => line.getTotalLength() * line.getScreenCTM().a);
+  await page.mouse.move(...straightStart);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(straightStart[0], straightStart[1] - length, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await countBonds(12);
+  const branch = canvas.locator("[data-bond]").last();
+  const id = await branch.getAttribute("data-bond");
+  const branchPoint = await middle(branch);
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Triple/ }).click();
+  await page.mouse.move(...branchPoint);
+  await preview(id).waitFor({ state: "attached" });
+  await page.getByRole("status").getByText(/Triple bond · Click to apply/).waitFor();
+  assert.equal(await strokes(branch).count(), 3);
+  const triple = await geometry(branch);
+  await screenshot(page, "fused-ring-triple-preview.png");
+  await page.mouse.move(...blank);
+  await preview(id).waitFor({ state: "detached" });
+  assert.equal(await strokes(branch).count(), 1);
+  await page.mouse.move(...branchPoint);
+  await preview(id).waitFor({ state: "attached" });
+  await page.mouse.click(...branchPoint);
+  await preview(id).waitFor({ state: "detached" });
+  await strokes(branch).nth(2).waitFor({ state: "attached" });
+  assert.deepEqual(await geometry(branch), triple);
+  await canvas.press("ControlOrMeta+z");
+  await strokes(branch).nth(1).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await strokes(branch).nth(2).waitFor({ state: "attached" });
+  assert.deepEqual(await geometry(branch), triple);
+  await tool("Select");
+  await click(760, 370);
+  await screenshot(page, "fused-ring-triple.png");
+
+  const save = format => saveChainFixture(page, tools, "fused-ring-triple", format);
+  const identity = "C#CC1Cc2ccccc2C1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    assert.equal(await canvas.locator("[data-bond]").last().locator("line").count(), 3);
+  }
+});
+
 test("pick and edit the shared double bond of a zoomed-out fused ring", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   await tool("Benzene");
@@ -22682,6 +22779,46 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   assert.equal(await smallOxygen.evaluate(text => getComputedStyle(text.closest("text")).opacity), "1");
   await field.press("Escape");
   await isotope.waitFor();
+});
+
+test("preview a bond order change with the attached mechanism arrow refitted", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const oxygen = [466, 310];
+  await tool("Double bond");
+  await drag([430, 310], oxygen);
+  await countBonds(1);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  await canvas.locator("text").filter({ hasText: /^O$/ }).waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await drag([566, 310], oxygen);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  await shaft.waitFor({ state: "attached" });
+  const original = await shaft.getAttribute("d");
+  const target = await point([448, 310]);
+  const preview = canvas.locator("[data-bond][data-bond-hover-preview]");
+  const waitPath = expected => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, expected);
+  await tool("Bond");
+  await page.mouse.move(...target);
+  await preview.waitFor({ state: "attached" });
+  await canvas.locator("text").filter({ hasText: /^OH$/ }).waitFor();
+  const proposed = await shaft.getAttribute("d");
+  assert.notEqual(proposed, original);
+  await page.mouse.move(...await point([720, 420]));
+  await waitPath(original);
+  await page.mouse.move(...target);
+  await preview.waitFor({ state: "attached" });
+  await page.mouse.click(...target);
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), proposed);
+  await canvas.press("ControlOrMeta+z");
+  await waitPath(original);
+  await canvas.locator("text").filter({ hasText: /^O$/ }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitPath(proposed);
 });
 
 test("an attached mechanism arrow clears a label added after drawing", async t => {

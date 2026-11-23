@@ -3303,7 +3303,7 @@
               preview-error preview-error
               (editor/brush-reversal (editor/document state) (:hover state) (:display properties))
               (if (m/dative-bond? properties) "Click to reverse the coordinate bond" "Click to reverse the wedge direction")
-              (get-in state [:bond-hover-preview :existing?]) "Click to apply the shown bond"
+              (get-in state [:bond-hover-preview :existing?]) (str active-label " · Click to apply · Sweep to paint several")
               (= :bonds (first (:hover state))) "Click a bond, or sweep through its stroke and others"
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
               :else (str (or label "Single") " bond · Click an atom or drag")))

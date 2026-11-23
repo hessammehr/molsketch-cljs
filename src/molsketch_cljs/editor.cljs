@@ -132,17 +132,20 @@
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
           (assoc :drawing-views (into (sorted-map) (subseq drawing-views <= (count (:past history)))))))))
 
-(defn commit [state document]
-  (let [previous (get-in state [:history :present])
-        mapped (reactions/retain-compatible-atom-maps document previous)
+(defn- prepare-edit [previous document]
+  (let [mapped (reactions/retain-compatible-atom-maps document previous)
         removed-maps? (not= (:schemes document) (:schemes mapped))
         document (if (identical? (:bonds mapped) (:bonds previous)) mapped
                     (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes (ring-fills/reconcile previous)))
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous (reflow-annotations previous document))
-        document (cip/discard-cold-values previous document)
-        document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
+        document (cip/discard-cold-values previous document)]
+    {:document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
+     :spacing (reaction-spacing-message reflow) :removed-maps? removed-maps?}))
+
+(defn commit [state document]
+  (let [{:keys [document spacing removed-maps?]} (prepare-edit (get-in state [:history :present]) document)
         edit (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state) (:structure-preview state))
-        spacing (or (reaction-spacing-message reflow) (:reaction-spacing-message edit))]
+        spacing (or spacing (:reaction-spacing-message edit))]
     (cond-> (record-document state document spacing)
       removed-maps? (assoc :message "Incompatible atom maps removed"))))
 
@@ -2420,19 +2423,21 @@
   (contains? opposite-bond-brush display))
 
 (defn- brush-click-properties [document id point {:keys [display] :as properties}]
-  (let [bond (get-in document [:bonds id])
-        [a b] (m/ends bond)
-        position #(get-in document [:nodes % :pos])
-        wedge (m/wedged-atom bond)
-        at-end? (if (and (m/opposite-wedge-end display) wedge)
-                  (= wedge b)
-                  (< (v/distance-squared point (position b))
-                     (v/distance-squared point (position a))))]
-    (if-let [reversed (brush-reversal document [:bonds id] display)]
-      (assoc properties :display reversed)
-      (cond-> properties
-        (and (#{:wedge :hash :hollow :dative} display) at-end?)
-        (assoc :display (opposite-bond-brush display))))))
+  (if-not (directional-brush? display)
+    properties
+    (let [bond (get-in document [:bonds id])
+          [a b] (m/ends bond)
+          position #(get-in document [:nodes % :pos])
+          wedge (m/wedged-atom bond)
+          at-end? (if (and (m/opposite-wedge-end display) wedge)
+                    (= wedge b)
+                    (< (v/distance-squared point (position b))
+                       (v/distance-squared point (position a))))]
+      (if-let [reversed (brush-reversal document [:bonds id] display)]
+        (assoc properties :display reversed)
+        (cond-> properties
+          (and (#{:wedge :hash :hollow :dative} display) at-end?)
+          (assoc :display (opposite-bond-brush display)))))))
 
 (defn bond-preview [gesture point modifiers]
   (let [{:keys [base target start view bond-properties painted-bonds swept?]} gesture
@@ -2441,9 +2446,7 @@
     (if (= kind :bonds)
       {:document (cond
                    swept? (reduce #(paint-bond %1 %2 bond-properties) base (sort painted-bonds))
-                   click? (paint-bond base id (if (directional-brush? (:display bond-properties))
-                                                (brush-click-properties base id start bond-properties)
-                                                bond-properties))
+                   click? (paint-bond base id (brush-click-properties base id start bond-properties))
                    :else base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
@@ -2467,7 +2470,7 @@
     (if (= key previous) preview
       (let [painted (paint-bond document id properties)
             preview (when-not (identical? document painted)
-                      {:document painted :bond id :existing? true})]
+                      {:document (:document (prepare-edit document painted)) :bond id :existing? true})]
         (.set bond-hover-previews document [key preview])
         preview))))
 
@@ -2475,15 +2478,13 @@
   (when (= :bond (:tool state))
     (when-let [point (pointer-position state)]
       (let [[kind id :as target] (:hover state)
-            {:keys [order display] :as properties} (:bond-properties state {:order 1 :display :solid})]
+            {:keys [display] :as properties} (:bond-properties state {:order 1 :display :solid})]
         (case kind
           :nodes (let [next (construction/sprout-bond base id properties)
                        bond (first (remove (:bonds base) (keys (:bonds next))))]
                    (when bond {:document (colour-new-items state base next) :bond bond}))
-          :bonds (cond
-                   (and (directional-brush? display) (not (brush-reversal base target display)))
-                   (changed-bond-preview base id (brush-click-properties base id point properties))
-                   (= order 2) (changed-bond-preview base id properties))
+          :bonds (when-not (brush-reversal base target display)
+                   (changed-bond-preview base id (brush-click-properties base id point properties)))
           nil)))))
 
 (defn bond-hover-preview [state]
@@ -3132,6 +3133,7 @@
             (assoc state :cursor point :symbol-hover symbol
                    :ring-interior-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
+          :bond (assoc state :cursor point :hover (target state point) :message nil)
           :text (assoc state :cursor point :hover (target state point true) :message nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
