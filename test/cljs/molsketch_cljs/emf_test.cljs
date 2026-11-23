@@ -66,19 +66,29 @@
            [(get-in marker [:style :fill]) (get-in stroke [:style :stroke]) (get-in fill [:style :fill])]))
     (is (= [8 8 12 12] (emf-svg/path-bounds (:matrix marker) (:segments marker))))))
 
-(deftest a-marker-with-gradient-context-paint-keeps-the-shaft
+(deftest a-context-gradient-keeps-the-shafts-paint-coordinates
   (let [warnings (volatile! [])
         scene (emf-svg/scene
                [:g
                 [:defs
                  [:linearGradient {:id "ink"} [:stop {:stop-color "#407d88"}]
                   [:stop {:offset 1 :stop-color "#346661"}]]
-                 [:marker {:id "head"} [:path {:d "M0 0 L3 1 L0 2 Z" :fill "context-stroke"}]]]
-                [:path {:d "M6 10 L46 18" :fill "none" :stroke "url(#ink)" :marker-end "url(#head)"}]]
-               #(vswap! warnings conj %) (constantly {}))]
-    (is (= ["SVG marker context paint from gradients or patterns"] @warnings))
-    (is (= 1 (count scene)))
-    (is (some? (get-in scene [0 :style :stroke-gradient])))))
+                 [:marker {:id "head" :viewBox "0 0 6 4" :refX 6 :refY 2 :orient "auto"}
+                  [:path {:d "M0 0 L6 2 L0 4 Z" :fill "context-stroke"}]]]
+                [:g {:transform "translate(18 3) scale(.8 1.2)"}
+                 [:path {:d "M6 10 L46 18" :fill "none" :stroke "url(#ink)" :marker-end "url(#head)"}]]]
+               #(vswap! warnings conj %) (constantly {}))
+        [shaft frame] scene
+        [marker] (:items frame)
+        brush (get-in shaft [:style :stroke-gradient])
+        inherited (get-in marker [:style :fill-gradient])
+        world (fn [part paint] (emf-svg/multiply (:matrix part) (:matrix paint)))]
+    (is (empty? @warnings))
+    (is (= 2 (count scene)))
+    (is (= :clip (:kind frame)))
+    (is (seq (:stops inherited)))
+    (is (= (dissoc brush :matrix) (dissoc inherited :matrix)))
+    (is (every? #(< (abs %) 1e-9) (map - (world shaft brush) (world marker inherited))))))
 
 (deftest enhanced-metafile-retains-vector-artwork
   (let [from [36 0] to [80 0]

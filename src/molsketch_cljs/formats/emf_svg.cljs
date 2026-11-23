@@ -169,16 +169,24 @@
 (defn- alpha [value]
   (if (nil? value) 1 (length-in value 1)))
 
-(defn- paint-source [{:keys [style context-paint]} key]
-  (let [source (style key)]
-    (case (some-> source str/lower-case)
-      "currentcolor" (:color style)
-      "context-fill" (:fill context-paint)
-      "context-stroke" (:stroke context-paint)
+(defn- paint-owner [context key]
+  (let [parent-key (case (some-> (get-in context [:style key]) str/lower-case)
+                     "context-fill" :fill
+                     "context-stroke" :stroke
+                     nil)]
+    (if parent-key
+      (when-let [parent (:context-paint context)]
+        (recur parent parent-key))
+      [context key])))
+
+(defn- paint-source [[owner key]]
+  (let [source (get-in owner [:style key])]
+    (if (= "currentcolor" (some-> source str/lower-case))
+      (get-in owner [:style :color])
       source)))
 
 (defn- paint-colour [{:keys [style warn!] :as context} key]
-  (let [source (paint-source context key)
+  (let [source (paint-source (paint-owner context key))
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (when (and source (not= "none" source) (pos? opacity))
       (let [paint (colour/colord source)]
@@ -235,13 +243,11 @@
       (throw (ex-info "SVG radial gradients with focal circles outside the outer circle" {})))
     [[from start] [to end]]))
 
-(defn- gradient-paint [{:keys [ids viewport style]} id segments key]
+(defn- gradient-paint [{:keys [ids viewport]} id segments]
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
         spread (:spreadMethod attrs "pad")]
     (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "auto"} interpolation))
       (throw (ex-info "unsupported SVG gradient settings" {})))
-    (when (< (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key))) 1)
-      (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
     (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
           [w h :as space] (if object-space? [1 1] viewport)
           geometry (if (= tag :radialGradient)
@@ -309,28 +315,39 @@
         (when-not (inverse matrix) (throw (ex-info "singular SVG pattern transforms" {})))
         {:matrix matrix :size size :items (with-clip content (:clip-path attrs) #(child-items % items))}))))
 
-(defn- path-paint [{:keys [style warn! ids] :as context} segments key]
-  (let [[_ id] (some->> (paint-source context key) (re-matches #"url\(#([^)]+)\)"))
+(defn- paint-in-frame [origin destination paint]
+  (when paint
+    (if (identical? origin destination)
+      paint
+      (when-let [local (inverse (:matrix destination))]
+        ;; Keep the host's paint fixed on the page as the marker rotates or scales.
+        (let [to-local (multiply local (:matrix origin))]
+          (update paint :matrix #(multiply to-local %)))))))
+
+(defn- path-paint [{:keys [style warn!] :as context} key]
+  (let [[owner :as reference] (paint-owner context key)
+        [_ id] (some->> (paint-source reference) (re-matches #"url\(#([^)]+)\)"))
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (if (and id (pos? opacity))
       (try
-        (cond
-          (#{"context-stroke" "context-fill"} (some-> (style key) str/lower-case))
-          (do (warn! "SVG marker context paint from gradients or patterns") nil)
-          (= :pattern (first (get-in ids [id :node])))
-          (when-let [pattern (pattern-paint context id segments opacity)]
-            {(keyword (str (name key) "-pattern")) pattern})
-          :else (when-let [gradient (gradient-paint context id segments key)]
-                  {(keyword (str (name key) "-gradient")) gradient}))
+        (let [segments (:paint-segments owner)
+              pattern? (= :pattern (first (get-in owner [:ids id :node])))
+              paint (if pattern?
+                      (pattern-paint owner id segments opacity)
+                      (do (when (< opacity 1)
+                            (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
+                          (gradient-paint owner id segments)))]
+          (when-let [local (paint-in-frame owner context paint)]
+            {(keyword (str (name key) (if pattern? "-pattern" "-gradient"))) local}))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error))
           nil))
       (when-let [colour (paint-colour context key)] {key colour}))))
 
-(defn- path-style [{:keys [style viewport warn!] :as context} attrs segments]
+(defn- path-style [{:keys [style viewport warn!] :as context} attrs]
   (let [scale (/ (v/len viewport) (js/Math.sqrt 2))
         width (length-in (:stroke-width style) scale)
-        stroke (when (pos? width) (path-paint context segments :stroke))
+        stroke (when (pos? width) (path-paint context :stroke))
         dash (:stroke-dasharray style)
         dash (when (and stroke dash (not= dash "none"))
                (mapv #(length-in % scale) (str/split dash #"[\s,]+")))
@@ -339,7 +356,7 @@
         path-length (when-let [length (:pathLength attrs)] (length-in length 1))]
     (when (and dash (= 0 path-length))
       (warn! "SVG dashes with a zero pathLength"))
-    (merge (path-paint context segments :fill) stroke
+    (merge (path-paint context :fill) stroke
            {:stroke-width width :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
             :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
             :stroke-dasharray dash :stroke-dashoffset (length-in (:stroke-dashoffset style) scale)
@@ -466,8 +483,7 @@
                                     (apply translation (v/invert reference)))
                     content (assoc context :matrix (multiply local mapped) :viewport [vw vh]
                                    :style (merge default-style style) :visiting (conj visiting id)
-                                   :context-paint {:fill (paint-source context :fill)
-                                                   :stroke (paint-source context :stroke)})
+                                   :context-paint context)
                     items (with-clip content (:clip-path attrs) #(child-items % children))]
                 (when (pos? (alpha (:opacity attrs)))
                   (when (< (alpha (:opacity attrs)) 1) (warn! "partial SVG opacity"))
@@ -607,7 +623,8 @@
         (walk context node)))))
 
 (defn- shape-items [{:keys [style matrix measure? clip-shape?] :as context} attrs segments marked?]
-  (let [paint (when-not (or measure? clip-shape?) (path-style context attrs segments))
+  (let [context (assoc context :paint-segments segments)
+        paint (when-not (or measure? clip-shape?) (path-style context attrs))
         path {:kind :path :matrix matrix :style paint :segments segments}
         fills [:fill :fill-gradient :fill-pattern]
         strokes [:stroke :stroke-gradient :stroke-pattern]

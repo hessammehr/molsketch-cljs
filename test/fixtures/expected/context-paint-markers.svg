@@ -1,0 +1,27 @@
+<svg height="147pt" viewBox="-6 -6 204 147" width="204pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="180" viewBox="0 0 256 180" width="256" x="0" y="0">
+  <defs>
+    <linearGradient gradientUnits="userSpaceOnUse" id="svg-artwork--1-0" x1="22" x2="225" y1="0" y2="0">
+      <stop stop-color="#407d88"></stop>
+      <stop offset=".5" stop-color="#d19343"></stop>
+      <stop offset="1" stop-color="#746595"></stop>
+    </linearGradient>
+    <linearGradient gradientTransform="rotate(25 .5 .5)" id="svg-artwork--1-1">
+      <stop stop-color="#346661"></stop>
+      <stop offset="1" stop-color="#c97764"></stop>
+    </linearGradient>
+    <pattern height="8" id="svg-artwork--1-2" patternTransform="rotate(25)" patternUnits="userSpaceOnUse" width="8">
+      <path d="M0 0H4V8H0Z" fill="#5183ae"></path>
+    </pattern>
+    <marker id="svg-artwork--1-3" markerHeight="24" markerUnits="userSpaceOnUse" markerWidth="34" orient="auto-start-reverse" refX="17" refY="12" viewBox="0 0 34 24">
+      <path d="M1 3 34 12 1 21 9 12Z" fill="context-stroke"></path>
+    </marker>
+    <marker id="svg-artwork--1-4" markerHeight="8" markerWidth="8" orient="auto" refX="8" refY="8" viewBox="0 0 16 16">
+      <path d="M0 8 8 0 16 8 8 16Z" fill="context-fill" stroke="context-stroke" stroke-width="1.2"></path>
+    </marker>
+  </defs>
+  <path d="M22 57 Q70 21 112 47 T214 41" fill="none" marker-end="url(#svg-artwork--1-3)" marker-mid="url(#svg-artwork--1-3)" stroke="url(#svg-artwork--1-0)" stroke-width="3"></path>
+  <g transform="translate(12 1) scale(.93 1.08)">
+    <path d="M25 107 Q70 65 128 93 T218 84 L218 103 Q168 132 130 108 T25 127Z" fill="url(#svg-artwork--1-1)" marker-mid="url(#svg-artwork--1-4)" stroke="#346661" stroke-width="2"></path>
+  </g>
+  <path d="M27 153 Q72 136 125 150 T216 149" fill="none" marker-end="url(#svg-artwork--1-3)" marker-mid="url(#svg-artwork--1-3)" stroke="url(#svg-artwork--1-2)" stroke-width="5"></path>
+</svg></g></g></svg>

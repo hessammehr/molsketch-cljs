@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="180" viewBox="0 0 256 180">
+  <defs>
+    <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="22" y1="0" x2="225" y2="0">
+      <stop stop-color="#407d88"/>
+      <stop offset=".5" stop-color="#d19343"/>
+      <stop offset="1" stop-color="#746595"/>
+    </linearGradient>
+    <linearGradient id="box-shade" gradientTransform="rotate(25 .5 .5)">
+      <stop stop-color="#346661"/>
+      <stop offset="1" stop-color="#c97764"/>
+    </linearGradient>
+    <pattern id="hatch" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(25)">
+      <path d="M0 0H4V8H0Z" fill="#5183ae"/>
+    </pattern>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="34" markerHeight="24"
+            viewBox="0 0 34 24" refX="17" refY="12" orient="auto-start-reverse">
+      <path d="M1 3 34 12 1 21 9 12Z" fill="context-stroke"/>
+    </marker>
+    <marker id="diamond" markerWidth="8" markerHeight="8" viewBox="0 0 16 16"
+            refX="8" refY="8" orient="auto">
+      <path d="M0 8 8 0 16 8 8 16Z" fill="context-fill" stroke="context-stroke" stroke-width="1.2"/>
+    </marker>
+  </defs>
+  <path d="M22 57 Q70 21 112 47 T214 41" fill="none" stroke="url(#spectrum)"
+        stroke-width="3" marker-mid="url(#arrow)" marker-end="url(#arrow)"/>
+  <g transform="translate(12 1) scale(.93 1.08)">
+    <path d="M25 107 Q70 65 128 93 T218 84 L218 103 Q168 132 130 108 T25 127Z"
+          fill="url(#box-shade)" stroke="#346661" stroke-width="2" marker-mid="url(#diamond)"/>
+  </g>
+  <path d="M27 153 Q72 136 125 150 T216 149" fill="none" stroke="url(#hatch)" stroke-width="5"
+        marker-mid="url(#arrow)" marker-end="url(#arrow)"/>
+</svg>

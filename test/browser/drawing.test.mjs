@@ -1019,6 +1019,11 @@ test("export SVG arrowheads and vertex marks as vectors beside editable chemistr
   fillColours: [0x887d40, 0x616634, 0x3856a6, 0x956574],
 }));
 
+test("export SVG markers with their context gradient and pattern as vectors", t => checkVectorClipExport(t, {
+  fixture: "context-paint-markers.svg", filename: "Benzene with contextual marker paint",
+  sourceSelector: 'marker path[fill="context-stroke"]', clipCount: 10, fillColours: [0xae8351], minimumColours: 70,
+}));
+
 test("pick the painted SVG arrow mark and reach chemistry through the surrounding gap", async t => {
   const { page, canvas, tool, drag, countBonds } = await drawing(t);
   await tool("Bond");
