@@ -85,8 +85,8 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `remove-linker` | Remove a neutral `atom` between two plain single bonds and reconnect its neighbours. A chain keeps the larger branch stationary. An eligible convex ring of at least four atoms contracts and carries its branches, double bonds and fill. For a chain or unfused ring, optionally set `fixed` to a neighbouring atom ID or alias. An outer ring fused along one edge keeps both shared atoms fixed. `id` aliases the reconnected bond, which becomes selected. Choose a linker clear of mechanism-arrow attachments and repeat units. |
 | `hydrogens` | `mode:explicit\|collapse` and optional `items`. Use selected atoms or both ends of selected bonds. With an empty selection, operates on the drawing. Collapse retains isotopic, mapped and arrow-attached hydrogens. |
 | `flip-alkene` | Double `bond` ID or alias and optional `fixed` atom ID or alias. Flips assigned E/Z geometry on a non-ring carbon double bond with substituents on both ends. |
-| `scale` | positive `factor`, optional `items`, `center` |
-| `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. |
+| `scale` | positive `factor`, optional `items` and `center`. Use `allow-overlap:true` to allow a carried mechanism arrow to cross nearby artwork. |
+| `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. `allow-overlap:true` allows deliberate crossings by carried mechanism arrows. |
 | `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |

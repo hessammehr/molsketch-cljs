@@ -312,7 +312,7 @@
           factor (if (= :length mode) (/ (:length target) length) 1)
           reach (-> axis (v/rotate-degrees turn) (v/scale (* factor 0.8)))
           aligned (cond
-                    (> (abs (- factor 1)) 1e-9) (scale document selected factor midpoint stationary)
+                    (> (abs (- factor 1)) 1e-9) (scale document selected factor midpoint {:stationary stationary})
                     (> (abs turn) 1e-9) (rotate document selected turn midpoint {:stationary stationary})
                     :else document)]
       (cond-> {:document aligned :selection selected :reference-bond (:ends target)
@@ -1042,16 +1042,18 @@
                       (update :wrap-width captions/scaled-wrap-width factor))))
         (transform-artwork document (transform-items document selection stationary) resize stationary)))))
 
-(defn scale [document selection factor origin & [stationary]]
-  (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor origin stationary)
-                                              {:require-clearance? true}))
+(defn scale [document selection factor origin & [{:keys [stationary allow-overlap?]}]]
+  (let [scaled (scale-artwork document selection factor origin stationary)
+        fitted (mechanism-arrows/refit-transformed-anchors document scaled {:require-clearance? true})]
+    (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document fitted))
+    fitted))
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
         attached (m/attached-bracket-items document (m/selection-nodes document selection))]
     (center (bounds document (into selection attached)))))
 
-(defn transform [document selection {:keys [at angle factor] :or {angle 0 factor 1}}]
+(defn transform [document selection {:keys [at angle factor allow-overlap?] :or {angle 0 factor 1}}]
   (let [selection (m/expand-selection document selection)
         pivot (placement-center document selection)
         scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot nil))
@@ -1061,7 +1063,7 @@
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
     (let [moved (if (every? zero? delta) result (translate result selection delta {:allow-overlap? true}))
           final (mechanism-arrows/refit-transformed-anchors document moved {:require-clearance? true})]
-      (mechanism-arrows/check-moved-arrow-clearance document final)
+      (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document final))
       final)))
 
 (defn- box-frame [[l t r b :as box] zoom pair & [to-world grip-operation]]

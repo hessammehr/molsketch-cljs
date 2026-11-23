@@ -377,14 +377,14 @@
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
    "translate" [:items :delta :follow-conditions :allow-overlap] "rotate" [:items :center :angle :allow-overlap]
-   "scale" [:items :center :factor]
+   "scale" [:items :center :factor :allow-overlap]
    "rotate-branch" [:bond :fixed :angle :allow-overlap]
    "reflect-branch" [:bond :fixed]
    "resize-bond" [:bond :fixed :length]
    "insert-bond-atom" [:bond :element :fixed :bend :id]
    "remove-linker" [:atom :fixed :id]
    "flip-alkene" [:bond :fixed]
-   "transform" [:items :at :angle :factor]
+   "transform" [:items :at :angle :factor :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
@@ -847,15 +847,20 @@
                        (assoc context :document (:preview side)))))))
       "scale" (let [selection (targets context command)
                     origin (some-> (:center command) point)
-                    factor (finite-number (:factor command) "Scale")]
+                    factor (finite-number (:factor command) "Scale")
+                    allow-overlap? (:allow-overlap command false)]
                 (require! (pos? factor) "Scale must be positive")
-                (update context :document arrange/scale selection factor origin))
+                (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                (update context :document arrange/scale selection factor origin {:allow-overlap? allow-overlap?}))
       "transform" (let [selection (targets context command)
                         angle (finite-number (:angle command 0) "Angle")
                         factor (finite-number (:factor command 1) "Scale")
-                        at (when (contains? command :at) (point (:at command)))]
+                        at (when (contains? command :at) (point (:at command)))
+                        allow-overlap? (:allow-overlap command false)]
                     (require! (pos? factor) "Scale must be positive")
-                    (update context :document arrange/transform selection {:at at :angle angle :factor factor}))
+                    (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                    (update context :document arrange/transform selection {:at at :angle angle :factor factor
+                                                                            :allow-overlap? allow-overlap?}))
       "duplicate" (let [[document selection] (arrange/duplicate document (targets context command)
                                                                 (point (:offset command (vec (repeat 2 (get-in document [:style :bond-length]))))))]
                     (assoc context :document document :selection selection))

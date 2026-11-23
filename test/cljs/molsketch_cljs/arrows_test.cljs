@@ -158,8 +158,10 @@
         fitted (mechanism-arrows/attach-end document tailed :to (mechanism-arrows/attached-contact document (:to tailed) to))
         drawing (assoc-in document [:objects 7] fitted)
         items (m/all-items drawing)
-        scaled (arrange/scale drawing items 0.7 [80 70])]
+        scaled (arrange/scale drawing items 0.7 [80 70] {:allow-overlap? true})]
     (is (= {:from from :to to} (:anchors fitted) (get-in scaled [:objects 7 :anchors])))
+    (is (thrown-with-msg? js/Error #"The mechanism arrow would cross an atom label"
+                          (arrange/scale drawing items 0.7 [80 70])))
     (is (thrown-with-msg? js/Error #"Leave more space" (arrange/scale drawing items 0.02 [80 70])))
     (is (thrown-with-msg? js/Error #"Leave more space" (arrange/transform drawing items {:factor 0.02})))))
 

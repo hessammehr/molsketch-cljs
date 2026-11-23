@@ -3205,7 +3205,7 @@
       (try
         (let [preview (case operation
                         :rotate (arrange/rotate base selection value pivot {:allow-overlap? (:align modifiers)})
-                        :scale (arrange/scale base selection value pivot)
+                        :scale (arrange/scale base selection value pivot {:allow-overlap? (:align modifiers)})
                         :wrap (arrange/wrap-caption base selection value)
                         :stretch (brackets/stretch-pair base (:pair frame) value pivot)
                         :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot))]
@@ -3678,20 +3678,28 @@
       (throw (ex-info (if (= :percent field) "Enter a scale greater than 0%." "Enter a finite number.") {:field field})))
     value))
 
-(defn preview-transform-edit [state field input]
-  (let [{:keys [base selection fields] :as draft} (:transform-edit state)
-        fields (assoc fields field input)
-        draft (-> draft (assoc :fields fields) (dissoc :preview :error :error-field))]
+(defn- preview-transform-draft [state {:keys [base selection fields allow-overlap?] :as draft} field]
+  (let [draft (dissoc draft :preview :error :error-field :obstacles)]
     (try
       (let [{:keys [x y angle percent]} fields
             at [(transform-number :x x) (transform-number :y y)]
             angle (transform-number :angle angle)
             factor (/ (transform-number :percent percent) 100)]
-        (assoc state :transform-edit (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor}))))
+        (assoc state :transform-edit
+               (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor
+                                                                       :allow-overlap? allow-overlap?}))))
       (catch :default error
-        (let [{:keys [feature] marked-field :field} (ex-data error)]
+        (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]
           (assoc state :transform-edit (assoc draft :error (.-message error)
+                                                   :obstacles obstacles
                                                    :error-field (or marked-field (when (= :mechanism-clearance feature) field)))))))))
+
+(defn preview-transform-edit [state field input]
+  (preview-transform-draft state (assoc-in (:transform-edit state) [:fields field] input) field))
+
+(defn allow-transform-overlap [state allow?]
+  (let [draft (:transform-edit state)]
+    (preview-transform-draft state (assoc draft :allow-overlap? allow?) (:error-field draft))))
 
 (defn begin-transform-edit [state]
   (let [state (cancel state)

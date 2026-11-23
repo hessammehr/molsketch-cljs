@@ -52,6 +52,27 @@
       (is (= (stationary document) (stationary placed)))
       (is (= (:anchors arrow) (:anchors (rotated-arrow placed)))))))
 
+(deftest scaling-checks-the-paint-of-a-carried-mechanism-arrow
+  (let [path "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"
+        document (cdxml/read (fs/readFileSync path "utf8"))
+        [id arrow] (first (:objects document))
+        atoms (into #{} (mapcat #(m/component document %))
+                    (m/selection-nodes document (map :item (vals (:anchors arrow)))))
+        selected (m/molecular-items document atoms)
+        pivot (arrange/placement-center document selected)
+        enlarged (arrange/scale document selected 3 pivot {:allow-overlap? true})
+        clear (arrange/scale document selected 1.3 pivot)
+        arrow-in #(get-in % [:objects id])
+        stationary #(apply dissoc (:nodes %) atoms)]
+    (is (= #{[:charges 9]} (mechanism-arrows/new-obstructions document arrow enlarged (arrow-in enlarged))))
+    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (arrow-in clear))))
+    (is (= (:anchors arrow) (:anchors (arrow-in enlarged)) (:anchors (arrow-in clear))))
+    (is (= (stationary document) (stationary enlarged) (stationary clear)))
+    (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a charge sign"
+                          (arrange/scale document selected 3 pivot)))
+    (is (thrown-with-msg? js/Error #"Leave more space"
+                          (arrange/scale document selected 0.02 pivot {:allow-overlap? true})))))
+
 (deftest atom-alignment-moves-the-entire-group-on-one-axis
   (let [document (-> ethanol
                      (assoc-in [:nodes 6] {:elem :N :pos [90 23]})

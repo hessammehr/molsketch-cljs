@@ -26,6 +26,14 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest scale-and-transform-accept-an-explicit-arrow-overlap-override
+  (let [context {:document ethanol :selection (m/all-items ethanol) :ids {}}]
+    (doseq [op ["scale" "transform"]
+            :let [command {:op op :factor 1.3}]]
+      (is (= (agent/execute context command) (agent/execute context (assoc command :allow-overlap true))))
+      (is (thrown-with-msg? js/Error #"allow-overlap must be true or false"
+                            (agent/execute context (assoc command :allow-overlap "true")))))))
+
 (deftest match-caption-size-preserves-the-relative-type-and-wrap-width
   (let [title {:kind :text :pos [20 12] :text-anchor "end" :rotation 15 :wrap-width 85
                :wrap-breaks [5] :style {:font-size 8 :line-spacing 12 :color "#367d80"}

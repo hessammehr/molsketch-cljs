@@ -240,7 +240,7 @@
 :where(.molsketch-editor) :is(.atom-editor, .atom-label-settings) label span { display: block; margin-bottom: 5px; color: #526865; }
 :where(.molsketch-editor) :is(.atom-editor, .atom-label-settings) :is(input:not([type=checkbox]), select) { width: 100%; min-width: 0; padding: 7px; border: 1px solid #d5ded9; border-radius: 4px; background: white; color: inherit; font: inherit; }
 :where(.molsketch-editor) .atom-properties { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-:where(.molsketch-editor) .atom-hydrogens { display: flex; align-items: center; gap: 6px; margin: 14px 0; }
+:where(.molsketch-editor) :is(.atom-hydrogens, .transform-overlap) { display: flex; align-items: center; gap: 6px; margin: 14px 0; }
 :where(.molsketch-editor) .atom-typography { margin: 0 0 12px; }
 :where(.molsketch-editor) .atom-typography summary { cursor: pointer; }
 :where(.molsketch-editor) .atom-typography .atom-properties { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }

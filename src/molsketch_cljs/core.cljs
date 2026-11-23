@@ -1481,6 +1481,7 @@
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
+                               (get-in state [:transform-edit :obstacles])
                                (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))]
      (case kind
        :bonds ^{:key item} [:g {:data-curve-bond id} (bond-highlight document id "#A86B00")]
@@ -2264,7 +2265,7 @@
   (swap! app-state (if apply? editor/apply-transform-edit editor/cancel))
   (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))
 
-(defn transform-editor [{:keys [app-state] :as session} {:keys [fields preview error error-field]}]
+(defn transform-editor [{:keys [app-state] :as session} {:keys [fields preview error error-field obstacles allow-overlap?]}]
   [:form.atom-editor.transform-editor
    {:role "dialog" :aria-label "Transform selection"
     :on-submit #(do (.preventDefault %) (finish-transform! session true))
@@ -2277,6 +2278,11 @@
                               :aria-invalid (= error-field field)
                               :on-change #(swap! app-state editor/preview-transform-edit field (.-value (.-target %)))}]])]
    (when error [:p.atom-error {:role "alert"} error])
+   (when (or (seq obstacles) allow-overlap?)
+     [:label.transform-overlap
+      [:input {:type "checkbox" :checked (boolean allow-overlap?)
+               :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
+      "Allow arrow overlap"])
    [:div.atom-actions
     [:button {:type "button" :on-click #(finish-transform! session false)} "Cancel"]
     [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])

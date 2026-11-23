@@ -27693,6 +27693,133 @@ test("rotate both ends of a mechanism arrow clear of a stationary bond", async t
   }
 });
 
+test("scale an attached mechanism arrow clear of a stationary bond", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const donor = [350, 325], carbon = [535, 325], oxygen = [535, 289];
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await tool("Bond");
+  await drag(carbon, [504, 343]);
+  await drag(carbon, [566, 343]);
+  await drag([319, 343], donor);
+  await tool("Select");
+  for (const [at, key] of [[oxygen, "o"], [donor, "o"], [donor, "-"]]) {
+    await page.mouse.move(...await point(at));
+    await canvas.press(key);
+  }
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("-28");
+  await drag(donor, carbon);
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  await shaft.waitFor();
+  const originalPath = await shaft.getAttribute("d");
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  const centre = async locator => {
+    const r = await locator.boundingBox();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  };
+  const selectBoth = async () => {
+    await tool("Select");
+    await page.mouse.dblclick(...await point([535, 300]));
+    await page.keyboard.down("Shift");
+    await page.mouse.dblclick(...await point([319, 343]));
+    await page.keyboard.up("Shift");
+    await page.waitForFunction(() => document.querySelector("[data-transform-frame] polygon")?.getBoundingClientRect().width > 200);
+    return centre(frame);
+  };
+  const pivot = await selectBoth();
+  const midpoint = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [x, y] = pivot.map((c, i) => c + 1.85 * (midpoint[i] - c));
+  const [left, top] = await point([0, 0]);
+  await tool("Bond");
+  await drag([x - left, y - top - 16], [x - left, y - top + 20]);
+  await countBonds(5);
+  const originalBonds = await lineGeometry(canvas);
+
+  await selectBoth();
+  const blocked = canvas.locator("[data-curve-bond] line").first();
+  const grip = await centre(canvas.locator('[data-transform-handle="1"]'));
+  const changeScale = factor => page.mouse.move(...pivot.map((c, i) => c + factor * (grip[i] - c)));
+  const begin = async () => {
+    await page.keyboard.down("Alt");
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await changeScale(1.85);
+    await blocked.waitFor({ state: "attached" });
+  };
+  const release = async () => {
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+  };
+  await begin();
+  await status.getByText(/The mechanism arrow would cross a bond.*allows overlap/).waitFor();
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+  await screenshot(page, "mechanism-scale-blocked.png");
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await status.getByText("Scale 185%", { exact: true }).waitFor();
+  assert.notEqual(await shaft.getAttribute("d"), originalPath);
+  await page.keyboard.up("Control");
+  await blocked.waitFor({ state: "attached" });
+  await release();
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+
+  await begin();
+  await changeScale(1.3);
+  await blocked.waitFor({ state: "detached" });
+  await status.getByText("Scale 130%", { exact: true }).waitFor();
+  const scaled = await lineGeometry(canvas);
+  assert.notDeepEqual(scaled.slice(0, -1), originalBonds.slice(0, -1));
+  assert.deepEqual(scaled.at(-1), originalBonds.at(-1));
+  await release();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+
+  await selectBoth();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Arrange selection").selectOption("transform");
+  const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const override = transform.getByRole("checkbox", { name: "Allow arrow overlap" });
+  await transform.getByRole("spinbutton", { name: "Scale (%)" }).fill("185");
+  await blocked.waitFor({ state: "attached" });
+  assert.equal(await transform.getByRole("button", { name: "Apply" }).isDisabled(), true);
+  await override.click();
+  await blocked.waitFor({ state: "detached" });
+  assert.equal(await override.isChecked(), true);
+  assert.notEqual(await shaft.getAttribute("d"), originalPath);
+  await override.click();
+  await blocked.waitFor({ state: "attached" });
+  assert.equal(await override.isChecked(), false);
+  await transform.getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), scaled);
+  await screenshot(page, "mechanism-scale-clear.png");
+
+  const save = format => saveChainFixture(page, tools, "scaled-mechanism-clear-of-bond", format);
+  const length = await shaft.evaluate(path => path.getTotalLength());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(5);
+    near(await shaft.evaluate(path => path.getTotalLength()), length, 0.05);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CC(C)=O.C[O-]");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const tags = [...xml.getElementsByTagName("arrow")[0].getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+  }
+});
+
 async function checkMechanismBend(t, obstacle) {
   const context = await drawing(t);
   const { page, canvas, tools, tool, point, drag, click, countBonds } = context;
