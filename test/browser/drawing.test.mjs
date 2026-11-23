@@ -8897,6 +8897,96 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   }
 });
 
+test("round a drawn rectangle directly without moving its frame or reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const status = page.getByRole("status");
+  const frame = layer.locator("[data-shape]");
+  const grip = canvas.locator('[data-transform-handle="round-corners"]');
+  const outline = () => frame.getAttribute("d");
+  const waitForOutline = path => page.waitForFunction(d => document.querySelector("svg.canvas [data-shape]")?.getAttribute("d") === d, path);
+  const segments = path => path.match(/ C /g)?.length ?? 0;
+  const bounds = () => frame.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x, y, width, height];
+  });
+  await tool("Benzene");
+  await click(290, 280);
+  await tool("Ring");
+  await click(600, 280);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([290, 280], [600, 280]);
+  const shaft = layer.locator('path[fill="none"][stroke-width]').first();
+  const arrow = await shaft.getAttribute("d");
+  const bonds = await lineGeometry(canvas);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tools.getByRole("button", { name: "Rectangle", exact: true }).click();
+  await drag([210, 200], [680, 360]);
+  const original = await outline();
+  const frameBounds = await bounds();
+  await tool("Select");
+  await click(445, 200);
+
+  async function round(dx, dy) {
+    const box = await grip.boundingBox();
+    assert.ok(box);
+    const start = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(start[0] + dx, start[1] + dy, { steps: 5 });
+    await status.getByText(/Corner radius/).waitFor();
+  }
+  await grip.waitFor();
+  await round(23, 23);
+  assert.equal(segments(await outline()), 8);
+  assert.deepEqual(await bounds(), frameBounds);
+  await page.keyboard.down("Shift");
+  await status.getByText(/Corner radius 9\.0 pt/).waitFor();
+  await page.keyboard.up("Shift");
+  await canvas.press("Escape");
+  await waitForOutline(original);
+  await page.mouse.up();
+  assert.equal(await outline(), original);
+
+  await round(23, 23);
+  const rounded = await outline();
+  await screenshot(page, "rounded-reaction-frame-preview.png");
+  await page.mouse.up();
+  assert.equal(await outline(), rounded);
+  await round(-70, -70);
+  await page.mouse.up();
+  await waitForOutline(original);
+  await canvas.press("ControlOrMeta+z");
+  await waitForOutline(rounded);
+  await canvas.press("ControlOrMeta+z");
+  await waitForOutline(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForOutline(rounded);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+
+  const save = format => saveChainFixture(page, tools, "rounded-reaction-frame", format);
+  const emf = emfRecords((await save("emf")).buffer);
+  assert.ok(emf.filter(record => record.kind === 5).length >= 8);
+  assert.ok(!emf.some(record => [81, 114].includes(record.kind)));
+  const identity = "c1ccccc1>>C1CCCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal(segments(await outline()), 8);
+    (await bounds()).forEach((value, i) => near(value, frameBounds[i], 0.01));
+    const { buffer } = await save("cdxml");
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    assert.ok([...xml.getElementsByTagName("graphic")].some(element =>
+      element.getAttribute("GraphicType") === "Rectangle" && Number(element.getAttribute("CornerRadius")) > 0));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("draw a frame and a circle with live constraints and reopen the artwork", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const shapes = canvas.locator("[data-shape]");

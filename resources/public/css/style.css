@@ -353,7 +353,7 @@
 :where(.molsketch-editor) .canvas.reaction-pick { cursor: crosshair; }
 
 :where(.molsketch-editor) .transform-grip { pointer-events: all; }
-:where(.molsketch-editor) .rotate-grip { cursor: grab; }
+:where(.molsketch-editor) :is(.rotate-grip, .round-grip) { cursor: grab; }
 :where(.molsketch-editor) .wrap-grip { cursor: ew-resize; }
 :where(.molsketch-editor) .scale-nwse { cursor: nwse-resize; }
 :where(.molsketch-editor) .scale-nesw { cursor: nesw-resize; }

@@ -17,6 +17,7 @@
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as picking]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
@@ -1096,17 +1097,27 @@
              :point (midpoint :point) :anchor (midpoint :anchor) :opposite (midpoint :opposite)}))
         [["top" 1 0 1] ["right" 0 1 2] ["bottom" 1 2 3] ["left" 0 3 0]]))
 
-(defn- artwork-frame [object zoom & [shape-item]]
+(defn- corner-round-grip [object style zoom [w h] to-world]
+  (let [limit (min w h)]
+    (when (and (= :rectangle (:shape object)) (pos? (:line-width style)) (>= (* zoom limit) 18))
+      (let [radius (min limit (shapes/corner-radius-points object style))
+            inset (+ radius (/ 8 zoom))]
+        {:id "round-corners" :operation :round-shape :radius radius :limit limit
+         :point (to-world [(dec (/ inset w)) (dec (/ inset h))])}))))
+
+(defn- artwork-frame [object zoom & [shape-item style]]
   (when-let [{:keys [axes to-world] :as basis} (curves/ellipse-basis object)]
     (let [[w h] (mapv v/len axes)
           frame (box-frame [(- w) (- h) w h] zoom nil
                            (fn [[x y]] (to-world [(/ x w) (/ y h)]))
                            (when shape-item :resize-shape))]
       (if shape-item
-        (-> frame
-            (assoc :shape {:item shape-item :basis basis})
-            (update :handles (fn [handles]
-                               (conj (into (pop handles) (shape-side-grips handles)) (peek handles)))))
+        (let [corner (corner-round-grip object style zoom [w h] to-world)]
+          (-> frame
+              (assoc :shape {:item shape-item :basis basis})
+              (update :handles (fn [handles]
+                                 (conj (cond-> (into (pop handles) (shape-side-grips handles)) corner (conj corner))
+                                       (peek handles))))))
         frame))))
 
 (defn- caption-frame [document {:keys [pos rotation wrap-width text-anchor]
@@ -1144,7 +1155,7 @@
         (> (+ (count ids) (count objects)) 1) (box-frame (bounds document (transform-items document selection)) zoom nil)
         (artwork/embedded? object) (or (artwork-frame object zoom) (box-frame (bounds document selection) zoom nil))
         caption (caption-frame document caption zoom)
-        (= :shape (:kind object)) (or (artwork-frame object zoom [:objects (first objects)])
+        (= :shape (:kind object)) (or (artwork-frame object zoom [:objects (first objects)] (drawing/style document object))
                                       (box-frame (bounds document selection) zoom nil))))))
 
 (defn- bracket-factors [{:keys [axes box lip-width]} zoom from to proportional?]
@@ -1181,6 +1192,12 @@
       (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document resized))
       resized)))
 
+(defn round-shape [document item radius & [{:keys [allow-overlap?]}]]
+  (let [shape (get-in document item)
+        rounded (update-in document item shapes/with-corner-radius (drawing/style document shape) radius)]
+    (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document rounded))
+    rounded))
+
 (defn pointer-rotation [pivot from to minimum-radius]
   (let [initial (v/displacement pivot from)
         offset (v/displacement pivot to)]
@@ -1209,6 +1226,12 @@
       :resize-shape (let [pivot (if alt center opposite)]
                       {:pivot pivot :operation :resize-shape
                        :value (shape-factors (:basis shape) zoom pivot anchor delta shift axis-index)})
+      :round-shape (let [{:keys [axes to-local]} (:basis shape)
+                         local (v/displacement (to-local point) (to-local to))
+                         travel (* 0.5 (reduce + (map * (map v/len axes) local)))
+                         radius (+ (:radius grip) travel)]
+                     {:operation :round-shape
+                      :value (max 0 (min (:limit grip) (if shift (js/Math.round radius) radius)))})
       :wrap (let [{:keys [axis width saved-width centred?]} grip
                   travel (v/inner-product axis delta)
                   resized (+ width (* travel (if centred? 2 1)))]

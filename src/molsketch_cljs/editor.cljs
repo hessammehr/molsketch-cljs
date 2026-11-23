@@ -1573,7 +1573,7 @@
         border (/ transform-outline-width (* 2 zoom))
         offset (v/displacement origin point)]
     (case operation
-      :rotate (<= (v/len offset) (+ half border))
+      (:rotate :round-shape) (<= (v/len offset) (+ half border))
       :wrap (let [[x y] (v/rotate-degrees offset rotation)]
               (<= (v/len [x (max 0 (- (abs y) half))]) (+ (/ half 2) border)))
       (every? #(<= (abs %) (+ half border)) offset))))
@@ -3212,6 +3212,8 @@
                         :scale (arrange/scale base selection value pivot {:allow-overlap? (:align modifiers)})
                         :wrap (arrange/wrap-caption base selection value)
                         :stretch (brackets/stretch-pair base (:pair frame) value pivot)
+                        :round-shape (arrange/round-shape base (get-in frame [:shape :item]) value
+                                                         {:allow-overlap? (:align modifiers)})
                         :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot
                                                            {:allow-overlap? (:align modifiers)}))]
           (update state :gesture assoc :transformation transform :preview preview))
@@ -3235,6 +3237,7 @@
               :wrap (str "Wrap width " value " pt")
               :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
               :resize-shape "Resizing shape · Shift keeps proportions · Alt from centre"
+              :round-shape (str "Corner radius " (.toFixed value 1) " pt · Shift snaps to whole points")
               :scale (str "Scale " (js/Math.round (* value 100)) "%")))))))
 
 (defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift alt]}]

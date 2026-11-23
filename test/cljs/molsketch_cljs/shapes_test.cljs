@@ -22,6 +22,33 @@
 
 (def native-sheet "test/fixtures/native/graphic-controls-native")
 
+(deftest round-corners-in-the-rectangles-own-axes
+  (let [shape (-> (shapes/from-corners :rectangle [0 0] [40 16])
+                  (m/transform-object #(v/rotate-degrees % 27))
+                  (assoc :style {:line-width 1}))
+        item [:objects 1]
+        document (assoc-in m/blank item shape)
+        frame (arrange/selection-frame document #{item} 3)
+        grip (first (filter #(= "round-corners" (:id %)) (:handles frame)))
+        from (:point grip)
+        point (fn [step] (v/translate from (v/rotate-degrees [step step] 27)))
+        change #(arrange/frame-transform frame grip from (point %1) %2)
+        {:keys [value]} (change 4.25 {})
+        rounded (arrange/round-shape document item value)
+        corner (get-in rounded (conj item :corner-radius))]
+    (is (pos? corner))
+    (is (< (abs (- value 4.25)) 1e-9))
+    (is (= 4 (:value (change 4.25 {:shift true}))))
+    (is (zero? (:value (change -10 {}))))
+    (is (< (abs (- (:value (change 20 {})) 8)) 1e-9))
+    (is (= shape (dissoc (get-in rounded item) :corner-radius)))
+    (is (= shape (get-in (arrange/round-shape rounded item 0) item)))
+    (is (= 8 (count (shapes/path (get-in rounded item) (drawing/style rounded shape)))))
+    (doseq [reopened [(-> rounded cdxml/write cdxml/read)
+                      (-> rounded chemdraw/write-binary cdx/read chemdraw/read)]]
+      (is (= corner (get-in reopened (conj item :corner-radius)))))
+    (is (not-any? #(= "round-corners" (:id %)) (:handles (arrange/selection-frame document #{item} 1))))))
+
 (deftest an-unlayered-shape-keeps-the-existing-bond-paint-order
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
                                         3 {:pos [0 10]} 4 {:pos [14 10]}})

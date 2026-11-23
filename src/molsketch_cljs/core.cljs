@@ -1112,6 +1112,10 @@
                          :fill "white" :transform (typography/caption-transform [x y] rotation)
                          :data-transform-handle "wrap"}
                         [:title "Drag to change caption wrap width"]]
+            :round-shape
+            ^{:key id} [:circle.transform-grip.round-grip {:cx x :cy y :r s :fill "#367d80" :stroke "white"
+                                                           :data-transform-handle id}
+                        [:title "Drag to round corners · Shift snaps to whole points"]]
             ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
                                                         :class (scale-grip-class handle)
                                                         :fill "white" :data-transform-handle id}

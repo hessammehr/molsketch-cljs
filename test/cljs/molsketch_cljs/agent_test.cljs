@@ -323,6 +323,21 @@
     (is (thrown-with-msg? js/Error #"nonzero width and height"
                           (agent/execute context (assoc operation :to [42 20]))))))
 
+(deftest shape-commands-round-and-square-rectangles-with-point-dimensions
+  (let [context {:document m/blank :selection #{} :ids {}}
+        create {:op "shape" :shape "rectangle" :from [0 0] :to [40 20] :id "frame"
+                :corner-radius 6.5 :style {:line-width 1}}
+        rounded (agent/execute context create)
+        edit {:op "set-shape" :id "frame" :corner-radius 0}
+        frame (fn [result] (get-in (:document result) (get-in result [:ids "frame"])))]
+    (is (= 650 (:corner-radius (frame rounded))))
+    (is (= 1000 (:corner-radius (frame (agent/execute rounded (assoc edit :corner-radius 20))))))
+    (is (= (dissoc (frame rounded) :corner-radius) (frame (agent/execute rounded edit))))
+    (is (thrown-with-msg? js/Error #"Only rectangles"
+                          (agent/execute context (assoc create :shape "oval"))))
+    (is (thrown-with-msg? js/Error #"nonnegative"
+                          (agent/execute rounded (assoc edit :corner-radius -1))))))
+
 (deftest shape-appearance-is-partial-and-preserves-native-fill-effects
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/closed-curve-fills.cdxml" "utf8"))
         context {:document input :selection #{} :ids {}}

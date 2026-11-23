@@ -33,6 +33,16 @@
      (v/displacement (v/translate u w) center)
      (v/translate center (v/displacement u w))]))
 
+(defn corner-radius-points [shape style]
+  (* 0.01 (:corner-radius shape 0) (:line-width style)))
+
+(defn with-corner-radius [shape style points]
+  (let [{:keys [center major minor]} shape
+        unit (* 0.01 (:line-width style))
+        limit (min (v/distance center major) (v/distance center minor))
+        radius (min 32767 (js/Math.floor (/ limit unit)) (js/Math.round (/ points unit)))]
+    (if (pos? radius) (assoc shape :corner-radius radius) (dissoc shape :corner-radius))))
+
 (defn- rectangle-path [vertices radius]
   (let [previous (cons (peek vertices) vertices)
         following (conj (subvec vertices 1) (first vertices))]
@@ -48,12 +58,12 @@
                           (cons (peek arcs) arcs) arcs)))
       (mapv curves/line vertices following))))
 
-(defn path [{:keys [shape major corner-radius beziers] :or {corner-radius 0} :as object} style]
+(defn path [{:keys [shape major beziers] :as object} style]
   (if (seq beziers)
     (let [start (ffirst beziers) end (peek (peek beziers))]
       (cond-> beziers (not= start end) (conj (curves/line end start))))
     (case shape
-      :rectangle (rectangle-path (corners object) (* 0.01 corner-radius (:line-width style)))
+      :rectangle (rectangle-path (corners object) (corner-radius-points object style))
       :oval (curves/ellipse major major (assoc object :angle 360)))))
 
 (defn bounds-points [object style]

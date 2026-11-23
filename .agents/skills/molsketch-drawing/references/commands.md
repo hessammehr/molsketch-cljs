@@ -66,8 +66,8 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `set-math-formula` | Existing formula `id` or alias. Optional `tex`, `point-size` and `style`. Preserves the centre, rotation and frame scale. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile`. Set `arrow-type` to `none` for a free line, or `wavy` for a wavy line. |
-| `shape` | `shape` of `"rectangle"` or `"oval"`, opposite corners `from` and `to`, optional `id` alias, `style`, and `properties`. |
-| `set-shape` | Existing shape `id` or alias, optional `style` and `properties`. Omitted fields keep their values. Works with imported closed curves. |
+| `shape` | `shape` of `"rectangle"` or `"oval"`, opposite corners `from` and `to`, optional `id` alias, `style`, and `properties`. Rectangles accept a `corner-radius` in points. |
+| `set-shape` | Existing shape `id` or alias, optional `style` and `properties`. For a rectangle, `corner-radius` adjusts the radius in points without resizing the frame. Use zero for square corners. Omitted fields keep their values. Style and properties also work with imported closed curves. |
 | `brackets` | Opposite corners `from` and `to`, optional `shape` of `"square"`, `"round"`, or `"curly"`, optional `id` alias and `style`. Address the pair as a `groups` item. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
 | `attach-arrow` | Free normal, resonance or fishhook arrow `id` and `end` (`from` or `to`). Set `atom` with optional `pair`, or `bond` with optional `fraction`. For a fishhook, `atom` and `electron` attach to the dot's `electron-id` shown in the snapshot. Omit the target to detach at the current position. |
