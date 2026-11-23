@@ -20,6 +20,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reaction-panel :as reaction-panel]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.reactions :as reactions]
@@ -1561,9 +1562,51 @@
                 :bottom (when-not below? (+ (- canvas-height top) 6))
                 :max-height (if reserve (+ room shift) (max 46 room))}}))
 
+(defn- clear-caption-controls [[canvas-width canvas-height] controls [width height] field artwork]
+  (let [gap 6
+        width (min 330 width (- canvas-width (* 2 gap)))
+        height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
+        left-limit (- canvas-width width gap)
+        bottom-limit (- canvas-height gap)
+        [left top right bottom] field
+        x (:left controls)
+        y (if (number? (:top controls))
+            (:top controls)
+            (- canvas-height (:bottom controls) height))
+        padded (mapv #(mapv + % [(- gap) (- gap) gap gap]) (conj artwork field))
+        columns (distinct (map #(max gap (min left-limit %)) [x (- left width gap) (+ right gap) gap left-limit]))
+        near-field? (fn [column row]
+                      (let [horizontal-gap (max 0 (- left column width) (- column right))
+                            vertical-gap (max 0 (- top row height) (- row bottom))]
+                        (< (js/Math.hypot horizontal-gap vertical-gap) (+ height 48))))
+        ;; Each panel can keep its preferred row or sit just beyond an occupied interval.
+        slots (for [column columns
+                    :let [occupied (keep (fn [[l t r b]]
+                                           (when (< (max column l) (min (+ column width) r)) [t b])) padded)
+                          rows (into [y] (mapcat (fn [[t b]] [(- t height) b])) occupied)]
+                    row rows
+                    :when (and (<= gap row (- bottom-limit height))
+                               (near-field? column row)
+                               (not-any? (fn [[t b]] (< (max row t) (min (+ row height) b))) occupied))]
+                {:pos [column row]
+                 :clear [(reduce max gap (keep #(when (<= (second %) row) (second %)) occupied))
+                         (reduce min bottom-limit (keep #(when (>= (first %) row) (first %)) occupied))]})
+        closest (first (sort-by #(v/distance-squared [x y] (:pos %)) slots))]
+    (if closest
+      (let [[column row] (:pos closest)
+            [ceiling floor] (:clear closest)
+            bottom (+ row height)
+            above? (<= bottom (second field))]
+        (assoc controls :left column :max-width width
+               :top (if above? "auto" row)
+               :bottom (when above? (- canvas-height bottom))
+               :max-height (if above? (- bottom ceiling) (- floor row))))
+      controls)))
+
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width rotated-caption
-                                  avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?]}]
+                                  avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?
+                                  control-obstacles]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
@@ -1630,7 +1673,14 @@
                                          [visible-left visible-top])
         {visible-top :top controls :controls}
         (inline-control-position canvas-height visible-top visible-height dock
-                                 {:control-height control-height :prefer-above? prefer-above? :reserve reserve})]
+                                 {:control-height control-height :prefer-above? prefer-above? :reserve reserve})
+        control-width (or control-width 336)
+        controls (assoc controls :left (max 6 (min visible-left (- canvas-width control-width))))
+        controls (if control-obstacles
+                   (clear-caption-controls size controls [control-width control-height]
+                     [visible-left visible-top (+ visible-left visible-width) (+ visible-top visible-height)]
+                     (mapv #(into [] (mapcat screen-point) (partition 2 %)) control-obstacles))
+                   controls)]
     {:clipped? (or (some? fit-width) (< width desired-width) (< height desired-height))
      :fit-wrap? (some? fit-width)
      :text-style style
@@ -1640,7 +1690,7 @@
              :text-align (name alignment) :padding-top (+ 3 extra-top)
              :transform (when rotated-box (str "rotate(" angle "deg)"))
              :transform-origin (when rotated-box (let [[dx dy] (v/displacement [left top] pivot)] (str dx "px " dy "px")))}
-     :controls (assoc controls :left (max 6 (min visible-left (- canvas-width (or control-width 336)))))}))
+     :controls controls}))
 
 (defn- math-input-layout [state {:keys [center id preview tex settings?]}]
   (let [[x y] center
@@ -1804,6 +1854,20 @@
      [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
      [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
 
+(defonce ^:private caption-clearance-cache (js/WeakMap.))
+
+(defn- caption-control-boxes [document edited]
+  (let [[molecules objects]
+        (or (.get caption-clearance-cache document)
+            (let [molecules (vec (vals (reaction-geometry/participant-boxes document)))
+                  objects (into {} (for [id (keys (:objects document))
+                                         :when (not (m/background-artwork? document id))]
+                                     [id (vec (drawing/object-ink-boxes document id))]))
+                  boxes [molecules objects]]
+              (.set caption-clearance-cache document boxes)
+              boxes))]
+    (into molecules cat (vals (dissoc objects edited)))))
+
 (defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition base id preview remove? settings?]}]
   (let [value (captions/text runs)
         display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
@@ -1833,6 +1897,7 @@
                                    {:prefer-above? (= :above (:side condition))
                                     :control-height (if settings? 166 40)
                                     :control-width (if settings? 336 218)
+                                    :control-obstacles (when condition (caption-control-boxes base id))
                                     :reserve-controls? true
                                     :wrap-to-view? true
                                     :wrapped-ink (when condition

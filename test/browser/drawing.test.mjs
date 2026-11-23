@@ -1862,27 +1862,25 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   const settings = dialog.getByRole("button", { name: "Formula settings" });
   await settings.click();
   const size = dialog.getByRole("spinbutton", { name: "Formula size in points" });
+  const previousWidth = await formula.locator("svg").first().getAttribute("width");
   await size.fill("12");
+  await page.waitForFunction(width => {
+    const preview = document.querySelector("[data-math-formula] svg");
+    return preview && preview.getAttribute("width") !== width;
+  }, previousWidth);
   await page.setViewportSize({ width: 360, height: 620 });
   await page.waitForFunction(() => {
-    const formula = document.querySelector("[data-math-formula]").getBoundingClientRect();
+    const canvas = document.querySelector("svg.canvas");
+    const pane = canvas.getBoundingClientRect();
+    const formula = canvas.querySelector("[data-math-formula]").getBoundingClientRect();
     const dialog = document.querySelector('[aria-label="Edit math formula"]');
-    return Array.from(dialog.querySelectorAll(".formula-source, .caption-tools")).every(control => {
+    const inside = box => box.left >= pane.left && box.right <= pane.right &&
+      box.top >= pane.top && box.bottom <= pane.bottom;
+    return inside(formula) && Array.from(dialog.querySelectorAll(".formula-source, .caption-tools")).every(control => {
       const box = control.getBoundingClientRect();
-      return box.top >= formula.bottom || box.bottom <= formula.top;
+      return inside(box) && (box.top >= formula.bottom || box.bottom <= formula.top);
     });
   });
-  const pane = await canvas.boundingBox();
-  const field = await latex.boundingBox();
-  const controls = await dialog.locator(".caption-tools").boundingBox();
-  const equation = await formula.boundingBox();
-  assert.ok(equation.x >= pane.x && equation.x + equation.width <= pane.x + pane.width);
-  for (const box of [field, controls]) {
-    assert.ok(box.x >= pane.x && box.x + box.width <= pane.x + pane.width);
-    assert.ok(box.y >= pane.y && box.y + box.height <= pane.y + pane.height);
-    assert.ok(box.y >= equation.y + equation.height || box.y + box.height <= equation.y,
-      JSON.stringify({ box, equation }));
-  }
   const dimensions = await latex.evaluate(input => ({
     width: input.clientWidth, scrollWidth: input.scrollWidth, height: input.clientHeight, scrollHeight: input.scrollHeight,
   }));
@@ -30803,7 +30801,32 @@ test("place a reaction condition inside the clear space under a neighbouring arr
     "the curve's bounds should reach the row so that its empty interior is tested");
   near(tucked.y, clear.y, 0.05);
   near(tucked.x, clear.x, 0.05);
-  await entry.press("Enter");
+  const checkControls = async () => {
+    const coversDrawing = await canvas.evaluate(svg => {
+      const controls = svg.closest(".canvas-wrap").querySelector(".caption-tools").getBoundingClientRect();
+      return [...svg.querySelectorAll('path[fill="none"][stroke-width], [data-bond] line')].some(path => {
+        const matrix = path.getScreenCTM();
+        const length = path.getTotalLength();
+        for (let i = 0; i <= 40; i++) {
+          const { x, y } = path.getPointAtLength(length * i / 40).matrixTransform(matrix);
+          if (x >= controls.left && x <= controls.right && y >= controls.top && y <= controls.bottom) return true;
+        }
+        return false;
+      });
+    });
+    assert.equal(coversDrawing, false, "text controls should leave neighbouring strokes visible");
+  };
+  const inPlace = await entry.boundingBox();
+  await checkControls();
+  await textSettings(dialog);
+  await dialog.getByRole("combobox", { name: "Condition position" }).waitFor();
+  await checkControls();
+  assert.ok(await dialog.locator(".caption-tools").evaluate(panel => panel.scrollHeight <= panel.clientHeight + 1));
+  const expandedEntry = await entry.boundingBox();
+  near(expandedEntry.x, inPlace.x, 0.05);
+  near(expandedEntry.y, inPlace.y, 0.05);
+  await screenshot(page, "condition-under-neighbouring-curve-settings.png");
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+z");
   await caption.waitFor({ state: "detached" });
