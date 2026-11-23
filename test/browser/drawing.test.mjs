@@ -30751,6 +30751,91 @@ test("place a reaction condition on the side pointed to with Text", async t => {
   }
 });
 
+test("place a reaction condition inside the clear space under a neighbouring arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [145, 525, 905]) await click(x, 350);
+  await tool("5-ring");
+  await drag([516, 319], [516, 282]);
+  await countBonds(22);
+  await tool("Arrow");
+  for (const x of [145, 525]) await drag([x, 350], [x + 380, 350]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  const caption = canvas.getByText("H2O", { exact: true });
+  async function place() {
+    await tool("Text");
+    await page.mouse.click(...midpoint);
+    await entry.fill("H2O");
+    await caption.waitFor();
+    return caption.boundingBox();
+  }
+  async function cancel() {
+    await entry.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await caption.waitFor({ state: "detached" });
+  }
+
+  const clear = await place();
+  await cancel();
+  await tool("Arrow");
+  await drag([423, 322], [249, 322]);
+  await shafts.nth(2).waitFor({ state: "attached" });
+  const crowded = await place();
+  assert.ok(crowded.y + crowded.height < midpoint[1] - 33, "the neighbouring straight stroke needs clearance");
+  await cancel();
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(2).waitFor({ state: "detached" });
+  await arrowStyle(tools, "Curved arrow");
+  await drag([423, 322], [249, 322]);
+  const arch = await shafts.nth(2).evaluate(path => {
+    const { y, bottom } = path.parentElement.getBoundingClientRect();
+    return { y, bottom };
+  });
+  const tucked = await place();
+  await screenshot(page, "condition-under-neighbouring-curve-preview.png");
+  assert.ok(arch.y < clear.y && arch.bottom > clear.y,
+    "the curve's bounds should reach the row so that its empty interior is tested");
+  near(tucked.y, clear.y, 0.05);
+  near(tucked.x, clear.x, 0.05);
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption.waitFor();
+  near((await caption.boundingBox()).y, clear.y, 0.05);
+  await tool("Select");
+  await click(1060, 495);
+  await screenshot(page, "condition-under-neighbouring-curve.png");
+
+  function checkLink(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const [first, second] = Array.from(xml.getElementsByTagName("step"));
+    const id = first.getAttribute("ReactionStepObjectsAboveArrow");
+    const water = Array.from(xml.getElementsByTagName("t")).find(node => node.getAttribute("id") === id);
+    assert.equal(water?.textContent, "H2O");
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    assert.ok(!second.getAttribute("ReactionStepObjectsAboveArrow"));
+    assert.equal(xml.getElementsByTagName("arrow").length, 3);
+  }
+  for (const format of ["cdxml", "svg", "cdx"]) {
+    const file = await saveChainFixture(page, tools, "condition-under-neighbouring-curve", format);
+    if (format === "cdxml") checkLink(file.buffer);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    const reopened = await saveChainFixture(page, tools, `condition-under-neighbouring-curve-${format}`, "cdxml");
+    checkLink(reopened.buffer);
+  }
+});
+
 test("attach a caption by dragging, move its step or side, and reopen its role", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 500], ["5-ring", 820]]) {

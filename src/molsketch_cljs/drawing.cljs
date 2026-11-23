@@ -1665,7 +1665,7 @@
 
 (defn- paint-region [points]
   (let [edges (v/polygon-edges points)]
-    {:box (v/points-box points) :edges edges
+    {:box (v/points-box points) :contours [points] :edges edges
      :boundary (mapv #(vector % (v/segment-box % 0)) edges)}))
 
 (defn arrow-paint-regions [document arrow]

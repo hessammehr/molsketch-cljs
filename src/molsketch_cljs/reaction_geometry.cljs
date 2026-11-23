@@ -231,14 +231,16 @@
 (defn- condition-obstacles [document excluded & [moving-atoms]]
   (let [molecules (for [[atoms box] (participant-boxes document)
                         :when (not (and moving-atoms (every? moving-atoms atoms)))] box)
-        objects (for [[id {:keys [kind]}] (:objects document) :when (not (excluded id))]
-                  (cond
-                    (#{:text :plus :arrow} kind) [{:box (drawing/bounds document [] [id])}]
-                    (and (#{:shape :svg-artwork :raster-artwork :math-formula} kind)
-                         (not (m/background-artwork? document id)))
-                    (if (= :svg-artwork kind)
-                      (drawing/object-ink-regions document id)
-                      (map #(hash-map :box %) (drawing/object-ink-boxes document id)))))]
+        objects (for [[id {:keys [kind] :as object}] (:objects document) :when (not (excluded id))]
+                  (case kind
+                    (:text :plus) [{:box (drawing/bounds document [] [id])}]
+                    :arrow (drawing/arrow-paint-regions document object)
+                    (:shape :svg-artwork :raster-artwork :math-formula)
+                    (when-not (m/background-artwork? document id)
+                      (if (= :svg-artwork kind)
+                        (drawing/object-ink-regions document id)
+                        (map #(hash-map :box %) (drawing/object-ink-boxes document id))))
+                    nil))]
     (concat (map #(hash-map :box %) molecules) (mapcat identity objects))))
 
 (defn- open-condition-row [minimum obstacles]
