@@ -1030,7 +1030,7 @@
                     :objects {2 {:kind :arrow :from [20 20] :to [80 30] :arrow-type :normal}})
         initial (assoc (e/create base) :selection #{[:objects 2]})
         aim [94 39]
-        drag (-> initial (e/pointer-down [79 31] {}) (e/pointer-move aim {}))
+        drag (-> initial (e/pointer-down [79 31] {:alt true}) (e/pointer-move aim {:alt true}))
         preview (e/refresh-modifiers drag {:shift true})
         placed (e/pointer-up preview aim {:shift true})]
     (is (= [95 38] (get-in (e/document drag) [:objects 2 :to])))

@@ -2659,19 +2659,20 @@
     ;; Include the mitered corners at the left and right of a benzene ring.
     (* 1.2 (+ (* 2 bond-length) (/ (* 2 line-width) (js/Math.sqrt 3))))))
 
+(defn- aim-arrow [origin point {:keys [alt align]}]
+  (if (or alt align) point
+    (let [offset (v/displacement origin point)
+          angle (* 15 (js/Math.round (/ (v/angle offset) 15)))]
+      (v/translate origin (v/rotate-degrees [(v/len offset) 0] angle)))))
+
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         type (:arrow-style state :normal)
-        offset (v/displacement start end)
-        length (v/len offset)
-        dragging? (> length (/ 3 (:zoom view)))
+        dragging? (> (v/distance start end) (/ 3 (:zoom view)))
         arrow (cond-> (with-drawing-colour state (arrow-draft type start end))
                 (:arrow-head state) (assoc :head (:arrow-head state)))
-        drawn-end (cond
-                    (not dragging?) (v/translate start [(default-arrow-length base) 0])
-                    (or (:alt modifiers) (:align modifiers)) end
-                    :else (v/translate start (v/rotate-degrees [length 0]
-                                                              (* 15 (js/Math.round (/ (v/angle offset) 15))))))
+        drawn-end (if dragging? (aim-arrow start end modifiers)
+                    (v/translate start [(default-arrow-length base) 0]))
         curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
@@ -2762,9 +2763,13 @@
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base point (:zoom view) (:arrow-type arrow)))
         attached (when contact (mechanism-arrows/attach-end base arrow end contact))
+        fixed ({:from :to :to :from} end)
+        free-end? (and fixed (not reaction-end) (not-any? arrow [:anchors :arc :control :control2 :beziers]))
+        aimed (if (and free-end? (not (:shift modifiers)) (> (* (:zoom view) (v/len delta)) 3))
+                (aim-arrow (arrow fixed) point modifiers) point)
         updated (or attached (if (= end :bend)
                                (bend-arrow base arrow grip point snap (drawing/style base arrow))
-                               (arrows/set-handle arrow end (snap-control arrow end point snap))))
+                               (arrows/set-handle arrow end (snap-control arrow end aimed snap))))
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
@@ -2819,6 +2824,10 @@
                              curve-end? (if (= :fishhook (:arrow-type arrow))
                                           "Drag onto an electron dot, atom, bond or lone pair to attach this end"
                                           "Drag onto an atom, bond or lone pair to attach this end")
+                             (and free-end? (:shift modifiers)) "Axis locked · Release Shift for 15° stops"
+                             (and free-end? (:alt modifiers)) "Free angle · Release Alt to restore the 15° stops"
+                             (and free-end? reaction-context) "15° stops · Alt frees the angle · ⌘/Ctrl links a reaction step"
+                             free-end? "15° stops · Alt or ⌘/Ctrl frees the angle"
                              reaction-context "Drag to move the endpoint · ⌘/Ctrl links a reaction step"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 

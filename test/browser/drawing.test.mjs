@@ -5636,18 +5636,20 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
   await page.keyboard.type(" overnight");
   const final = viewed + " overnight";
   await page.waitForFunction(text => document.querySelector(".caption-input")?.innerText === text, final);
-  const layout = await field.evaluate(input => {
-    const caret = document.getSelection().getRangeAt(0).getBoundingClientRect();
+  await page.waitForFunction(input => {
+    const selection = document.getSelection();
+    if (!selection?.rangeCount) return false;
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
     const box = input.getBoundingClientRect();
     const formatting = input.parentElement.querySelector('[aria-label="Text formatting"]').getBoundingClientRect();
     const painted = Array.from(input.closest(".molsketch-editor").querySelectorAll("svg.canvas [data-bond]"),
       bond => bond.getBoundingClientRect());
-    return { caretVisible: caret.y >= box.y && caret.bottom <= box.bottom + 1,
-      controlsClear: formatting.bottom <= box.y || formatting.y >= box.bottom,
-      reactionClear: [box, formatting].every(area => area.bottom <= Math.min(...painted.map(bond => bond.y)) ||
-        area.y >= Math.max(...painted.map(bond => bond.bottom))) };
-  });
-  assert.deepEqual(layout, { caretVisible: true, controlsClear: true, reactionClear: true });
+    const caretVisible = caret.y >= box.y && caret.bottom <= box.bottom + 1;
+    const controlsClear = formatting.bottom <= box.y || formatting.y >= box.bottom;
+    const reactionClear = [box, formatting].every(area => area.bottom <= Math.min(...painted.map(bond => bond.y)) ||
+      area.y >= Math.max(...painted.map(bond => bond.bottom)));
+    return caretVisible && controlsClear && reactionClear;
+  }, await field.elementHandle());
   await screenshot(page, "caption-wrap-to-pane.png");
   await page.mouse.click(...await point([358, 40]));
   await field.waitFor({ state: "detached" });
@@ -8792,6 +8794,69 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   await page.getByRole("status").getByText(/Opened snapped-arrow-placement.cdxml/).waitFor();
   near((await pose(0))[2], 0, 0.01);
   near((await pose(1))[2], exact, 0.02);
+});
+
+test("aim a free arrow endpoint with the same angle stops as a new arrow", async t => {
+  const { page, canvas, tools, tool, click } = await drawing(t);
+  await tool("Arrow");
+  await click(230, 180);
+  await tool("Select");
+  await click(267, 180);
+  const handles = name => canvas.locator(`[data-arrow-handle=":${name}"]`);
+  const location = name => handles(name).evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const tail = await location("from");
+  const straight = await location("to");
+  const original = await canvas.locator('path[fill="none"][stroke-width]').first().getAttribute("d");
+  const end = [tail[0] + 125, tail[1] + 40];
+  const waitTip = target => page.waitForFunction(([x, y]) => {
+    const circle = document.querySelector('[data-arrow-handle=":to"]');
+    if (!circle) return false;
+    const tip = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return Math.hypot(tip.x - x, tip.y - y) < 0.02;
+  }, target);
+  const snapped = async () => {
+    const tip = await location("to");
+    const [dx, dy] = tip.map((value, i) => value - tail[i]);
+    near(Math.atan2(dy, dx) * 180 / Math.PI, 15, 0.01);
+    near(Math.hypot(dx, dy), Math.hypot(125, 40), 0.02);
+    assert.deepEqual(await location("from"), tail);
+  };
+  await page.mouse.move(...straight);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 6 });
+  await snapped();
+  await page.keyboard.down("Shift");
+  await waitTip([straight[0], end[1]]);
+  await page.keyboard.up("Shift");
+  await page.keyboard.down("Alt");
+  await waitTip(end);
+  await page.keyboard.up("Alt");
+  await page.waitForFunction(([x, y]) => {
+    const circle = document.querySelector('[data-arrow-handle=":to"]');
+    const tip = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return Math.abs(Math.atan2(tip.y - y, tip.x - x) * 180 / Math.PI - 15) < 0.01;
+  }, tail);
+  await snapped();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitTip(straight);
+  await page.mouse.move(...straight);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 6 });
+  await page.mouse.up();
+  await snapped();
+  const { buffer } = await saveChainFixture(page, tools, "aimed-free-arrow-end", "cdxml");
+  const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const arrow = xml.getElementsByTagName("arrow")[0];
+  const [sx, sy] = arrow.getAttribute("Tail3D").split(" ").map(Number);
+  const [tx, ty] = arrow.getAttribute("Head3D").split(" ").map(Number);
+  near(Math.atan2(ty - sy, tx - sx) * 180 / Math.PI, 15, 0.03);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, original);
 });
 
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
@@ -20239,6 +20304,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await canvas.press("Control+Shift+z");
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, straight);
 
+  await tool("Select");
   await click(720, 420);
   await handle("bend").waitFor({ state: "detached" });
   const onShaft = (3 * tail[0] + head[0]) / 4;
@@ -24002,6 +24068,7 @@ test("move a steep equilibrium arrow by its shaft and bend it by its handle", as
   await page.mouse.down();
   await page.mouse.move(bend[0], bend[1] + 81, { steps: 6 });
   await page.mouse.up();
+  await tool("Select");
   await click(710, 455);
   const original = await paths();
   assert.equal(original.length, 2);
@@ -24272,7 +24339,9 @@ test("reopen hollow, open, and right-barbed Bézier arrows with their controls",
   for (const [i, [head, fill, shaft]] of properties.entries()) {
     const x = i % 2 ? 670 : 175, y = i < 2 ? 215 : 475;
     await arrowStyle(tools, "Bézier arrow");
+    await page.keyboard.down("Control");
     await drag([x, y], [x + 223, y - 42]);
+    await page.keyboard.up("Control");
     await canvas.press("Enter");
     await inspector.getByLabel("Head", { exact: true }).selectOption(head);
     await inspector.getByLabel("Arrowhead fill", { exact: true }).selectOption(fill);
@@ -26300,8 +26369,10 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
 
   await arrowStyle(tools, "Curved arrow");
   assert.equal(await page.getByRole("slider", { name: "New arrow bend" }).inputValue(), "20");
+  await tool("Select");
   await click(558, 410);
   await bend.waitFor({ state: "detached" });
+  await tool("Arrow");
   const shaft = canvas.locator('path[fill="none"][stroke-width]').last();
   const onShaft = await shaft.evaluate(path => {
     const point = path.getPointAtLength(path.getTotalLength() * 0.23).matrixTransform(path.getScreenCTM());
@@ -27585,6 +27656,7 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   await condition.getByRole("button", { name: "Place", exact: true }).click();
   await tool("Select");
   const selectLastArrow = async () => {
+    await tool("Select");
     await click(985, 560);
     await page.mouse.click(...await onShaft(1));
   };
@@ -27622,7 +27694,6 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   await tool("Bond");
   await drag([625, 282], [625, 318]);
   await countBonds(24);
-  await tool("Arrow");
   await selectLastArrow();
   await follow(false).click();
   await page.getByRole("status").getByText("Another molecule is between the arrow ends", { exact: true }).waitFor();
