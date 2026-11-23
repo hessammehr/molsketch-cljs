@@ -33803,6 +33803,9 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await tool("Select");
 
+  // A host page's SVG styling must not paint the draft beneath the editor.
+  await page.addStyleTag({ content: "svg text { opacity: 1; }" });
+
   const nextArrow = canvas.locator('path[fill="none"][stroke-width]').nth(1);
   await page.mouse.click(...await nextArrow.evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());

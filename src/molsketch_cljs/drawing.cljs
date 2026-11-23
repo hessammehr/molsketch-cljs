@@ -1473,7 +1473,8 @@
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta (cond-> shape
                                              (and (= id editing-caption) (= :text (first shape)))
-                                             (update 1 assoc :opacity 0 :aria-hidden true))
+                                             (-> (assoc-in [1 :style :opacity] 0)
+                                                 (assoc-in [1 :aria-hidden] true)))
                                    {:key (str "o" id) ::layer (get layers id 0)})]))
         shapes (if index-items?
                  (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)
