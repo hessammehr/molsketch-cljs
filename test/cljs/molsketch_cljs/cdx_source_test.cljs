@@ -40,6 +40,35 @@
   (let [ids (set (map :id (source/objects tree)))]
     (every? #(or (zero? %) (ids %)) (mapcat source/references (source/objects tree)))))
 
+(deftest revising-binary-text-clears-the-older-styled-string
+  (let [document (assoc m/blank :nodes {4 {:pos [49 55]} 5 {:elem :O :pos [35 55]}}
+                        :bonds {6 {:nodes #{4 5} :ends [4 5]}}
+                        :objects {7 {:kind :text :pos [70 55] :text "Before"}})
+        tree (chemdraw/write document)
+        original (chemdraw/read tree)
+        caption-path (get-in original [:objects 7 :cdx-path])
+        label-path (into (get-in original [:nodes 5 :cdx-path]) [:children 0])
+        paths [caption-path label-path]
+        cached (mapv #(get-in tree (conj % :properties 0x700)) paths)
+        imported (chemdraw/read (reduce (fn [result [path value]]
+                                         (assoc-in result (conj path :properties 0x709) value))
+                                       tree (map vector paths cached)))
+        moved (m/transform-selection imported (m/all-items imported) #(v/translate % [3 2]))
+        revised (-> imported
+                    (update-in [:objects 7] assoc :text "After" :runs [{:text "After"}])
+                    (assoc-in [:nodes 5] {:elem :Cl :pos [35 55]}))
+        serialize #(cdx/read (chemdraw/write-binary %))]
+    (is (every? seq cached))
+    (doseq [unchanged [imported moved]]
+      (let [source (serialize unchanged)]
+        (is (= cached (mapv #(get-in source (conj % :properties 0x709)) paths)))))
+    (let [output (serialize revised)
+          reopened (chemdraw/read output)]
+      (is (every? #(nil? (get-in output (conj % :properties 0x709))) paths))
+      (is (= "After" (get-in reopened [:objects 7 :text])))
+      (is (= :Cl (get-in reopened [:nodes 5 :elem])))
+      (is (= "Cl" (get-in reopened [:nodes 5 :label]))))))
+
 (deftest named-alternative-definitions-stay-with-their-query
   (letfn [(older-tree [object]
             (let [tags [0xb00 0xb01 0xb02 0x44b]]

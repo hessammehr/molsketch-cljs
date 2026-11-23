@@ -2024,12 +2024,37 @@
       (is (= (:arc original) (get-in result [:objects arrow-id :arc])))
       (is (empty? (:groups result))))))
 
-(deftest a-wrapped-native-arc-keeps-its-compatibility-graphic-in-the-same-group
-  (let [input (cdxml/read (fs/readFileSync "test/fixtures/native/curved-reaction-condition.cdxml" "utf8"))
+(deftest unchanged-native-arcs-keep-their-existing-reaction-links
+  (let [xml (fs/readFileSync "test/fixtures/native/curved-reaction-condition.cdxml" "utf8")
+        ;; Use the native tables alone to model an imported ChemDraw route.
+        input (cdxml/read (str/replace xml #"<objecttag\b[^>]*(?:/>|>\s*</objecttag>)" ""))
         [step] (reaction-smiles/steps input)
         [arrow-id] (:arrows step)
         companion? #(= arrow-id (chords/compatibility-target %))
         [legacy] (filter companion? (source/objects (get-in input [:cdx-source :tree])))
+        edited (-> input
+                   (assoc-in [:objects 40 :text] "Warm")
+                   (assoc-in [:objects 40 :runs 0 :text] "Warm"))
+        original-step (first (filter #(= (:id step) (:id %)) (native-steps (get-in input [:cdx-source :tree]))))]
+    (is (some? legacy))
+    (is (= [(:id legacy)] (native-reactions/native-ids original-step :arrows)))
+    (doseq [document [input edited]
+            tree [(cdx/read (chemdraw/write-binary document))
+                  (get-in (cdxml/read (cdxml/write-for-transfer document)) [:cdx-source :tree])]]
+      (let [native (first (filter #(= (:id step) (:id %)) (native-steps tree)))
+            reopened (chemdraw/read tree)]
+        (is (= [(:id legacy)] (native-reactions/native-ids native :arrows)))
+        (is (= (:schemes input) (:schemes reopened)))
+        (is (= (get-in document [:objects 40 :text]) (get-in reopened [:objects 40 :text])))
+        (is (empty? (map :id (filter chords/hidden? (source/objects tree)))))))))
+
+(deftest a-moved-native-arc-keeps-its-compatibility-graphic-in-the-same-group
+  (let [original (cdxml/read (fs/readFileSync "test/fixtures/native/curved-reaction-condition.cdxml" "utf8"))
+        [step] (reaction-smiles/steps original)
+        [arrow-id] (:arrows step)
+        input (m/transform-selection original #{[:objects arrow-id]} #(v/translate % [1 -2]))
+        companion? #(= arrow-id (chords/compatibility-target %))
+        [legacy] (filter companion? (source/objects (get-in original [:cdx-source :tree])))
         tree (chemdraw/write-for-transfer input)
         wrapper (some #(when (and (= 0x8002 (:tag %)) (some (comp #{arrow-id} :id) (:children %))) %)
                       (source/objects tree))

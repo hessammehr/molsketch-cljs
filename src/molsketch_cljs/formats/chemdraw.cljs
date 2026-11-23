@@ -1526,6 +1526,11 @@
                                (fn [box] (vec (concat (cdx/point (mapv + (cdx/read-point (subvec box 0 8)) delta))
                                                        (cdx/point (mapv + (cdx/read-point (subvec box 8 16)) delta))))))))
 
+(defn- clear-text-cache [properties]
+  ;; Some binary sources carry a second styled string in 0x0709.
+  ;; ChemDraw prefers it over 0x0700 when both are present.
+  (dissoc properties 0x703 0x704 0x709))
+
 (defn- patch-caption [document resources id original before after]
   (let [moved (move-text original (mapv - (:pos after) (:pos before)))]
     (if (= (select-keys after caption-keys) (select-keys before caption-keys))
@@ -1536,7 +1541,8 @@
             properties (cond-> properties (not revised?) (dissoc 0x708))]
         (update moved :properties
                 (fn [old]
-                  (merge (cond-> (dissoc old 0x703 0x704)
+                  (merge (cond-> (clear-text-cache old)
+                           revised? (dissoc 0x10)
                            (not= (:rotation before) (:rotation after)) (dissoc 0x205))
                          properties)))))))
 
@@ -1584,7 +1590,8 @@
                                    (and (some? index) label)
                                    (update children index #(update % :properties
                                                                    (fn [properties]
-                                                                     (merge (dissoc properties 0x204 0x703 0x704) (:properties label)))))
+                                                                     (merge (clear-text-cache (dissoc properties 0x204))
+                                                                            (:properties label)))))
                                    (some? index) (into (subvec children 0 index) (subvec children (inc index)))
                                    label (conj children label)
                                    :else children))))
@@ -2080,29 +2087,49 @@
                                    aliases superseded)]
             (reactions/redirect-arrows projected aliases)))))))
 
+(defn- native-arc-links [objects]
+  (let [step-arrows (into #{} (mapcat #(when (= 0x800e (:tag %)) (reactions/native-ids % :arrows))) objects)
+        parents (into {} (mapcat (fn [{:keys [id children]}] (map #(vector (:id %) id) children))) objects)]
+    (into #{} (keep (fn [{:keys [id] :as graphic}]
+                      (when-let [owner (chords/compatibility-target graphic)]
+                        (when (and (step-arrows id) (not (step-arrows owner)) (= (parents id) (parents owner)))
+                          owner)))) objects)))
+
+(defn- wrap-reaction-chords [tree document objects owners]
+  (if (empty? owners) tree
+    (let [last-id (volatile! (source/maximum-id tree))
+          fresh-id #(vswap! last-id inc)
+          resources {:colors (color-table tree)}
+            graphics (group-by chords/compatibility-target (filter #(owners (chords/compatibility-target %)) objects))
+            moved (into {} (map (juxt :id chords/compatibility-target)) (mapcat val graphics))]
+      (letfn [(visit [{:keys [id children] :as object}]
+                (cond
+                  (moved id) nil
+                  (owners id)
+                  (chords/wrap object (fresh-id)
+                               (object-tree document resources (fresh-id)
+                                            (select-keys (get-in document [:objects id]) [:kind :from :to]))
+                               (graphics id))
+                  (seq children) (update object :children #(into [] (keep visit) %))
+                  :else object))]
+        (reactions/redirect-arrows (visit tree) moved)))))
+
 (defn- project-reaction-chords [tree document]
   (let [linked (reactions/linked-circular-arrows document)]
     (if (empty? linked) tree
-      (let [last-id (volatile! (source/maximum-id tree))
-            fresh-id #(vswap! last-id inc)
-            resources {:colors (color-table tree)}
-            objects (source/objects tree)
+      (let [objects (source/objects tree)
+            native-linked (native-arc-links objects)
+            original (get-in document [:cdx-source :baseline :objects])
+            geometry #(select-keys % [:from :to :arc])
+            ;; Keep ChemDraw's existing connection from a step to its arc graphic.
+            ;; Wrapping these arrows can change which participants ChemDraw assigns on save.
+            stable? #(and (native-linked %)
+                          (= (geometry (get original %)) (geometry (get-in document [:objects %]))))
             owners (into #{} (keep (fn [{:keys [tag id] :as object}]
                                      (when (and (linked id) (#{0x8021 0x8027} tag)
-                                                (pos? (number-prop object 0x11 1))) id))) objects)
-            graphics (group-by chords/compatibility-target (filter #(owners (chords/compatibility-target %)) objects))
-            moved (into {} (map (juxt :id chords/compatibility-target)) (mapcat val graphics))]
-        (letfn [(visit [{:keys [id children] :as object}]
-                  (cond
-                    (moved id) nil
-                    (owners id)
-                    (chords/wrap object (fresh-id)
-                                 (object-tree document resources (fresh-id)
-                                              (select-keys (get-in document [:objects id]) [:kind :from :to]))
-                                 (graphics id))
-                    (seq children) (update object :children #(into [] (keep visit) %))
-                    :else object))]
-          (reactions/redirect-arrows (visit tree) moved))))))
+                                                (pos? (number-prop object 0x11 1)) (not (stable? id))) id)))
+                         objects)]
+        (wrap-reaction-chords tree document objects owners)))))
 
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
