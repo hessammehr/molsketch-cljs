@@ -261,12 +261,6 @@
         (= elements path) {:label label :elements path}
         (= (reverse elements) path) {:label mirrored :elements path}))))
 
-(defn oriented-linker-label [{:keys [label abbreviation abbreviation-axis] :as node}]
-  (when (and abbreviation-axis (= 2 (count (:ports abbreviation))))
-    (let [ports (sort-by #(m/abbreviation-port-point node (:pos %)) (:ports abbreviation))
-          facing (:label (matching-linker node ports))]
-      (when (not= label facing) facing))))
-
 (defn known-label? [label]
   (or (contains? standard label) (some? (read-chain label))))
 
@@ -409,6 +403,47 @@
       (let [order (mapv :port (linker-attachments document id))]
         (when (= #{0 1} (set order))
           (matching-linker node (mapv ports order)))))))
+
+(defn oriented-linker-label [document id]
+  (let [{:keys [label abbreviation abbreviation-axis] :as node} (get-in document [:nodes id])
+        ports (:ports abbreviation)]
+    (when (and abbreviation-axis (= 2 (count ports)))
+      (let [facing (or (:label (counted-linker document id))
+                       (:label (matching-linker node (sort-by #(m/abbreviation-port-point node (:pos %)) ports))))]
+        (when (not= label facing) facing)))))
+
+(defn- fit-linker-ports [document id label]
+  (let [{:keys [pos abbreviation-axis abbreviation] :as node} (get-in document [:nodes id])
+        [a b] (mapv #(m/abbreviation-port-point node (:pos %)) (:ports abbreviation))
+        [from to] (mapv #(get-in document [:nodes (:peer %) :pos])
+                        (sort-by :port (linker-attachments document id)))
+        source (v/displacement a b)
+        target (v/displacement from to)
+        length (v/len source)
+        span (v/len target)]
+    (if (and (> length 1e-8) (> span 1e-8)
+             (not (and (< (v/distance a from) 1e-4) (< (v/distance b to) 1e-4))))
+      (let [angle (- (v/angle target) (v/angle source))
+            rotate #(v/rotate-degrees (v/scale % (/ span length)) angle)
+            axis (rotate (v/displacement pos abbreviation-axis))
+            origin (v/translate from (rotate (v/displacement a pos)))
+            ;; Move the hidden graph inside its frame while keeping the visible label's anchor fixed.
+            shift (v/scale (v/rotate-degrees (v/displacement pos origin) (- (v/angle axis))) (/ 1 (v/len axis)))
+            shift-point #(v/translate % shift)]
+        (-> (rename-fragment node label)
+            (assoc :abbreviation-axis (v/translate pos axis) :replace-source-atom? true)
+            (update-in [:abbreviation :nodes] update-vals #(m/transform-node % shift-point))
+            (update-in [:abbreviation :ports] #(mapv (fn [port] (update port :pos shift-point)) %))))
+      node)))
+
+(defn follow-linker-attachments [before document atoms]
+  (let [moved? (fn [id] (not= (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
+        neighbours (into #{} (comp (filter moved?) (mapcat #(m/neighbours document %))) atoms)]
+    (reduce (fn [doc id]
+              (if-let [{:keys [label]} (counted-linker doc id)]
+                (assoc-in doc [:nodes id] (fit-linker-ports doc id label))
+                doc))
+            document neighbours)))
 
 (defn replaceable? [document id]
   (let [abbreviation (get-in document [:nodes id :abbreviation])

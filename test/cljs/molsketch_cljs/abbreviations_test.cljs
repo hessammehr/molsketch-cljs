@@ -127,6 +127,8 @@
         {:keys [nodes bonds ports]} (get-in result [:nodes 2 :abbreviation])
         expanded (abbreviations/expand result 2)
         reflected (arrange/reflect result (m/all-items result) :x)
+        expanded-reflection (abbreviations/expand reflected 2)
+        origin-x (+ (first (get-in result [:nodes 2 :pos])) (first (get-in reflected [:nodes 2 :pos])))
         text #(str/join (map :text (drawing/atom-runs % 2)))]
     (is (= [:O :C :C :N] (mapv (comp :elem val) (sort-by key nodes))))
     (is (= 3 (count bonds)))
@@ -136,6 +138,9 @@
     (is (= (select-keys (:nodes base) [1 3]) (select-keys (:nodes expanded) [1 3])))
     (is (= "O(CH2)2NH" (text result)))
     (is (= "HN(CH2)2O" (text reflected)))
+    (is (every? (fn [[id {[x y] :pos}]]
+                  (< (v/distance [(- origin-x x) y] (get-in expanded-reflection [:nodes id :pos])) 1e-6))
+                (:nodes expanded)))
     (is (= "HN(CH2)2O" (text (cdxml/read (cdxml/write reflected)))))
     (is (thrown-with-msg? js/Error #"two plain single attachment bonds"
           (edit (assoc-in base [:bonds 4 :order] 2))))

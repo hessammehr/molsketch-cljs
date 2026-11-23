@@ -19484,6 +19484,106 @@ test("type and expand an asymmetric counted linker between two existing bonds", 
   }
 });
 
+test("keep a counted linker's formula and chemistry attached to the correct ends as they move", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const left = [320, 330], middle = [500, 360], right = [680, 389];
+  const save = format => saveChainFixture(page, tools, "swapped-counted-linker", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const commands = page.getByRole("dialog", { name: "Drawing commands" });
+    const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    return current;
+  };
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag(left, middle);
+  await drag(middle, right);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point(right));
+  await canvas.press("f");
+  const fluorine = canvas.getByText("F", { exact: true });
+  await fluorine.waitFor();
+
+  await tool("Text");
+  await click(...middle);
+  const labelInput = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  await labelInput.fill("O[CH₂]₂NH");
+  await labelInput.press("Enter");
+  const forward = canvas.locator("text").filter({ hasText: /^O\[CH2\]2NH$/ });
+  await forward.waitFor();
+  await tool("Select");
+  await click(920, 520);
+  const original = await snapshot();
+  const anchor = original.nodes.find(node => node["expandable?"]).pos;
+  const expected = await identity();
+  assert.equal(expected, "COCCNF");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "counted-linker-before-motion", "svg");
+
+  await page.keyboard.down("Alt");
+  await drag(left, [680, 260]);
+  await drag(right, [320, 451]);
+  await page.keyboard.up("Alt");
+  const reversed = canvas.locator("text").filter({ hasText: /^HN\[CH2\]2O$/ });
+  await page.mouse.move(...await point(middle));
+  await canvas.press("t");
+  const formula = page.getByRole("textbox", { name: "Linker formula", exact: true });
+  await formula.waitFor();
+  assert.equal(await formula.inputValue(), "HN[CH2]2O");
+  await formula.press("Escape");
+  await reversed.waitFor();
+  const folded = await snapshot();
+  assert.deepEqual(folded.nodes.find(node => node["expandable?"]).pos, anchor);
+  const outer = document => document.nodes.filter(node => !node["expandable?"])
+    .toSorted((a, b) => a.pos[0] - b.pos[0]);
+  const [f, c] = outer(folded);
+  assert.equal(f.elem, "F");
+  assert.equal(await identity(), expected);
+  const rotatedBondInk = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(y => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[1];
+    return line && line.y2.baseVal.value !== y;
+  }, rotatedBondInk[1][3]);
+  assert.notDeepEqual(await lineGeometry(canvas), rotatedBondInk);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(y => [...document.querySelectorAll("svg.canvas [data-bond] line")][1]?.y2.baseVal.value === y,
+    rotatedBondInk[1][3]);
+  assert.deepEqual(await lineGeometry(canvas), rotatedBondInk);
+  await click(920, 520);
+  await screenshot(page, "swapped-counted-linker.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
+    await reversed.waitFor();
+    await reversed.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await countBonds(5);
+    const expanded = await snapshot();
+    const node = id => expanded.nodes.find(atom => atom.id === id);
+    const peer = id => node(expanded.bonds.find(bond => bond.ends.includes(id)).ends.find(atom => atom !== id));
+    const close = (a, b) => a.forEach((coordinate, i) => near(coordinate, b[i], 0.01));
+    const leftEnd = expanded.nodes.find(atom => atom.elem === "F");
+    const rightEnd = expanded.nodes.toSorted((a, b) => b.pos[0] - a.pos[0])[0];
+    close(leftEnd.pos, f.pos);
+    close(rightEnd.pos, c.pos);
+    assert.equal(peer(leftEnd.id).elem, "N");
+    assert.equal(peer(rightEnd.id).elem, "O");
+    assert.ok(peer(leftEnd.id).pos[0] > leftEnd.pos[0]);
+    assert.ok(peer(rightEnd.id).pos[0] < rightEnd.pos[0]);
+    assert.equal(await identity(), expected);
+    await canvas.press("ControlOrMeta+z");
+    await reversed.waitFor();
+  }
+});
+
 test("edit the chemistry of a reflected counted linker and rename its label separately", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

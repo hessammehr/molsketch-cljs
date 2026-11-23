@@ -185,7 +185,8 @@
 (defn translation [document selection offset]
   (let [items (transform-items document selection)]
     (try
-      (let [moved (m/transform-selection document items #(v/translate % offset))
+      (let [translated (m/transform-selection document items #(v/translate % offset))
+            moved (abbreviations/follow-linker-attachments document translated (m/selection-nodes document items))
             fitted (mechanism-arrows/refit-translated-anchors document moved)]
         (reaction-geometry/reflow-participants document fitted items))
       (catch :default error
@@ -219,9 +220,10 @@
                               :guides (:guides (alignment-snap geometry offset (remove #{axis} axes) 1e-8)))))))]
     (or spaced (assoc (translation document selection aligned) :guides guides))))
 
-(defn transform-artwork [document selection f & [stationary]]
+(defn transform-artwork [document selection f & [stationary reflected?]]
   ;; Move the visible centre of a caption while keeping its own baseline angle.
-  (let [transformed (reduce (fn [result [kind id]]
+  (let [atoms (m/selection-nodes document selection)
+        transformed (reduce (fn [result [kind id]]
                               (let [object (get-in document [:objects id])]
                                 (if (and (= kind :objects) (= :text (:kind object)))
                                   (let [ink (center (picking/object-box document id))
@@ -229,7 +231,11 @@
                                     (assoc-in result [:objects id] (m/transform-object object #(v/translate % delta))))
                                   result)))
                             (m/transform-selection document selection f) selection)
-        followed (reaction-geometry/follow-participants document transformed (into selection stationary))]
+        reflected (if reflected?
+                    (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)
+                    transformed)
+        fitted (abbreviations/follow-linker-attachments document reflected atoms)
+        followed (reaction-geometry/follow-participants document fitted (into selection stationary))]
     (reaction-geometry/fit-transformed-conditions document followed selection)))
 
 (defn- single-caption [document selection]
@@ -372,7 +378,7 @@
             offset (v/scale axis (* direction (- factor 1)))
             f (if side #(v/translate % offset)
                   #(v/transform-with-origin (fn [p] (v/scale p factor)) % midpoint))
-            resized (m/transform-selection document selection f)]
+            resized (abbreviations/follow-linker-attachments document (m/transform-selection document selection f) atoms)]
         (when-not (every? (fn [atom]
                             (every? #(<= -32768 % (/ 2147483647 65536)) (get-in resized [:nodes atom :pos])))
                           atoms)
@@ -1194,12 +1200,12 @@
             (throw (ex-info "Select complete structures before reflecting to preserve stereochemistry" {})))
         origin (center (bounds document selection))
         f #(v/transform-with-origin (fn [[x y]] (if (= axis :x) [(- x) y] [x (- y)])) % origin)
-        result (transform-artwork document items f)
+        result (transform-artwork document items f nil true)
         alignment (if (= axis :x) {:left :right :right :left} {:above :below :below :above})
         result (reduce (fn [doc id]
                          (update-in doc [:nodes id]
                                     (fn [node]
-                                      (cond-> (abbreviations/reflect-hidden node)
+                                      (cond-> node
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
@@ -1207,9 +1213,8 @@
 
 (defn- mirror-side [document {:keys [moving atoms] :as side} attachment]
   (let [selection (into #{} (map #(vector :nodes %)) atoms)
-        transformed (transform-artwork document selection (mirror-in-bond document side))
-        adjusted (reduce #(update-in %1 [:nodes %2] abbreviations/reflect-hidden) transformed atoms)
-        adjusted (cond-> (reflect-bonds document adjusted atoms)
+        transformed (transform-artwork document selection (mirror-in-bond document side) nil true)
+        adjusted (cond-> (reflect-bonds document transformed atoms)
                    (= moving (m/wedged-atom (get-in document [:bonds attachment])))
                    (update-in [:bonds attachment] m/reflect-bond))]
     (mechanism-arrows/refit-transformed-anchors document
@@ -1232,8 +1237,9 @@
         moving (into #{} (mapcat first) placements)
         {base :document :keys [restore]} (mechanism-arrows/defer-anchored-arrows document moving)
         placed (reduce (fn [doc [part offset]] (m/transform-selection doc part #(v/translate % offset)))
-                       base placements)]
-    (mechanism-arrows/refit-translated-anchors document (restore placed))))
+                       base placements)
+        fitted (abbreviations/follow-linker-attachments document placed (m/selection-nodes document moving))]
+    (mechanism-arrows/refit-translated-anchors document (restore fitted))))
 
 (defn atom-alignment [document atom axis reference]
   (let [source [:nodes atom]

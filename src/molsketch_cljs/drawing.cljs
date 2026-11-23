@@ -51,7 +51,7 @@
   (let [{:keys [elem label mol-alias label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
         hydrogen-isotope (when (= elem :H) (get {2 "D" 3 "T"} isotope))
-        facing (abbreviations/oriented-linker-label node)
+        facing (abbreviations/oriented-linker-label document id)
         marks (into #{} (map :symbol) (symbols/marks node))]
     (cond
       (m/attachment-point? node) []
