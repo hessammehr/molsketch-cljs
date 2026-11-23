@@ -7,6 +7,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.hydrogens :as hydrogens]
@@ -343,7 +344,7 @@
                    (or (not-empty (filterv some? (array-seq verified)))
                        (throw (ex-info "Reflecting this branch would change its stereochemistry" {})))))))))
 
-(defn- tetrahedral-table [document selection]
+(defn- tetrahedral-table [document selection & [include-potential?]]
   (let [graph (require-chemical-graph (m/selected-document document selection))
         indices (zipmap (sort (keys (:nodes graph))) (range))]
     (with-chemical-graph (dissoc graph :mol-source)
@@ -351,7 +352,10 @@
         (let [table (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0])]
           (when-not (= (count indices) (count (:atoms table)))
             (throw (ex-info "Could not match stereochemistry to the drawing atoms" {})))
-          {:indices indices :table (select-keys table [:atoms :bonds :stereoGroups])})))))
+          (cond-> {:indices indices :table (select-keys table [:atoms :bonds :stereoGroups])}
+            include-potential?
+            (assoc :unassigned (into #{} (keep (fn [[index label]] (when (= "(?)" label) index)))
+                                     (array-seq (aget (js/JSON.parse (.get_stereo_tags molecule)) "CIP_atoms"))))))))))
 
 (defn- tetrahedral-signature [document selection id]
   (.then (tetrahedral-table document selection)
@@ -361,6 +365,36 @@
                (throw (ex-info "Could not match stereochemistry to this atom" {})))
              {:stereo (get-in table [:atoms index :stereo])
               :table (update-in table [:atoms index] dissoc :stereo)}))))
+
+(defn- normalized-stereo-table [table]
+  (update table :bonds #(mapv (fn [bond] (update bond :atoms sort)) %)))
+
+(defn- ring-stereo [{:keys [indices table unassigned]} ring]
+  (into {} (keep (fn [atom]
+                   (let [index (indices atom)
+                         sense (get-in table [:atoms index :stereo])]
+                     (cond
+                       (#{"cw" "ccw"} sense) [atom sense]
+                       (unassigned index) [atom :unknown]))))
+        ring))
+
+(defn draw-as-chair [document id]
+  (let [site (chairs/site document id)]
+    (when-not site
+      (throw (ex-info "Choose a saturated six-membered ring with separate substituents" {:bond id})))
+    (let [ring (:ring site)
+          items (m/molecular-items document (m/component document (first ring)))]
+      (-> (tetrahedral-table document items true)
+          (.then (fn [{:keys [table] :as baseline}]
+                   (let [expected (normalized-stereo-table table)
+                         verify (fn [candidate]
+                                  (-> (tetrahedral-table candidate items)
+                                      (.then #(when (= expected (normalized-stereo-table (:table %))) candidate))
+                                      (.catch (constantly nil))))]
+                     (js/Promise.all (into-array (map verify (chairs/candidates document site (ring-stereo baseline ring))))))))
+          (.then (fn [results]
+                   (or (some identity (array-seq results))
+                       (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))))))))
 
 (defn- require-stereocentre-wedges [document id]
   (let [wedges (m/stereocentre-bonds document id)]

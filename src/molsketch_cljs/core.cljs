@@ -364,6 +364,15 @@
                      {:document updated :changed? true
                       :summary (str "Inverted " n (if (= 1 n) " stereocentre" " stereocentres"))})))))))
 
+(defn draw-as-chair! [session bond]
+  (run-structure-edit! session true
+    {:title "Draw as chair" :apply-label "Apply chair" :pending-label "Checking stereochemistry…"
+     :failure-label "Could not draw the chair"}
+    (fn [document _]
+      (-> (chemistry/draw-as-chair document bond)
+          (.then (fn [chair]
+                   {:document chair :changed? (not= document chair) :summary "Drew ring as a chair"}))))))
+
 (defn clean! [session & [preview?]]
   (run-structure-edit! session preview?
     {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
@@ -3453,7 +3462,7 @@
         [item-menu/panel session menu brush-options brush-previews
          #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
          #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-         #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %)])
+         #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

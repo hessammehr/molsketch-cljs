@@ -13223,6 +13223,81 @@ test("find heterocycle templates and join quinoline through a written amine", as
   }
 });
 
+test("draw a substituted ring as a chair from its context menu", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const centre = [365, 250];
+  await tool("Ring");
+  await click(...centre);
+  await countBonds(6);
+  await tool("Wedge bond");
+  for (const [index, [from, to]] of [
+    [[401, 250], [437, 250]], [[347, 281], [329, 313]],
+  ].entries()) {
+    await drag(from, to);
+    await countBonds(7 + index);
+    await page.mouse.move(...await point(to));
+    await canvas.press("o");
+  }
+  await tool("Ring fill");
+  await click(...centre);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  const original = await fill.getAttribute("points");
+  const colour = await fill.getAttribute("fill");
+  await tool("Select");
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "draw-as-chair", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const expected = await identity();
+  assert.equal(expected, "O[C@@H]1CCC[C@H](O)C1");
+
+  const preview = page.getByRole("region", { name: "Draw as chair preview" });
+  const apply = preview.getByRole("button", { name: "Apply chair" });
+  async function begin() {
+    const [x, y] = await point(centre);
+    await page.mouse.click(x, y, { button: "right" });
+    await page.getByRole("menuitem", { name: "Draw as chair…" }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('[aria-label="Draw as chair preview"] button[title="Enter"]')?.disabled === false);
+  }
+
+  await begin();
+  assert.notEqual(await fill.getAttribute("points"), original);
+  await preview.getByRole("button", { name: "Before" }).click();
+  await preview.locator('button[aria-pressed="true"]').filter({ hasText: /^Before$/ }).waitFor();
+  assert.equal(await fill.getAttribute("points"), original);
+  await preview.getByRole("button", { name: "After" }).click();
+  await preview.locator('button[aria-pressed="true"]').filter({ hasText: /^After$/ }).waitFor();
+  await screenshot(page, "draw-as-chair-preview.png");
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(await fill.getAttribute("points"), original);
+  await begin();
+  await apply.click();
+  await page.getByRole("status").getByText("Drew ring as a chair", { exact: true }).waitFor();
+  const chair = await fill.getAttribute("points");
+  assert.notEqual(chair, original);
+  assert.equal(await fill.getAttribute("fill"), colour);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, original);
+  assert.equal(await fill.getAttribute("points"), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, chair);
+  assert.equal(await fill.getAttribute("points"), chair);
+
+  await click(580, 245);
+  assert.equal(await identity(), expected);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.equal((await fill.getAttribute("fill")).toLowerCase(), colour.toLowerCase());
+    assert.equal(await identity(), expected);
+  }
+});
+
 test("assemble three chairs without overlapping neighbouring rings", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const library = page.getByRole("dialog", { name: "Drawing templates" });

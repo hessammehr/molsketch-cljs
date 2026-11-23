@@ -47,6 +47,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `crossing-order` | Bond IDs or aliases `over` and `under`. Read the bond IDs and position `at` in the snapshot's `crossings` array. Moves the gap to the lower bond and preserves the other crossings. A cyclic stack rejects the plan. |
 | `invert-stereocentre` | Atom `id` or alias. Inverts one tetrahedral configuration marked with a wedge or hashed wedge. Verifies the remaining stereochemistry and keeps the atom positions and group memberships. |
 | `invert-stereocentres` | Optional `items` defaults to the current selection. Inverts every selected assigned tetrahedral centre together, including centres stored as ordered bonds. A selected wedge refers to its narrow end. Preserves positions, unselected configurations and stereo groups. |
+| `draw-as-chair` | Bond `id` or alias on a saturated six-membered ring with separate substituents. Draws a chair projection, carries the substituents and verifies the connected molecule's stereochemistry. |
 | `mark-stereo-unknown` | Atom `id` or alias. Replaces this centre’s wedges with one wavy bond and removes the centre from its stereo group. Verifies the other stereochemical assignments. |
 | `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |
 | `stereochemistry` | Optional `items` and required boolean `show`. Displays or hides assigned R/S and E/Z descriptors on the targeted atoms and bonds. |

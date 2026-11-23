@@ -3,6 +3,7 @@
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
@@ -147,7 +148,7 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! branch-preview! stereo! cip! properties!]
+(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! branch-preview! stereo! cip! properties! chair!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -259,6 +260,9 @@
      (when (or (not atom?) (seq (m/incident-bonds document (second target))))
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
         "Clean up molecule…"])
+     (when (and (not atom?) (chairs/site document (second target)))
+       [:button {:type "button" :role "menuitem" :on-click #(choose! session nil (fn [] (chair! (second target))) false)}
+        "Draw as chair…"])
      (when atom?
        [:button {:type "button" :role "menuitem"
                  :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))
@@ -402,10 +406,11 @@
       "Toggle transition-state double dagger"]]))
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring crossings] :as menu}
-             options previews edit! clean! branch-preview! stereo! aromatic! cip! properties!]
+             options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
         [_ id] target
+        chair-bond (when ring (chairs/ring-bond document ring))
         repeat? (seq (:bracket-members (get-in document target)))
         multiple? (boolean (next targets))
         basic? (#{:atom :bond :arrow :ring :bracket} kind)
@@ -418,11 +423,15 @@
      (when multiple? [target-choices app-state document menu])
      (case kind
        (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
-                      options previews edit! clean! branch-preview! stereo! cip! properties!]
+                      options previews edit! clean! branch-preview! stereo! cip! properties! chair!]
        :arrow [arrow-actions session target (not multiple?) edit!]
-       :ring [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
-                       :on-click #(do (close! session) (aromatic! ring))}
-              "Switch aromatic depiction"]
+       :ring (if chair-bond
+               [:button {:type "button" :role "menuitem" :auto-focus true
+                         :on-click #(choose! session nil (fn [] (chair! chair-bond)) false)}
+                "Draw as chair…"]
+               [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
+                         :on-click #(do (close! session) (aromatic! ring))}
+                "Switch aromatic depiction"])
        :bracket [bracket-actions session target repeat? (not multiple?)]
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)

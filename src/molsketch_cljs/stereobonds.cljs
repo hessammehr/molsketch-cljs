@@ -33,6 +33,10 @@
         [from to] (m/ends entity)]
     [(if (= :bold display) 1 0) (if (m/ring-path document from to) 1 0) (- area) bond]))
 
+(defn mark-on-bonds [document atom order allowed]
+  (when-let [{:keys [bond display]} (first (filter (comp allowed :bond) (possible-marks document atom order)))]
+    (m/edit-bond document bond {:display display :clear-source-stereo? true})))
+
 (defn- assign-marks [choices]
   ;; Adjacent centres can compete for a bond. Reassign an earlier candidate
   ;; when needed rather than sacrificing one of the configurations.

@@ -3,6 +3,7 @@
             [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
@@ -21,6 +22,43 @@
             ["fs" :as fs]))
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
+
+(defn- assert-chair-geometry [before after {:keys [bonds branches]} axial wavy]
+  (let [length (fn [drawing bond]
+                 (apply v/distance (map #(get-in drawing [:nodes % :pos]) (m/ends bond))))
+        arms (map :bond (mapcat val branches))
+        vertical? (fn [id]
+                    (let [[a b] (m/ends (get-in after [:bonds id]))]
+                      (approx? (get-in after [:nodes a :pos 0]) (get-in after [:nodes b :pos 0]))))]
+    (is (= (set (keys (:nodes before))) (set (keys (:nodes after)))))
+    (is (= 3 (count (filter #(= :bold (get-in after [:bonds % :display])) bonds))))
+    (doseq [[id bond] (:bonds before) :when (not (bonds id))]
+      (is (approx? (length before bond) (length after bond))))
+    (when (some? axial) (is (= axial (count (filter vertical? arms)))))
+    (when wavy (is (= wavy (count (filter #(= :wavy (get-in after [:bonds % :display])) arms)))))))
+
+(defn- check-chair [{:keys [smiles axial wavy]}]
+  (-> (chemistry/read-smiles smiles)
+      (.then (fn [before]
+               (let [id (first (filter #(chairs/site before %) (sort (keys (:bonds before)))))
+                     site (chairs/site before id)]
+                 (-> (js/Promise.all #js [(chemistry/write-smiles before)
+                                        (chemistry/draw-as-chair before id)])
+                     (.then (fn [[identity after]]
+                              (assert-chair-geometry before after site axial wavy)
+                              (.then (chemistry/write-smiles after) #(is (= identity %) smiles))))))))))
+
+(deftest chair-projections-preserve-configuration-and-substituent-geometry
+  (async done
+    (let [examples [{:smiles "O[C@H]1CCC[C@@H](O)C1" :axial 0}
+                    {:smiles "O[C@H]1CCC[C@H](O)C1" :axial 1}
+                    {:smiles "OC1CCCC(O)C1" :wavy 2}
+                    {:smiles "OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O"}
+                    {:smiles "C/C=C/[C@@H](Cl)[C@H]1CC[C@@H](O)CC1"}
+                    {:smiles "C[C@]1(O)CCC[C@@H](O)C1"}]]
+      (-> (js/Promise.all (into-array (map check-chair examples)))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
 
 (deftest swept-elements-and-their-coordinates-survive-a-native-resave
   (async done
