@@ -754,9 +754,14 @@
 
 (defn reverse-arrow [state]
   (if-let [id (reversible-arrow state)]
-    (commit state (-> (document state)
-                      (update-in [:objects id] arrows/reverse-direction)
-                      (m/map-scheme-steps #(if (some #{id} (:arrows %)) (reactions/reverse-step %) %))))
+    (let [base (document state)
+          reversed (arrows/reverse-direction (get-in base [:objects id]))]
+      (try
+        (let [arrow (mechanism-arrows/refit-appearance base id reversed {:from :to :to :from})]
+          (commit state (-> base
+                            (assoc-in [:objects id] arrow)
+                            (m/map-scheme-steps #(if (some #{id} (:arrows %)) (reactions/reverse-step %) %)))))
+        (catch :default error (assoc state :message (.-message error)))))
     state))
 
 (defn- arrow-path-kind [object]

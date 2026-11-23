@@ -22900,6 +22900,95 @@ test("refit an attached arrow when its stroke or head dimensions change", async 
   }
 });
 
+test("reverse a mechanism arrow and keep its new head clear of the attached carbonyl", async t => {
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const headSelector = 'path[stroke-width][fill]:not([fill="none"])';
+  const head = canvas.locator(headSelector);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const carbon = [596, 285], oxygen = [560, 285];
+  const save = format => saveChainFixture(page, tools, "reversed-carbonyl-arrow", format);
+  const waitForHead = (data, equal = true) => page.waitForFunction(({ selector, data, equal }) =>
+    (document.querySelector(`svg.canvas ${selector}`)?.getAttribute("d") === data) === equal,
+  { selector: headSelector, data, equal });
+  const arrow = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const dialog = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await dialog.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await dialog.getByRole("button", { name: "Close drawing commands" }).click();
+    return snapshot.objects.find(object => object.kind === "arrow");
+  };
+  const overlaps = () => head.evaluate(path => {
+    const bonds = [...path.closest("svg").querySelectorAll("[data-bond] line")];
+    const box = path.getBBox();
+    const step = 0.12;
+    let count = 0;
+    for (let x = box.x; x <= box.x + box.width; x += step) {
+      for (let y = box.y; y <= box.y + box.height; y += step) {
+        const point = new DOMPoint(x, y);
+        if ((path.isPointInFill(point) || path.isPointInStroke(point)) && bonds.some(bond => bond.isPointInStroke(point))) count++;
+      }
+    }
+    return count;
+  });
+
+  await tool("Benzene");
+  await click(850, 410);
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(7);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("t");
+  const label = page.getByRole("textbox", { name: "Atom or label" });
+  await label.fill("¹⁸O");
+  await label.press("Enter");
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await drag(carbon, [476, 309]);
+  await head.waitFor();
+  const original = await arrow();
+  assert.deepEqual(Object.keys(original.anchors), ["from"]);
+  const bonds = await lineGeometry(canvas);
+  const originalHead = await head.getAttribute("d");
+  assert.equal(await overlaps(), 0);
+
+  await tool("Select");
+  const midpoint = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.5).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...midpoint);
+  await page.getByRole("button", { name: "Reverse arrow", exact: true }).click();
+  await waitForHead(originalHead, false);
+  const reversed = await arrow();
+  const reversedHead = await head.getAttribute("d");
+  assert.deepEqual(reversed.anchors, { to: original.anchors.from });
+  assert.deepEqual(reversed.from, original.to);
+  assert.ok(Math.hypot(...reversed.to.map((value, axis) => value - original.from[axis])) > 1);
+  assert.equal(await overlaps(), 0);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await waitForHead(originalHead);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForHead(reversedHead);
+  await screenshot(page, "reversed-carbonyl-arrow.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) files.push(await save(format));
+  for (const saved of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    const reopened = await arrow();
+    assert.deepEqual(reopened.anchors, reversed.anchors);
+    for (const end of ["from", "to"]) reopened[end].forEach((value, axis) => near(value, reversed[end][axis], 0.02));
+    assert.equal(await overlaps(), 0);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=[18O].c1ccccc1");
+  }
+});
+
 test("keep a mechanism arrow clear when transforming its labelled molecule", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const oxygen = [560, 285];

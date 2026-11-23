@@ -247,19 +247,20 @@
   (let [minimum (clear-end document contact tangent style)]
     (v/inner-product (v/normalize tangent 1) (v/displacement endpoint minimum))))
 
-(defn- preserves-clearance? [{before :document original :arrow} document arrow contacts style]
+(defn- preserves-clearance? [{before :document original :arrow :keys [original-ends]} document arrow contacts style]
   (let [path (arrows/path arrow)
         previous-path (arrows/path original)
         previous-style (clearance-style before original)]
     (every? (fn [[end {:keys [point] :as contact}]]
-              (let [endpoint (arrow end)
+              (let [original-end (get original-ends end end)
+                    endpoint (arrow end)
                     offset (v/displacement point endpoint)
                     tangent (inward-tangent path end)
-                    old (attached-contact before (original end) (:anchor contact))]
+                    old (attached-contact before (original original-end) (:anchor contact))]
                 (and old (pos? (v/inner-product offset tangent))
                      (<= (clearance-shortfall document endpoint contact tangent style)
-                         (+ (max 0 (clearance-shortfall before (original end) old
-                                                        (inward-tangent previous-path end) previous-style))
+                         (+ (max 0 (clearance-shortfall before (original original-end) old
+                                                        (inward-tangent previous-path original-end) previous-style))
                             1e-8)))))
             contacts)))
 
@@ -315,17 +316,19 @@
                   (and (some hit? @paint) (not (some hit? @original-paint)))))))
           contacts)))
 
-(defn refit-appearance [document id arrow]
+(defn refit-appearance [document id arrow & [original-ends]]
   (let [original (get-in document [:objects id])
         contacts (when (and (not= original arrow) (seq (:anchors arrow))) (appearance-contacts document arrow))]
     (if (seq contacts)
       (let [old-layout (arrows/layout original (drawing/style document original))
             obstacles (update-vals contacts #(contact-obstacles document %))
             head-obstacles (into {} (map (fn [[end ink]]
-                                          [end (remove #(head-overlap? old-layout (head-index original end) [%]) ink)]))
+                                          (let [index (head-index original (get original-ends end end))]
+                                            [end (remove #(head-overlap? old-layout index [%]) ink)])))
                                  obstacles)
             fitted (fit-ends document arrow contacts
-                             {:document document :arrow original :head-obstacles head-obstacles})]
+                             {:document document :arrow original :head-obstacles head-obstacles
+                              :original-ends original-ends})]
         (when-not fitted
           (throw (ex-info "Leave more space between the attached arrow ends, or choose a thinner stroke"
                           {:feature :mechanism-clearance :arrow id})))
