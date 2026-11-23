@@ -92,6 +92,26 @@
     (is (= 1.4 (get-in after [:bonds 12 :style :line-width])))
     (is (= base (e/document (e/undo committed))))))
 
+(deftest shift-click-adds-bond-under-a-transform-grip
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
+                                           3 {:pos [22 -16]} 4 {:pos [22 -4]}})
+                     (m/connect 1 2) (m/connect 3 4))
+        state (-> (e/create document)
+                  (assoc :selection #{[:bonds 5]})
+                  (assoc-in [:view :zoom] 1))
+        point [22 -10]
+        shift {:shift true}
+        start (e/pointer-down state point shift)
+        picked (e/pointer-up start point shift)
+        dragged (e/pointer-up start [34 -22] shift)]
+    (is (= [:bonds 6] (e/target state point)))
+    (is (= :transform (get-in start [:gesture :mode])))
+    (is (= #{[:bonds 5] [:bonds 6]} (:selection picked)))
+    (is (= document (e/document picked)))
+    (is (= #{[:bonds 5]} (:selection dragged)))
+    (is (not= (:nodes document) (:nodes (e/document dragged))))
+    (is (= document (e/document (e/undo dragged))))))
+
 (deftest pointer-targets-drawn-bond-strokes
   (let [base (assoc m/blank :nodes {1 {:pos [0 -18]} 2 {:pos [0 18]}
                                    3 {:pos [-18 0]} 4 {:pos [18 0]}})

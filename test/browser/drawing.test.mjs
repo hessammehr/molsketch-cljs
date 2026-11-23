@@ -11013,6 +11013,90 @@ test("subtract a grouped control from a reaction with the rectangle and lasso", 
   }
 });
 
+test("copy and duplicate just the picked bonds of a fused ring", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  await tool("Ring");
+  await click(400, 350);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  await tool("5-ring");
+  await click(750, 350);
+  await countBonds(15);
+  await tool("Arrow");
+  await drag([400, 350], [750, 350]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const bonds = canvas.locator("[data-bond]");
+  const firstRing = await bonds.evaluateAll(items => items.slice(0, 6).map(item => item.getAttribute("data-bond")));
+  const targets = [firstRing[0], firstRing[2]];
+  const midpoint = id => canvas.locator(`[data-bond="${id}"] line`).first().evaluate(line => {
+    const centre = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [centre.x, centre.y];
+  });
+  const selectBonds = async () => {
+    await page.mouse.click(...await midpoint(targets[0]));
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...await midpoint(targets[1]));
+    await page.keyboard.up("Shift");
+  };
+  const save = (format, selection) => saveChainFixture(page, tools, "fused-ring-bond-selection", format, selection);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.match(identity, />>C1CCCC1$/);
+  await selectBonds();
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  await edit.getByText("2 bonds", { exact: true }).waitFor();
+  await edit.getByLabel("Line width (pt)", { exact: true }).fill("1.45");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const marked = await canvas.locator("[data-bond-highlight]").evaluateAll(items =>
+    items.map(item => item.getAttribute("data-bond-highlight")).sort());
+  assert.deepEqual(marked, targets.slice().sort());
+  await screenshot(page, "fused-ring-bond-selection.png");
+  const checkCDXML = source => {
+    const xml = new DOMParser().parseFromString(source, "application/xml");
+    const picked = Array.from(xml.getElementsByTagName("b"));
+    assert.deepEqual(picked.map(bond => bond.getAttribute("id")).sort(), targets.slice().sort());
+    assert.equal(xml.getElementsByTagName("n").length, 4);
+    assert.equal(xml.getElementsByTagName("step").length, 0);
+  };
+  const svg = await save("svg", true);
+  const rendered = new DOMParser().parseFromString(svg.buffer.toString(), "image/svg+xml");
+  const renderedIds = Array.from(rendered.getElementsByTagName("g"))
+    .map(group => group.getAttribute("data-bond")).filter(Boolean);
+  assert.deepEqual(renderedIds.sort(), targets.slice().sort());
+  const cdxml = await save("cdxml", true);
+  checkCDXML(cdxml.buffer.toString());
+  const cdx = await save("cdx", true);
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await file.click();
+  await tool("Copy for ChemDraw");
+  await status.getByText(/^CDXML copied\./).waitFor();
+  checkCDXML(await page.evaluate(() => navigator.clipboard.readText()));
+  await canvas.press("ControlOrMeta+d");
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(15);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(17);
+
+  for (const source of [svg, cdxml, cdx]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    const widths = await bonds.locator("line").evaluateAll(lines => lines.map(line => Number(line.getAttribute("stroke-width"))));
+    assert.ok(widths.every(width => Math.abs(width - 1.45) < 0.001));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CC");
+  }
+});
+
 test("lasso a mechanism arrow closely, add a molecule with Shift and move them together", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
@@ -17685,10 +17769,10 @@ test("edit SDF data from a retained counterion and author a new record", async t
   assert.match((await save("sdf")).buffer.toString(), /^Benzene control\n[\s\S]*>  <SERIES>\ncontrols\n\n\$\$\$\$/);
 });
 
-async function saveChainFixture(page, tools, name, format) {
+async function saveChainFixture(page, tools, name, format, selection = false) {
   await tools.getByText("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption(format);
-  const button = tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true });
+  const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   const filename = `${name}.${format}`;
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;

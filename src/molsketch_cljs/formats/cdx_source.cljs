@@ -85,6 +85,12 @@
 
 (def bracket-parts #{0x8017 0x8018 0x8019})
 
+(defn- cut-tetrahedral-order? [{:keys [tag properties]} retained]
+  (and (= 0x8004 tag)
+       (< (count (retained 0x431)) (count (properties 0x431)))
+       (#{0 1} (cdx/integer (get properties 0x400 [0]) false))
+       (= 7 (cdx/integer (get properties 0x430 [0]) false))))
+
 (defn restrict-tree
   "Select visible source paths and their owned subtrees. Retain complete source
   contexts and referenced metadata. Modelled steps can have their roles patched."
@@ -142,7 +148,12 @@
                               (and (bracket-graphic? object) (linked-graphics (:id object)) (not (graphics (:id object))))
                               (and (#{0x800d 0x8002 0x8003} (:tag object)) (seq (:children object)) (empty? children))
                               (and (= 0x8007 (:tag object)) (seq refs) (empty? (filter ids refs))))
-                  (assoc object :properties properties :children children))))]
+                  (let [properties (if (cut-tetrahedral-order? object properties)
+                                     ;; A tetrahedral ordering records every ligand. A truncated list
+                                     ;; no longer represents the source configuration.
+                                     (dissoc properties 0x430 0x431 0x437 0x43b)
+                                     properties)]
+                    (assoc object :properties properties :children children)))))]
       (let [sliced (slice tree [] (not partial?))]
         ;; Removal of a step can invalidate its scheme, then a reference to that
         ;; scheme. Iterate to a fixed point rather than leaving dangling IDs.

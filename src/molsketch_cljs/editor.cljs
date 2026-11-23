@@ -3246,11 +3246,15 @@
                              (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)
                         :else (cancel state)))
-      :transform (if-let [error (get-in state [:gesture :error])]
-                   (assoc (cancel state) :message error)
-                   (if (and moved? (not= base doc))
-                     (assoc (commit state doc) :message (transform-status state))
-                     (cancel state)))
+      :transform (let [finished (cancel state)
+                       picked (when (and (not moved?) (:shift modifiers)) (target finished start))
+                       error (get-in state [:gesture :error])]
+                   (cond
+                     picked (let [items (m/expand-selection base #{picked})]
+                              (update finished :selection #(if (% picked) (set/difference % items) (into % items))))
+                     error (assoc finished :message error)
+                     (and moved? (not= base doc)) (assoc (commit state doc) :message (transform-status state))
+                     :else finished))
       :bridge (finish-bridge-drag state point modifiers moved?)
       :ring (if (get-in state [:gesture :error]) (cancel state)
               (assoc (commit state doc) :selection (get-in state [:gesture :selection])

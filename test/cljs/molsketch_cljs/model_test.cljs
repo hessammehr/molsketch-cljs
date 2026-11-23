@@ -141,6 +141,26 @@
     (is (= step (get-in (m/copy-document base (m/all-items base)) [:schemes 12 0])))
     (is (= base (m/copy-document base #{})))))
 
+(deftest picking-bonds-keeps-endpoints-without-adding-unpicked-edges
+  (let [step {:id 18 :reactants [[1 2 3 4]] :products [[9]] :arrows [17] :above [{:atoms [5 6 7 8]}]}
+        base (-> (assoc m/blank :nodes (into {} (for [id (range 1 11)] [id {:pos [(* id 14) 0]}])))
+                 (m/connect 1 2) (m/connect 2 3) (m/connect 3 4)
+                 (m/connect 5 6) (m/connect 6 7) (m/connect 7 8)
+                 (assoc :objects {17 {:kind :arrow :from [125 0] :to [160 0]}} :schemes {19 [step]}))
+        sparse #{[:bonds 11] [:bonds 13]}
+        reagent #{[:bonds 14] [:bonds 16]}
+        route #{[:nodes 9] [:objects 17]}
+        reactant (m/molecular-items base #{1 2 3 4})]
+    (doseq [pick [m/selected-document m/copy-document]]
+      (let [fragment (pick base sparse)]
+        (is (= #{1 2 3 4} (set (keys (:nodes fragment)))))
+        (is (= #{11 13} (set (keys (:bonds fragment))))))
+      (is (empty? (:schemes (pick base (into route (into sparse reagent)))))))
+    (let [selection (into route (into reactant reagent))]
+      (is (empty? (:schemes (m/selected-document base selection))))
+      (is (= [(assoc step :above [])] (get-in (m/copy-document base selection) [:schemes 19]))))
+    (is (= (:schemes base) (:schemes (m/copy-document base (m/all-items base)))))))
+
 (deftest chemistry-and-degenerate-geometry
   (is (= 3 (m/hydrogens ethanol 1)))
   (is (= 2 (m/hydrogens ethanol 2)))

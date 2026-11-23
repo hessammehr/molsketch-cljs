@@ -59,6 +59,19 @@
           (.then (fn [identities] (is (= (repeat 5 identity) (seq identities))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-picked-bond-does-not-copy-a-truncated-native-stereo-order
+  (let [source (fs/readFileSync "test/fixtures/transfer/ordered-stereocentres.cdxml" "utf8")
+        marked (cdxml/read (str/replace-first source "id=\"5\"\n" "id=\"5\"\n Display=\"WedgeBegin\"\n"))
+        picked (m/copy-document marked #{[:bonds 6]})]
+    (is (= 2 (m/wedged-atom (get-in marked [:bonds 5]))))
+    (is (nil? (get-in marked [:nodes 2 :tetrahedral-order])))
+    (doseq [reopened [(binary-reopen picked) (cdxml/read (cdxml/write picked))]]
+      (let [node (some #(when (= 2 (:id %)) %) (source/objects (get-in reopened [:cdx-source :tree])))]
+        (is (= #{2 3} (set (keys (:nodes reopened)))))
+        (is (= #{6} (set (keys (:bonds reopened)))))
+        (is (nil? (get-in node [:properties 0x431])))
+        (is (not-any? #(= :unsupported-chemistry (:kind %)) (:warnings reopened)))))))
+
 (deftest chem-draw-cage-saves-retain-crossings-and-coupled-stereo
   (async done
     (let [load-xml #(cdxml/read (fs/readFileSync % "utf8"))

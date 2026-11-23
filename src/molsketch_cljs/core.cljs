@@ -1222,7 +1222,9 @@
                   (cond-> frame condition-drop (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
-        roots (when-not frame (if (seq editing-bonds) selected (groups/roots (:groups document) selected)))
+        roots (cond
+                (every? #(= :bonds (first %)) selected) selected
+                (not frame) (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
         bond-preview (:bond-hover-preview state)
