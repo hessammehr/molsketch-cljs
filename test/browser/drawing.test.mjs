@@ -23750,6 +23750,106 @@ test("move a steep equilibrium arrow by its shaft and bend it by its handle", as
   }
 });
 
+test("move a short selected arrow by the visible shaft beside its handle", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(530, 410);
+  await countBonds(6);
+  const molecule = await lineGeometry(canvas);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("26");
+  await drag([570, 290], [629, 290]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  await shaft.waitFor();
+  const grip = name => canvas.locator(`[data-arrow-handle=":${name}"]`);
+  const handlePoint = name => grip(name).evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await grip("bend").waitFor();
+  await page.mouse.move(...await handlePoint("bend"));
+  await page.mouse.wheel(0, 950);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.05);
+  const original = await shaft.getAttribute("d");
+  const shaftContact = () => shaft.evaluate(path => {
+    const matrix = path.getScreenCTM();
+    const grips = Array.from(path.closest("svg").querySelectorAll("[data-arrow-handle]"), circle => {
+      const transform = circle.getScreenCTM();
+      const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(transform);
+      return [p.x, p.y, circle.r.baseVal.value * transform.a];
+    });
+    const length = path.getTotalLength();
+    for (let i = 1; i < 100; i++) {
+      const p = path.getPointAtLength(length * i / 100).matrixTransform(matrix);
+      const distances = grips.map(([x, y, r]) => [Math.hypot(p.x - x, p.y - y), r]);
+      if (distances.some(([distance]) => distance < 6.7) &&
+          distances.every(([distance, radius]) => distance > radius + 0.7)) {
+        return [p.x, p.y, matrix.a];
+      }
+    }
+    throw new Error("No visible shaft next to a handle");
+  });
+  for (const mode of ["Select", "Arrow"]) {
+    await tool(mode);
+    if (!(await grip("bend").count())) {
+      const point = await shaft.evaluate(path => {
+        const p = path.getPointAtLength(path.getTotalLength() / 3).matrixTransform(path.getScreenCTM());
+        return [p.x, p.y];
+      });
+      await page.mouse.click(...point);
+    }
+    await grip("bend").waitFor();
+    const [x, y, zoom] = await shaftContact();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 85, y - 55, { steps: 5 });
+    await canvas.and(page.locator(".moving-arrow")).waitFor();
+    await page.mouse.up();
+    const before = pathPoints(original);
+    const moved = pathPoints(await shaft.getAttribute("d"));
+    assert.equal(moved.length, before.length);
+    for (const [i, [x, y]] of moved.entries()) {
+      near(x - before[i][0], 85 / zoom, 0.001);
+      near(y - before[i][1], -55 / zoom, 0.001);
+    }
+    assert.deepEqual(await lineGeometry(canvas), molecule);
+    await canvas.press("ControlOrMeta+z");
+    await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, original);
+  }
+  const middle = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...middle);
+  const [x, y] = await handlePoint("bend");
+  const tail = await handlePoint("from"), head = await handlePoint("to");
+  await page.mouse.move(x, y + 6);
+  await grip("bend").and(canvas.locator("[data-active-arrow-handle]")).waitFor();
+  await page.mouse.down();
+  await page.mouse.move(x, y + 20, { steps: 5 });
+  await canvas.and(page.locator(".reshaping-arrow")).waitFor();
+  await page.mouse.up();
+  assert.notEqual(await shaft.getAttribute("d"), original);
+  assert.deepEqual(await handlePoint("from"), tail);
+  assert.deepEqual(await handlePoint("to"), head);
+  await screenshot(page, "short-arrow-handle-and-shaft.png");
+
+  const shaped = pathPoints(await shaft.getAttribute("d")).flat();
+  const saved = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    saved.push(await saveChainFixture(page, tools, "short-arrow-handle-and-shaft", format));
+  }
+  for (const source of saved) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    const reopened = pathPoints(await shaft.getAttribute("d")).flat();
+    assert.equal(reopened.length, shaped.length);
+    reopened.forEach((value, i) => near(value, shaped[i], 0.025));
+  }
+});
+
 test("draw and edit a curved equilibrium arrow with two editable shafts", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

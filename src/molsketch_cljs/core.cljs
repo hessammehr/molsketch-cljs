@@ -1408,7 +1408,7 @@
                role (when (= id linked-arrow)
                       (get (reactions/endpoint-roles object) ({:from 0 :to 1} key)))]]
      ^{:key (str "handle" id key)}
-     [:circle {:cx (first point) :cy (second point) :r (/ (if bend? 5 4) zoom)
+     [:circle {:cx (first point) :cy (second point) :r (/ (arrows/handle-radius key) zoom)
                :fill (cond active? "#255d5f" bend? "#367d80" :else "white")
                :stroke (when (or bend? active?) "white") :class "arrow-handle"
                :data-active-arrow-handle (when active? true)

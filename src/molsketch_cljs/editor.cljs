@@ -1462,13 +1462,21 @@
     (let [zoom (get-in state [:view :zoom])
           radius (/ 7 zoom)
           doc (document state)
-          candidates (for [[kind id] (:selection state) :when (= kind :objects)
-                           :let [object (get-in doc [:objects id])] :when (= :arrow (:kind object))
-                           {:keys [key] p :point} (arrows/handles object)
-                           :let [distance (v/distance p point)]
-                           :when (< distance radius)]
-                       [distance [id key p]])]
-      (when-let [[distance handle] (first (sort-by first candidates))]
+          candidates (sort-by first
+                       (for [[kind id] (:selection state) :when (= kind :objects)
+                             :let [object (get-in doc [:objects id])] :when (= :arrow (:kind object))
+                             {:keys [key] p :point} (arrows/handles object)
+                             :let [distance (v/distance p point)]
+                             :when (< distance radius)]
+                         [distance [id key p]]))
+          painted (first (filter (fn [[distance [_ key]]]
+                                   (<= distance (/ (arrows/handle-radius key) zoom))) candidates))
+          ;; Let the exposed shaft and nearby artwork take the pointer
+          ;; outside the visible circles. Keep the extra reach in clear space.
+          padded (when (and (not painted) (seq candidates)
+                            (not (hit doc point (/ 0.75 zoom) (complement selection/painted-svg-outline))))
+                   (first candidates))]
+      (when-let [[distance handle] (or painted padded)]
         (let [{:keys [dots pos dot-radius]}
               (when (#{:select :lasso} (:tool state)) (visible-symbol-at doc point zoom))]
           ;; A grip's larger target should leave the adjacent dot itself selectable.

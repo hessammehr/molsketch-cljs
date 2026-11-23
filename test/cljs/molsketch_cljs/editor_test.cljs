@@ -92,6 +92,18 @@
     (is (= 1.4 (get-in after [:bonds 12 :style :line-width])))
     (is (= base (e/document (e/undo committed))))))
 
+(deftest arrow-handles-leave-exposed-ink-pickable
+  (let [arrow {:kind :arrow :from [0 0] :to [40 0]}
+        document (assoc m/blank :objects {1 arrow})
+        state (-> (e/create document)
+                  (assoc :selection #{[:objects 1]})
+                  (assoc-in [:view :zoom] 1))
+        nearby (-> document (assoc :nodes {2 {:pos [15 6]} 3 {:pos [25 6]}}) (m/connect 2 3))]
+    (is (= [1 :bend [20 0]] (e/handle-at state [24 0])))
+    (is (nil? (e/handle-at state [26 0])))
+    (is (= [1 :bend [20 0]] (e/handle-at state [20 6])))
+    (is (nil? (e/handle-at (assoc-in state [:history :present] nearby) [20 6])))))
+
 (deftest shift-click-adds-bond-under-a-transform-grip
   (let [document (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}
                                            3 {:pos [22 -16]} 4 {:pos [22 -4]}})

@@ -94,6 +94,9 @@
                      :when (and point (> (v/distance (object end) point) 1e-8))]
                  {:key [:outer-controls end] :point point}))))
 
+(defn handle-radius [key]
+  (if (#{:from :to} key) 4 5))
+
 (defn- set-endpoint [object end point]
   (if (= point (object end))
     object
