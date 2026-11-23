@@ -2946,6 +2946,13 @@
                             #(let [result (build-chain base options)]
                                (cond-> result (and join (not= base (:document result))) (assoc :connect-to join)))))))
 
+(defn- preview-ring-drag [state {:keys [base ring-preview-key] :as gesture} point modifiers]
+  (let [options (ring-options state gesture point modifiers)
+        key [options (:drawing-colour state)]]
+    (if (= ring-preview-key key) state
+      (preview-construction (assoc-in state [:gesture :ring-preview-key] key)
+                            #(construction/ring base options)))))
+
 (defn- preview-mark-move [state edit]
   (try
     (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil)
@@ -2983,7 +2990,7 @@
         :arrow-handle (preview-arrow-handle state gesture delta modifiers)
         :bond (preview-bond-drag state gesture point modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
-        :ring (preview-construction state #(construction/ring base (ring-options state gesture point modifiers)))
+        :ring (preview-ring-drag state gesture point modifiers)
         :shape (preview-shape state gesture point modifiers)
         :symbol-move (preview-mark-move state
                        #(when (> (* (get-in state [:view :zoom]) (v/distance start point)) 3)

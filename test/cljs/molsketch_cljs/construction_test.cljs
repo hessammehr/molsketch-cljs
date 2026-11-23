@@ -17,6 +17,24 @@
 
 (defn near? [a b] (< (v/distance a b) 1e-8))
 
+(deftest ring-drag-reuses-the-drawing-within-a-snap
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [30 30]} 2 {:pos [44.4 30]}})
+                 (m/connect 1 2))
+        started (-> (editor/create base)
+                    (editor/arm-ring 6 true)
+                    (editor/pointer-down [37.2 30] {}))
+        above (editor/pointer-move started [37.2 14] {})
+        still-above (editor/pointer-move above [38 12] {})
+        below (editor/pointer-move still-above [37.2 46] {})
+        smaller (editor/change-gesture-ring below 5 {})
+        placed (editor/pointer-up smaller [37.2 48] {})]
+    (is (= 6 (count (:bonds (editor/document above)))))
+    (is (identical? (editor/document above) (editor/document still-above)))
+    (is (not= (:nodes (editor/document above)) (:nodes (editor/document below))))
+    (is (= 5 (count (:bonds (editor/document placed)))))
+    (is (= (editor/document smaller) (editor/document placed)))
+    (is (= base (editor/document (editor/undo placed))))))
+
 (deftest branch-shortcut-matches-native-terminal-and-open-sector-geometry
   (let [base (assoc-in m/blank [:style :bond-length] 14.4)]
     (doseq [[centre neighbours native]
