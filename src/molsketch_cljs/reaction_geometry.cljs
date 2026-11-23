@@ -237,9 +237,7 @@
                     :arrow (drawing/arrow-paint-regions document object)
                     (:shape :svg-artwork :raster-artwork :math-formula)
                     (when-not (m/background-artwork? document id)
-                      (if (= :svg-artwork kind)
-                        (drawing/object-ink-regions document id)
-                        (map #(hash-map :box %) (drawing/object-ink-boxes document id))))
+                      (drawing/object-ink-regions document id))
                     nil))]
     (concat (map #(hash-map :box %) molecules) (mapcat identity objects))))
 

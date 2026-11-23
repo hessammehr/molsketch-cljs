@@ -31400,6 +31400,119 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
   }
 });
 
+test("fit a reaction caption beside the painted contour of a filled oval", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 220], ["Ring", 742], ["5-ring", 1050]]) {
+    await tool(name);
+    await click(x, 340);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([220, 340], [742, 340]);
+  await drag([742, 340], [1050, 340]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const bonds = await lineGeometry(canvas);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape])');
+  const arrows = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const initialArrows = await arrows();
+  assert.equal(initialArrows.length, 2);
+  const midpoint = await shafts.first().evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+
+  const short = canvas.getByText("Heat", { exact: true });
+  const save = format => saveChainFixture(page, tools, "condition-beside-oval", format);
+  async function placeShort() {
+    await tool("Text");
+    await page.mouse.click(...midpoint);
+    const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+    await dialog.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await short.waitFor();
+    await dialog.waitFor({ state: "detached" });
+  }
+  await placeShort();
+  const baseline = await short.boundingBox();
+  await canvas.press("ControlOrMeta+z");
+  await short.waitFor({ state: "detached" });
+
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Oval");
+  const palette = await openColours(tools, "Drawing colour");
+  await palette.getByRole("button", { name: "#3B7E88", exact: true }).click();
+  const svg = await canvas.boundingBox();
+  const left = baseline.x + baseline.width - svg.x - 2;
+  const top = baseline.y - svg.y - 100;
+  await drag([left, top], [left + 176, top + 105]);
+  const oval = canvas.locator("[data-shape]");
+  const edge = await oval.evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  await page.mouse.click(...edge, { button: "right" });
+  const options = page.getByRole("menu", { name: "Shape options", exact: true });
+  await options.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await options.waitFor({ state: "detached" });
+  await placeShort();
+  near((await short.boundingBox()).y, baseline.y, 0.05);
+  const shape = await oval.getAttribute("d");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "short-condition-beside-oval", "cdxml");
+  await screenshot(page, "short-condition-beside-oval.png");
+
+  const longText = "Heat in ethanol overnight";
+  const long = canvas.getByText(longText, { exact: true });
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  async function expand() {
+    await tool("Select");
+    await short.hover();
+    await canvas.press("t");
+    await edit.getByRole("textbox", { name: "Caption", exact: true }).fill(longText);
+    await long.waitFor();
+    const label = await long.boundingBox();
+    const badge = await oval.boundingBox();
+    assert.ok(label.y + label.height < badge.y - 3, "The longer caption clears the oval");
+    near(label.x + label.width / 2, baseline.x + baseline.width / 2, 1);
+    return label.y;
+  }
+  const raised = await expand();
+  await screenshot(page, "long-condition-clears-oval.png");
+  await edit.getByRole("textbox", { name: "Caption", exact: true }).press("Escape");
+  await edit.waitFor({ state: "detached" });
+  await short.waitFor();
+  near((await short.boundingBox()).y, baseline.y, 0.05);
+  near(await expand(), raised, 0.05);
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await short.waitFor();
+  near((await short.boundingBox()).y, baseline.y, 0.05);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await long.waitFor();
+  near((await long.boundingBox()).y, raised, 0.05);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await arrows(), initialArrows);
+  assert.equal(await oval.getAttribute("d"), shape);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type=file]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await long.waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, 2);
+    const id = steps[0].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok([...xml.getElementsByTagName("t")].some(caption => caption.getAttribute("id") === id &&
+      caption.textContent === longText));
+    assert.equal(steps[1].getAttribute("ReactionStepObjectsAboveArrow"), null);
+  }
+});
+
 test("edit a linked condition at page fit without changing its drawing size", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 240], ["Ring", 540], ["5-ring", 840]]) {
