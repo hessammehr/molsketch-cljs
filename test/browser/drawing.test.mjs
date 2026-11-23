@@ -16856,8 +16856,7 @@ test("find heterocycle templates and join quinoline through a written amine", as
   }
 });
 
-test("draw a substituted ring as a chair from its context menu", async t => {
-  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+async function drawCisDiol({ page, canvas, tool, click, drag, point, countBonds }) {
   const centre = [365, 250];
   await tool("Ring");
   await click(...centre);
@@ -16875,6 +16874,13 @@ test("draw a substituted ring as a chair from its context menu", async t => {
   await click(...centre);
   const fill = canvas.locator("[data-ring-fill]");
   await fill.waitFor();
+  return { centre, fill };
+}
+
+test("draw a substituted ring as a chair from its context menu", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = context;
+  const { centre, fill } = await drawCisDiol(context);
   const original = await fill.getAttribute("points");
   const colour = await fill.getAttribute("fill");
   await tool("Select");
@@ -16928,6 +16934,131 @@ test("draw a substituted ring as a chair from its context menu", async t => {
     await countBonds(8);
     assert.equal((await fill.getAttribute("fill")).toLowerCase(), colour.toLowerCase());
     assert.equal(await identity(), expected);
+  }
+});
+
+test("choose a clear chair projection beside artwork in a drawn reaction", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = context;
+  const { centre, fill } = await drawCisDiol(context);
+  const product = [675, 250];
+  await tool("Ring");
+  await click(...product);
+  await tool("Arrow");
+  await drag(centre, product);
+  await countBonds(14);
+  const shaft = canvas.locator('[data-canvas-layer] > g[shape-rendering] path[fill="none"][stroke-width]');
+  const middle = await shaftMidpoint(shaft);
+  await tool("Text");
+  await page.mouse.click(...middle);
+  const text = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await text.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await text.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.getByText("Heat", { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  const before = await fill.getAttribute("points");
+  const initialShaft = await shaft.getAttribute("d");
+  const preview = page.getByRole("region", { name: "Draw as chair preview" });
+  const apply = preview.getByRole("button", { name: "Apply chair", exact: true });
+  const ringEdge = [centre[0], centre[1] - Math.sqrt(3) * 18];
+  const begin = async () => {
+    await page.mouse.click(...await point(ringEdge), { button: "right" });
+    await page.getByRole("menuitem", { name: "Draw as chair…" }).click();
+  };
+  const ready = async () => {
+    await page.waitForFunction(() =>
+      document.querySelector('[aria-label="Draw as chair preview"] button[title="Enter"]')?.disabled === false);
+  };
+  await begin();
+  await ready();
+  const standard = await fill.getAttribute("points");
+  // Place the swatch across the standard chair's upper stroke, inside the
+  // flat ring. Measure in canvas coordinates since the preview has its own bar.
+  const obstruction = await fill.evaluate((ring, x) => {
+    const box = ring.closest("svg").getBoundingClientRect();
+    const points = [...ring.points].map(point => point.matrixTransform(ring.getScreenCTM()));
+    const heights = points.flatMap((a, i) => {
+      const b = points[(i + 1) % points.length];
+      return (x + box.x - a.x) * (x + box.x - b.x) < 0
+        ? [a.y + (b.y - a.y) * (x + box.x - a.x) / (b.x - a.x) - box.y]
+        : [];
+    });
+    return [x, Math.min(...heights)];
+  }, centre[0] - 15);
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  const inkInPanel = panel => panel.evaluate(node => {
+    const {left, top, right, bottom} = node.getBoundingClientRect();
+    const painted = parts => [...parts]
+      .filter(part => part instanceof SVGGeometryElement)
+      .map(part => ({part, frame: part.getScreenCTM().inverse(), style: getComputedStyle(part)}));
+    const contains = (parts, at) => parts.some(({part, frame, style}) => {
+      const point = at.matrixTransform(frame);
+      return (style.stroke !== "none" && part.isPointInStroke(point)) ||
+        (style.fill !== "none" && part.isPointInFill(point));
+    });
+    const artwork = painted(node.querySelectorAll("*"));
+    const strokes = painted(node.closest("svg.canvas").querySelectorAll("[data-bond] *"));
+    for (let y = top; y <= bottom; y += 0.5) {
+      for (let x = left; x <= right; x += 0.5) {
+        const at = new DOMPoint(x, y);
+        if (contains(artwork, at) && contains(strokes, at)) return true;
+      }
+    }
+    return false;
+  });
+  const large = await dropTemplatePanel(page, canvas, await point(centre), 16, 16, false);
+  assert.equal(await inkInPanel(large), false);
+  await click(920, 450);
+  await begin();
+  await page.getByRole("status").getByText(/No chair fits without new overlaps/).waitFor();
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await fill.getAttribute("points"), before);
+  assert.equal(await shaft.getAttribute("d"), initialShaft);
+  await canvas.press("ControlOrMeta+z");
+  await large.waitFor({ state: "detached" });
+
+  const mark = await dropTemplatePanel(page, canvas, await point(obstruction), 3, 3, false);
+  assert.equal(await inkInPanel(mark), false);
+  const pose = await mark.getAttribute("transform");
+  await click(920, 450);
+  await screenshot(page, "chair-clears-artwork-before.png");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "crowded-chair-original", "svg");
+  await begin();
+  await ready();
+  const fitted = await fill.getAttribute("points");
+  assert.notEqual(fitted, standard, "The new projection should clear the swatch");
+  assert.notEqual(fitted, before);
+  await screenshot(page, "chair-clears-artwork-preview.png");
+  assert.equal(await inkInPanel(mark), false);
+  assert.equal(await mark.getAttribute("transform"), pose);
+  const fittedShaft = await shaft.getAttribute("d");
+  assert.notEqual(fittedShaft, initialShaft, "The linked shaft should fit the new ring bounds");
+
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, before);
+  assert.equal(await shaft.getAttribute("d"), initialShaft);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, fitted);
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), fittedShaft);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, fitted);
+  await click(920, 450);
+  const save = format => saveChainFixture(page, tools, "chair-clear-of-artwork", format);
+  const identity = "O[C@@H]1CCC[C@H](O)C1>>C1CCCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(14);
+    await caption.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
 

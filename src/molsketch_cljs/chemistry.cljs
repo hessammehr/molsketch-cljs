@@ -438,24 +438,6 @@
                        (unassigned index) [atom :unknown]))))
         ring))
 
-(defn draw-as-chair [document id]
-  (let [site (chairs/site document id)]
-    (when-not site
-      (throw (ex-info "Choose a saturated six-membered ring with separate substituents" {:bond id})))
-    (let [ring (:ring site)
-          items (m/molecular-items document (m/component document (first ring)))]
-      (-> (tetrahedral-table document items true)
-          (.then (fn [{:keys [table] :as baseline}]
-                   (let [expected (normalized-stereo-table table)
-                         verify (fn [candidate]
-                                  (-> (tetrahedral-table candidate items)
-                                      (.then #(when (= expected (normalized-stereo-table (:table %))) candidate))
-                                      (.catch (constantly nil))))]
-                     (js/Promise.all (into-array (map verify (chairs/candidates document site (ring-stereo baseline ring))))))))
-          (.then (fn [results]
-                   (or (some identity (array-seq results))
-                       (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))))))))
-
 (defn- require-stereocentre-wedges [document id]
   (let [wedges (m/stereocentre-bonds document id)]
     (or (seq wedges)
@@ -887,15 +869,17 @@
                                 (some atoms (mapcat identity (mapcat step m/reaction-molecule-roles)))))
                          (mapcat val (:schemes document)))))))
 
-(defn- cleanup-clearance [document original atoms bonds]
+(defn- geometry-clearance [document original atoms bonds]
   (let [following (cleanup-followers document atoms)
         stationary (chemical-ink document (remove atoms (keys (:nodes document)))
                                  (remove bonds (keys (:bonds document))))
         obstacles (into (mapv vector (vals stationary))
-                        (keep (fn [id]
+                        (keep (fn [[id object]]
                                 (when-not (or (following id) (m/background-artwork? document id))
-                                  (not-empty (drawing/object-ink-regions document id)))))
-                        (keys (:objects document)))
+                                  (not-empty (if (= :arrow (:kind object))
+                                               (drawing/arrow-paint-regions document object)
+                                               (drawing/object-ink-regions document id))))))
+                        (:objects document))
         before (chemical-ink original atoms bonds)]
     (fn [candidate]
       (every? (fn [[item ink]]
@@ -906,8 +890,45 @@
                                  (not-any? #(drawing/ink-contact? (before item) %) regions))) obstacles))
               (chemical-ink candidate atoms bonds)))))
 
+(defn- fit-chair [before clear? candidate]
+  (when (clear? candidate)
+    (try
+      (let [fitted (mechanism-arrows/refit-transformed-anchors before (m/reposition-anchored-arrows before candidate)
+                                                             {:require-clearance? true})
+            {:keys [document blocked? separator-blocked? separator-artwork]}
+            (reaction-geometry/reflow-edited-participants before fitted)]
+        (when-not (or blocked? separator-blocked? (seq separator-artwork))
+          (mechanism-arrows/check-arrow-clearance before document)
+          document))
+      (catch cljs.core.ExceptionInfo error
+        (when-not (= :mechanism-clearance (:feature (ex-data error))) (throw error))))))
+
+(defn draw-as-chair [document id]
+  (let [site (chairs/site document id)]
+    (when-not site
+      (throw (ex-info "Choose a saturated six-membered ring with separate substituents" {:bond id})))
+    (let [ring (:ring site)
+          atoms (m/component document (first ring))
+          items (m/molecular-items document atoms)
+          bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)
+          place (partial fit-chair document (geometry-clearance document document atoms bonds))]
+      (-> (tetrahedral-table document items true)
+          (.then (fn [{:keys [table] :as baseline}]
+                   (let [candidates (chairs/candidates document site (ring-stereo baseline ring) place)
+                         expected (normalized-stereo-table table)
+                         verify (fn [candidate]
+                                  (-> (tetrahedral-table candidate items)
+                                      (.then #(when (= expected (normalized-stereo-table (:table %))) candidate))
+                                      (.catch (constantly nil))))]
+                     (when (empty? candidates)
+                       (throw (ex-info "No chair fits without new overlaps. Make more space around the ring." {:bond id})))
+                     (js/Promise.all (into-array (map verify candidates))))))
+          (.then (fn [results]
+                   (or (some identity (array-seq results))
+                       (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))))))))
+
 (defn- clear-cleanup-placement [document original cleaned]
-  (let [clear? (cleanup-clearance document original (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))]
+  (let [clear? (geometry-clearance document original (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))]
     (if (clear? cleaned) cleaned
       (let [center (centroid (map :pos (vals (:nodes cleaned))))]
         (some (fn [angle]
@@ -942,7 +963,7 @@
                                                 (let [bonds (into #{} (keep (fn [[id bond]] (when (every? atoms (:nodes bond)) id)))
                                                                   (:bonds original))
                                                       candidate (place-cleaned-branch original positions side)]
-                                                  (when-not ((cleanup-clearance document original atoms bonds) candidate)
+                                                  (when-not ((geometry-clearance document original atoms bonds) candidate)
                                                     (throw (ex-info "The cleaned branch would overlap nearby artwork" {})))
                                                   (verified-cleanup candidate identity graph stereo bonds))))
                                        (.then (fn [candidate]

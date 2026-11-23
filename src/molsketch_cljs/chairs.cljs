@@ -181,13 +181,18 @@
                                   (count (drawing/atom-labels-across document [[axis (/ width 2)]] (:nodes bond)))))]
     (+ text-overlaps bond-overlaps)))
 
-(defn candidates [document site stereo]
+(defn candidates [document site stereo place]
   (let [component (m/component document (first (:ring site)))
         rank (fn [{:keys [document score] :as candidate}]
                (let [part (m/selected-document document (m/molecular-items document component))
                      clashes [(count (drawing/bond-crossings part)) (label-collisions part)]]
                  (assoc candidate :rank (into clashes score))))
-        at-height (fn [height] (keep #(some-> (layout document site stereo height %) rank) (range 6)))
+        at-height (fn [height]
+                    (keep (fn [offset]
+                            (when-let [candidate (layout document site stereo height offset)]
+                              (when-let [placed (place (:document candidate))]
+                                (rank (assoc candidate :document placed)))))
+                          (range 6)))
         regular (vec (at-height 1))
         ;; Stretch the projection before lengthening any of the substituents.
         taller (when-not (some #(= [0 0] (subvec (:rank %) 0 2)) regular)
