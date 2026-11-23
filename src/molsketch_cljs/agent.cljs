@@ -344,6 +344,7 @@
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
+   "match-caption-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]
@@ -603,6 +604,17 @@
                           (let [condition (reaction-geometry/editable-condition document object-id)
                                 caption (if condition (reaction-geometry/refit-caption document object-id caption condition) caption)]
                             (assoc context :document (reactions/replace-caption document object-id caption))))))
+      "match-caption-size"
+      (let [sample (:sample command)
+            _ (require! (and (vector? sample) (= 2 (count sample))) "Sample must be [kind, id]")
+            [kind id] sample
+            kind (choice kind #{:nodes :objects} "caption size sample")
+            id (reference context kind id)
+            size (editor/caption-sample-size document [kind id])
+            captions (editor/caption-size-targets document (targets context command))]
+        (require! (seq captions) "Select at least one caption")
+        (require! size "Sample must be a printed atom label or caption")
+        (assoc context :document (editor/match-caption-size document captions size)))
       ("math-formula" "set-math-formula")
       (let [editing? (= "set-math-formula" op)
             object-id (if editing? (reference context :objects id) (m/next-id document))

@@ -60,6 +60,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `define-r-group` | `query` atom ID or alias, `query-bonds` ordered bond IDs or aliases for a query with several attachments, `ports` array of alternative end atoms in rank order within each fragment, optional `name` such as `"R2"`, optional `id` alias for the title |
 | `caption` | `pos`, `text` or `runs`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"` |
 | `set-caption` | Existing caption `id` or alias. Optional `text` or `runs`, `style`, and `text-anchor`. Keeps the caption's position and reaction links. |
+| `match-caption-size` | Match selected captions, or explicit `items`, to the body type of `sample`, a pair such as `["nodes","nitrogen"]` or `["objects","heading"]`. Preserves relative run sizes, formatting, wrap widths, and reaction links. |
 | `math-formula` | Formula centre `pos:[x,y]`, LaTeX `tex`, optional `id` alias, `point-size` (defaults to the drawing's label size), and `style`. |
 | `set-math-formula` | Existing formula `id` or alias. Optional `tex`, `point-size` and `style`. Preserves the centre, rotation and frame scale. |
 | `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |

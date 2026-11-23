@@ -32432,6 +32432,129 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   }
 });
 
+test("match two reaction captions to sampled type without editing their text", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const sites = [[155, 320], [475, 320], [805, 320]];
+  const status = page.getByRole("status");
+  for (const [i, ring] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(ring);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag(sites[1], sites[2]);
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const enterCaption = async (where, value, size, condition = true) => {
+    const caption = page.getByRole("dialog", { name: condition ? "Add reaction condition" : "Place caption" });
+    await tool("Text");
+    await page.mouse.click(...where);
+    await caption.getByRole("textbox", { name: condition ? "Reaction condition" : "Caption" }).fill(value);
+    await textSettings(caption);
+    await caption.getByLabel("Caption size in points").fill(String(size));
+    await caption.getByRole("button", { name: "Place", exact: true }).click();
+    await caption.waitFor({ state: "detached" });
+  };
+  const midShaft = arrow => arrow.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * .5).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await enterCaption(await midShaft(shafts.first()), "H2O", 6);
+  await status.getByText("Reaction condition placed", { exact: true }).waitFor();
+  await enterCaption(await midShaft(shafts.nth(1)), "EtOH", 13);
+  await status.getByText("Reaction condition placed", { exact: true }).waitFor();
+  await enterCaption(await point([475, 165]), "Conditions", 14, false);
+
+  const water = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const ethanol = canvas.locator("text").filter({ hasText: /^EtOH$/ });
+  const sample = canvas.locator("text").filter({ hasText: /^Conditions$/ });
+  const type = label => label.locator("tspan").evaluateAll(runs =>
+    runs.map(run => [run.textContent, Number(run.getAttribute("font-size"))]));
+  const initial = [["H", 6], ["2", 4.5], ["O", 6]];
+  const matched = [["H", 14], ["2", 10.5], ["O", 14]];
+  assert.deepEqual(await type(water), initial);
+  await tool("Select");
+  await water.click();
+  await ethanol.click({ modifiers: ["Shift"] });
+  const match = async () => {
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByRole("button", { name: "Match caption size…" }).click();
+  };
+  const reference = canvas.locator("[data-caption-size-reference]");
+  await match();
+  await sample.hover();
+  await reference.waitFor();
+  assert.deepEqual(await type(water), matched);
+  assert.deepEqual(await type(ethanol), [["EtOH", 14]]);
+  await page.mouse.move(...await point([940, 145]));
+  await reference.waitFor({ state: "detached" });
+  assert.deepEqual(await type(water), initial);
+  await sample.hover();
+  await canvas.press("Escape");
+  await reference.waitFor({ state: "detached" });
+  assert.deepEqual(await type(water), initial);
+
+  await match();
+  await sample.hover();
+  await canvas.press("Enter");
+  await status.getByText("Caption size matched", { exact: true }).waitFor();
+  assert.deepEqual(await type(water), matched);
+  await canvas.press("Control+z");
+  await water.locator('tspan[font-size="6"]').first().waitFor();
+  assert.deepEqual(await type(water), initial);
+  assert.deepEqual(await type(ethanol), [["EtOH", 13]]);
+  await canvas.press("Control+Shift+z");
+  await water.locator('tspan[font-size="14"]').first().waitFor();
+  assert.deepEqual(await type(water), matched);
+  await click(930, 150);
+  await screenshot(page, "matched-caption-size.png");
+
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    files.push(await saveChainFixture(page, tools, "matched-caption-size", format));
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(new RegExp(`Opened ${file.name}`)).waitFor();
+    assert.deepEqual(await type(water), matched);
+    assert.deepEqual(await type(ethanol), [["EtOH", 14]]);
+    assert.deepEqual(await type(sample), [["Conditions", 14]]);
+    await countBonds(17);
+  }
+
+  await tool("Nitrogen (N)");
+  await click(680, 165);
+  const atom = canvas.locator("text").filter({ hasText: /^(NH3|H3N)$/ });
+  await tool("Select");
+  await water.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Match caption size…" }).click();
+  await atom.hover();
+  await reference.waitFor();
+  assert.deepEqual(await type(water), [["H", 10], ["2", 7.5], ["O", 10]]);
+  await atom.click();
+  await status.getByText("Caption size matched", { exact: true }).waitFor();
+  assert.deepEqual(await type(ethanol), [["EtOH", 14]]);
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const sampleId = snapshot.objects.find(object => object.text === "Conditions").id;
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "match-caption-size", sample: ["objects", sampleId] }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await type(water), matched);
+  await canvas.press("ControlOrMeta+z");
+  await water.locator('tspan[font-size="10"]').first().waitFor();
+});
+
 test("arrange a two-step reaction around an embedded plot, image and formula", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const sites = [[155, 180], [470, 360], [825, 305]];

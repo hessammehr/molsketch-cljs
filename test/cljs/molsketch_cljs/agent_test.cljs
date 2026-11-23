@@ -26,6 +26,36 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest match-caption-size-preserves-the-relative-type-and-wrap-width
+  (let [title {:kind :text :pos [20 12] :text-anchor "end" :rotation 15 :wrap-width 85
+               :wrap-breaks [5] :style {:font-size 8 :line-spacing 12 :color "#367d80"}
+               :runs [{:text "2" :face 64 :size 6}
+                      {:text "H in " :face 2 :size 10}
+                      {:text "water"}]}
+        sample {:kind :text :pos [30 25] :runs [{:text " " :size 30}
+                                                {:text "18" :face 64 :size 9}
+                                                {:text "O" :size 15}]}
+        document (assoc m/blank :nodes {1 {:elem :C :pos [0 0]} 2 {:elem :O :pos [0 14]}
+                                        3 {:elem :C :pos [14 0]}}
+                         :bonds {4 {:nodes #{1 3} :ends [1 3]}}
+                         :objects {5 title 6 sample 7 {:kind :plus :pos [10 30]}})
+        context {:document document :selection #{[:objects 5] [:objects 7]}
+                 :ids {"sample" [:objects 6]}}
+        command {:op "match-caption-size" :sample ["objects" "sample"]}
+        result (agent/execute context command)
+        resized (get-in result [:document :objects 5])]
+    (is (= (assoc (dissoc title :wrap-breaks)
+                 :style {:font-size 12 :line-spacing 18 :color "#367d80"}
+                 :runs [{:text "2" :face 64 :size 9} {:text "H in " :face 2 :size 15} {:text "water"}])
+           resized))
+    (is (= (:selection context) (:selection result)))
+    (is (= (dissoc document :objects) (dissoc (:document result) :objects)))
+    (is (= (dissoc (:objects document) 5) (dissoc (get-in result [:document :objects]) 5)))
+    (is (= result (agent/execute result command)))
+    (is (= (get-in document [:style :font-size] 10) (editor/caption-sample-size document [:nodes 2])))
+    (is (thrown-with-msg? js/Error #"Sample must be a printed atom label or caption"
+          (agent/execute context (assoc command :sample ["nodes" 1]))))))
+
 (deftest branch-rotation-protects-new-label-overlaps
   (let [document (assoc m/blank
                         :nodes {1 {:pos [0 0]} 2 {:pos [14 0]} 3 {:pos [28 0]}

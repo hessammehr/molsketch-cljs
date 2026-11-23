@@ -498,6 +498,11 @@
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
+              (when (editor/size-match-caption? (get-in document target))
+                [:button {:type "button" :role "menuitem"
+                          :on-click #(choose! session #{target}
+                                              (fn [] (swap! app-state editor/begin-caption-size-match)) false)}
+                 "Match caption size…"])
               (when (reaction-geometry/linked-caption document (second target))
                 [:button {:type "button" :role "menuitem"
                           :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}

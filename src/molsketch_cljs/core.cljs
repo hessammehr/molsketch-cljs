@@ -1064,12 +1064,13 @@
                                    caption? "Resize text · Alt from centre · Shift for 10% steps"
                                    :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
 
-(defn alignment-overlay [{:keys [reference-box reference-bond lengths stroke-style?] {[a b] :ends} :guide} zoom]
+(defn alignment-overlay [{:keys [reference-box reference-bond lengths stroke-style? text-size] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]
     [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
+               :data-caption-size-reference (when text-size true)
                :data-bond-style-reference (when stroke-style? true)}])
      (when-let [[from to] reference-bond]
        (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
@@ -2374,6 +2375,8 @@
         [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
       (when (< 1 (count (editor/selected-bond-ids state)))
         [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-bond-dimensions) {:dialog? true}])
+      (when (seq (editor/caption-size-targets document (:selection state)))
+        [menu-action session "Match caption size…" #(swap! app-state editor/begin-caption-size-match)])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
@@ -2803,12 +2806,15 @@
 
 (defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview]}]
   [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
+                                                      (= mode :text-size) "Match caption size"
                                                       (= mode :length) "Match bond length"
                                                       bond "Orient by bond"
                                                       atom "Align by atom"
                                                       :else "Align to artwork")}
    (cond
      (= mode :stroke-style) nil
+     (= mode :text-size) (when-let [size (:text-size preview)]
+                           [:span (str (js/Number (.toFixed size 2)) " pt")])
      (= mode :length)
      (when-let [[before after] (:lengths preview)]
        [:span (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
@@ -3682,6 +3688,9 @@
                  (= :stroke-style (:mode alignment))
                  (if aligned "Click or press Enter to match strokes · Esc cancels"
                      "Point at another bond to preview its stroke settings")
+                 (= :text-size (:mode alignment))
+                 (if aligned "Click or press Enter to match the size · Esc cancels"
+                     "Point at a caption or an atom label to preview its size")
                  (= :length (:mode alignment))
                  (if aligned "Click or press Enter to match bond length · Esc cancels"
                      "Point at a stationary bond to preview matching its length")

@@ -174,8 +174,10 @@
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
-    (:alignment state) (assoc :message (if (= :stroke-style (get-in state [:alignment :mode]))
-                                        "Stroke match cancelled" "Alignment cancelled"))
+    (:alignment state) (assoc :message (case (get-in state [:alignment :mode])
+                                        :stroke-style "Stroke match cancelled"
+                                        :text-size "Caption size match cancelled"
+                                        "Alignment cancelled"))
     (:branch-edit state) (assoc :message (case (get-in state [:branch-edit :operation])
                                            :flip-alkene "Alkene flip cancelled"
                                            :reflect "Branch reflection cancelled"
@@ -983,6 +985,57 @@
 
 (def bond-match-modes #{:length :stroke-style})
 
+(defn size-match-caption? [caption]
+  (and (= :text (:kind caption)) (not (:overall-charge? caption))
+       (not (reactions/plus-sign? caption))
+       (not (str/blank? (captions/text (captions/runs caption))))))
+
+(defn caption-size-targets [document items]
+  (into (sorted-set)
+        (keep (fn [[kind id :as item]]
+                (when (and (= :objects kind) (size-match-caption? (get-in document item))) id)))
+        (m/expand-selection document items)))
+
+(defn caption-sample-size [document [kind id :as item]]
+  (case kind
+    :objects (let [caption (get-in document item)]
+               (when (size-match-caption? caption)
+                 (captions/body-size (drawing/style document caption) (captions/runs caption))))
+    :nodes (let [{:keys [runs style]} (drawing/label-layout document id)]
+             (captions/body-size style runs))
+    nil))
+
+(defn match-caption-size [document ids size]
+  (reduce (fn [document id]
+            (let [caption (get-in document [:objects id])
+                  sized (captions/match-size caption (drawing/style document caption) size)]
+              (if (= sized caption) document
+                (if-let [definition (m/alternative-definition document [:objects id])]
+                  (alternatives/update-title document definition sized)
+                  (let [condition (reaction-geometry/editable-condition document id)]
+                    (reactions/replace-caption document id
+                      (if condition (reaction-geometry/refit-caption document id sized condition) sized)))))))
+          document ids))
+
+(defn- caption-sample-at [document point]
+  (let [[distance object] (selection/object-ink-hit document point 1e-8)
+        object (when (zero? distance) object)
+        label (first (for [[_ id] (sort (atom-label-hits document point))
+                           :let [item [:nodes id]]
+                           :when (and (or (nil? object) (not (drawing/object-above? document object item)))
+                                      (caption-sample-size document item))]
+                       item))
+        caption [:objects object]]
+    (or label (when (and object (caption-sample-size document caption)) caption))))
+
+(defn- preview-caption-size [document selection captions [kind id :as sample]]
+  (let [size (caption-sample-size document sample)]
+    {:document (match-caption-size document captions size)
+     :selection selection :text-size size
+     :reference-box (case kind
+                      :nodes (let [[a b] (:box (drawing/label-layout document id))] (into a b))
+                      :objects (drawing/bounds document [] [id]))}))
+
 (defn- preview-stroke-match [document bond reference]
   (let [styled (m/match-bond-style document bond reference)
         edited (reflow-annotations document styled)]
@@ -992,12 +1045,13 @@
      :stroke-style? true}))
 
 (defn- preview-alignment [state point]
-  (let [{:keys [base selection mode target bond atom] :as draft} (:alignment state)
+  (let [{:keys [base selection mode target bond atom captions] :as draft} (:alignment state)
         radius (pointer-radius (:view state))
         pointed (cond
                   (and bond (#{:horizontal :vertical} mode)) :axis
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
                   (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
+                  (and captions point) (caption-sample-at base point)
                   point (hit base point radius (complement selection/painted-svg-outline)))]
     (if (= pointed target) state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
@@ -1007,6 +1061,7 @@
                    (assoc draft :preview
                           (cond
                             (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
+                            captions (preview-caption-size base selection captions pointed)
                             bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
                             atom (arrange/atom-alignment base atom mode (second pointed))
                             :else (arrange/alignment base selection mode #{pointed})))
@@ -1024,6 +1079,12 @@
       (assoc :alignment {:base (document state) :atom atom :mode :y}
              :tool :select :hover nil :message nil)))
 
+(defn begin-caption-size-match [state]
+  (let [targets (caption-size-targets (document state) (:selection state))]
+    (if (seq targets)
+      (-> state begin-alignment (update :alignment assoc :mode :text-size :captions targets))
+      state)))
+
 (defn set-alignment-mode [state mode]
   (-> state (update :alignment #(assoc (dissoc % :target :preview :error) :mode mode))
       (preview-alignment (pointer-position state))))
@@ -1035,6 +1096,7 @@
       (assoc (cancel state) :message "The drawing changed. Start the edit again.")
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
                      :message (cond (= :stroke-style mode) "Bond stroke settings matched"
+                                    (= :text-size mode) "Caption size matched"
                                     (= :length mode) "Molecule scaled to match bond length"
                                     bond "Molecule oriented"
                                     atom "Molecule aligned by atom"

@@ -39,6 +39,22 @@
     (some :size (:runs caption))
     (update :runs #(mapv (fn [run] (cond-> run (:size run) (update :size * factor))) %))))
 
+(defn body-size [style runs]
+  (let [printed (remove #(str/blank? (:text %)) runs)
+        regular (remove #(#{32 64} (bit-and 96 (:face % 0))) printed)]
+    (when-let [run (or (first regular) (first printed))]
+      (let [size (or (:size run) (:font-size style))]
+        (when (and (js/Number.isFinite size) (pos? size)) size)))))
+
+(defn match-size [caption style size]
+  (let [before (body-size style (runs caption))]
+    (if (and before (> (abs (- size before)) 1e-8))
+      (let [scaled (scale-type caption (:font-size style) (/ size before))]
+        (cond-> (dissoc scaled :wrap-breaks)
+          (number? (get-in scaled [:style :line-spacing]))
+          (update-in [:style :line-spacing] #(min max-fixed-spacing (max min-fixed-spacing %)))))
+      caption)))
+
 (defn compact [runs]
   (reduce (fn [result run]
             (cond
