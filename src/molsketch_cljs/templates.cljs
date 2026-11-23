@@ -369,13 +369,16 @@
 
 (defn- stroke-obstruction [document strokes attached]
   (let [objects (drawing/foreground-artwork-across document strokes)
-        labels (drawing/atom-labels-across document strokes attached)]
-    (when (or (seq objects) (seq labels))
-      {:overlapping-artwork objects :colliding-atoms labels :template-edges (mapv first strokes)})))
+        labels (drawing/atom-labels-across document strokes attached)
+        arrows (drawing/mechanism-arrows-across document strokes attached)]
+    (when (or (seq objects) (seq labels) (seq arrows))
+      {:overlapping-artwork objects :colliding-atoms labels :mechanism-arrows arrows
+       :template-edges (mapv first strokes)})))
 
 (defn- stroke-obstruction-message [subject obstruction fallback]
   (cond
     (seq (:colliding-atoms obstruction)) (str subject " would touch an existing atom label")
+    (seq (:mechanism-arrows obstruction)) (str subject " would cross a mechanism arrow")
     (seq (:overlapping-artwork obstruction)) (str subject " would overlap foreground artwork")
     :else fallback))
 
@@ -827,7 +830,8 @@
           {:keys [transform shared fixed-orders moving-orders aromatic-faces rephased?]} (first (remove :obstruction poses))]
       (when-not shared
         (if-let [collision (some (fn [{:keys [obstruction]}]
-                                  (when (or (seq (:overlapping-artwork obstruction)) (seq (:colliding-atoms obstruction))) obstruction)) poses)]
+                                  (when (some (comp seq obstruction) [:overlapping-artwork :colliding-atoms :mechanism-arrows])
+                                    obstruction)) poses)]
           (throw (ex-info (stroke-obstruction-message "Fused rings" collision nil) {:bond target :ring-collision collision}))
           (throw (ex-info "These edges cannot be fused with matching atoms, bond order and room for both rings" {:bond target}))))
       (let [pairs (into {} (keep (fn [[[kind id] matched]] (when (= kind :nodes) [id matched]))) shared)

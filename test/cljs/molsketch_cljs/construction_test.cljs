@@ -276,12 +276,15 @@
                   (drawing/bond-paint-regions candidate (construction/edge-id candidate a b))))
         crossing (marks [191 60] [191 89])
         in-clear-space (marks [175 84] [188 84])
-        free (update-in document [:objects id :anchors] dissoc :from)]
+        free (update-in document [:objects id :anchors] dissoc :from)
+        [kind anchor] (get-in arrow [:anchors :from :item])
+        moving (update document kind dissoc anchor)]
     (is (= #{id} (drawing/mechanism-arrow-contact document crossing #{})))
     (is (empty? (drawing/mechanism-arrow-contact document in-clear-space #{})))
     (is (empty? (drawing/mechanism-arrow-contact document crossing
                                                  (drawing/arrow-participant-atoms document (:anchors arrow)))))
-    (is (empty? (drawing/mechanism-arrow-contact free crossing #{})))))
+    (is (empty? (drawing/mechanism-arrow-contact free crossing #{})))
+    (is (empty? (drawing/mechanism-arrow-contact moving crossing #{})))))
 
 (deftest alternating-rings-honour-explicit-hydrogens
   (let [before (assoc m/blank :nodes {1 {:elem :N :hydrogen-count 1 :pos [0 0]}})

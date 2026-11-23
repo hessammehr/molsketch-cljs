@@ -1787,7 +1787,12 @@
 (defn mechanism-arrow-contact [document marks attached]
   (into #{}
         (keep (fn [[id {:keys [anchors] :as arrow}]]
-                (when (and (:from anchors) (:to anchors)
+                ;; A placement preview can omit the moving end of an arrow.
+                (when (and anchors
+                           (every? (fn [end]
+                                     (when-let [item (get-in anchors [end :item])]
+                                       (get-in document item)))
+                                   [:from :to])
                            (let [regions (arrow-paint-regions document arrow)]
                              (some (fn [mark] (some #(ink-contact? mark %) regions)) marks))
                            ;; An arrow may intentionally cross its own molecule.
@@ -1819,6 +1824,9 @@
 
 (defn- stroke-region [[axis radius]]
   {:axis axis :radius radius :box (v/segment-box axis radius)})
+
+(defn mechanism-arrows-across [document strokes attached]
+  (mechanism-arrow-contact document (map stroke-region strokes) attached))
 
 (defn atom-label-contact
   ([document marks attached] (atom-label-contact document marks attached (keys (:nodes document))))

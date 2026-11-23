@@ -90,8 +90,9 @@
                          id)))))
            bonds))))
 
-(defn- ring-artwork-crossings [document edges]
-  (drawing/foreground-artwork-across document edges (/ (:line-width (drawing/style document nil)) 2)))
+(defn- ring-strokes [document edges]
+  (let [radius (/ (:line-width (drawing/style document nil)) 2)]
+    (map #(vector % radius) edges)))
 
 (defn- existing-artwork [before draft preview]
   (cond-> before
@@ -139,6 +140,7 @@
 
 (defn preferred-side [document bond size & [layout-source]]
   (let [ends (m/ends (get-in document [:bonds bond]))
+        attached (set ends)
         faces (ring-fills/edge-faces document ends)
         length (get-in document [:style :bond-length])
         others (map :pos (vals (apply dissoc (:nodes document) ends)))
@@ -147,9 +149,12 @@
                      layout {:points points}
                      source (if (and layout-source (not (contains? faces side))) (layout-source layout) document)
                      edges (new-ring-edges layout bond)
-                     atom-obstacles (ring-atom-obstacles source points edges bond (set ends))]
+                     strokes (ring-strokes source edges)
+                     atom-obstacles (ring-atom-obstacles source points edges bond attached)]
                  [(if (contains? faces side) 1 0)
-                  (+ (count (crossing-bonds source edges bond)) (count (ring-artwork-crossings source edges))
+                  (+ (count (crossing-bonds source edges bond))
+                     (count (drawing/foreground-artwork-across source strokes))
+                     (count (drawing/mechanism-arrows-across source strokes attached))
                      (count (into (:enclosed-atoms atom-obstacles #{}) (:colliding-atoms atom-obstacles))))
                   (reduce + 0 (for [p (drop 2 points) q others]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p q) (* length length))))))]))]
@@ -500,12 +505,17 @@
             attachment-ids (set (keys attachments))
             obstruction (fn [candidate]
                           (let [source (layout-source candidate)
-                                edges (new-ring-edges candidate bond)]
+                                edges (new-ring-edges candidate bond)
+                                strokes (ring-strokes source edges)]
                             (when-let [blocked (or (when-not allow-crossings?
                                                     (when-let [crossed (not-empty (crossing-bonds source edges bond))]
                                                       {:crossing-bonds crossed}))
+                                                  (when-not allow-overlap?
+                                                    (when-let [crossed (not-empty (drawing/mechanism-arrows-across source strokes
+                                                                                                             attachment-ids))]
+                                                      {:mechanism-arrows crossed}))
                                                   (when check-atoms?
-                                                    (or (when-let [crossed (not-empty (ring-artwork-crossings source edges))]
+                                                    (or (when-let [crossed (not-empty (drawing/foreground-artwork-across source strokes))]
                                                           {:overlapping-artwork crossed})
                                                         (not-empty (ring-atom-obstacles source (:points candidate) edges bond attachment-ids)))))]
                               (assoc blocked :document source))))
@@ -519,6 +529,7 @@
         (when (and blocked (nil? adjusted))
           (throw (ex-info (cond
                             (:crossing-bonds blocked) "Ring would cross existing bonds"
+                            (:mechanism-arrows blocked) "Ring would cross a mechanism arrow"
                             (:overlapping-artwork blocked) "Ring would overlap foreground artwork"
                             (:enclosed-atoms blocked) "Ring would enclose existing atoms"
                             :else "Ring would touch an atom or its label")

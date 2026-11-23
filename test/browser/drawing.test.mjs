@@ -27881,9 +27881,7 @@ test("draw after reopening pasted ChemDraw fragments and save both ChemDraw form
   }
 });
 
-test("draw new bonds and chains clear of a stationary mechanism arrow", async t => {
-  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
-  const status = page.getByRole("status");
+async function drawCarbonylAttack({ page, canvas, tools, tool, point, drag, countBonds }) {
   const carbon = [570, 285], oxygen = [570, 249], donor = [444, 239];
   await tool("Double bond");
   await drag(carbon, oxygen);
@@ -27905,14 +27903,138 @@ test("draw new bonds and chains clear of a stationary mechanism arrow", async t 
   await page.mouse.move(...await point(carbon), { steps: 4 });
   await canvas.locator('[data-curve-contact]').nth(1).waitFor();
   await page.mouse.up();
-  await tool("Bond");
+  await canvas.locator('[data-curve-contact]').first().waitFor({ state: "detached" });
+  return canvas.locator('[data-canvas-layer] > g[shape-rendering] path[fill="none"][stroke-width]');
+}
 
-  const shaft = canvas.locator('[data-canvas-layer] > g[shape-rendering] path[fill="none"][stroke-width]');
-  const path = await shaft.getAttribute("d");
-  const [x, y] = await shaft.evaluate(node => {
+async function shaftMidpoint(shaft) {
+  return shaft.evaluate(node => {
     const mid = node.getPointAtLength(node.getTotalLength() / 2).matrixTransform(node.getScreenCTM());
     return [mid.x, mid.y];
   });
+}
+
+test("draw and reuse a ring template clear of a stationary mechanism arrow", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = context;
+  const status = page.getByRole("status");
+  const shaft = await drawCarbonylAttack(context);
+  const originalArrow = await shaft.getAttribute("d");
+  const [x, y] = await shaftMidpoint(shaft);
+  const seam = [x - 22, y - 42];
+  const height = Math.sqrt(3) * 36;
+  const upper = [seam[0], seam[1] - height];
+  const ringCentre = [seam[0], seam[1] - height / 2];
+  const blocked = canvas.locator("[data-stationary-mechanism-obstacle]");
+  const press = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 4 });
+  };
+  await tool("Ring");
+  const overArrow = [seam[0], seam[1] + height / 2];
+  await page.mouse.move(...overArrow);
+  await blocked.waitFor({ state: "attached" });
+  await page.mouse.click(...overArrow);
+  await countBonds(4);
+
+  await tool("Bond");
+  await press([seam[0] - 18, seam[1]], [seam[0] + 18, seam[1]]);
+  await page.mouse.up();
+  await countBonds(5);
+  const base = await lineGeometry(canvas);
+
+  await tool("Ring");
+  await press(seam, [seam[0], seam[1] + 30]);
+  await blocked.waitFor({ state: "attached" });
+  await status.getByText(/Ring would cross a mechanism arrow/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await screenshot(page, "ring-mechanism-blocked.png");
+  await page.keyboard.down("Alt");
+  await countBonds(10);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor({ state: "attached" });
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(5);
+
+  // A click should use the opposite side of the same bond.
+  await page.mouse.click(...seam);
+  await countBonds(10);
+  const upperEdge = await canvas.locator("[data-bond] line").evaluateAll((lines, [x, y]) => lines.some(line => {
+    const point = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return Math.hypot(point.x - x, point.y - y) < 1;
+  }), upper);
+  assert.equal(upperEdge, true);
+  await tool("Ring fill");
+  await fillColour(tools, "#E7EEE1");
+  await page.mouse.click(...ringCentre);
+  await canvas.locator("[data-ring-fill]").waitFor();
+  const ringBase = await lineGeometry(canvas);
+
+  await tool("Select");
+  await page.mouse.click(...ringCentre);
+  await canvas.press("Shift+t");
+  const templates = page.getByRole("dialog", { name: "Drawing templates" });
+  await templates.getByRole("textbox", { name: "Template name" }).fill("Demo ring");
+  await templates.getByRole("button", { name: "Save selection", exact: true }).click();
+  await templates.getByRole("button", { name: "Demo ring", exact: true }).click();
+  await templates.waitFor({ state: "detached" });
+  await page.mouse.move(...seam);
+  await blocked.waitFor({ state: "attached" });
+  await status.getByText(/Template would cross a mechanism arrow/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), ringBase);
+  await screenshot(page, "template-mechanism-blocked.png");
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(15);
+  await page.keyboard.up("Control");
+  await blocked.waitFor({ state: "attached" });
+  await page.mouse.click(...seam);
+  await countBonds(10);
+
+  await page.mouse.move(...upper);
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(15);
+  const preview = await lineGeometry(canvas);
+  await page.mouse.click(...upper);
+  await status.getByText("Fused Demo ring", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(10);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(15);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.equal(await shaft.getAttribute("d"), originalArrow);
+  await click(960, 470);
+  await screenshot(page, "ring-template-clear-of-mechanism.png");
+
+  const save = format => saveChainFixture(page, tools, "ring-template-clear-of-mechanism", format);
+  const identity = "C1CCC2CCCCC2C1.CC(C)=O.C[O-]";
+  const arrowLength = await shaft.evaluate(path => path.getTotalLength());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(15);
+    assert.deepEqual(await canvas.locator("[data-ring-fill]").evaluateAll(marks =>
+      marks.map(mark => mark.getAttribute("fill").toUpperCase())),
+      ["#E7EEE1", "#E7EEE1"]);
+    near(await shaft.evaluate(path => path.getTotalLength()), arrowLength, 0.05);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("draw new bonds and chains clear of a stationary mechanism arrow", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = context;
+  const status = page.getByRole("status");
+  const shaft = await drawCarbonylAttack(context);
+  const path = await shaft.getAttribute("d");
+  const [x, y] = await shaftMidpoint(shaft);
+  await tool("Bond");
   const original = await lineGeometry(canvas);
   const blocked = canvas.locator("[data-stationary-mechanism-obstacle]");
   const press = async (from, to) => {
