@@ -8791,6 +8791,11 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
     const b = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
     return [a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, Math.hypot(b.x - a.x, b.y - a.y)];
   });
+  const checkClickArrowWidth = async () => {
+    const [[left, , right]] = await paintedRingBoxes(canvas, [[0, 6]], true);
+    const arrowWidth = await shafts.first().evaluate(path => path.parentElement.getBoundingClientRect().width);
+    near(arrowWidth / (right - left), 1.2, 0.02);
+  };
   await tool("Benzene");
   await click(121, 198);
   await countBonds(6);
@@ -8805,9 +8810,7 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   near(tailX, x);
   near(tailY, y);
   near(angle, 0);
-  const [[left, , right]] = await paintedRingBoxes(canvas, [[0, 6]], true);
-  const arrowWidth = await shafts.first().evaluate(path => path.parentElement.getBoundingClientRect().width);
-  near(arrowWidth / (right - left), 1.2, 0.02);
+  await checkClickArrowWidth();
 
   await page.mouse.move(...await point([480, 300]));
   await page.mouse.down();
@@ -8848,6 +8851,7 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   await page.getByRole("status").getByText(/Opened snapped-arrow-placement.cdxml/).waitFor();
   near((await pose(0))[2], 0, 0.01);
   near((await pose(1))[2], exact, 0.02);
+  await checkClickArrowWidth();
 });
 
 test("aim a free arrow endpoint with the same angle stops as a new arrow", async t => {
