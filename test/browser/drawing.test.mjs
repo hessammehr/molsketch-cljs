@@ -9797,6 +9797,81 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   await checkClickArrowWidth();
 });
 
+test("snap both reaction arrows while dragging their shared molecule and release the snap with a key", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const shaft = 'path[fill="none"][stroke-width]';
+  const angles = values => page.waitForFunction(({ shaft, values }) => {
+    const paths = [...document.querySelectorAll(`svg.canvas ${shaft}`)];
+    return paths.length === values.length && paths.every((path, index) => {
+      const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+      const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      return Math.abs(angle - values[index]) < 0.02;
+    });
+  }, { shaft, values });
+  const direction = (x, y) => Math.atan2(y, x) * 180 / Math.PI;
+  await tool("Benzene");
+  for (const x of [190, 520, 850]) await click(x, 290);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([190, 290], [520, 290]);
+  await page.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([520, 290], [850, 290]);
+  await angles([0, 0]);
+  await tool("Select");
+
+  const before = await lineGeometry(canvas);
+  await page.mouse.move(...await point([520, 290]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([550, 382]), { steps: 5 });
+  await angles([15, -15]);
+  await page.getByText("Reaction arrows snap to 15° · ⌘/Ctrl frees the angle", { exact: true }).waitFor();
+  await page.mouse.move(...await point([575, 405]), { steps: 3 });
+  await angles([15, -30]);
+  const moved = await lineGeometry(canvas);
+  moved.forEach((line, i) => line.forEach((value, axis) => {
+    const expected = i >= 9 && i < 18 ? [55, 115][axis % 2] / 2.5 : 0;
+    near(value - before[i][axis], expected, 0.00005);
+  }));
+  const free = [direction(385, 115), direction(275, -115)];
+  for (const key of ["Control", "Meta"]) {
+    await page.keyboard.down(key);
+    await angles(free);
+    assert.deepEqual(await lineGeometry(canvas), moved);
+    await page.keyboard.up(key);
+    await angles([15, -30]);
+  }
+  await page.mouse.up();
+  await angles([15, -30]);
+  await canvas.press("ControlOrMeta+z");
+  await angles([0, 0]);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await angles([15, -30]);
+  assert.deepEqual(await lineGeometry(canvas), moved);
+
+  const nextAngle = [direction(366, 82), direction(294, -82)];
+  await page.keyboard.down("Meta");
+  await drag([575, 405], [556, 372]);
+  await page.keyboard.up("Meta");
+  await angles(nextAngle);
+  await canvas.press("ControlOrMeta+z");
+  await angles([15, -30]);
+  assert.deepEqual(await lineGeometry(canvas), moved);
+
+  await screenshot(page, "reaction-arrow-angle-snapping.png");
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const { buffer } = await saveChainFixture(page, tools, "snapped-reaction-follow", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: `snapped-reaction-follow.${format}`, mimeType: "application/octet-stream", buffer,
+    });
+    await page.getByRole("status").getByText(new RegExp(`Opened snapped-reaction-follow\\.${format}`)).waitFor();
+    await angles([15, -30]);
+  }
+  const { buffer } = await saveChainFixture(page, tools, "snapped-reaction-follow", "smiles");
+  assert.equal(buffer.toString().trim(), "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1");
+});
+
 test("preview the selected curved arrow in clear space and leave attachment targets available", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const guide = page.locator("svg.arrow-placement-preview");
@@ -27862,6 +27937,12 @@ test("a curved reaction follows a dragged product after toggling and reopening",
   const expected = "C1CCC(=[O:1])CC1>>C1=C([OH:1])CCCC1";
   assert.equal((await save("smiles")).buffer.toString().trim(), expected);
   const exports = [await save("cdxml"), await save("cdx")];
+  const arrow = new DOMParser().parseFromString(exports[0].buffer.toString(), "application/xml")
+    .getElementsByTagName("arrow")[0];
+  const [x, y] = arrow.getAttribute("Tail3D").split(/\s+/).map(Number);
+  const [u, v] = arrow.getAttribute("Head3D").split(/\s+/).map(Number);
+  const angle = Math.atan2(v - y, u - x) * 180 / Math.PI;
+  near(angle, 15 * Math.round(angle / 15), 0.02);
   const nativeSaves = ["cdxml", "cdx"].map(format =>
     resolve(import.meta.dirname, `../fixtures/native/following-curved-reaction.${format}`));
   for (const payload of [...exports, ...nativeSaves]) {
@@ -29972,7 +30053,7 @@ test("link a reaction through an SVG opening and show a painted obstruction", as
   await page.mouse.move(...grip);
   await page.mouse.down();
   await page.mouse.move(grip[0], grip[1] + 32, { steps: 6 });
-  await status.getByText("Foreground artwork blocks the linked arrow", { exact: true }).waitFor();
+  await status.getByText("Foreground artwork blocks the linked arrow · ⌘/Ctrl frees the arrow angle", { exact: true }).waitFor();
   assert.equal(await shafts.nth(1).getAttribute("d"), originalShaft);
   assert.notDeepEqual((await lineGeometry(canvas)).slice(12), rings.slice(12));
   await page.mouse.up();
@@ -35058,7 +35139,7 @@ test("move a selected fused reaction intermediate by its shared bond without str
   for (const index of [...originalBonds.keys()].filter(i => (9 <= i && i < 18) || i >= 27)) {
     shiftedBonds[index].forEach((value, axis) => near(value - originalBonds[index][axis], displacement[axis % 2], 0.00005));
   }
-  await page.getByText("Moving artwork · Alt to duplicate", { exact: true }).waitFor();
+  await page.getByText("Reaction arrows snap to 15° · ⌘/Ctrl frees the angle", { exact: true }).waitFor();
   await page.keyboard.down("Alt");
   await countBonds(32);
   assert.deepEqual(await shafts(), original);

@@ -5,6 +5,10 @@
 
 (defn normal [[x y]] [(- y) x])
 
+(defn snap-direction [offset]
+  (let [angle (* 15 (js/Math.round (/ (v/angle offset) 15)))]
+    (v/rotate-degrees [(v/len offset) 0] angle)))
+
 (defn head-style [style]
   (let [width (:line-width style)]
     (merge {:head-length (* 5.63 width) :head-center (* 4.93 width) :head-width (* 2.84 width)} style)))

@@ -183,13 +183,13 @@
     (reaction-geometry/with-conditions document (set selection) (set stationary))
     (m/all-items document)))
 
-(defn translation [document selection offset]
+(defn translation [document selection offset & [snap-reaction-angle?]]
   (let [items (transform-items document selection)]
     (try
       (let [translated (m/transform-selection document items #(v/translate % offset))
             moved (abbreviations/follow-linker-attachments document translated (m/selection-nodes document items))
             fitted (mechanism-arrows/refit-translated-anchors document moved)]
-        (reaction-geometry/reflow-participants document fitted items))
+        (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?))
       (catch :default error
         (if (= :mechanism-clearance (:feature (ex-data error)))
           {:document document :mechanism-error error}

@@ -2333,7 +2333,8 @@
                                                  (v/translate start delta) (pointer-radius (:view state))))
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta (v/translate start delta)))
         motion (or drop separator (when (:document join) join) guided
-                   (arrange/translation working moving (or (:delta pivot) delta)))
+                   (arrange/translation working moving (or (:delta pivot) delta)
+                                        (not (or free? (:align modifiers)))))
         spacing (reaction-spacing-message motion)
         mechanism-error (some-> (:mechanism-error motion) .-message)
         obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
@@ -2347,7 +2348,9 @@
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
             :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-obstacles obstacles
             :drag-hint (or (when-let [error (:error separator)] (str error " · Shift moves just the sign"))
-                           clearance-error spacing
+                           clearance-error
+                           (when spacing
+                             (if (:angle-snap? motion) (str spacing " · ⌘/Ctrl frees the arrow angle") spacing))
                            (cond copy "Duplicating artwork · Release Alt to move the original"
                                  (:spacing guided) "Equal gaps · Release ⌘/Ctrl for free placement"
                                  (and free? atom-drag) "Moving atom freely"
@@ -2357,6 +2360,7 @@
                                                               (:reagent? drop) "place reagent "
                                                               (:link? drop) "link caption " :else "move condition ")
                                            (name (:role drop)) " the highlighted arrow")
+                                 (:angle-snap? motion) "Reaction arrows snap to 15° · ⌘/Ctrl frees the angle"
                                  bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
                                  ring-interior? "Moving the molecule · Alt to duplicate"
@@ -2872,9 +2876,7 @@
 
 (defn- aim-arrow [origin point {:keys [alt align]}]
   (if (or alt align) point
-    (let [offset (v/displacement origin point)
-          angle (* 15 (js/Math.round (/ (v/angle offset) 15)))]
-      (v/translate origin (v/rotate-degrees [(v/len offset) 0] angle)))))
+    (v/translate origin (arrows/snap-direction (v/displacement origin point)))))
 
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)

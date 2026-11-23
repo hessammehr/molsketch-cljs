@@ -205,6 +205,15 @@
 (defn- box-radius [[l t r b] axis]
   (v/inner-product [(/ (- r l) 2) (/ (- b t) 2)] (mapv abs axis)))
 
+(defn- edge-on-axis [origin axis box gap interval-end]
+  (let [box (padded-box box gap)
+        center (v/inner-product axis (v/displacement origin (v/box-center box)))
+        radius (box-radius box axis)
+        start (v/translate origin (v/scale axis (- center radius)))
+        end (v/translate origin (v/scale axis (+ center radius)))]
+    (when-let [interval (v/segment-box-interval start end box)]
+      (curves/interpolate start end (interval-end interval)))))
+
 (defn- projected-box [{:keys [origin axis normal]} box]
   (let [offset (v/displacement origin (v/box-center box))
         along (v/inner-product axis offset)
@@ -1022,15 +1031,51 @@
 
       :else (merge result (reconnect-step document target boxes ends previous replacement)))))
 
-(defn- arrow-for-moved-participants [document boxes arrow source product offsets]
-  (if (apply = offsets)
-    (let [updated (m/transform-object arrow #(v/translate % (first offsets)))]
-      (check-arrow-fit document @boxes source product updated))
-    (when (and (@boxes source) (@boxes product))
-      (arrow-between document @boxes source product arrow
-                     (mapv #(v/box-center (@boxes %)) [source product])))))
+(defn- snapped-ends [participants origin axis gap]
+  (let [normal (arrows/normal axis)
+        height #(v/inner-product normal (v/displacement origin %))
+        boxes (mapv #(padded-box % gap) participants)
+        spans (mapv (fn [box]
+                      (let [middle (height (v/box-center box))
+                            radius (box-radius box normal)]
+                        [(- middle radius) (+ middle radius)]))
+                    boxes)
+        low (apply max (map first spans))
+        high (apply min (map second spans))
+        ;; Use a lane through both boxes when possible, or split the cross-track gap.
+        lane (if (<= low high) (max low (min 0 high)) (/ (+ low high) 2))
+        point (v/translate origin (v/scale normal lane))]
+    (mapv (fn [box end direction]
+            (or (edge-on-axis point axis box 0 end)
+                (let [nearest (juxt #(abs (- lane (height %)))
+                                    #(* direction (v/inner-product axis (v/displacement origin %))))
+                      corner (first (sort-by nearest (v/box-corners box)))]
+                  (v/translate corner (v/scale normal (- lane (height corner)))))))
+          boxes [second first] [-1 1])))
 
-(defn reflow-participants [before document selection]
+(defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle?]
+  (let [offset (first offsets)
+        participants (mapv boxes [source product])]
+    (cond
+      (every? #(< (v/distance-squared offset %) 1e-16) (rest offsets))
+      (let [updated (m/transform-object arrow #(v/translate % offset))]
+        (check-arrow-fit document boxes source product updated))
+
+      (not-every? some? participants) nil
+
+      (not snap-angle?)
+      (arrow-between document boxes source product arrow (mapv v/box-center participants))
+
+      :else
+      (let [[from to] (mapv v/box-center participants)
+            axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
+            origin (curves/interpolate from to 0.5)
+            ends (when (not= from to)
+                   (fit-ends document arrow axis #(snapped-ends participants origin axis %)))]
+        (assoc (check-arrow-fit document boxes source product (when ends (fit-arrow arrow ends)))
+               :angle-snap? true)))))
+
+(defn reflow-participants [before document selection & [snap-angle?]]
   (let [steps (for [[scheme steps] (:schemes before)
                     [index {:keys [follow-participants?] :as step}] (map-indexed vector steps)
                     :when follow-participants?
@@ -1057,10 +1102,11 @@
                       (let [[source product] (end-molecules @before-boxes step arrow)
                             offsets (mapv moved (set/union source product))
                             result (if (or (selected path) (not (and source product))) result
-                                     (let [{updated :arrow :keys [artwork]}
-                                           (arrow-for-moved-participants document boxes arrow source product offsets)]
+                                     (let [{updated :arrow :keys [artwork angle-snap?]}
+                                           (arrow-for-moved-participants document @boxes arrow source product offsets snap-angle?)]
                                        (cond-> (assoc result :document (follow-step-arrow before doc id (or updated arrow)
                                                                                     (condition-rows before #{id} selected)))
+                                         angle-snap? (assoc :angle-snap? true)
                                          (nil? updated) (assoc :blocked? true)
                                          (seq artwork) (assoc :covered-arrow? true))))]
                         (if (seq (:pluses step))
@@ -1073,15 +1119,6 @@
 
 (defn follow-participants [before document selection]
   (:document (reflow-participants before document selection)))
-
-(defn- edge-on-axis [origin axis box gap interval-end]
-  (let [box (padded-box box gap)
-        center (v/inner-product axis (v/displacement origin (v/box-center box)))
-        radius (box-radius box axis)
-        start (v/translate origin (v/scale axis (- center radius)))
-        end (v/translate origin (v/scale axis (+ center radius)))]
-    (when-let [interval (v/segment-box-interval start end box)]
-      (curves/interpolate start end (interval-end interval)))))
 
 (defn- resized-arrow [document boxes source product previous-boxes {:keys [from to] :as arrow}]
   (let [unit (get-in document [:style :bond-length])

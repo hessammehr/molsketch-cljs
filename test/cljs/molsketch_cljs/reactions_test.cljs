@@ -324,6 +324,8 @@
         near? (fn [a b] (< (v/distance a b) 0.001))
         shifted (arrange/translate document move [10 -32])
         moved-arrow (get-in shifted [:objects 7])
+        snapped (arrange/translation document move [10 -32] true)
+        snapped-arrow (get-in snapped [:document :objects 7])
         separate (arrange/translate shifted #{[:objects 7]} [0 5])
         blocked (arrange/translation document move [-83 0])
         all-molecules (arrange/translate document #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]} [8 -6])
@@ -333,11 +335,29 @@
                  (svg/read (svg/write shifted))]]
     (is (= (select-keys (:nodes document) [1 2]) (select-keys (:nodes shifted) [1 2])))
     (is (< (second (:to moved-arrow)) (second (:from moved-arrow)) 80))
+    (is (:angle-snap? snapped))
+    (is (= (:nodes shifted) (get-in snapped [:document :nodes])))
+    (is (< (abs (- (v/angle (v/displacement (:from snapped-arrow) (:to snapped-arrow))) 15)) 1e-8))
+    (doseq [dy [-36 36]
+            :let [far (arrange/translation document move [185 dy] true)
+                  {:keys [from to]} (get-in far [:document :objects 7])]]
+      (is (not (:blocked? far)))
+      (is (< (abs (- (second from) (+ 80 (/ dy 2)))) 1e-8))
+      (is (< (abs (- (second from) (second to))) 1e-8))
+      (is (> (first from) 41))
+      (is (< (first to) 320)))
     (is (> (first (:from moved-arrow)) 47))
     (is (not= (get-in document [:objects 8 :pos]) (get-in shifted [:objects 8 :pos])))
     (is (= [98 33] (get-in carried [:objects 8 :pos])))
     (is (= [57 74] (get-in all-molecules [:objects 7 :from])))
     (is (near? [96 59] (get-in all-molecules [:objects 8 :pos])))
+    (let [delta [0.1 -0.07]
+          items #{[:nodes 1] [:nodes 2] [:nodes 3] [:nodes 4]}
+          moved (arrange/translation shifted items delta true)
+          arrow (get-in moved [:document :objects 7])]
+      (is (nil? (:angle-snap? moved)))
+      (is (near? (v/translate (:from moved-arrow) delta) (:from arrow)))
+      (is (near? (v/translate (:to moved-arrow) delta) (:to arrow))))
     (is (nil? (follow? separate)))
     (is (nil? (follow? (geometry/set-arrow-handle shifted 7 :to [132 48] true))))
     (is (:blocked? blocked))

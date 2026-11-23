@@ -69,6 +69,7 @@
      ["Toggle the transition-state mark on a bracket" "Shift + G"]]]
    ["Reactions"
     [["Select step / route over an arrow" "Space / Shift + Space"]
+     ["Move a molecule without snapping its reaction arrow to 15°" "⌘/Ctrl + drag"]
      ["Edit reaction steps at an arrow" "R"]
      ["Link reactions from the layout" "Shift + R"]
      ["Extend reaction toward a product or precursor" "Alt + R"]
