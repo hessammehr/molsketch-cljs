@@ -1430,7 +1430,7 @@
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
-(defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label editing-caption omit-caption preview-bond thumbnail?]}]]
+(defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label omit-label editing-caption omit-caption preview-bond thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds]} (bond-layout document base)
         {:keys [number query]} (atom-note-layouts document)
@@ -1444,7 +1444,7 @@
                   [[:bonds id] (with-meta shape {:key (str "b" id)})])
                 (for [[bonds shape] aromatic :let [id (apply min bonds)]]
                   [[:bonds id] (with-meta shape {:key (str "aromatic" id)})])
-                (for [[id [_ label]] atoms :when label]
+                (for [[id [_ label]] atoms :when (and label (not= id omit-label))]
                   [[:nodes id] (with-meta (cond-> label (= id editing-label) (update 1 assoc :opacity 0 :aria-hidden true))
                                  {:key (str "n" id)})])
                 (for [[id [_ _ & marks]] atoms

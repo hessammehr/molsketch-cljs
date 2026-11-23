@@ -432,6 +432,7 @@
                        before (distance-list original (range 1 6))
                        after (distance-list expanded (remove #{6 7} (keys (:nodes expanded))))]
                    (is (= original (editor/document preview)))
+                   (is (= (get-in preview [:condense-edit :preview]) result))
                    (is (= original (editor/document (editor/undo applied))))
                    (is (= #{4 6 7} (set (keys (:nodes result)))))
                    (is (= 4 id))

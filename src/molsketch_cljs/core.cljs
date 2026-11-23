@@ -1616,25 +1616,6 @@
 (def ^:private label-positions [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"]
                                ["above" "Above atom"] ["below" "Below atom"]])
 
-(defn condensation-dialog [{:keys [app-state id-prefix svg-element]} {:keys [label preview id error]}]
-  [:div.dialog-shade
-   [:form.structure-dialog.condensation-dialog
-    {:role "dialog" :aria-modal true :aria-label "Condense fragment"
-     :on-submit #(do (.preventDefault %) (swap! app-state editor/apply-condensation)
-                       (when-not (:condense-edit @app-state) (some-> @svg-element .focus)))
-     :on-key-down #(when (= "Escape" (.-key %))
-                     (.preventDefault %) (.stopPropagation %) (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))}
-    [:label {:for (str id-prefix "-condensation-label")} "Abbreviation"]
-    [:input {:id (str id-prefix "-condensation-label") :auto-focus true :value label :max-length 40
-                                :placeholder "e.g. Lac"
-                                :on-change #(swap! app-state editor/preview-condensation (.-value (.-target %)))}]
-    (when error [:p {:role "status"} error])
-    (when preview
-      [template-panel/thumbnail
-       (m/selected-document preview (m/molecular-items preview (m/component preview id)))])
-    [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :condense-edit) (some-> @svg-element .focus))} "Cancel"]
-     [:button {:type "submit" :disabled (or (nil? preview) (str/blank? label))} "Condense"]]]])
-
 (def ^:private minimum-inline-font-size 14)
 
 (defn- entry-over-artwork? [artwork [x y] [width height]]
@@ -1868,6 +1849,48 @@
               (.set inline-clearance-cache document boxes)
               boxes))]
     (into molecules cat (vals (dissoc objects edited)))))
+
+(defn- condensation-input-layout [state {:keys [base preview placement label error]}]
+  (let [{[x y] :pos :keys [box anchor style runs]} placement
+        [[_ top] [_ bottom]] box
+        y (if box (/ (+ top bottom) 2) y)
+        zoom (get-in state [:view :zoom])
+        document (or preview base)
+        text-zoom (max zoom (/ minimum-inline-font-size (:font-size style)))
+        alignment (case anchor "middle" :center "end" :right :left)]
+    (-> (inline-text-layout state [x y] style (if (str/blank? label) "Name" label) alignment 58
+                            {:compact? true :text-zoom text-zoom :control-width (if error 250 68)
+                             :control-height (if error 80 40) :compact-control-widths [190 150 110]
+                             :control-obstacles (inline-control-boxes document nil)})
+        (assoc-in [:entry :color] (or (:color (first runs)) (:color style))))))
+
+(defn- finish-condensation! [{:keys [app-state svg-element]} apply?]
+  (if apply? (swap! app-state editor/apply-condensation) (swap! app-state dissoc :condense-edit))
+  (when-not (:condense-edit @app-state) (some-> @svg-element .focus)))
+
+(defn condensation-editor [{:keys [app-state id-prefix] :as session} {:keys [label preview error]} {:keys [entry controls]}]
+  (let [description (str id-prefix "-condensation-error")]
+    [:form.inline-text-editor {:role "dialog" :aria-label "Condense fragment"
+                              :on-submit #(do (.preventDefault %) (finish-condensation! session true))
+                              :on-key-down #(do (.stopPropagation %)
+                                                (when (= "Escape" (.-key %))
+                                                  (.preventDefault %) (finish-condensation! session false)))}
+     [:input.inline-entry {:type "text" :aria-label "Abbreviation" :style entry :value label :auto-focus true
+                           :on-focus #(.select (.-target %)) :max-length 40 :placeholder "Name"
+                           :aria-invalid (boolean error) :aria-describedby (when error description)
+                           :spell-check false :auto-complete "off"
+                           :on-key-down (fn [^js event]
+                                          (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))
+                                            (.preventDefault event)
+                                            (finish-condensation! session true)))
+                           :on-change #(swap! app-state editor/preview-condensation (.-value (.-target %)))}]
+     [:div.inline-text-tools.atom-label-tools {:style controls}
+      [:div.caption-controls
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+                 :on-click #(finish-condensation! session false)} [:span {:aria-hidden true} "×"]]
+       [:button {:type "submit" :aria-label "Condense" :title "Condense · Enter"
+                 :disabled (or (nil? preview) (str/blank? label))} [:span {:aria-hidden true} "✓"]]]
+      (when error [:p.atom-error {:id description :role "alert"} error])]]))
 
 (defn- math-input-layout [state {:keys [center id base preview tex settings?]} compact?]
   (let [formula-box (when (get-in preview [:objects id]) (picking/object-box preview id))
@@ -3848,8 +3871,9 @@
         document (editor/document state)
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
+        condensation (:condense-edit state)
         caption-draft (:text-edit state)
-        compact-inline? (and (some state [:text-edit :atom-edit :math-edit]) (:pane-height state)
+        compact-inline? (and (some state [:text-edit :atom-edit :math-edit :condense-edit]) (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
@@ -3938,7 +3962,7 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit])
+                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit :condense-edit])
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-context-menu #(if (:structure-search @app-state) (.preventDefault %)
@@ -3960,16 +3984,19 @@
              branch-placement (when (get-in state [:template :branch]) (or (:gesture state) preview))
              relocating? (boolean (get-in state [:template :relocate]))]
          [:g {:data-canvas-layer true
+              :data-condensation-preview (when (:preview condensation) true)
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform canvas-transform}
           [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document
-                                 (:document existing-bond-preview) document)
+                                 (:document existing-bond-preview) (:preview condensation) document)
            (or (:base alignment) (:base branch) (:base spacing) (when picking-participant? (:base placement))
+               (when (:preview condensation) (:base condensation))
                (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
                (when (or ring-document fill-document existing-bond-preview) document))
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
+                                      :omit-label (when (:preview condensation) (:id condensation))
                                       :editing-caption (:editing-caption caption-input)
                                       :omit-caption (:omit-caption caption-input)
                                       :preview-bond (:bond existing-bond-preview)}]
@@ -4047,17 +4074,18 @@
             (get-in state [:bond-edit :id]) [bond-end-labels document (get-in state [:bond-edit :id])
                                 (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
-                   [overlay (or (:document branch-placement) ring-document document)
-                    (cond-> state (:target preview) (assoc :hover (:target preview))
-                            (:attachment branch-placement) (assoc :selection (:selection branch-placement))
-                            (:structure-preview state)
-                            (assoc :hover
-                                   (let [{:keys [before? insertion removal]} (:structure-preview state)]
-                                     (when-not before?
-                                       (cond insertion [:nodes (:atom insertion)]
-                                             removal [:bonds (:bond removal)]))))
-                            (get-in state [:structure-preview :circle-edit]) (assoc :selection #{}))
-                    fill-target]
+                   (when-not condensation
+                     [overlay (or (:document branch-placement) ring-document document)
+                      (cond-> state (:target preview) (assoc :hover (:target preview))
+                              (:attachment branch-placement) (assoc :selection (:selection branch-placement))
+                              (:structure-preview state)
+                              (assoc :hover
+                                     (let [{:keys [before? insertion removal]} (:structure-preview state)]
+                                       (when-not before?
+                                         (cond insertion [:nodes (:atom insertion)]
+                                               removal [:bonds (:bond removal)]))))
+                              (get-in state [:structure-preview :circle-edit]) (assoc :selection #{}))
+                      fill-target])
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
@@ -4072,6 +4100,7 @@
          [:g {:transform canvas-transform}
           (arrows/render arrow-placement (drawing/style document arrow-placement))]])
       (when atom-input [atom-editor session atom-input])
+      (when condensation [condensation-editor session condensation (condensation-input-layout state condensation)])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
@@ -4098,7 +4127,6 @@
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])
      (when-let [edit (:stereo-edit state)] [stereo-editor session edit])
-     (when-let [edit (:condense-edit state)] [condensation-dialog session edit])
      (when-let [{:keys [value link-steps?] :as input} (:structure-input state)]
        [:div.dialog-shade
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"

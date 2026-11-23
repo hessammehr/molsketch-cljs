@@ -21485,18 +21485,31 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const edit = tools.getByText("Edit", { exact: true });
   const condensed = page.getByRole("dialog", { name: "Condense fragment" });
+  const entry = condensed.getByRole("textbox", { name: "Abbreviation", exact: true });
+  const accept = condensed.getByRole("button", { name: "Condense", exact: true });
+  const live = canvas.locator("[data-condensation-preview]");
   const atomMenu = page.getByRole("menu", { name: "Atom options", exact: true });
   const label = value => canvas.getByText(value, { exact: true });
   async function assign(point, key) {
     await page.mouse.move(...point);
     await canvas.press(key);
   }
-  async function nameAbbreviation(name, count) {
-    await condensed.getByRole("textbox", { name: "Abbreviation" }).fill(name);
-    await condensed.getByRole("button", { name: "Condense", exact: true }).click();
+  async function nameAbbreviation(name, count, clickAway = false) {
+    await entry.fill(name);
+    await live.waitFor();
+    await countBonds(count);
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Condense fragment"] button[type="submit"]').disabled);
+    assert.equal(await label(name).count(), 0, "The canvas must paint only the abbreviation field during editing");
+    const field = await entry.boundingBox();
+    await screenshot(page, `condense-${name.toLowerCase()}-inline.png`);
+    if (clickAway) await page.mouse.click(...await point([850, 440]));
+    else await accept.click();
     await condensed.waitFor({ state: "detached" });
     await label(name).waitFor();
     await countBonds(count);
+    const caption = await label(name).boundingBox();
+    const x = caption.x + caption.width / 2, y = caption.y + caption.height / 2;
+    assert.ok(x >= field.x && x <= field.x + field.width && y >= field.y && y <= field.y + field.height);
     await click(850, 440);
   }
   async function download(format) {
@@ -21532,9 +21545,25 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   assert.equal(await smiles(), full);
 
   await drag([345, 241], [439, 342]);
-  await page.mouse.click(...positions[3], { button: "right" });
-  await atomMenu.getByRole("menuitem", { name: "Condense selection…", exact: true }).click();
+  const startCondensing = async () => {
+    await page.mouse.click(...positions[3], { button: "right" });
+    await atomMenu.getByRole("menuitem", { name: "Condense selection…", exact: true }).click();
+  };
+  await startCondensing();
+  assert.equal(await condensed.getAttribute("aria-modal"), null);
+  await live.waitFor();
+  assert.ok(await accept.isDisabled());
+  await entry.fill("Wide\tLink");
+  await condensed.getByRole("alert").filter({ hasText: /Enter a single-line abbreviation/ }).waitFor();
+  await countBonds(9);
+  assert.ok(await accept.isDisabled());
+  await entry.press("Escape");
+  await condensed.waitFor({ state: "detached" });
+  await countBonds(9);
+  await startCondensing();
+  const hostStyle = await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
   await nameAbbreviation("Lk", 6);
+  await hostStyle.evaluate(style => style.remove());
   await label("Lk").click({ button: "right" });
   await atomMenu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
   const rename = page.getByRole("dialog", { name: "Edit abbreviation", exact: true });
@@ -21554,7 +21583,7 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   await drag([301, 420], [363, 476]);
   await edit.click();
   await tools.getByRole("button", { name: "Condense fragment…", exact: true }).click();
-  await nameAbbreviation("Tip", 5);
+  await nameAbbreviation("Tip", 5, true);
   await tool("Text");
   await label("Tip").click();
   await abbreviation.fill("F");
@@ -21603,6 +21632,54 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
     await countBonds(5);
     await label("Link").waitFor();
   }
+});
+
+test("keep the abbreviation entry and actions in a shallow drawing pane", async t => {
+  const { page, canvas, tool, drag, countBonds } = await drawing(t, { viewport: { width: 360, height: 220 } });
+  await tool("Chain");
+  await drag([110, 50], [172, 50]);
+  await countBonds(2);
+  await tool("Select");
+  const origin = await canvas.locator("[data-canvas-layer]").evaluate(layer => {
+    const matrix = layer.getScreenCTM();
+    return [matrix.e, matrix.f];
+  });
+  const dialog = page.getByRole("dialog", { name: "Condense fragment", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Abbreviation", exact: true });
+  const apply = dialog.getByRole("button", { name: "Condense", exact: true });
+  async function start() {
+    await page.waitForFunction(([x, y]) => {
+      const { e, f } = document.querySelector("[data-canvas-layer]").getScreenCTM();
+      return Math.abs(e - x) < 0.1 && Math.abs(f - y) < 0.1;
+    }, origin);
+    const atom = await lineEnd(canvas, 0, 1);
+    await page.mouse.dblclick(...atom);
+    await page.mouse.click(...atom, { button: "right" });
+    await page.getByRole("menuitem", { name: "Condense selection…", exact: true }).click();
+    await page.locator("[data-compact-inline-edit]").waitFor();
+    await canvas.locator("[data-condensation-preview]").waitFor({ state: "attached" });
+    await countBonds(0);
+  }
+  await start();
+  await entry.fill("Pr");
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Condense fragment"] button[type="submit"]').disabled);
+  assert.ok(await entry.evaluate(input => parseFloat(getComputedStyle(input).fontSize) >= 14));
+  for (const field of [entry, apply]) {
+    const [control, pane] = await Promise.all([field.boundingBox(), canvas.boundingBox()]);
+    assert.ok(control.x >= pane.x && control.x + control.width <= pane.x + pane.width + 0.1);
+    assert.ok(control.y >= pane.y && control.y + control.height <= pane.y + pane.height + 0.1);
+  }
+  await screenshot(page, "condensation-shallow-pane.png");
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await countBonds(2);
+  await start();
+  await entry.fill("Pr");
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await canvas.getByText("Pr", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
 });
 
 test("condense a positioned radical and recover the same dot in editable formats", async t => {

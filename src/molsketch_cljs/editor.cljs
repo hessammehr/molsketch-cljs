@@ -126,7 +126,8 @@
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
-                :stereocentre-edit :alternative-edit :math-edit :molecular-properties :sdf-edit :structure-search :bond-preview-paused)
+                :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
+                :structure-search :bond-preview-paused)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -175,7 +176,7 @@
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
-                  :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search
+                  :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
                   :paste-placement? :bond-preview-paused :import-drop)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
@@ -4310,12 +4311,14 @@
       [(drawing/space-abbreviation (check-abbreviation-clearance result id) id) id])))
 
 (defn preview-condensation [state label]
-  (let [{:keys [base selection]} (:condense-edit state)
-        state (assoc-in state [:condense-edit :label] label)]
+  (let [{:keys [base selection] :as draft} (:condense-edit state)
+        draft (-> draft (assoc :label label) (dissoc :preview :error :spacing))]
     (try
-      (let [[preview id] (condense-selection base selection (if (str/blank? label) "R" label) nil)]
-        (update state :condense-edit #(-> % (assoc :preview preview :id id) (dissoc :error))))
-      (catch :default error (update state :condense-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
+      (let [[condensed id] (condense-selection base selection (if (str/blank? label) "R" label) nil)
+            {:keys [document spacing]} (prepare-edit base condensed)]
+        (assoc state :condense-edit (assoc draft :preview document :id id :spacing spacing
+                                               :placement (drawing/label-layout document id))))
+      (catch :default error (assoc state :condense-edit (assoc draft :error (.-message error)))))))
 
 (defn begin-condensation [state]
   (let [state (cancel state)
@@ -4324,18 +4327,19 @@
         ids (m/selection-nodes base selection)
         node (when (= 1 (count ids)) (get-in base [:nodes (first ids)]))
         label (if (:abbreviation node) (:label node) "")
-        edited (preview-condensation (assoc state :condense-edit {:base base :selection selection}) label)]
+        draft (assoc state :condense-edit {:base base :selection selection} :message nil :tool :select :hover nil)
+        edited (preview-condensation draft label)]
     (if-let [error (get-in edited [:condense-edit :error])]
       (assoc state :message error)
       edited)))
 
 (defn apply-condensation [state]
-  (let [{:keys [base preview id label]} (:condense-edit state)]
+  (let [{:keys [base preview id label spacing]} (:condense-edit state)]
     (cond
-      (not= base (document state))
+      (not= base (get-in state [:history :present]))
       (assoc (dissoc state :condense-edit) :message "The drawing changed. Select the fragment again.")
       (and preview (not (str/blank? label)))
-      (-> state (dissoc :condense-edit) (commit preview)
+      (-> state (record-document preview spacing)
           (assoc :selection #{[:nodes id]} :hover nil :tool :select :message (str "Condensed as " (str/trim label))))
       :else state)))
 
@@ -4799,7 +4803,7 @@
 
 (def item-edit-appliers
   {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow
-   :math-edit apply-math})
+   :math-edit apply-math :condense-edit apply-condensation})
 
 (defn item-edit-key [state]
   (some #(when (state %) %) (keys item-edit-appliers)))
