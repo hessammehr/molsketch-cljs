@@ -5528,6 +5528,72 @@ test("edit an imported variable-spacing caption at its painted baseline", async 
   await canvas.getByText("After a blank row", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("edit a soft-wrapped native caption without inserting hard line breaks", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  const open = async file => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  };
+  const fixture = resolve(import.meta.dirname, "../fixtures/native/soft-wrapped-captions.cdxml");
+  await open({ name: "soft-wrapped-captions.cdxml", mimeType: "application/xml", buffer: await readFile(fixture) });
+  const paragraph = "Stir at room temperature overnight";
+  const original = canvas.locator("text").filter({ hasText: paragraph }).first();
+  const rows = original.locator("tspan");
+  await rows.nth(2).waitFor();
+  assert.deepEqual(await rows.allTextContents(), ["Stir at room ", "temperature ", "overnight"]);
+  const [x, y] = await rows.nth(1).evaluate(row => {
+    const end = row.getEndPositionOfChar(0);
+    const p = new DOMPoint(end.x, end.y - 3).matrixTransform(row.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  await page.mouse.move(x, y);
+  await page.keyboard.press("t");
+  await field.waitFor();
+  assert.equal(await field.evaluate(node => node.innerText), paragraph);
+  const prefix = await field.evaluate(node => {
+    const selection = node.ownerDocument.getSelection();
+    const range = node.ownerDocument.createRange();
+    range.selectNodeContents(node);
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    return range.toString();
+  });
+  assert.equal(prefix, "Stir at room t");
+  await field.press("Backspace");
+  await page.keyboard.type("T");
+  const value = paragraph.replace("temperature", "Temperature");
+  assert.equal(await field.evaluate(node => node.innerText), value);
+  const changed = canvas.locator("text").filter({ hasText: new RegExp(`^${value}$`) });
+  const width = page.getByRole("spinbutton", { name: "Caption wrap width in points" });
+  await textSettings(page);
+  assert.equal(await width.inputValue(), "60");
+  await width.fill("0");
+  const widthError = page.getByRole("alert").filter({ hasText: "Enter a whole wrap width" });
+  await widthError.waitFor();
+  const apply = page.getByRole("dialog", { name: "Edit caption" }).getByRole("button", { name: "Apply", exact: true });
+  assert.equal(await apply.isEnabled(), false);
+  await width.fill("");
+  await widthError.waitFor({ state: "detached" });
+  await changed.getByText(value, { exact: true }).waitFor();
+  assert.deepEqual(await changed.locator("tspan").allTextContents(), [value]);
+  await width.fill("120");
+  const expected = ["Stir at room Temperature ", "overnight"];
+  await changed.getByText(expected[0].trim(), { exact: true }).waitFor();
+  assert.deepEqual(await changed.locator("tspan").allTextContents(), expected);
+  await apply.click();
+  await field.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await changed.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await changed.waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await saveChainFixture(page, tools, "authored-caption-wrap", format));
+    await changed.waitFor();
+    assert.deepEqual(await changed.locator("tspan").allTextContents(), expected);
+  }
+});
+
 test("set caption line spacing in place and reopen the authored modes", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const field = page.getByRole("textbox", { name: "Caption", exact: true });

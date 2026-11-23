@@ -1011,8 +1011,12 @@
     (let [origin (or origin (center (bounds document selection)))
           resize #(v/transform-with-origin (fn [p] (v/scale p factor)) % origin)]
       (if-let [[id caption] (single-caption document selection)]
-        (let [size (:font-size (drawing/style document caption))]
-          (assoc-in document [:objects id] (captions/scale-type (update caption :pos resize) size factor)))
+        (let [size (:font-size (drawing/style document caption))
+              scaled (captions/scale-type (update caption :pos resize) size factor)]
+          (assoc-in document [:objects id]
+                    (cond-> scaled
+                      (:wrap-width caption)
+                      (update :wrap-width #(min captions/max-wrap-width (max 1 (js/Math.round (* % factor))))))))
         (transform-artwork document (transform-items document selection stationary) resize stationary)))))
 
 (defn scale [document selection factor origin & [stationary]]

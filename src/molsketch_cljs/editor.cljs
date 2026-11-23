@@ -3427,7 +3427,7 @@
          caret (if (and id position)
                  (let [pos (:pos caption)]
                    (typography/caret-offset style anchor runs pos
-                                            (typography/caption-point pos (- (:rotation caption 0)) position)))
+                                            (typography/caption-point pos (- (:rotation caption 0)) position) caption))
                  (count (captions/text runs)))
          range [caret caret]
          formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]
@@ -3445,7 +3445,7 @@
       state)))
 
 (defn preview-caption [state runs anchor]
-  (let [{:keys [base caption id existing? initial-runs size-input size-basis condition formula? spacing-input]
+  (let [{:keys [base caption id existing? initial-runs size-input size-basis condition formula? spacing-input wrap-input]
          :as draft} (:text-edit state)
         inherit-size? (= "" size-input)
         size (js/Number size-input)
@@ -3453,6 +3453,8 @@
         resized? (and sized? (not= size-basis size))
         spacing (if (string? spacing-input) (js/Number spacing-input) spacing-input)
         spacing-valid? (captions/line-spacing? spacing)
+        wrap-width (when-not (= "" wrap-input) (js/Number (or wrap-input js/NaN)))
+        wrap-valid? (or (not (contains? draft :wrap-input)) (nil? wrap-width) (captions/wrap-width? wrap-width))
         value (captions/text runs)
         blank? (str/blank? value)
         definition (m/alternative-definition base [:objects id])
@@ -3466,6 +3468,11 @@
                   (and inherit-size? (some :size runs))
                   (captions/with-runs (captions/compact (map #(dissoc % :size) runs)))
                   resized? (captions/scale-type (:font-size (drawing/style base caption)) (/ size size-basis))
+                  (or resized? (and inherit-size? (contains? (:style caption) :font-size))) (dissoc :wrap-breaks)
+                  (and (contains? draft :wrap-input) wrap-valid?
+                       (or (not= wrap-width (:wrap-width caption))
+                           (and (nil? wrap-width) (seq (:wrap-breaks caption)))))
+                  (captions/with-wrap-width wrap-width)
                   (and (contains? draft :spacing-input) spacing-valid?) (captions/with-line-spacing spacing))
         {:keys [step side original-side entry]} condition
         object (cond
@@ -3485,7 +3492,8 @@
     (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
             :error (cond (and definition blank?) "Enter a name for the R-group"
                          (and (contains? draft :size-input) (not (or inherit-size? sized?))) "Enter a positive text size"
-                         (not spacing-valid?) "Enter line spacing from 0.1 to 1638.35 pt")
+                         (not spacing-valid?) "Enter line spacing from 0.1 to 1638.35 pt"
+                         (not wrap-valid?) "Enter a whole wrap width from 1 to 32767 pt")
             :preview preview :positioned (if condition object caption))))
 
 (defn change-caption-size [state value]
@@ -3497,10 +3505,14 @@
   (let [{:keys [runs anchor base positioned]} (:text-edit state)
         input (if (= :fixed value)
                 (let [style (drawing/style base positioned)
-                      height (:line-height (typography/layout style (captions/editing-runs positioned)))]
+                      height (:line-height (typography/layout style (captions/editing-runs positioned) positioned))]
                   (str (/ (js/Math.round (* 20 height)) 20)))
                 value)]
     (preview-caption (assoc-in state [:text-edit :spacing-input] input) runs anchor)))
+
+(defn change-caption-wrap [state value]
+  (let [{:keys [runs anchor]} (:text-edit state)]
+    (preview-caption (assoc-in state [:text-edit :wrap-input] value) runs anchor)))
 
 (defn change-caption-anchor [state anchor]
   (preview-caption state (get-in state [:text-edit :runs]) anchor))
@@ -3573,7 +3585,7 @@
       (let [{:keys [pos rotation text-anchor] :or {rotation 0 text-anchor "start"}} caption
             style (drawing/style doc caption)
             {:keys [offset baseline]} (typography/caret-at style text-anchor (captions/editing-runs caption) pos
-                                                          (typography/caption-point pos (- rotation) point))
+                                                          (typography/caption-point pos (- rotation) point) caption)
             size (:font-size style)
             caret (mapv (fn [dy] (typography/caption-point pos rotation (v/translate baseline [0 (* size dy)])))
                         [-0.85 0.25])]

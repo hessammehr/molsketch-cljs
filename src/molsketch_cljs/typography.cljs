@@ -69,18 +69,55 @@
 (defn line-break? [run]
   (boolean (re-matches #"\r\n|[\r\n]" (:text run))))
 
-(defn- measure-lines [style runs]
-  (let [parts (split-lines (map captions/chemical-charge-glyph runs))]
-    (loop [parts parts x 0 line 0 result [] widths {}]
-      (if-let [run (first parts)]
-        (if (line-break? run)
-          (recur (rest parts) 0 (inc line) result (assoc widths line x))
+(defn- computed-wrap-breaks [style runs width]
+  (let [tokens (re-seq #"\r\n|[\r\n]|[^ \t\r\n]+[ \t]*|[ \t]+" (captions/text runs))
+        advance (fn [runs] (reduce + (map #(:width (measure-run style %)) runs)))]
+    (loop [remaining runs tokens tokens offset 0 x 0 breaks []]
+      (if-let [token (first tokens)]
+        (let [length (count token) end (+ offset length)
+              [parts rest-runs] (captions/split-runs remaining length)]
+          (if (line-break? {:text token})
+            (recur rest-runs (next tokens) end 0 breaks)
+            (let [trimmed (str/replace token #"[ \t]+$" "")
+                  ink (advance (first (captions/split-runs parts (count trimmed))))
+                  wrap? (and (pos? x) (seq trimmed) (> (+ x ink) width))]
+              (recur rest-runs (next tokens) end (+ (if wrap? 0 x) (advance parts))
+                     (cond-> breaks wrap? (conj offset))))))
+        breaks))))
+
+(defn- line-parts [style runs {:keys [wrap-width wrap-breaks]}]
+  (let [runs (if (or wrap-width wrap-breaks) (captions/editing-runs {:runs runs}) runs)
+        runs (map captions/chemical-charge-glyph runs)
+        breaks (or wrap-breaks (when (captions/wrap-width? wrap-width) (computed-wrap-breaks style runs wrap-width)))]
+    (if (empty? breaks)
+      (split-lines runs)
+      (loop [runs runs previous 0 breaks (seq breaks) parts []]
+        (if-let [offset (first breaks)]
+          (let [[line remaining] (captions/split-runs runs (- offset previous))]
+            (recur remaining offset (next breaks) (conj (into parts (split-lines line)) {:text "" :soft-break? true})))
+          (into parts (split-lines runs)))))))
+
+(defn- soft-line-width [style measured line]
+  (if-let [{:keys [run x]} (first (filter #(re-find #"[^ \t]" (get-in % [:run :text]))
+                                          (take-while #(= line (:line %)) (rseq measured))))]
+    (+ x (:width (measure-run style (update run :text str/replace #"[ \t]+$" ""))))
+    0))
+
+(defn- measure-lines [style runs caption]
+  (loop [parts (line-parts style runs caption) offset 0 x 0 line 0 result []
+         widths {} aligned-widths {} starts [0]]
+    (if-let [run (first parts)]
+      (let [next-offset (+ offset (count (:text run)))]
+        (if (or (:soft-break? run) (line-break? run))
+          (recur (next parts) next-offset 0 (inc line) result (assoc widths line x)
+                 (cond-> aligned-widths (:soft-break? run) (assoc line (soft-line-width style result line)))
+                 (conj starts next-offset))
           (let [measured (measure-run style run)]
-            (recur (rest parts) (+ x (:width measured)) line
+            (recur (next parts) next-offset (+ x (:width measured)) line
                    (conj result (assoc (dissoc measured :width) :run run :x x :y (script-offset style run)
                                        :line line :size (run-size style run)))
-                   widths)))
-        {:runs result :line-widths (assoc widths line x)}))))
+                   widths aligned-widths starts))))
+      {:runs result :line-widths (assoc widths line x) :aligned-widths aligned-widths :line-starts starts})))
 
 (defn- automatic-font-height [style run]
   (let [{:keys [family metrics]} (font style run)
@@ -119,8 +156,8 @@
     (vec (reductions + 0 (map (fn [[[_ descent] [ascent]]] (+ descent ascent))
                               (partition 2 1 heights))))))
 
-(defn layout [style runs]
-  (let [{measured :runs widths :line-widths} (measure-lines style runs)
+(defn layout [style runs & [caption]]
+  (let [{measured :runs widths :line-widths starts :line-starts :keys [aligned-widths]} (measure-lines style runs caption)
         line-count (count widths)
         spacing (:line-spacing style)
         line-height (if (and (= spacing :auto) (> line-count 1))
@@ -135,6 +172,7 @@
                              x (+ x line-x) y (+ y line-y)]
                          (assoc run :x x :y y :box (translate-box box [x y])))) measured)]
     {:runs placed :box (reduce union-box nil (map :box placed)) :line-widths widths
+     :aligned-widths aligned-widths :line-starts starts
      :baselines (mapv second origins) :line-height line-height :width (reduce max 0 (vals widths))}))
 
 (defn attachment [style layout element right?]
@@ -155,15 +193,14 @@
         {:x (/ (:width layout) 2) :y 0 :ascent (* 0.72 (:font-size style))})))
 
 (defn anchor-offset [layout anchor line]
-  (case anchor "end" (- (get-in layout [:line-widths line]))
-               "middle" (/ (get-in layout [:line-widths line]) -2) 0))
+  (let [width (or (get-in layout [:aligned-widths line]) (get-in layout [:line-widths line]))]
+    (case anchor "end" (- width) "middle" (/ width -2) 0)))
 
-(defn caret-at [style anchor runs [x y] [px py]]
-  (let [layout (layout style runs)
-        lines (str/split (apply str (map :text runs)) #"\n" -1)
+(defn caret-at [style anchor runs [x y] [px py] & [caption]]
+  (let [layout (layout style runs caption)
         mids (map (fn [[a b]] (/ (+ a b) 2)) (partition 2 1 (:baselines layout)))
-        row (min (dec (count lines)) (count (take-while #(>= (+ (- py y) (* 0.3 (:font-size style))) %) mids)))
-        start (reduce + (map (comp inc count) (take row lines)))
+        row (count (take-while #(>= (+ (- py y) (* 0.3 (:font-size style))) %) mids))
+        start (get (:line-starts layout) row)
         left-margin (+ x (anchor-offset layout anchor row))
         target (- px left-margin)
         width (get-in layout [:line-widths row])
@@ -175,13 +212,13 @@
         (recur (+ offset (if (> code 0xffff) 2 1)) more)
         {:offset offset :baseline [(+ left-margin (or left width)) (+ y (get (:baselines layout) row))]}))))
 
-(defn caret-offset [style anchor runs pos point]
-  (:offset (caret-at style anchor runs pos point)))
+(defn caret-offset [style anchor runs pos point & [caption]]
+  (:offset (caret-at style anchor runs pos point caption)))
 
 (defn glyph-ink
   ([style entity runs pos] (glyph-ink style entity runs pos nil))
   ([style entity runs [x y] include?]
-   (let [layout (layout style runs)]
+   (let [layout (layout style runs entity)]
      (vec (for [{:keys [run line size glyphs] dx :x dy :y} (:runs layout)
                 :let [metrics (:metrics (font style run))]
                 {cp :character gx :x} glyphs
@@ -266,7 +303,7 @@
             (translate-box box [(+ x (anchor-offset layout anchor line)) y]))))
 
 (defn bounds [style entity runs pos]
-  (placed-bounds (layout style runs) (:text-anchor entity "start") pos))
+  (placed-bounds (layout style runs entity) (:text-anchor entity "start") pos))
 
 (defn caption-point [pos rotation point]
   ;; ChemDraw and SVG measure text rotation clockwise from the baseline origin.
@@ -281,7 +318,7 @@
   (when-not (zero? rotation) (str "rotate(" rotation " " x " " y ")")))
 
 (defn text [style entity runs [x y]]
-  (let [layout (layout style runs)
+  (let [layout (layout style runs entity)
         anchor (:text-anchor entity "start")
         base-font (font style {})]
     [:text (cond-> {:x x :y y :fill (:color style) :font-family (css-family (:family base-font))

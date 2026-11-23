@@ -704,6 +704,19 @@
       (is (thrown-with-msg? js/Error #"Caption line spacing must be"
             (agent/execute context (assoc edit :line-spacing invalid)))))))
 
+(deftest author-and-reset-caption-wrap-through-commands
+  (let [context (agent/execute {:document m/blank :selection #{} :ids {}}
+                               {:op "caption" :id "condition" :pos [40 40] :text "Stir at room temperature"
+                                :wrap-width 70})
+        id (second (get-in context [:ids "condition"]))
+        caption #(get-in % [:document :objects id])
+        edit {:op "set-caption" :id "condition" :wrap-width nil}]
+    (is (= 70 (:wrap-width (caption context))))
+    (is (nil? (:wrap-width (caption (agent/execute context edit)))))
+    (is (= "Stir at room temperature" (:text (caption (agent/execute context edit)))))
+    (is (thrown-with-msg? js/Error #"Caption wrap width must be"
+          (agent/execute context (assoc edit :wrap-width 5.5))))))
+
 (deftest place-a-condition-clear-of-either-side-of-a-curved-reaction
   (let [arrow {:kind :arrow :from [28 60] :to [128 60] :control [78 -80]}
         document (assoc m/blank :nodes {1 {:pos [0 60]} 2 {:pos [154 60]}}

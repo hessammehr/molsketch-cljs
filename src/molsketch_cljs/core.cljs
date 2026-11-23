@@ -1523,7 +1523,7 @@
 
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width rotated-caption
-                                  avoid-ink compact? text-zoom reserve-controls?]}]
+                                  avoid-ink compact? text-zoom reserve-controls? caption]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
@@ -1533,7 +1533,7 @@
         height-limit (max 26 (- canvas-height (if reserve (+ 20 reserve) 12)))
         font-size (* text-zoom (:font-size style))
         runs (if (string? content) [{:text content}] content)
-        layout (typography/layout style runs)
+        layout (typography/layout style runs caption)
         line-count (count (:baselines layout))
         line-height (* text-zoom (:line-height layout))
         [[ink-left ink-top] [ink-right ink-bottom]] (:box layout [[0 0] [0 0]])
@@ -1547,7 +1547,10 @@
         text-width (* text-zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
         text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
                          (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
-        desired-width (max min-width (+ (if compact? 10 18) text-width))
+        wrap-width (or (:wrap-width caption) (when (seq (:wrap-breaks caption)) (:width layout)))
+        desired-width (if wrap-width
+                        (+ 12 (* text-zoom wrap-width))
+                        (max min-width (+ (if compact? 10 18) text-width)))
         desired-height (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height))
         width (min width-limit desired-width)
         height (min height-limit desired-height)
@@ -1765,11 +1768,11 @@
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
                                    {:prefer-above? (= :above (:side condition))
-                                    :control-height (if settings? 134 40)
+                                    :control-height (if settings? 166 40)
                                     :control-width (if settings? 336 218)
                                     :reserve-controls? true
                                     :rotated-caption (when-not enlarged? rotated-caption)
-                                    :text-zoom text-zoom :avoid-ink ink})]
+                                    :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style style :text-zoom text-zoom
            :editing-caption (when (and (:clipped? layout) (not enlarged?) (not rotated-caption)) id))))
@@ -1781,6 +1784,7 @@
   (let [atom-size (:font-size (drawing/style base {}))
         size-input (:size-input draft (str (or run-size (:font-size style))))
         spacing (:spacing-input draft (get-in positioned [:style :line-spacing]))
+        wrap-input (:wrap-input draft (some-> (:wrap-width positioned) str))
         spacing-mode (cond (nil? spacing) "default" (keyword? spacing) (name spacing) :else "fixed")
         fixed? (= "fixed" spacing-mode)
         definition (m/alternative-definition base [:objects id])
@@ -1789,6 +1793,7 @@
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
                          :fontFamily (:font-family entry) :textAlign (:text-align entry)
+                         :whiteSpace (when (or (:wrap-width positioned) (seq (:wrap-breaks positioned))) "pre-wrap")
                          :transform (:transform entry) :transformOrigin (:transform-origin entry)}
         label (cond definition "R-group name"
                     (and condition (not existing?)) "Reaction condition"
@@ -1869,6 +1874,12 @@
             [:input {:type "number" :step "any" :aria-label "Caption line spacing in points"
                      :min captions/min-fixed-spacing :max captions/max-fixed-spacing :value (str spacing)
                      :on-change #(swap! app-state editor/change-caption-spacing (.-value (.-target %)))}])]
+         [:label.caption-size "Wrap width (pt)"
+          [:input {:type "number" :min 1 :max captions/max-wrap-width :step 1
+                   :aria-label "Caption wrap width in points" :placeholder "None" :value (or wrap-input "")
+                   :on-change #(let [field (.-target %)]
+                                 (swap! app-state editor/change-caption-wrap
+                                        (when-not (.. field -validity -badInput) (.-value field))))}]]
          (when-not (or condition definition)
            (let [chemical-label (editor/interpretable-caption draft)]
              [:button {:type "button" :disabled (nil? chemical-label)

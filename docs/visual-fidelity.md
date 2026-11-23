@@ -24,7 +24,7 @@ The optional CDX regression check recomputes all 185 visible atom-label ink boun
 
 Helvetica and Arial metrics cover regular, bold, italic, and bold italic faces, including kerning. Subscripts have explicit positions shared by canvas and exported SVG. Caption bounds use the same measured runs, including multiline and anchored text.
 
-Caption edits retain the text object's position and reaction references. CDX and CDXML drop cached line-start indices when the text or layout changes. The editor displays explicit line breaks and retains native wrap-width metadata for ChemDraw. [CDX Text Object](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/Text.htm)
+Caption edits retain the text object's position and reaction references. The canvas and SVG use saved native line breaks for wrapped captions. Manual breaks stay in the editable text. Changes to content, font metrics, or wrap width reflow the paragraph. CDX and CDXML keep the width and let ChemDraw recalculate the line breaks. [CDX text object](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/Text.htm)
 
 Kerning is set through inline CSS in both React and serialized SVG. CDX text now honours declared character sets: reference caption 192 correctly decodes its MacRoman ellipsis. A separate UTF-8 export containing Greek text, an ellipsis, bold Arial, coloured runs and a Helvetica superscript was reopened and visually verified in ChemDraw.
 

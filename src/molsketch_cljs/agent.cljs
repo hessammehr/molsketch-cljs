@@ -135,12 +135,14 @@
                 (str (name key) " must be positive")))) value)
 
 (defn caption-properties [caption command]
-  (let [{:keys [text runs text-anchor formula line-spacing]} command
+  (let [{:keys [text runs text-anchor formula line-spacing wrap-width]} command
         line-spacing (if (string? line-spacing) (keyword line-spacing) line-spacing)
         explicit-runs? (contains? command :runs)]
     (when (contains? command :formula)
       (require! (boolean? formula) "Caption formula must be true or false"))
     (require! (captions/line-spacing? line-spacing) "Caption line spacing must be auto, variable, 0.1–1638.35 pt, or null")
+    (require! (or (nil? wrap-width) (captions/wrap-width? wrap-width))
+              "Caption wrap width must be a whole number from 1 to 32767 pt or null")
     (when (contains? command :text)
       (require! (and (not explicit-runs?) (string? text) (not (str/blank? text)))
                 "Use nonempty caption text or styled runs"))
@@ -159,7 +161,10 @@
                    (contains? command :text) (captions/with-runs (captions/change-text (captions/editing-runs caption) text))
                    explicit-runs? (captions/with-runs (captions/compact runs))
                    (:style command) (update :style merge (style (:style command)))
+                   (some #(contains? (:style command) %) [:font :font-size]) (dissoc :wrap-breaks)
                    (contains? command :line-spacing) (captions/with-line-spacing line-spacing)
+                   (and (contains? command :wrap-width) (or (nil? wrap-width) (not= wrap-width (:wrap-width caption))))
+                   (captions/with-wrap-width wrap-width)
                    (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor")))
                    (some? formula) (assoc :formula-format? formula))
           edited (cond
@@ -336,8 +341,8 @@
    "stereochemistry" [:items :show]
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
-   "caption" [:id :pos :text :runs :style :text-anchor :formula :line-spacing]
-   "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing]
+   "caption" [:id :pos :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
+   "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :style]

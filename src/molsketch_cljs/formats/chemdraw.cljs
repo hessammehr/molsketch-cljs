@@ -83,6 +83,25 @@
       1 :auto
       (when (and value (> value 1)) (/ value 20)))))
 
+(defn- caption-wrap [object runs]
+  (let [width (signed-prop object 0x703 nil)
+        value (captions/text runs)
+        list-data (prop object 0x704)
+        [length & offsets] (map #(cdx/integer % false) (partition 2 list-data))
+        ;; ChemDraw 18 records cumulative line ends, with an implicit initial zero.
+        breaks (when (and (even? (count list-data)) (= length (count offsets)) (apply <= 0 offsets)
+                          (every? #(<= % (count value)) offsets))
+                 (into [] (comp (filter #(< 0 % (count value)))
+                                (remove #(or (#{"\r" "\n"} (subs value (dec %) %))
+                                             (#{"\r" "\n"} (subs value % (inc %)))
+                                             (and (<= 0xd800 (.charCodeAt value (dec %)) 0xdbff)
+                                                  (<= 0xdc00 (.charCodeAt value %) 0xdfff))))
+                                (map #(count (str/replace (subs value 0 %) #"\r\n?" "\n"))) (distinct))
+                       offsets))]
+    (cond-> {}
+      (captions/wrap-width? width) (assoc :wrap-width width)
+      (seq breaks) (assoc :wrap-breaks breaks))))
+
 (defn- write-caption-line-spacing [style runs]
   (case (:line-spacing style)
     :variable [0 0]
@@ -716,7 +735,8 @@
                     (let [runs (text-runs object fonts colors)
                           rotation (coord-prop object 0x205 0)]
                       (swap! result assoc-in [:objects id]
-                             (cond-> (merge common {:kind :text :pos p :runs runs :text (apply str (map :text runs))}
+                             (cond-> (merge common {:kind :text :pos p :runs runs :text (captions/text runs)}
+                                            (caption-wrap object runs)
                                             (case (signed-prop object 0x701 0) -1 {:text-anchor "end"} 1 {:text-anchor "middle"} {}))
                                caption-spacing (assoc-in [:style :line-spacing] caption-spacing)
                                (not (zero? rotation)) (assoc :rotation rotation)
@@ -845,7 +865,7 @@
 
 (defn- drawn-charge? [node]
   (some (comp symbols/charge-signs :symbol) (symbols/marks node)))
-(def caption-keys [:text :runs :style :text-anchor :rotation])
+(def caption-keys [:text :runs :style :text-anchor :rotation :wrap-width :wrap-breaks])
 
 (defn regenerate-label? [before after]
   (or (not= (select-keys before label-keys) (select-keys after label-keys))
@@ -1251,6 +1271,7 @@
                                    0x700 (styled-string document resources object runs)
                                    0x708 [0]}
                             spacing (assoc 0x707 spacing)
+                            (captions/wrap-width? (:wrap-width object)) (assoc 0x703 (cdx/bytes (:wrap-width object) 2))
                             (seq corners) (assoc 0x204 (vec (mapcat cdx/point (partition 2 (v/points-box corners)))))
                             (not (zero? (:rotation object 0))) (assoc 0x205 (cdx/coordinate (:rotation object))))})
     :plus (object-tree document resources id (plus-caption document object))
@@ -1410,7 +1431,7 @@
     (let [runs (or (:runs object) [{:text (:text object)}])
           formatted (text/binary-caption-runs runs)]
       (if (= runs formatted) object
-        (assoc object :runs formatted :text (apply str (map :text formatted)))))
+        (captions/with-runs object formatted)))
     object))
 
 (defn cdx-caption-warnings [document]
@@ -1502,7 +1523,7 @@
             properties (cond-> properties (not revised?) (dissoc 0x708))]
         (update moved :properties
                 (fn [old]
-                  (merge (cond-> (dissoc old 0x704)
+                  (merge (cond-> (dissoc old 0x703 0x704)
                            (not= (:rotation before) (:rotation after)) (dissoc 0x205))
                          properties)))))))
 

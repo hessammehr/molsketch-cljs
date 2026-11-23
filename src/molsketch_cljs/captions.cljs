@@ -15,6 +15,14 @@
 
 (def min-fixed-spacing 0.1)
 (def max-fixed-spacing 1638.35)
+(def max-wrap-width 32767)
+
+(defn wrap-width? [width]
+  (and (integer? width) (<= 1 width max-wrap-width)))
+
+(defn with-wrap-width [caption width]
+  (let [caption (dissoc caption :wrap-breaks)]
+    (if width (assoc caption :wrap-width width) (dissoc caption :wrap-width))))
 
 (defn line-spacing? [spacing]
   (or (contains? #{nil :auto :variable} spacing)
@@ -133,6 +141,7 @@
                             (-> (dissoc :auto-script?) (assoc :manual-script? true))))) selected)]
       (compact (concat before styled after)))))
 
-(defn with-runs [caption runs]
-  (cond-> (assoc caption :text (text runs))
-    (or (:runs caption) (some #(seq (dissoc % :text)) runs)) (assoc :runs (vec runs))))
+(defn with-runs [caption edited]
+  (cond-> (assoc caption :text (text edited))
+    (not= edited (runs caption)) (dissoc :wrap-breaks)
+    (or (:runs caption) (some #(seq (dissoc % :text)) edited)) (assoc :runs (vec edited))))

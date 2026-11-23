@@ -361,6 +361,39 @@
             (is (every? #(< (abs %) 0.31)
                         (map - (relative (:baselines layout)) (relative expected))))))))))
 
+(deftest native-soft-wraps-keep-the-paragraph-and-the-painted-lines
+  (let [path "test/fixtures/native/soft-wrapped-captions"
+        source (fs/readFileSync (str path ".cdxml") "utf8")
+        svg (xml/parse (fs/readFileSync (str path ".svg") "utf8"))
+        native (->> (:children (xml/element-tree (.-documentElement svg)))
+                    (filter #(= "text" (:name %)))
+                    (map native-svg-text)
+                    (partition-by :y)
+                    (mapv first))
+        xml (cdxml/read source)]
+    (is (= source (cdxml/write xml)))
+    (doseq [document [xml (-> (fs/readFileSync (str path ".cdx")) cdx/read chemdraw/read)]
+            [id width starts native-lines] [[10 60 [0 13 25] (subvec native 0 3)]
+                                           [12 90 [0 17] (subvec native 6 8)]]]
+      (let [{:keys [pos text text-anchor] :as caption} (get-in document [:objects id])
+            anchor (or text-anchor "start")
+            style (drawing/style document caption)
+            runs (captions/editing-runs caption)
+            layout (typography/layout style runs caption)
+            baselines (:baselines layout)
+            native-y (:y (first native-lines))
+            line (dec (count starts))
+            margin (typography/anchor-offset layout anchor line)]
+        (is (= width (:wrap-width caption)))
+        (is (= starts (:line-starts layout)))
+        (is (= text (apply str (map #(get-in % [:run :text]) (:runs layout)))))
+        (is (every? #(< (abs %) 0.16) (map #(- %1 (- (:y %2) native-y)) baselines native-lines)))
+        (is (every? true? (map-indexed #(near? (typography/anchor-offset layout anchor %1)
+                                              (- (:x %2) 46))
+                                       native-lines)))
+        (is (= (peek starts)
+               (typography/caret-offset style anchor runs pos (v/translate pos [margin (peek baselines)]) caption)))))))
+
 (deftest native-binary-reaction-captions-keep-the-subscript-baselines
   (let [document (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/styled-reaction-captions.cdx")))
         svg (xml/parse (fs/readFileSync "test/fixtures/native/styled-reaction-captions.svg" "utf8"))
