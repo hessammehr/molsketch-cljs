@@ -2296,6 +2296,30 @@
     (is (= linked restored))
     (is (nil? (reactions/unlink-step (assoc-in linked [:schemes scheme 1 :arrows] [4 5]) 4)))))
 
+(deftest authored-free-arrows-survive-native-reaction-inference
+  (let [document (assoc m/blank :nodes {1 {:elem :N :pos [50 70]} 2 {:elem :O :pos [150 70]}}
+                        :objects {4 {:kind :arrow :from [67 70] :to [133 70]}
+                                  5 {:kind :arrow :from [67 92] :to [133 92] :arrow-type :equilibrium}})
+        [linked] (reactions/save-scheme document nil [{:reactants [[1]] :products [[2]] :arrows [4]}])
+        with-inference (fn with-inference [{:keys [tag children] :as item}]
+                         (cond
+                           (= tag 0x800d)
+                           (update item :children conj (-> (first children)
+                                                          (assoc :id 1000)
+                                                          (assoc-in [:properties 0xc04] (cdx/bytes 5 4))))
+                           (seq children) (assoc item :children (mapv with-inference children))
+                           :else item))]
+    (doseq [tree [(cdx/read (chemdraw/write-binary linked))
+                  (get-in (cdxml/read (cdxml/write-for-transfer linked)) [:cdx-source :tree])]]
+      (let [reopened (chemdraw/read (with-inference tree))]
+        (is (= [[4]] (mapv :arrows (reaction-smiles/steps reopened))))
+        (is (= [67 92] (get-in reopened [:objects 5 :from])))
+        (is (= [133 92] (get-in reopened [:objects 5 :to])))
+        (is (= #{[:objects 5]}
+               (some #(when (= :restored-free-reaction-arrows (:kind %)) (:items %)) (:warnings reopened))))
+        (is (nil? (get-in reopened [:objects 4 :free-reaction-arrow?])))
+        (is (get-in reopened [:objects 5 :free-reaction-arrow?]))))))
+
 (deftest restore-a-saved-unlink-without-suppressing-a-native-edit
   (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/unlinked-reaction-step-resaved.cdx"))
         document (chemdraw/read tree)

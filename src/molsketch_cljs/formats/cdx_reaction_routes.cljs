@@ -210,7 +210,7 @@
                          [(:id native) repaired])))))
         recorded))
 
-(defn restore [document models marks unassigned]
+(defn restore [document models marks unassigned free-steps]
   (let [marks (group-by (comp first second) marks)
         ids (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
         recorded (when ids
@@ -229,13 +229,14 @@
         damaged? (not= (frequencies saved) (frequencies (map :arrows native)))
         duplicated? (some #(next %) (vals keyed))]
     ;; Keep native role and atom-map edits whenever the original arrow owners can be matched.
-    (when (and (seq models) (seq recorded) (every? some? recorded)
+    (when (and (or (seq models) (seq free-steps)) (seq recorded) (every? some? recorded)
                (every? #(= (count recorded) (:total %)) recorded)
                (apply distinct? (mapcat identity saved))
                (every? (fn [entries]
                          (= (range (count entries)) (sort (map :rank entries)))) (vals groups))
                (every? #(every? known (:arrows %)) native))
-      (let [substituted (when damaged? (substituted-shafts document recorded native-steps known keyed))
+      (let [substituted (when damaged?
+                          (substituted-shafts document recorded (concat native-steps free-steps) known keyed))
             collapsed (when damaged? (collapsed-parallel-steps document recorded keyed))
             restore-all? (or duplicated? (seq substituted))
             component-of (into {} (for [component (m/components document) atom component] [atom component]))

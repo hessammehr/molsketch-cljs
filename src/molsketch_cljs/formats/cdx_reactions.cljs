@@ -68,10 +68,14 @@
   (and (seq current) (= (count recorded) (count current))
        (every? #(<= % 1) (map #(abs (- %1 %2)) recorded current))))
 
-(defn- free-arrow-tags [document]
-  (for [[id {:keys [free-reaction-arrow? from to]}] (:objects document)
-        :when (and free-reaction-arrow? from to)]
-    [id (str free-arrow-tag-prefix (str/join "/" (coordinate-mark [from to])))]))
+(defn- free-arrow-tags [document schemes]
+  (let [linked (into #{} (mapcat :arrows) (mapcat val schemes))]
+    (for [[id {:keys [kind cdx-path free-reaction-arrow? from to]}] (:objects document)
+          :when (and (= :arrow kind) from to (not (linked id))
+                     ;; Preserve the absence of a step for arrows authored in Molsketch.
+                     ;; Existing native objects carry their source semantics unless unlinked explicitly.
+                     (or free-reaction-arrow? (nil? cdx-path)))]
+      [id (str free-arrow-tag-prefix (str/join "/" (coordinate-mark [from to])))])))
 
 (defn read-free-arrows [tree document]
   (into #{}
@@ -168,7 +172,7 @@
                                            (contains? free-caption-steps (:id step)) step)]
                   entry)
         tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {}
-                     (concat entries (free-arrow-tags document) (when (seq free-caption-steps) free-captions)
+                     (concat entries (free-arrow-tags document schemes) (when (seq free-caption-steps) free-captions)
                              (when (seq participant-steps) (unassigned-tags document schemes))))]
     (letfn [(visit [{:keys [id tag] :as object}]
               (update object :children (fn [children]
@@ -660,7 +664,7 @@
                                                  #(when-not (ignored (:id %)) %)))
           unassigned (delay (marked-unassigned-atoms tree document))
           {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms]}
-          (routes/restore document retained (route-witnesses tree index) unassigned)
+          (routes/restore document retained (route-witnesses tree index) unassigned free-steps)
           separated (restore-separators tree document index (or restored-routes retained))
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated unassigned)
           restored (restore-following tree document index restored)
@@ -750,7 +754,7 @@
   (let [schemes (:schemes (m/retain-schemes document))]
     (if-not (or (seq schemes) (seq old-schemes))
       (let [arranged (arrange tree)]
-        (if (seq (free-arrow-tags document)) (write-tags arranged document schemes nil) arranged))
+        (if (seq (free-arrow-tags document schemes)) (write-tags arranged document schemes nil) arranged))
       (let [previous-steps (into {} (map (juxt :id identity)) (mapcat val old-schemes))
             originals (into {} (keep #(when (and (= 0x800d (:tag %))
                                                 (or (contains? old-schemes (:id %))
