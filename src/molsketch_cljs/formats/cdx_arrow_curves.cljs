@@ -2,6 +2,7 @@
   (:require [cljs.reader :as reader]
             [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
@@ -55,6 +56,11 @@
 (defn curve-pair? [arrow]
   (and (= :equilibrium (:arrow-type arrow))
        (or (:reflected-shafts? arrow) (:arc arrow) (:control arrow) (seq (:beziers arrow)))))
+
+(defn elliptical-pair? [{:keys [arc] :as arrow}]
+  (and (curve-pair? arrow)
+       (when-let [basis (some-> arc curves/ellipse-basis)]
+         (not (:circular? basis)))))
 
 (defn- bezier? [arrow]
   (and (= :arrow (:kind arrow)) (or (:control arrow) (seq (:beziers arrow)))))

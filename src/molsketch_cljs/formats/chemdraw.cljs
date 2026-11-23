@@ -1312,7 +1312,8 @@
                                          (not= (drawing/style baseline before) (drawing/style document arrow)))]
                         (or (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
                             (and (or (arrow-curves/custom-bezier? arrow) (arrow-curves/curved-retrosynthetic? arrow)
-                                     (and pair? (not= 1 (:equilibrium-ratio arrow 1))))
+                                     (and pair? (or (not= 1 (:equilibrium-ratio arrow 1))
+                                                    (arrow-curves/elliptical-pair? arrow))))
                                  (edited?))))))
           (:objects document))))
 
@@ -1336,8 +1337,8 @@
               "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
               "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups."))
       (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (curved %))
-                  (not= 1 (:equilibrium-ratio % 1))) objects)
-      (conj "ChemDraw may reposition the shorter shaft of a curved equilibrium arrow. Use SVG to preserve the visible alignment.")
+                  (or (not= 1 (:equilibrium-ratio % 1)) (arrow-curves/elliptical-pair? %))) objects)
+      (conj "ChemDraw may redraw the shafts of unchanged native equilibrium curves. Use SVG for the alignment shown in Molsketch.")
       (some #(and (not (curved %)) (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
       (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
 

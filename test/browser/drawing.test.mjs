@@ -23710,10 +23710,11 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
   await shafts.nth(1).waitFor();
   const before = await paths();
-  await page.mouse.click(...await shafts.first().evaluate(path => {
+  const selectShaft = async () => page.mouse.click(...await shafts.first().evaluate(path => {
     const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [point.x, point.y];
   }));
+  await selectShaft();
   const handle = key => canvas.locator(`[data-arrow-handle=":${key}"]`);
   const position = key => handle(key).evaluate(circle => {
     const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
@@ -23755,19 +23756,19 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   await click(760, 515);
   await screenshot(page, "elliptical-equilibrium-edited.png");
 
-  const save = async format => {
+  const save = async (format, stem = "elliptical-equilibrium-edited") => {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
-    const name = `elliptical-equilibrium-edited.${format}`;
+    const name = `${stem}.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder) await download.saveAs(resolve(folder, name));
     return { name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
   };
   const cdxml = await save("cdxml");
   const cdx = await save("cdx");
-  const checkAxes = async () => {
+  const checkAxes = async (balance = 2) => {
     await canvas.press("Control+Shift+k");
     const panel = page.getByRole("dialog", { name: "Drawing commands" });
     const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -23778,7 +23779,7 @@ test("bend an imported elliptical equilibrium arrow through straight without los
     near(Math.hypot(...v) / Math.hypot(...u), 0.6, 1e-4);
     near(Math.atan2(u[1], u[0]), rotation, 1e-4);
     assert.ok(arrow.arc.angle > 0);
-    assert.equal(arrow["equilibrium-ratio"], 2);
+    assert.equal(arrow["equilibrium-ratio"] ?? 1, balance);
     await panel.getByRole("button", { name: "Close drawing commands" }).click();
   };
   await checkAxes();
@@ -23789,6 +23790,39 @@ test("bend an imported elliptical equilibrium arrow through straight without los
     await open(file);
     await shafts.nth(1).waitFor();
     await checkAxes();
+  }
+
+  await selectShaft();
+  const balance = page.getByRole("combobox", { name: "Balance", exact: true });
+  await balance.selectOption({ label: "Balanced" });
+  await page.waitForFunction(() => {
+    const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
+    return a && b && Math.abs(a.getTotalLength() - b.getTotalLength()) < 0.02;
+  });
+  const balanced = await paths();
+  const balancedLengths = await shafts.evaluateAll(items => items.map(p => p.getTotalLength()));
+  await canvas.press("Control+z");
+  await checkAxes();
+  await canvas.press("Control+Shift+z");
+  await waitForPaths(balanced);
+  await checkAxes(1);
+  await click(760, 515);
+  await screenshot(page, "balanced-elliptical-equilibrium.png");
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format, "balanced-elliptical-equilibrium"));
+  assert.match(files[1].buffer.toString(), /molsketch\/equilibrium\/1\//);
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `balanced-elliptical-equilibrium.${format}`;
+    files.push({ name, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
+  }
+  for (const file of files) {
+    await open(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await shafts.nth(1).waitFor();
+    await checkAxes(1);
+    (await shafts.evaluateAll(items => items.map(p => p.getTotalLength()))).forEach(
+      (length, i) => near(length, balancedLengths[i], 0.02));
   }
 });
 

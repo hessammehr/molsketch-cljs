@@ -1207,6 +1207,72 @@
                   gap (apply min (map (fn [[a b]] (v/distance-line-section a b point)) sections))]]
       (is (< (abs (- gap (:shaft-spacing before))) 0.02)))))
 
+(deftest an-edited-balanced-ellipse-keeps-a-linked-step-through-native-curves
+  (let [input (-> (fs/readFileSync "test/fixtures/transfer/elliptical-equilibrium-edited.cdxml" "utf8")
+                  (str/replace "ArrowEquilibriumRatio=\"200\"" "ArrowEquilibriumRatio=\"100\"")
+                  cdxml/read)
+        group (fn [document] (first (filter arrow-curves/group? (source/objects (chemdraw/write-for-transfer document)))))
+        step {:id 15 :reactants [[10]] :products [[11]] :arrows [2] :above [{:object 12}]
+              :manual-map [[10 11]] :atom-map [[10 11]]}
+        edited (-> input
+                   (assoc :nodes {10 {:pos [100 72] :elem :O} 11 {:pos [219 142] :elem :O}})
+                   (assoc-in [:objects 12] {:kind :text :pos [170 84] :text "EtOH"})
+                   (assoc-in [:objects 2 :shaft-spacing] 4.2)
+                   (assoc-in [:schemes 14] [step]))]
+    (is (arrow-curves/elliptical-pair? (get-in input [:objects 2])))
+    (is (nil? (group input)))
+    (is (= 1 (count (arrow-curves/carrier-ids (group edited)))))
+    (is (= 4 (count (filter #(= 0x8008 (:tag %)) (:children (group edited))))))
+    (doseq [reopened [(-> edited chemdraw/write-binary cdx/read chemdraw/read)
+                      (-> edited cdxml/write-for-transfer cdxml/read)]
+            :let [pair (get-in reopened [:objects 2])
+                  restored (first (mapcat val (:schemes reopened)))]]
+      (is (= 1 (:equilibrium-ratio pair)))
+      (is (near? 4.2 (:shaft-spacing pair)))
+      (is (near? 85.9 (get-in pair [:arc :angle])))
+      (is (= step (select-keys restored (keys step))))
+      (is (empty? (:groups reopened))))))
+
+(deftest balanced-ellipse-ink-and-controls-survive-actual-native-saves
+  (let [name "balanced-elliptical-equilibrium"
+        prefix (str "test/fixtures/native/" name)
+        input (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        xml (cdxml/read (fs/readFileSync (str prefix ".cdxml") "utf8"))
+        binary (-> (fs/readFileSync (str prefix ".cdx")) cdx/read chemdraw/read)
+        ink (fn [document]
+              (let [arrow (first (vals (:objects document)))]
+                (arrows/painted-paths arrow (drawing/style document arrow))))
+        authored (ink input)
+        saved (native-cubic-paths (str prefix ".svg"))]
+    (is (= 4 (count authored)))
+    (doseq [[path native] (map vector authored (map saved [0 1 2 4]))]
+      (is (< (path-difference path native) 0.001)))
+    (doseq [document [xml binary]
+            :let [[pair] (vals (:objects document))]]
+      (is (= 1 (count (:objects document)) (:equilibrium-ratio pair)))
+      (is (arrow-curves/elliptical-pair? pair))
+      (is (empty? (:groups document)))
+      (is (= 4 (count (ink document))))
+      (is (every? #(< % 0.012) (map path-difference authored (ink document)))))))
+
+(deftest native-balanced-elliptical-reaction-retains-the-map-and-caption
+  (let [name "test/fixtures/native/linked-balanced-elliptical-equilibrium"]
+    (doseq [document [(-> (str name ".cdx") fs/readFileSync cdx/read chemdraw/read)
+                      (-> (fs/readFileSync (str name ".cdxml") "utf8") cdxml/read)]
+            :let [step (first (mapcat val (:schemes document)))
+                  arrow (get-in document [:objects (first (:arrows step))])
+                  caption (get-in document [:objects (:object (first (:above step)))])]]
+      (is (= 2 (count (:objects document)) (count (:bonds document))))
+      (is (arrow-curves/elliptical-pair? arrow))
+      (is (= 1 (:equilibrium-ratio arrow)))
+      (is (near? 4.2 (:shaft-spacing arrow)))
+      (is (= [[4 5]] (:reactants step)))
+      (is (= [[7 8]] (:products step)))
+      (is (= [[4 7]] (:manual-map step) (:atom-map step)))
+      (is (= [18 18] (mapv #(get-in document [:nodes % :isotope]) [4 7])))
+      (is (= "H2O" (:text caption)))
+      (is (= ["Helvetica" "2" 32] ((juxt :font :text :face) (second (:runs caption))))))))
+
 (deftest independently-rendered-native-bezier-heads
   (doseq [[fixture controls tolerance]
           [["bezier-handles" [[2 0 1] [3 2 3] [4 4 5]] 0.001]
