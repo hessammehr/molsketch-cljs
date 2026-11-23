@@ -215,7 +215,7 @@
                               (cond-> {"face" (str (:face run 0))}
                                 (:font-id run) (assoc "font" (str (:font-id run)))
                                 (:size run) (assoc "size" (str (:size run)))
-                                (:color run) (assoc "color" (str (chemdraw/color-id {:colors (chemdraw/color-table tree)} (:color run))))))
+                                (:color-id run) (assoc "color" (str (:color-id run)))))
                   (concat (filter #(or (:comment %) (:processing-instruction %)) (:children original)) [(:text run)]))))
      runs)))
 

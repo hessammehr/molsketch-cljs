@@ -441,6 +441,41 @@
       (is (no-dangling-references? moved-tree))
       (is (= [355 137] (:pos (first (filter #(= "Ph" (:label %)) (vals (:nodes moved-back))))))))))
 
+(deftest composition-preserves-native-palette-indices-and-channel-precision
+  (let [host-color [12345 23456 34567]
+        incoming-color [12349 23460 34568]
+        authored-color [(* 17 257) (* 34 257) (* 51 257)]
+        sample-drawing (fn [sample label]
+                         (cdxml/read
+                          (str "<CDXML><fonttable><font id='3' name='Helvetica'/></fonttable><colortable>"
+                               "<color r='1' g='1' b='1'/><color r='0' g='0' b='0'/>"
+                               (let [[r g b] (map #(/ % 65535) sample)]
+                                 (str "<color r='" r "' g='" g "' b='" b "'/>"))
+                               "</colortable><page id='10'><fragment id='11'><n id='1' p='40 40'/>"
+                               "<n id='2' p='60 40'/><n id='3' p='80 40'/>"
+                               "<b id='4' B='1' E='2' color='3'/><b id='5' B='2' E='3' color='4'/></fragment>"
+                               "<t id='6' p='40 62'><s font='3' face='0' size='10' color='4'>" label "</s>"
+                               "<s font='3' face='1' size='10' color='3'>black</s>"
+                               "<s font='3' face='0' size='10' color='2'>white</s></t></page></CDXML>")))
+        host (sample-drawing host-color "Host")
+        incoming (sample-drawing incoming-color "Inserted")
+        binary-drawing (fn [document] (cdx/read (chemdraw/write-binary document)))
+        xml-drawing (fn [document] (get-in (cdxml/read (cdxml/write document)) [:cdx-source :tree]))
+        exact-colors (fn [tree]
+                       (mapv (fn [rgb] (mapv #(cdx/integer % false) (partition 2 rgb)))
+                             (partition 6 (drop 2 (chemdraw/prop tree 0x300)))))]
+    (doseq [fragment [incoming (chemdraw/read (binary-drawing incoming))]
+            :let [[combined _ ids] (m/append-document host fragment [10 90])
+                  combined (assoc-in combined [:bonds 4 :style :color] "#112233")]
+            tree [(binary-drawing combined) (xml-drawing combined)]]
+      (let [bonds (into {} (map (juxt :id identity)) (tagged tree 0x8005))
+            caption (first (filter #(= (ids [:objects 6]) (:id %)) (tagged tree 0x8006)))
+            runs (chemdraw/prop caption 0x700)]
+        (is (= [[65535 65535 65535] [0 0 0] host-color incoming-color authored-color] (exact-colors tree)))
+        (is (= [6 4 3 5] (mapv #(chemdraw/number-prop (bonds %) 0x301 -1)
+                                 [4 5 (ids [:bonds 4]) (ids [:bonds 5])])))
+        (is (= [5 3 2] (mapv #(cdx/integer (subvec runs % (+ % 2)) false) [10 20 30])))))))
+
 (deftest inserting-a-differently-styled-source-preserves-its-artwork
   (let [fixture (first (filter #(= "combined-document-styles" (:id %)) (visual/cases)))
         [host incoming] (mapv #(cdxml/read (:text %)) (take 2 (:commands fixture)))

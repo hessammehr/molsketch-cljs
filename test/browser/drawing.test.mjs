@@ -1565,6 +1565,69 @@ test("paste SVG clipboard representations and retain independent files in a drop
   await count("[data-raster-artwork]", 2);
 });
 
+test("keep ChemDraw swatches and black artwork when dropping one drawing into another", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const receivingRGB = [12345, 23456, 34567];
+  const droppedRGB = [12349, 23460, 34568];
+  const [white, black] = [[65535, 65535, 65535], [0, 0, 0]];
+  const colour = ([r, g, b]) => `<color r="${r / 65535}" g="${g / 65535}" b="${b / 65535}"/>`;
+  const source = (rgb, label) => `<CDXML BondLength="20" LineWidth="0.8">
+    <fonttable><font id="3" name="Helvetica" charset="iso-8859-1"/></fonttable>
+    <colortable>${[white, black, rgb].map(colour).join("")}</colortable>
+    <page id="10"><fragment id="11">
+      <n id="1" p="40 40"/><n id="2" p="60 40"/><n id="3" p="80 40" Element="8"/>
+      <b id="4" B="1" E="2" color="3"/><b id="5" B="2" E="3" color="4"/>
+    </fragment><t id="6" p="40 65">
+      <s font="3" size="10" face="0" color="4">${label} </s><s font="3" size="10" face="1" color="3">label</s>
+    </t></page></CDXML>`;
+  async function open(file) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  }
+  await open({ name: "receiving.cdxml", mimeType: "application/xml", buffer: Buffer.from(source(receivingRGB, "Receiving")) });
+  await countBonds(2);
+  const [clientX, clientY] = await point([950, 620]);
+  await canvas.evaluate((element, { xml, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([xml], "dropped.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { xml: source(droppedRGB, "Dropped"), clientX, clientY });
+  const verifyArtwork = async () => {
+    await countBonds(4);
+    assert.deepEqual(await canvas.locator("[data-bond] line").evaluateAll(lines =>
+      lines.map(line => line.getAttribute("stroke")).sort()), ["#000000", "#000000", "#305b87", "#305b87"]);
+    const caption = canvas.locator("text").filter({ hasText: /Dropped label/ });
+    await caption.waitFor();
+    assert.equal(await caption.locator("tspan").last().getAttribute("fill"), "#000000");
+  };
+  await verifyArtwork();
+  const inserted = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await verifyArtwork();
+  assert.deepEqual(await lineGeometry(canvas), inserted);
+
+  const save = format => saveChainFixture(page, tools, "composed-palette", format);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const file of files) {
+    await open(file);
+    await verifyArtwork();
+    const saved = file.name.endsWith(".cdxml") ? file : await save("cdxml");
+    const doc = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const entries = [...doc.getElementsByTagName("color")].map(entry =>
+      ["r", "g", "b"].map(channel => Math.round(65535 * Number(entry.getAttribute(channel)))));
+    assert.deepEqual(entries, [white, black, receivingRGB, droppedRGB]);
+    const caption = [...doc.getElementsByTagName("t")].find(text => text.getElementsByTagName("s")[0]?.textContent.trim() === "Dropped");
+    assert.ok(caption);
+    assert.deepEqual([...caption.getElementsByTagName("s")].map(run => run.getAttribute("color")), ["5", "3"]);
+  }
+  await screenshot(page, "composed-palette-reopened.png");
+});
+
 test("a mixed file import keeps the readable files together and reports the skipped names", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

@@ -207,18 +207,15 @@
   (text/read-fonts (prop tree 0x100)))
 
 (defn color-table [tree]
-  (into ["#000000" "#ffffff"]
-        (when-let [data (prop tree 0x300)]
-          (for [rgb (partition 6 (subvec data 2))]
-            (str "#" (apply str (for [pair (partition 2 rgb)]
-                                   (.padStart (.toString (js/Math.round (/ (cdx/integer (vec pair) false) 257)) 16) 2 "0"))))))))
+  (source/palette tree))
 
 (defn text-runs [text fonts colors & [charge]]
   (when-let [data (prop text 0x700)]
     (let [runs (text/read-runs data fonts colors (first (sort (keys fonts))))]
       (vec (mapcat
                 (fn [run]
-                  (let [text (:text run)]
+                  (let [text (:text run)
+                        run (dissoc run :color-id)]
                     (if (= 96 (bit-and (:face run) 96))
                       (let [charge-text (when (and charge (not (zero? charge)) (re-find #"[+−-]$" text))
                                           (let [full (str (when (> (abs charge) 1) (abs charge)) (last text))]
@@ -907,19 +904,17 @@
         names (remove nil? (concat (when (seq entities) [(get-in document [:style :font] "Helvetica")])
                                   (map #(get-in % [:style :font]) entities) (map :font runs)))
         fonts (text/unicode-fonts (font-table tree) names)
+        original-colors (color-table tree)
         colors (reduce (fn [colors color]
                          (if (or (nil? color) (some #{color} colors)) colors
                              (if (re-matches #"#[0-9a-fA-F]{6}" color) (conj colors color)
                                  (throw (ex-info "CDX colors must use six-digit hexadecimal values" {:color color})))))
-                       (color-table tree) (concat [(get-in document [:style :color])]
+                       original-colors (concat [(get-in document [:style :color])]
                                                   (map #(get-in % [:style :color]) all-entities) (map :color runs)
-                                                  (map str/lower-case (vals (:ring-fills document)))))
-        palette (vec (concat (cdx/bytes (- (count colors) 2) 2)
-                              (mapcat (fn [color] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)
-                                                         (re-seq #".." (subs color 1)))) (drop 2 colors))))]
+                                                  (map str/lower-case (vals (:ring-fills document)))))]
     {:fonts fonts :colors colors :tree (cond-> tree
                                         (not= fonts (font-table tree)) (assoc-in [:properties 0x100] (text/write-fonts fonts))
-                                        (not= colors (color-table tree)) (assoc-in [:properties 0x300] palette))}))
+                                        (not= colors original-colors) (source/append-colors (drop (count original-colors) colors)))}))
 
 (defn color-id [resources color]
   (first (keep-indexed #(when (= color %2) %1) (:colors resources))))

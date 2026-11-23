@@ -76,12 +76,13 @@
         raw (subvec data (+ 2 (* n 10)))
         styles (mapv (fn [i]
                        (let [p (+ 2 (* i 10)) id (cdx/integer (subvec data (+ p 2) (+ p 4)) false)
-                             font (or (get fonts id) (get fonts default-font) {:name "Helvetica" :charset 10000})]
+                             font (or (get fonts id) (get fonts default-font) {:name "Helvetica" :charset 10000})
+                             color-id (cdx/integer (subvec data (+ p 8) (+ p 10)) false)]
                          {:start (cdx/integer (subvec data p (+ p 2)) false) :font-id id
                           :font (:name font) :charset (:charset font)
                           :face (cdx/integer (subvec data (+ p 4) (+ p 6)) false)
                           :size (/ (cdx/integer (subvec data (+ p 6) (+ p 8)) false) 20)
-                          :color (get colors (cdx/integer (subvec data (+ p 8) (+ p 10)) false) "#000000")})) (range n))]
+                          :color-id color-id :color (get colors color-id "#000000")})) (range n))]
     (if (zero? n)
       [{:text (decode raw (:charset (get fonts default-font) 10000))}]
       (mapv (fn [run end] (assoc run :text (decode (subvec raw (:start run) end) (:charset run))))

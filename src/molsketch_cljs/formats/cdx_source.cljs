@@ -161,17 +161,27 @@
           (let [next (clean current (set (map :id (objects current))) (bracket-graphics current))]
             (if (= current next) next (recur next))))))))
 
+(defn- palette-entries [tree]
+  (mapv vec (partition 6 (drop 2 (get-in tree [:properties 0x300])))))
+
 (defn palette [tree]
-  (into ["#ffffff" "#000000"]
-        (for [rgb (partition 6 (drop 2 (get-in tree [:properties 0x300])))]
+  (into ["#000000" "#ffffff"]
+        (for [rgb (palette-entries tree)]
           (str "#" (apply str (map (fn [pair]
                                     (.padStart (.toString (js/Math.round (/ (cdx/integer (vec pair) false) 257)) 16) 2 "0"))
                                   (partition 2 rgb)))))))
 
-(defn palette-data [colors]
-  (vec (concat (cdx/bytes (- (count colors) 2) 2)
-               (mapcat (fn [color] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)
-                                          (re-seq #".." (subs color 1)))) (drop 2 colors)))))
+(defn- with-palette-entries [tree entries]
+  (when (> (count entries) 65534)
+    (throw (ex-info "The ChemDraw colour table is full" {})))
+  (assoc-in tree [:properties 0x300] (into (cdx/bytes (count entries) 2) cat entries)))
+
+(defn append-colors [tree colors]
+  (with-palette-entries tree
+    (into (palette-entries tree)
+          (map (fn [color]
+                 (into [] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)) (re-seq #".." (subs color 1)))))
+          colors)))
 
 (defn merge-resources [target source]
   (let [fonts (text/read-fonts (get-in target [:properties 0x100]))
@@ -181,12 +191,15 @@
                                         i (or existing (inc (reduce max 2 (keys fonts))))]
                                     [(assoc fonts i font) (assoc ids id i)]))
                                 [fonts {}] (sort-by key (text/read-fonts (get-in source [:properties 0x100]))))
-        [colors color-ids] (reduce (fn [[colors ids] [id color]]
-                                    (let [i (or (first (keep-indexed #(when (= color %2) %1) colors)) (count colors))]
-                                      [(if (= i (count colors)) (conj colors color) colors) (assoc ids id i)]))
-                                  [(palette target) {}] (map-indexed vector (palette source)))]
-    {:tree (-> target (assoc-in [:properties 0x100] (text/write-fonts fonts))
-               (assoc-in [:properties 0x300] (palette-data colors)))
+        target-colors (palette-entries target)
+        source-colors (palette-entries source)
+        colors (into target-colors (remove (set target-colors)) (distinct source-colors))
+        ;; Palette entries start at index 2. Keep the reserved indices intact,
+        ;; even when the same black or white appears explicitly in both tables.
+        indices (into {} (reverse (map-indexed #(vector %2 (+ %1 2)) colors)))
+        color-ids (into {0 0 1 1} (map-indexed #(vector (+ %1 2) (indices %2))) source-colors)]
+    {:tree (cond-> (assoc-in target [:properties 0x100] (text/write-fonts fonts))
+             (not= target-colors colors) (with-palette-entries colors))
      :fonts font-ids :colors color-ids}))
 
 (defn remap-text [data fonts colors]
