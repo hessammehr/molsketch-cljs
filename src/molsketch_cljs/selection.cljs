@@ -22,13 +22,13 @@
 (defn- bound-segments [edges padding]
   (mapv (fn [edge] [edge (v/segment-box edge padding)]) edges))
 
+(defn- on-edge? [a b point]
+  (< (if (= a b) (v/distance a point) (v/distance-line-section a b point)) boundary-slop))
+
 (defn- inside-edges? [prepared point]
   (reduce (fn [inside? [[a b :as edge] box]]
             (cond
-              (and (inside-box? box point)
-                   (< (if (= a b) (v/distance a point) (v/distance-line-section a b point)) boundary-slop))
-              (reduced true)
-
+              (and (inside-box? box point) (on-edge? a b point)) (reduced true)
               (v/ray-crosses-edge? edge point) (not inside?)
               :else inside?))
           false prepared))
@@ -374,20 +374,38 @@
                                            (crossings/crossing-point [segment edge]))) nearby))
                             segments))))))
 
-(defn- lasso-hit-test [prepared [_ top _ bottom :as bounds]]
-  ;; A horizontal ray only needs edges that span its height. Index the
-  ;; padded edge bounds so the same lookup also includes boundary points.
+(defn- lasso-edge [[[x1 y1 :as from] [x2 y2 :as to]] [left top right bottom]]
+  #js {:from from :to to :x x1 :y y1 :dx (- x2 x1) :dy (- y2 y1)
+       :left left :top top :right right :bottom bottom :low (min y1 y2) :high (max y1 y2)})
+
+(defn- inside-lasso-band? [^js edges [x y :as point]]
+  (loop [i 0 inside? false]
+    (if (< i (.-length edges))
+      (let [^js edge (aget edges i)]
+        (if (and (<= (.-left edge) x (.-right edge)) (<= (.-top edge) y (.-bottom edge))
+                 (on-edge? (.-from edge) (.-to edge) point))
+          true
+          (let [crosses? (and (<= (.-low edge) y) (< y (.-high edge))
+                              (< x (+ (.-x edge) (* (/ (- y (.-y edge)) (.-dy edge)) (.-dx edge)))))]
+            (recur (inc i) (if crosses? (not inside?) inside?)))))
+      inside?)))
+
+(defn- lasso-hit-test [prepared [left top right bottom]]
+  ;; Each pointer move tests many points against the same edges. Index their
+  ;; numeric coordinates by height, including the tolerance for boundary hits.
   (let [height (- bottom top)
         bands (if (pos? height) (int (js/Math.sqrt (count prepared))) 1)
         band (if (= bands 1)
                (constantly 0)
                #(max 0 (min (dec bands) (js/Math.floor (* bands (/ (- % top) height))))))
-        index (reduce (fn [index [_ [_ low _ high] :as edge]]
-                        (reduce #(update %1 %2 conj edge) index (range (band low) (inc (band high)))))
-                      (vec (repeat bands [])) prepared)]
-    (fn [[_ y :as point]]
-      (and (inside-box? bounds point)
-           (inside-edges? (index (band y)) point)))))
+        index (into-array (repeatedly bands array))]
+    (doseq [[segment [_ low _ high :as box]] prepared
+            :let [edge (lasso-edge segment box)]
+            row (range (band low) (inc (band high)))]
+      (.push (aget index row) edge))
+    (fn [[x y :as point]]
+      (and (<= left x right) (<= top y bottom)
+           (inside-lasso-band? (aget index (band y)) point)))))
 
 (defn- painted-outline-inside? [{:keys [box contours]} trace bounds inside? boundary]
   (and (every? #(inside-box? bounds %) (box-corners box))

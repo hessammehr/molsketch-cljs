@@ -493,10 +493,15 @@
         document (assoc m/blank :nodes nodes)
         segments (partition 2 1 (conj concave (first concave)))
         sampled (into [] (mapcat (fn [[a b]] (map #(curves/interpolate a b (/ % 16)) (range 16)))) segments)]
-    (doseq [laps [1 2 3]
-            :let [polygon (into [] cat (repeat laps sampled))
+    (doseq [trace [sampled (vec (reverse sampled))
+                   (mapv #(v/rotate-degrees % 27) (conj sampled (peek sampled)))]
+            laps [1 2 3]
+            :let [polygon (into [] cat (repeat laps trace))
+                  bounds (v/points-box polygon)
                   expected (into #{} (keep (fn [[id {:keys [pos]}]]
-                                             (when (selection/inside-polygon? polygon pos) [:nodes id])))
+                                             (when (and (selection/inside-box? bounds pos)
+                                                        (selection/inside-polygon? polygon pos))
+                                               [:nodes id])))
                                  nodes)]]
       (is (= expected (selection/lasso document polygon))))))
 
