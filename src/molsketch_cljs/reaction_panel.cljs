@@ -59,6 +59,7 @@
              gesture {:keys [change! finish! fit! review! focus!]}]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
+        mark-count (count (edit/reviewed-centres draft))
         act (fn [action] (fn [event] (action) (when (pos? (.-detail event)) (focus!))))
         map-drag? (and (= role :atom-map) (:map-dragged? gesture))
         prompt (cond
@@ -130,9 +131,12 @@
           [:option {:value "fit"} "Fit drawing"]])
        (when step
          [:<>
-          [tool-button :suggest-roles "Suggest roles" "Suggest roles (G)"
-           (act #(change! edit/suggest-roles))
-           {:disabled (not-any? edit/unassigned? steps) :aria-keyshortcuts "G"}]
+          (if (= role :atom-map)
+            [tool-button :suggest-maps "Suggest atom maps" "Suggest atom maps (M)"
+             (act #(change! edit/suggest-maps)) {:disabled (not (edit/mappable? step)) :aria-keyshortcuts "M"}]
+            [tool-button :suggest-roles "Suggest roles" "Suggest roles (G)"
+             (act #(change! edit/suggest-roles))
+             {:disabled (not-any? edit/unassigned? steps) :aria-keyshortcuts "G"}])
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
            (act review!) (assoc (pressed (boolean bond-review)) :disabled (< (count pairs) 2))]])
        (when (seq steps)
@@ -146,9 +150,15 @@
                                :on-click #(finish! true)}
          [icons/icon :apply] "Apply"]]]]
      (when prompt
-       [:p.reaction-prompt {:role "status"}
-        [:span {:aria-hidden (when map-drag? true)} prompt]
-        (when map-drag? [:span.reaction-drag-hint (map-drag-hint (:map-preview gesture))])])]))
+       [:div.reaction-feedback
+        [:p.reaction-prompt {:role "status"}
+         [:span {:aria-hidden (when map-drag? true)} prompt]
+         (when map-drag? [:span.reaction-drag-hint (map-drag-hint (:map-preview gesture))])]
+        (when (pos? mark-count)
+          [:button {:type "button" :aria-label "Apply scheme and mark bond changes"
+                    :title "Apply the scheme and annotate each unmarked, changed bond"
+                    :disabled (boolean layout-error) :on-click #(finish! true true)}
+           (str "Apply and mark " mark-count (if (= 1 mark-count) " bond" " bonds"))])])]))
 
 (defn- entry-items [role entry]
   (case role

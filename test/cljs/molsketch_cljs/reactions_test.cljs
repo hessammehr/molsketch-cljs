@@ -66,12 +66,18 @@
         step {:reactants [[1 2 3 7]] :products [[4 5 6]] :atom-map [[1 4] [2 5] [3 6]]}
         result (reactions/bond-changes drawing step {})
         reverse (reactions/bond-changes drawing (reactions/reverse-step step) {})
+        query (assoc-in drawing [:bonds 10 :query-order] :any)
+        unchecked (reactions/bond-changes query step {})
+        marked (assoc-in drawing [:bonds 10 :reaction-center] :unchanged)
         ambiguous (reactions/bond-changes drawing (update step :atom-map conj [2 6]) {})]
     (is (= {:compared 3 :unchecked 0
             :changes [{:kind :order-changed :bonds [10 20]} {:kind :formed :bonds [21]} {:kind :broken :bonds [11]}]}
            result))
     (is (= #{[:formed [11]] [:broken [21]] [:order-changed [20 10]]}
            (into #{} (map (juxt :kind :bonds)) (:changes reverse))))
+    (is (= {:compared 3 :unchecked 1 :changes [{:kind :formed :bonds [21]} {:kind :broken :bonds [11]}]} unchecked))
+    (is (= {11 :made-or-broken 20 :order-changed 21 :made-or-broken}
+           (edit/reviewed-centres {:base marked :bond-review {:result result}})))
     (is (zero? (:compared ambiguous)))))
 
 (deftest bond-review-ignores-equivalent-kekule-placements

@@ -336,6 +336,15 @@
                 moved? (not= (get current opposite) (get updated opposite))]
             {:action (if moved? :move :add) :entry entry}))))))
 
+(defn reviewed-centres [{:keys [base bond-review]}]
+  (into {} (for [{:keys [kind bonds]} (get-in bond-review [:result :changes])
+                 :let [centre ({:formed :made-or-broken :broken :made-or-broken :order-changed :order-changed} kind)]
+                 :when centre
+                 id bonds
+                 :let [bond (get-in base [:bonds id])]
+                 :when (and bond (nil? (:reaction-center bond)))]
+             [id centre])))
+
 (defn validation-error [{:keys [base steps]}]
   (let [originals (into {} (map (juxt :id identity)) (mapcat val (:schemes base)))]
     (first (keep-indexed (fn [index step]

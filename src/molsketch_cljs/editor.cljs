@@ -519,7 +519,7 @@
                               "Reaction step placed"))))
       :else state)))
 
-(defn finish-reaction [state apply?]
+(defn finish-reaction [state apply? & [mark-changes?]]
   (let [{:keys [base scheme steps layout-preview layout-error return-tool] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
@@ -531,10 +531,15 @@
       :else
       (if-let [error (reaction-edit/validation-error draft)]
         (assoc-in state [:reaction-edit :error] error)
-        (let [document (reactions/apply-draft (or layout-preview base) scheme steps)]
+        (let [marks (if mark-changes? (reaction-edit/reviewed-centres draft) {})
+              document (reactions/apply-draft (or layout-preview base) scheme steps)
+              document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
+              mark-count (count marks)]
           (-> state (commit document)
               (assoc :selection (into #{} (mapcat reactions/step-items) steps) :hover nil
-                     :message (if (seq steps) "Reaction scheme saved" "Reaction scheme removed"))))))))
+                     :message (str (when (pos? mark-count)
+                                     (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
+                                   (if (seq steps) "Reaction scheme saved" "Reaction scheme removed")))))))))
 
 (defn link-reaction [state]
   (let [base (document state)

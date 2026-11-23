@@ -37251,13 +37251,13 @@ test("edit alternative bond orders and find their matching structures", async t 
 });
 
 test("review mapped bond changes and round-trip a reacting-centre annotation", async t => {
-  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const y = 300;
-  await tool("Bond");
   for (const x of [245, 760]) {
+    await tool("Bond");
     await drag([x, y], [x + 36, y]);
-    await page.mouse.move(...await point([x + 36, y]));
-    await canvas.press("o");
+    await tool("Oxygen (O)");
+    await click(x + 36, y);
   }
   await tool("Double bond");
   await click(777, y);
@@ -37266,7 +37266,7 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   await drag([311, y], [728, y]);
   await tool("Select");
   await click(520, y);
-  await canvas.press("r");
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   // The extra header changes screen coordinates, so use the canvas position.
   await scheme.getByRole("button", { name: "Reactants", exact: true }).click();
@@ -37274,12 +37274,11 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   await scheme.getByRole("button", { name: "Products", exact: true }).click();
   if ((await canvas.locator('[data-reaction-role="products"]').count()) === 0) await click(760, y);
   await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
-  await click(245, y);
-  await click(760, y);
-  await click(281, y);
-  await click(796, y);
+  await scheme.getByRole("button", { name: "Suggest atom maps", exact: true }).click();
   const mapped = canvas.locator("[data-atom-map]");
   await mapped.nth(3).waitFor();
+  assert.equal(await canvas.locator('[data-atom-map="automatic"]').count(), 4);
+  const applyWithMarks = scheme.getByRole("button", { name: "Apply scheme and mark bond changes", exact: true });
   await scheme.getByRole("button", { name: "Bond changes", exact: true }).click();
   await scheme.getByText("1 order change", { exact: false }).waitFor();
   const changes = canvas.locator('[data-reaction-bond-change="order-changed"]');
@@ -37290,43 +37289,69 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   await click(245, y);
   await click(760, y);
   await changes.first().waitFor({ state: "detached" });
+  await applyWithMarks.waitFor({ state: "detached" });
   await click(245, y);
   await click(760, y);
   await mapped.nth(3).waitFor();
   await scheme.getByRole("button", { name: "Bond changes", exact: true }).click();
   await changes.nth(1).waitFor({ state: "attached" });
-  await scheme.getByRole("button", { name: "Apply scheme" }).click();
+  await page.setViewportSize({ width: 360, height: 680 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 360);
+  await scheme.getByLabel("Reaction step actions").selectOption("fit");
+  assert.ok((await scheme.boundingBox()).height <= 120);
+  await screenshot(page, "mapped-centres-review-narrow.png");
+  const marker = canvas.locator("[data-reaction-center]");
+  assert.equal(await marker.count(), 0);
+  await applyWithMarks.click();
   await scheme.waitFor({ state: "detached" });
   await changes.first().waitFor({ state: "detached" });
+  await marker.nth(1).waitFor();
+  const status = page.getByRole("status");
+  await status.getByText("Marked 2 bonds · Reaction scheme saved", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await marker.first().waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await marker.nth(1).waitFor();
 
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const narrowView = await layer.getAttribute("transform");
+  await tools.locator('summary[aria-label="Tools"]').click();
+  await tool("Fit drawing");
+  await page.waitForFunction(previous =>
+    document.querySelector("svg.canvas [data-canvas-layer]").getAttribute("transform") !== previous, narrowView);
   const midpoint = async index => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate(line => {
     const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
       (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
     return [p.x, p.y];
   });
   const inspector = page.getByRole("dialog", { name: "Edit bond" });
-  const marker = canvas.locator("[data-reaction-center]");
-  for (const i of [0, 1]) {
-    await page.mouse.click(...await midpoint(i));
-    await canvas.press("Enter");
-    await inspector.getByRole("combobox", { name: "Reacting centre" }).selectOption({ label: "Order changes" });
-    await marker.nth(i).waitFor();
-    if (i === 0) {
-      const visible = inspector.getByRole("checkbox", { name: "Show reacting-centre mark" });
-      await visible.click();
-      await marker.first().waitFor({ state: "detached" });
-      assert.equal(await visible.isChecked(), false);
-      await visible.click();
-      await marker.first().waitFor();
-      assert.equal(await visible.isChecked(), true);
-    }
-    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
-    await inspector.waitFor({ state: "detached" });
-  }
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Edit bond…", exact: true }).click();
+  const centre = inspector.getByRole("combobox", { name: "Reacting centre" });
+  await centre.waitFor();
+  assert.equal(await centre.inputValue(), ":order-changed");
+  const visible = inspector.getByRole("checkbox", { name: "Show reacting-centre mark" });
+  await visible.click();
+  await marker.nth(1).waitFor({ state: "detached" });
+  assert.equal(await visible.isChecked(), false);
+  await visible.click();
+  await marker.nth(1).waitFor();
+  assert.equal(await visible.isChecked(), true);
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
   const downloads = [];
   for (const format of ["svg", "cdxml", "cdx", "rxn"]) {
     await canvas.press("ControlOrMeta+a");
-    downloads.push(await saveChainFixture(page, tools, "mapped-centres", format));
+    const exported = await saveChainFixture(page, tools, "mapped-centres", format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(exported.buffer.toString(), "application/xml");
+      assert.deepEqual([...xml.getElementsByTagName("b")].map(bond => bond.getAttribute("RxnParticipation")),
+        ["ChangeType", "ChangeType"]);
+    }
+    downloads.push(exported);
   }
   downloads.push(resolve(import.meta.dirname, "../fixtures/native/mapped-centres-resaved.cdx"));
   for (const file of downloads) {

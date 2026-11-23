@@ -330,6 +330,8 @@
 :where(.molsketch-editor) .preview-error { flex-basis: 100%; color: #8f3529; }
 :where(.molsketch-editor) .reaction-actions { margin-left: auto; }
 :where(.molsketch-editor) .reaction-panel p { margin: 5px 0 0; font-size: 13px; color: #52605c; }
+:where(.molsketch-editor) .reaction-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+:where(.molsketch-editor) .reaction-feedback button { margin-top: 5px; padding-inline: 8px; }
 :where(.molsketch-editor) .reaction-prompt { position: relative; }
 :where(.molsketch-editor) .reaction-prompt > [aria-hidden="true"] { visibility: hidden; }
 :where(.molsketch-editor) .reaction-drag-hint { position: absolute; inset: 0; }

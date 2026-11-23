@@ -583,7 +583,8 @@
         selected (:selection state)
         bond-batch? (and (< 1 (count selected)) (every? #(= :bonds (first %)) selected)
                          (or (nil? hover) (contains? selected hover)))
-        batch? (and (or (nil? hover) (and (= :nodes (first hover)) (contains? (:selection state) hover)))
+        batch? (and (not (and bond (= 1 (count selected))))
+                    (or (nil? hover) (and (= :nodes (first hover)) (contains? selected hover)))
                     (< 1 (count (editor/selected-label-atoms state))))
         formula (editor/math-id (editor/document state) repeat)]
     (cond
@@ -640,8 +641,8 @@
   (swap! app-state editor/begin-reaction infer?)
   (some-> @svg-element .focus))
 
-(defn finish-reaction! [{:keys [app-state svg-element]} apply?]
-  (swap! app-state editor/finish-reaction apply?)
+(defn finish-reaction! [{:keys [app-state svg-element]} apply? & [mark-changes?]]
+  (swap! app-state editor/finish-reaction apply? mark-changes?)
   (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
 
 (defn review-reaction-bonds! [{:keys [app-state]}]
@@ -3743,7 +3744,7 @@
        reaction
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
-         :finish! #(finish-reaction! session %) :fit! #(fit! session)
+         :finish! (partial finish-reaction! session) :fit! #(fit! session)
          :review! #(review-reaction-bonds! session) :focus! #(some-> @svg-element .focus)}]
        placement
        [:section.reaction-panel {:aria-label (case operation
