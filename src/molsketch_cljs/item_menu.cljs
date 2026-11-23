@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
-  (:require [molsketch-cljs.arrange :as arrange]
+  (:require [clojure.string :as str]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
@@ -96,11 +97,15 @@
 (defn- key-down! [session event]
   (.stopPropagation event)
   (let [key (.-key event)
-        delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)]
+        root (.-currentTarget event)
+        delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
+        stroke-choice (when (and (#{"l" "r" "c"} key) (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event))))
+                        (.querySelector root (str "[aria-keyshortcuts=" (str/upper-case key) "]")))]
     (cond
       (= "Escape" key) (do (.preventDefault event) (close! session))
+      stroke-choice (do (.preventDefault event) (when-not (.-repeat event) (.click stroke-choice)))
       (or delta (#{"Home" "End"} key))
-      (let [buttons (vec (array-seq (.querySelectorAll (.-currentTarget event) "button")))
+      (let [buttons (vec (array-seq (.querySelectorAll root "button")))
             index (or (first (keep-indexed #(when (identical? %2 (.-target event)) %1) buttons)) 0)
             to (case key "Home" 0 "End" (dec (count buttons)) (mod (+ index delta) (count buttons)))]
         (.preventDefault event)
@@ -152,6 +157,41 @@
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]]))
 
+(defn- bond-types [bond options previews multiple? choose]
+  [:div.item-bond-types {:role "group" :aria-label "Bond type"}
+   (for [[i [label properties shortcut]] (map-indexed vector options)]
+     ^{:key label}
+     [:button {:type "button" :role "menuitem" :auto-focus (and (not multiple?) (zero? i))
+               :aria-label label :title (cond-> label shortcut (str " · " shortcut))
+               :aria-current (when (= properties {:order (:order bond 1) :display (:display bond :solid)}) true)
+               :on-click #(choose (fn [state] (editor/set-bond state properties)))}
+      (previews label)])])
+
+(defn- second-stroke-icon [angle position]
+  (if (nil? position) "Auto"
+    [:svg {:viewBox "0 0 28 24" :width 28 :height 24 :aria-hidden true}
+     [:g {:transform (str "rotate(" angle " 14 12)") :stroke "currentColor" :stroke-width 1.6
+          :stroke-linecap "round"}
+      (for [[y inset] (if (zero? position) [[10 0] [14 0]] [[12 0] [(+ 12 (* 5 position)) 4]])]
+        ^{:key y} [:line {:x1 (+ 5 inset) :x2 (- 23 inset) :y1 y :y2 y}])]]))
+
+(defn- second-stroke-positions [app-state document target bond choose]
+  (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))
+        angle (- (v/angle (v/displacement a b)))
+        preview! (fn [option] (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :stroke-position] option) %)))]
+    [:div.item-stroke-positions {:role "group" :aria-label "Second stroke position"
+                                 :on-pointer-leave #(preview! nil)}
+     (for [[position label shortcut] [[nil "Automatic placement"] [-1 "Left of bond" "L"]
+                                       [0 "Centred on bond" "C"] [1 "Right of bond" "R"]]
+           :let [option [target position]]]
+       ^{:key label}
+       [:button {:type "button" :role "menuitemradio" :aria-label label :aria-keyshortcuts shortcut
+                 :title (cond-> label shortcut (str " · " shortcut))
+                 :aria-checked (= position (:double-side bond))
+                 :on-pointer-enter #(preview! option) :on-focus #(preview! option) :on-blur #(preview! nil)
+                 :on-click #(choose (fn [state] (editor/set-bond state {:double-side position})))}
+        (second-stroke-icon angle position)])]))
+
 (defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! branch-preview! stereo! cip! properties! chair!]
   (let [state @app-state
         document (editor/document state)
@@ -198,12 +238,11 @@
                     :auto-focus (and (not multiple?) (zero? i))
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]
-       :else (for [[i [label properties _]] (map-indexed vector options)]
-         ^{:key label}
-         [:button {:type "button" :role "menuitem" :auto-focus (and (not multiple?) (zero? i))
-                   :aria-current (when (= properties {:order (:order entity 1) :display (:display entity :solid)}) true)
-                   :on-click #(choose (fn [] (swap! app-state editor/set-bond properties)) false)}
-          [:span.brush-type (previews label) label]]))
+       :else (let [style! (fn [change] (choose #(swap! app-state change) false))]
+               [:<>
+                [bond-types entity options previews multiple? style!]
+                (when (m/positionable-double? entity)
+                  [second-stroke-positions app-state document target entity style!])]))
      (when (and atom? (nil? abbreviation) (atoms/simple-label? entity))
        [:div.item-charges {:role "none"}
         (for [[delta sign action] [[1 "+" "Increase charge"] [-1 "−" "Decrease charge"]]]

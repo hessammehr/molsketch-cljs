@@ -10227,9 +10227,16 @@ test("making butane's middle bond double preserves the backbone by default", asy
     return [centre.x, centre.y];
   });
   await tool("Double bond");
-  await page.mouse.click(...await midpoint());
+  const at = await midpoint();
+  const preview = canvas.locator("[data-bond][data-bond-hover-preview]");
+  await page.mouse.move(...at);
+  await preview.waitFor();
+  const prospective = await lineGeometry(canvas);
+  await page.mouse.click(...at);
+  await preview.waitFor({ state: "detached" });
   await bond.locator("line").nth(1).waitFor();
   const offset = await lineGeometry(canvas);
+  assert.deepEqual(offset, prospective);
   assert.deepEqual([offset[0], offset[1], offset[3]], lines);
   const signedDistance = ([x1, y1, x2, y2], [x, y]) =>
     ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1)) / Math.hypot(x2 - x1, y2 - y1);
@@ -10281,6 +10288,47 @@ test("making butane's middle bond double preserves the backbone by default", asy
       near(Math.abs(secondary - main), Math.abs(inset));
     }
   }
+  const manual = await lineGeometry(canvas);
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const positions = menu.getByRole("group", { name: "Second stroke position", exact: true });
+  await page.mouse.click(...at, { button: "right" });
+  assert.equal(await positions.getByRole("menuitemradio", { name: "Right of bond", exact: true })
+    .getAttribute("aria-checked"), "true");
+  await positions.getByRole("menuitemradio", { name: "Centred on bond", exact: true }).focus();
+  await preview.waitFor();
+  near(shifted(await lineGeometry(canvas)).reduce((a, b) => a + b), 0);
+  await screenshot(page, "butane-double-placement-menu.png");
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), manual);
+  await page.mouse.click(...at, { button: "right" });
+  const automatic = positions.getByRole("menuitemradio", { name: "Automatic placement", exact: true });
+  await automatic.hover();
+  await preview.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), offset);
+  await automatic.click();
+  await menu.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), offset);
+  const waitForStroke = async geometry => {
+    const id = await bond.getAttribute("data-bond");
+    const [x, y] = geometry[2];
+    await page.waitForFunction(({ id, x, y }) => {
+      const line = document.querySelector(`[data-bond="${id}"] line:last-child`);
+      return line?.x1.baseVal.value === x && line?.y1.baseVal.value === y;
+    }, { id, x, y });
+  };
+  await canvas.press("Control+z");
+  await waitForStroke(manual);
+  assert.deepEqual(await lineGeometry(canvas), manual);
+  await canvas.press("Control+Shift+z");
+  await waitForStroke(offset);
+  assert.deepEqual(await lineGeometry(canvas), offset);
+  await page.mouse.click(...at, { button: "right" });
+  await menu.getByRole("menuitem", { name: "Single", exact: true }).waitFor();
+  await page.keyboard.press("r");
+  await menu.waitFor({ state: "detached" });
+  await waitForStroke(manual);
+  assert.deepEqual(await lineGeometry(canvas), manual);
 });
 
 test("a double bond keeps a straight backbone connected by default", async t => {
@@ -16504,7 +16552,10 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   [x, y] = await midpoint(0);
   await page.mouse.move(x, y);
   await canvas.locator('[data-bond-highlight="11"]').waitFor();
-  await canvas.press("c");
+  await page.mouse.click(x, y, { button: "right" });
+  const centred = menu.getByRole("menuitemradio", { name: "Centred on bond", exact: true });
+  await centred.hover();
+  await canvas.locator('[data-bond="11"][data-bond-hover-preview]').waitFor();
   const centre = () => seam.evaluateAll(lines => lines.map(line => line.y1.baseVal.value));
   const waitForCentred = () => page.waitForFunction(axis => {
     const [above, below] = document.querySelectorAll('[data-bond="11"] line');
@@ -16513,6 +16564,9 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await waitForCentred();
   const authored = await centre();
   assert.notEqual(authored[0], authored[1]);
+  await centred.click();
+  await menu.waitFor({ state: "detached" });
+  await waitForCentred();
   await countBonds(10);
   await canvas.press("Escape");
   await tools.getByText("File", { exact: true }).click();
@@ -16528,14 +16582,18 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   assert.equal(saved.getElementsByTagName("n").length, 9);
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await download.saveAs(resolve(folder, "zoomed-fusion.cdxml"));
-  await tools.getByText("File", { exact: true }).click();
-  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
-  await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
-  await tools.locator("input[type=file]").setInputFiles({ name: "zoomed-fusion.cdxml", mimeType: "application/xml", buffer });
-  await countBonds(10);
-  await waitForCentred();
-  (await centre()).forEach((stroke, index) => near(stroke, authored[index], 0.00002));
+  const binary = await saveChainFixture(page, tools, "zoomed-fusion", "cdx");
+  const vector = await saveChainFixture(page, tools, "zoomed-fusion", "svg");
+  for (const source of [{ name: "zoomed-fusion.cdxml", mimeType: "application/xml", buffer }, binary, vector]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(10);
+    await waitForCentred();
+    (await centre()).forEach((stroke, index) => near(stroke, authored[index], 0.00002));
+  }
   await screenshot(page, "zoomed-fusion-reopened.png");
 });
 

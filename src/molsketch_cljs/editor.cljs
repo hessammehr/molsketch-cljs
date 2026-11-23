@@ -181,6 +181,7 @@
                                            :reflect "Branch reflection cancelled"
                                            "Branch rotation cancelled"))
     (:reaction-extension state) (assoc :message "Step placement cancelled")
+    (= :bond (get-in state [:gesture :mode])) (dissoc :hover)
     (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
 
@@ -2324,33 +2325,43 @@
                 (cond-> {:document connected} (not= doc connected) (assoc :connect-to b)))
               {:document (construction/extend-bond doc a end bond-properties (not (:alt modifiers)))})))))))
 
-(defonce ^:private directed-bond-previews (js/WeakMap.))
+(defonce ^:private bond-hover-previews (js/WeakMap.))
 
-(defn- directed-bond-preview [document id properties]
+(defn- changed-bond-preview [document id properties]
   (let [key [id properties]
-        [previous preview] (.get directed-bond-previews document)]
+        [previous preview] (.get bond-hover-previews document)]
     (if (= key previous) preview
       (let [painted (paint-bond document id properties)
             preview (when-not (identical? document painted)
                       {:document painted :bond id :existing? true})]
-        (.set directed-bond-previews document [key preview])
+        (.set bond-hover-previews document [key preview])
         preview))))
 
-(defn bond-hover-preview [state]
-  (when (and (= :bond (:tool state)) (not (:item-menu state)) (not (editing? state)))
+(defn- bond-brush-hover [state base]
+  (when (= :bond (:tool state))
     (when-let [point (pointer-position state)]
       (let [[kind id :as target] (:hover state)
-            base (document state)
-            {:keys [display] :as properties} (:bond-properties state {:order 1 :display :solid})]
-        (try
-          (case kind
-            :nodes (let [next (construction/sprout-bond base id properties)
-                         bond (first (remove (:bonds base) (keys (:bonds next))))]
-                     (when bond {:document (colour-new-items state base next) :bond bond}))
-            :bonds (when (and (directional-brush? display) (not (brush-reversal base target display)))
-                     (directed-bond-preview base id (brush-click-properties base id point properties)))
-            nil)
-          (catch :default error {:error (.-message error)}))))))
+            {:keys [order display] :as properties} (:bond-properties state {:order 1 :display :solid})]
+        (case kind
+          :nodes (let [next (construction/sprout-bond base id properties)
+                       bond (first (remove (:bonds base) (keys (:bonds next))))]
+                   (when bond {:document (colour-new-items state base next) :bond bond}))
+          :bonds (cond
+                   (and (directional-brush? display) (not (brush-reversal base target display)))
+                   (changed-bond-preview base id (brush-click-properties base id point properties))
+                   (= order 2) (changed-bond-preview base id properties))
+          nil)))))
+
+(defn bond-hover-preview [state]
+  (when-not (editing? state)
+    (let [base (document state)]
+      (try
+        (if-let [{:keys [target stroke-position]} (:item-menu state)]
+          (let [[item side] stroke-position]
+            (when (and (= target item) (m/positionable-double? (get-in base item)))
+              (changed-bond-preview base (second item) {:double-side side})))
+          (bond-brush-hover state base))
+        (catch :default error {:error (.-message error)})))))
 
 (defn build-chain [document options]
   (update (construction/chain document options) :document
@@ -4070,9 +4081,8 @@
 
 (defn positionable-double-bond [state]
   (when-let [id (selected-bond state)]
-    (let [bond (get-in (document state) [:bonds id])]
-      (when (and (= 2 (:order bond)) (not (m/crossed-double? bond)))
-        id))))
+    (when (m/positionable-double? (get-in (document state) [:bonds id]))
+      id)))
 
 (defn multiple-bond-displays [order]
   (cond-> #{:solid :dash :bold} (= 2 order) (conj :wavy)))

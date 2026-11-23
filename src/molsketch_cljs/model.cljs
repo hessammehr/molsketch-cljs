@@ -60,6 +60,9 @@
 (defn crossed-double? [bond]
   (and (= 2 (:order bond)) (= :wavy (:display bond))))
 
+(defn positionable-double? [bond]
+  (and (= 2 (:order bond)) (not (crossed-double? bond))))
+
 (defn bond-end-index [bond id]
   (first (keep-indexed (fn [index end] (when (= end id) index)) (ends bond))))
 
