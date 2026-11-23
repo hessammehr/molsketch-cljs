@@ -871,10 +871,26 @@
   (for [[id pos box] (label-pick-boxes document) :when (selection/inside-box? box point)]
     [(v/distance point pos) id]))
 
+(defn- atom-glyph-hit [document point labels]
+  (some (fn [[_ id]]
+          (when (some (fn [{:keys [box scale pos]}]
+                        (let [local (v/scale (v/displacement pos point) (/ 1 scale))]
+                          (selection/inside-box? (apply into box) local)))
+                      (drawing/label-glyphs document id nil))
+            id))
+        labels))
+
 (defn atom-at [document point radius & [mode]]
-  (or (second (first (sort (atom-centre-hits document point radius (= :pick mode)))))
-      (when-not (= :centre mode)
-        (second (first (sort (atom-label-hits document point)))))))
+  (let [centre (second (first (sort (atom-centre-hits document point radius (= :pick mode)))))]
+    (if (= :centre mode)
+      centre
+      (let [labels (sort (atom-label-hits document point))
+            nearest (second (first labels))]
+        ;; Resolve competing targets by the measured glyph bounds. Clear
+        ;; space still reaches a bond endpoint or the label's larger target.
+        (or (when (and nearest (or (next labels) (and centre (not= centre nearest))))
+              (atom-glyph-hit document point labels))
+            centre nearest)))))
 
 (defn hit [document point radius & [include-unpainted?]]
   (let [atom (atom-at document point radius :pick)

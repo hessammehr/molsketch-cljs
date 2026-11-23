@@ -7125,6 +7125,89 @@ test("stack charged ring labels around their bond junctions", async t => {
   }
 });
 
+test("edit a hydrogen glyph beside an unlabelled bond endpoint", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const input = page.getByRole("textbox", { name: "Atom or label" });
+  const file = tools.getByText("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "crowded-atom-label", format);
+  await tool("Ring");
+  await click(235, 330);
+  await tool("Bond");
+  await drag([271, 330], [307, 330]);
+  await drag([485, 470], [521, 470]);
+  await countBonds(8);
+  await page.mouse.move(...await point([307, 330]));
+  await canvas.press("t");
+  await input.fill("18OH");
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+
+  const oxygen = canvas.locator("text").filter({ hasText: /^18OH$/ });
+  const hydrogen = oxygen.locator("tspan").filter({ hasText: /^H$/ });
+  const aim = await hydrogen.evaluate(span => {
+    const start = span.getStartPositionOfChar(0);
+    const end = span.getEndPositionOfChar(0);
+    const height = Number(span.getAttribute("font-size"));
+    const p = new DOMPoint((start.x + end.x) / 2, start.y - height * 0.35).matrixTransform(span.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const spectator = canvas.locator("[data-bond]").last().locator("line");
+  const location = (line, fraction) => line.evaluate((line, fraction) => {
+    const x = line.x1.baseVal.value + fraction * (line.x2.baseVal.value - line.x1.baseVal.value);
+    const y = line.y1.baseVal.value + fraction * (line.y2.baseVal.value - line.y1.baseVal.value);
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const mid = await location(spectator, 0.5);
+  const start = await location(spectator, 0);
+  const end = await location(spectator, 1);
+  const left = start[0] < end[0] ? start : end;
+  await tool("Select");
+  await page.mouse.move(...mid);
+  await page.mouse.down();
+  await page.mouse.move(aim[0] + 9 + mid[0] - left[0], aim[1] + mid[1] - left[1], { steps: 6 });
+  await page.mouse.up();
+  const carbon = await location(spectator, start[0] < end[0] ? 0 : 1);
+  near(carbon[0] - aim[0], 9, 0.1);
+  near(carbon[1], aim[1], 0.1);
+
+  await page.mouse.move(...aim);
+  await canvas.locator("[data-text-highlight]").waitFor();
+  await screenshot(page, "crowded-label-hover.png");
+  await canvas.press("t");
+  assert.equal(await input.inputValue(), "O");
+  await input.press("Escape");
+  await input.waitFor({ state: "detached" });
+  await page.mouse.click(...carbon);
+  assert.equal(await input.inputValue(), "C");
+  await input.press("Escape");
+  await input.waitFor({ state: "detached" });
+  await tool("Text");
+  await page.mouse.click(...aim);
+  assert.equal(await input.inputValue(), "O");
+  const stationary = (await lineGeometry(canvas)).at(-1);
+  await input.fill("18O-");
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  await oxygen.waitFor({ state: "detached" });
+  assert.deepEqual((await lineGeometry(canvas)).at(-1), stationary);
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await oxygen.waitFor({ state: "detached" });
+  await screenshot(page, "crowded-atom-label.png");
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim().split(".").sort();
+  assert.deepEqual(await chemistry(), ["CC", "[18O-]C1CCCCC1"].sort());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.deepEqual(await chemistry(), ["CC", "[18O-]C1CCCCC1"].sort());
+  }
+});
+
 test("pick and export a native charged atom by its visible label", async t => {
   const { page, canvas, tools } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/isolated-formulas.cdxml", import.meta.url));
