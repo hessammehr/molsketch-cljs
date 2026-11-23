@@ -5594,6 +5594,100 @@ test("edit a soft-wrapped native caption without inserting hard line breaks", as
   }
 });
 
+test("drag a caption's wrap handle on a drawn two-step reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 190], ["Ring", 515], ["5-ring", 840]]) {
+    await tool(name);
+    await click(x, 340);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [190, 515]) {
+    await drag([x, 340], [x + 325, 340]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await tool("Text");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const arrowPoint = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...arrowPoint);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const field = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const paragraph = "Stir at room temperature overnight";
+  await field.fill(paragraph);
+  await textSettings(dialog);
+  await dialog.getByRole("spinbutton", { name: "Caption wrap width in points" }).fill("180");
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  const caption = canvas.locator("text").filter({ hasText: new RegExp(`^${paragraph}$`) });
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "before-caption-wrap-drag", "cdxml");
+  const bondGeometry = await lineGeometry(canvas);
+  const arrow = await shaft.getAttribute("d");
+  const arrowGeometry = pathPoints(arrow).flat();
+  const rows = caption.locator("tspan");
+  await tool("Select");
+  await caption.click();
+  const grip = canvas.locator('[data-transform-handle="wrap"]');
+  await grip.waitFor();
+  const initial = await grip.boundingBox();
+  const zoom = await canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().a);
+  const [fromX, fromY] = [initial.x + initial.width / 2, initial.y + initial.height / 2];
+  const targetX = fromX + (60 - 180) * zoom / 2;
+  const resize = async () => {
+    await page.mouse.move(fromX, fromY);
+    await page.mouse.down();
+    await page.mouse.move(targetX, fromY, { steps: 6 });
+    await rows.nth(2).waitFor();
+    assert.deepEqual(await rows.allTextContents(), ["Stir at room ", "temperature ", "overnight"]);
+    assert.deepEqual(await rows.evaluateAll(items => items.map(row => row.getAttribute("font-size"))), ["10", "10", "10"]);
+    const ink = await caption.boundingBox();
+    assert.ok(ink.y + ink.height < arrowPoint[1]);
+  };
+  await resize();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await rows.nth(2).waitFor({ state: "detached" });
+  await resize();
+  await screenshot(page, "drag-caption-wrap-preview.png");
+  await page.mouse.up();
+  await status.getByText("Wrap width 60 pt", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bondGeometry);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+  await canvas.press("ControlOrMeta+z");
+  await rows.nth(2).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await rows.nth(2).waitFor();
+  const baselines = await rows.evaluateAll(items => items.map(row => Number(row.getAttribute("y"))));
+  const save = format => saveChainFixture(page, tools, "dragged-caption-wrap", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await rows.nth(2).waitFor();
+    assert.equal(await caption.textContent(), paragraph);
+    const reopenedBaselines = await rows.evaluateAll(items => items.map(row => Number(row.getAttribute("y"))));
+    assert.equal(reopenedBaselines.length, baselines.length);
+    reopenedBaselines.forEach((value, i) => near(value, baselines[i], 0.0001));
+    const reopenedBonds = await lineGeometry(canvas);
+    assert.equal(reopenedBonds.length, bondGeometry.length);
+    reopenedBonds.forEach((line, i) => line.forEach((value, j) => near(value, bondGeometry[i][j], 0.0001)));
+    const reopenedShaft = pathPoints(await shaft.getAttribute("d")).flat();
+    assert.equal(reopenedShaft.length, arrowGeometry.length);
+    reopenedShaft.forEach((value, i) => near(value, arrowGeometry[i], 0.0001));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await canvas.locator('[data-reaction-role="above"]').waitFor();
+});
+
 test("set caption line spacing in place and reopen the authored modes", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const field = page.getByRole("textbox", { name: "Caption", exact: true });

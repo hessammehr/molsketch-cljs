@@ -694,7 +694,7 @@
         turn #(v/transform-with-origin (fn [point] (v/rotate-degrees point 40)) % pivot)
         grouped (arrange/rotate document (m/all-items document) 40 pivot)
         placed (arrange/transform document selection {:at [40 100] :angle 30})]
-    (is (= [:scale :scale :scale :scale :rotate] (mapv :operation handles)))
+    (is (= [:scale :scale :scale :scale :wrap :rotate] (mapv :operation handles)))
     (is (< (v/distance pivot (:center frame)) 1e-9))
     (is (every? #(< % 1e-9) (map v/distance (:corners frame) (map turn corners))))
     (is (= -10 (rotation rotated)))
@@ -734,6 +734,31 @@
     (is (= scaled-type (dissoc (get-in (arrange/transform document selection {:factor 1.5}) [:objects id]) :pos)))
     (is (= (dissoc caption :pos) (dissoc (get-in rescaled-figure [:objects id]) :pos)))
     (is (= (:nodes document) (:nodes resized)))))
+
+(deftest caption-wrap-follows-the-baseline-and-keeps-original-typography
+  (doseq [[anchor direction factor] [["start" 1 1] ["middle" 1 2] ["end" -1 1]]
+          width [nil 120]]
+    (let [item [:objects 50]
+          selection #{item}
+          runs [{:text "Keep " :size 10} {:text "the heading" :size 14 :face 1}
+                {:text "\nand H"} {:text "2" :face 32} {:text "O."}]
+          caption (cond-> {:kind :text :pos [100 60] :rotation 37 :runs runs :text-anchor anchor}
+                    width (assoc :wrap-width width :wrap-breaks [5]))
+          document (assoc-in ethanol item caption)
+          frame (arrange/selection-frame document selection 2.5)
+          {:keys [point] measured :width :as grip} (first (filter #(= :wrap (:operation %)) (:handles frame)))
+          across (v/rotate-degrees [direction 0] -37)
+          down (v/rotate-degrees [0 12] -37)
+          moved (v/translate point (v/translate (v/scale across (/ (- 42 measured) factor)) down))
+          new-width (:value (arrange/frame-transform frame grip point moved {}))
+          no-motion (:value (arrange/frame-transform frame grip point (v/translate point down) {}))
+          result (arrange/wrap-caption document selection new-width)]
+      (is (= 42 new-width))
+      (is (= width no-motion))
+      (is (identical? document (arrange/wrap-caption document selection no-motion)))
+      (is (= (assoc (dissoc caption :wrap-breaks) :wrap-width 42) (get-in result item)))
+      (is (= (:nodes document) (:nodes result)))
+      (is (= (:bonds document) (:bonds result))))))
 
 (deftest native-caption-resizing-retains-its-style-and-stationary-chemistry
   (let [initial (cdxml/read (fs/readFileSync "test/fixtures/transfer/resized-caption.cdxml" "utf8"))

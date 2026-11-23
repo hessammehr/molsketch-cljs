@@ -102,11 +102,11 @@
       (captions/wrap-width? width) (assoc :wrap-width width)
       (seq breaks) (assoc :wrap-breaks breaks))))
 
-(defn- write-caption-line-spacing [style runs]
+(defn- write-caption-line-spacing [style caption runs]
   (case (:line-spacing style)
     :variable [0 0]
     :auto [1 0]
-    (when (or (:line-spacing style) (re-find #"[\r\n]" (captions/text runs)))
+    (when (or (:line-spacing style) (:wrap-width caption) (re-find #"[\r\n]" (captions/text runs)))
       (let [ticks (js/Math.round (* 20 (typography/line-spacing style)))]
         (when (<= 2 ticks 32767) (cdx/bytes ticks 2))))))
 (defn relative-bond-spacing [object]
@@ -1263,7 +1263,7 @@
   (case (:kind object)
     :text (let [runs (captions/runs object)
                 style (drawing/style document object)
-                spacing (write-caption-line-spacing style runs)
+                spacing (write-caption-line-spacing style object runs)
                 corners (typography/caption-corners style object runs (:pos object))]
             {:tag 0x8006 :id id :children (if (:overall-charge? object) [decorations/overall-charge-tag] [])
              :properties (cond-> {0x200 (cdx/point (:pos object))

@@ -394,6 +394,32 @@
         (is (= (peek starts)
                (typography/caret-offset style anchor runs pos (v/translate pos [margin (peek baselines)]) caption)))))))
 
+(deftest native-resaves-keep-the-wrap-and-baselines-of-a-dragged-condition
+  (let [path "test/fixtures/native/dragged-caption-wrap"
+        svg (xml/parse (fs/readFileSync (str path ".svg") "utf8"))
+        native (->> (:children (xml/element-tree (.-documentElement svg)))
+                    (filter #(= "text" (:name %)))
+                    (map native-svg-text)
+                    (partition-by :y))
+        rows (mapv #(str/join " " (map :text %)) native)
+        ys (mapv (comp :y first) native)]
+    (is (= ["Stir at room" "temperature" "overnight"] rows))
+    (is (every? #(near? 10 (:size %)) (mapcat identity native)))
+    (doseq [document [(cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))
+                      (-> (fs/readFileSync (str path ".cdx")) cdx/read chemdraw/read)]]
+      (let [[first-step second-step & extra] (mapcat val (:schemes document))
+            caption (get-in document [:objects 40])
+            layout (typography/layout (drawing/style document caption) (captions/runs caption) caption)]
+        (is (= 17 (count (:bonds document))))
+        (is (and first-step second-step (empty? extra)))
+        (is (= [{:object 40}] (:above first-step)))
+        (is (empty? (:above second-step)))
+        (is (= "Stir at room temperature overnight" (:text caption)))
+        (is (= 60 (:wrap-width caption)))
+        (is (= [0 13 25] (:line-starts layout)))
+        (is (= [0 12 24] (:baselines layout)))
+        (is (every? true? (map near? (:baselines layout) (map #(- % (first ys)) ys))))))))
+
 (deftest native-binary-reaction-captions-keep-the-subscript-baselines
   (let [document (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/styled-reaction-captions.cdx")))
         svg (xml/parse (fs/readFileSync "test/fixtures/native/styled-reaction-captions.svg" "utf8"))

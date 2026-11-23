@@ -1371,7 +1371,7 @@
     (cond
       (= :transform mode)
       (cond
-        (or (:pair frame) (and (:caption? frame) (= :scale (:operation transformation))))
+        (or (:pair frame) (:caption? frame))
         (arrange/selection-frame (document state) selection (:zoom frame))
         transformation (arrange/moved-frame frame transformation (document state) selection)
         :else frame)
@@ -2728,6 +2728,7 @@
         (let [preview (case operation
                         :rotate (arrange/rotate base selection value pivot)
                         :scale (arrange/scale base selection value pivot)
+                        :wrap (arrange/wrap-caption base selection value)
                         :stretch (brackets/stretch-pair base (:pair frame) value pivot))]
           (update state :gesture #(assoc (dissoc % :error) :transformation transform :preview preview)))
         (catch :default error
@@ -2744,6 +2745,7 @@
           (when value
             (case operation
               :rotate (str "Rotation " (js/Math.round value) "°")
+              :wrap (str "Wrap width " value " pt")
               :stretch "Resizing brackets · Shift keeps proportions · Alt from centre"
               :scale (str "Scale " (js/Math.round (* value 100)) "%")))))))
 

@@ -240,6 +240,15 @@
                  (nil? (m/alternative-definition document item)))
         [id caption]))))
 
+(defn wrap-caption [document selection width]
+  (if-let [[id original] (single-caption document selection)]
+    (if (= width (:wrap-width original)) document
+      (let [caption (captions/with-wrap-width original width)
+            condition (reaction-geometry/editable-condition document id)]
+        (assoc-in document [:objects id]
+                  (if condition (reaction-geometry/refit-caption document id caption condition) caption))))
+    document))
+
 (defn rotate [document selection angle origin & [stationary]]
   (if (zero? angle) document
     (let [origin (or origin (center (bounds document selection)))
@@ -1071,10 +1080,24 @@
                    (v/translate center (v/translate (v/scale across (/ x w))
                                                     (v/scale down (/ y h)))))))))
 
-(defn- caption-frame [document {:keys [pos rotation] :or {rotation 0} :as caption} zoom]
-  (when-let [[a b] (typography/bounds (drawing/style document caption) caption (captions/runs caption) pos)]
-    (-> (box-frame (into a b) zoom nil (partial typography/caption-point pos rotation))
-        (assoc :caption? true))))
+(defn- caption-frame [document {:keys [pos rotation wrap-width text-anchor]
+                               :or {rotation 0 text-anchor "start"} :as caption} zoom]
+  (let [layout (typography/layout (drawing/style document caption) (captions/runs caption) caption)]
+    (when-let [[[left top] [right bottom]] (typography/placed-bounds layout text-anchor pos)]
+      (let [width (or wrap-width (:width layout))
+            centred? (= "middle" text-anchor)
+            leftward? (= "end" text-anchor)
+            extent (- (first pos) (case text-anchor "end" width "middle" (/ width 2) 0))
+            left (if wrap-width (min left extent) left)
+            right (if wrap-width (max right (+ extent width)) right)
+            point (partial typography/caption-point pos rotation)
+            origin (if leftward? (- left (/ 8 zoom)) (+ right (/ 8 zoom)))
+            grip {:id :wrap :operation :wrap :point (point [origin (/ (+ top bottom) 2)])
+                  :rotation rotation :width width :saved-width wrap-width :centred? centred?
+                  :axis (v/rotate-degrees [(if leftward? -1 1) 0] (- rotation))}]
+        (-> (box-frame [left top right bottom] zoom nil point)
+            (assoc :caption? true)
+            (update :handles #(conj (pop %) grip (peek %))))))))
 
 (defn selection-frame [document selection zoom]
   (if-let [pair (brackets/selected-pair document selection)]
@@ -1103,7 +1126,8 @@
         [factor factor])
       (mapv (fn [axis limit] (max limit (/ (v/inner-product axis to) (v/inner-product axis from)))) axes minimum))))
 
-(defn frame-transform [{:keys [center zoom pair caption?]} {:keys [operation point opposite anchor]} start end {:keys [alt shift]}]
+(defn frame-transform [{:keys [center zoom pair caption?]} {:keys [operation point opposite anchor] :as grip}
+                      start end {:keys [alt shift]}]
   (let [delta (v/displacement start end)
         to (v/translate point delta)]
     (case operation
@@ -1121,7 +1145,14 @@
       :stretch (let [pivot (if alt center opposite)
                      from (v/displacement pivot anchor)]
                  {:pivot pivot :operation :stretch
-                  :value (bracket-factors pair zoom from (v/translate from (v/displacement start end)) shift)}))))
+                  :value (bracket-factors pair zoom from (v/translate from delta) shift)})
+      :wrap (let [{:keys [axis width saved-width centred?]} grip
+                  travel (v/inner-product axis delta)
+                  resized (+ width (* travel (if centred? 2 1)))]
+              {:operation :wrap
+               :value (if (< (* zoom (abs travel)) 1)
+                        saved-width
+                        (max 1 (min captions/max-wrap-width (js/Math.round resized))))}))))
 
 (defn moved-frame [frame {:keys [pivot operation value]} document selection]
   (let [f (if (= operation :rotate) #(v/rotate-degrees % value) #(v/scale % value))

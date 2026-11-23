@@ -1044,11 +1044,18 @@
      (when-not outline-only?
        [:<>
         (drawing/line top [x y] {})
-        (for [{:keys [id operation] [x y] :point} handles]
-          (if (= operation :rotate)
+        (for [{:keys [id operation rotation] [x y] :point} handles]
+          (case operation
+            :rotate
             ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
                          [:title (if caption? "Rotate caption · [ / ] · Alt for any angle"
                                                "Drag to rotate · Alt for any angle")]]
+            :wrap
+            ^{:key id} [:rect.transform-grip.wrap-grip
+                        {:x (- x (/ s 2)) :y (- y (* 1.5 s)) :width s :height (* 3 s) :rx (/ s 2)
+                         :fill "white" :transform (typography/caption-transform [x y] rotation)
+                         :data-transform-handle "wrap"}
+                        [:title "Drag to change caption wrap width"]]
             ^{:key id} [:rect.transform-grip.scale-grip {:x (- x s) :y (- y s) :width (* 2 s) :height (* 2 s)
                                                         :class (if (even? id) "scale-nwse" "scale-nesw")
                                                         :fill "white" :data-transform-handle id}
@@ -3065,6 +3072,9 @@
                 (cond
                   (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
                   (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
+                  (and (= 1 (count (:selection state)))
+                       (contains? (:selection state) [:objects (editor/selected-caption state)]))
+                  "Drag the side handle to wrap text · Drag a corner to resize"
                   (and (seq (:selection state)) (nil? (:hover state)))
                   "Drag from blank space · Shift adds · Alt removes"
                   :else "Double-click an atom or bond to select its molecule · Enter to edit"))
