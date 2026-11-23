@@ -4276,7 +4276,7 @@
     (if (seq ids)
       (assoc state :stereo-edit {:base base :ids ids :initial-group group
                                  :kind (if (= 1 (count groups)) (or kind :none) :keep)
-                                 :number (str number) :visibility :keep})
+                                 :number (str number) :visibility :keep :preview base})
       (assoc state :message "Select a stereocentre with a wedge or hashed wedge"))))
 
 (defn change-stereo-kind [state kind]
@@ -4300,8 +4300,27 @@
 
 (defn apply-stereo-result [state draft updated]
   (if (= draft (:stereo-edit state))
-    (-> state (commit updated) (assoc :message "Stereo groups updated"))
+    (if (= (:base draft) (get-in state [:history :present]))
+      (-> state (commit updated) (assoc :message "Stereo groups updated"))
+      (assoc (dissoc state :stereo-edit) :message "The drawing changed. Open Stereo groups again."))
     state))
+
+(defn apply-stereo-preview [state]
+  (let [{:keys [pending preview] :as draft} (:stereo-edit state)]
+    (cond
+      pending (assoc-in state [:stereo-edit :apply?] true)
+      preview (apply-stereo-result state draft preview)
+      :else state)))
+
+(defn finish-stereo-preview [state token document error]
+  (let [{:keys [pending apply?] :as draft} (:stereo-edit state)]
+    (if (identical? token pending)
+      (if (and document apply?)
+        (apply-stereo-result state draft document)
+        (assoc state :stereo-edit (cond-> (dissoc draft :pending :apply? :preview :error)
+                                   document (assoc :preview document)
+                                   error (assoc :error error))))
+      state)))
 
 (defn condense-selection [document selection label root]
   (let [nodes (map #(get-in document [:nodes %]) (m/selection-nodes document selection))]
@@ -4806,13 +4825,17 @@
    :math-edit apply-math :condense-edit apply-condensation})
 
 (defn item-edit-key [state]
-  (some #(when (state %) %) (keys item-edit-appliers)))
+  (or (when (:stereo-edit state) :stereo-edit)
+      (some #(when (state %) %) (keys item-edit-appliers))))
 
 (defn dismiss-item-edit [state key]
   (let [{:keys [id error fields initial pending] :as draft} (state key)]
-    (if (and (= :math-edit key) pending)
+    (cond
+      (= :stereo-edit key) (dissoc state key)
+      (and (= :math-edit key) pending)
       (-> (assoc (dissoc state key) :tool :select :hover nil)
           (enqueue-import {:token pending :formula-draft (select-keys draft [:id :previous :center :colour])}))
+      :else
       (let [empty-atom? (and (= :atom-edit key) (nil? id) (= fields initial))
             applied (if empty-atom? state ((item-edit-appliers key) state))]
         (cond-> (assoc (dissoc applied key) :tool :select :hover nil)

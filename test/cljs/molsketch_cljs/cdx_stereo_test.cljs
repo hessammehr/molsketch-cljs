@@ -153,6 +153,29 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest only-the-current-stereo-preview-can-commit
+  (let [original (cdxml/read (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8"))
+        opened (editor/begin-stereo-edit (assoc (editor/create original) :selection #{[:nodes 3]}))
+        older (js-obj)
+        current (js-obj)
+        pending (assoc-in opened [:stereo-edit :pending] current)
+        updated (assoc-in original [:nodes 3 :stereo-group] [:and 17])
+        preview (editor/finish-stereo-preview pending current updated nil)
+        requested (editor/apply-stereo-preview pending)
+        applied (editor/finish-stereo-preview requested current updated nil)
+        failed (editor/finish-stereo-preview requested current nil "Invalid group number")
+        cancelled (editor/dismiss-item-edit requested :stereo-edit)]
+    (is (= pending (editor/finish-stereo-preview pending older updated nil)))
+    (is (= original (editor/document preview)))
+    (is (= updated (get-in preview [:stereo-edit :preview])))
+    (is (= updated (editor/document (editor/apply-stereo-preview preview)) (editor/document applied)))
+    (is (= original (editor/document (editor/undo applied))))
+    (is (nil? (:stereo-edit applied)))
+    (is (= "Invalid group number" (get-in failed [:stereo-edit :error])))
+    (is (nil? (get-in failed [:stereo-edit :preview])))
+    (is (= original (editor/document failed)))
+    (is (= cancelled (editor/finish-stereo-preview cancelled current updated nil)))))
+
 (deftest an-imported-group-can-be-renumbered-hidden-and-cleared
   (async done
     (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/lactic-acid.cdxml" "utf8"))

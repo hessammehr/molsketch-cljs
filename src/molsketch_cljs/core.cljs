@@ -465,19 +465,23 @@
   (some-> @svg-element .focus))
 
 (defn apply-stereo! [{:keys [app-state svg-element]}]
-  (let [{:keys [base ids pending] :as edit} (:stereo-edit @app-state)]
-    (when-not pending
-      (let [draft (assoc (dissoc edit :error) :pending (js-obj))]
-        (swap! app-state assoc :stereo-edit draft)
-        (-> (js/Promise.resolve)
-            (.then (fn [] (chemistry/edit-stereo base ids (editor/stereo-changes draft))))
-            (.then (fn [document]
-                     (when (= draft (:stereo-edit @app-state))
-                       (swap! app-state editor/apply-stereo-result draft document)
-                       (some-> @svg-element .focus))))
-            (.catch (fn [error]
-                      (when (= draft (:stereo-edit @app-state))
-                        (swap! app-state update :stereo-edit #(-> % (dissoc :pending) (assoc :error (.-message error))))))))))))
+  (when-not (:stereo-edit (swap! app-state editor/apply-stereo-preview))
+    (some-> @svg-element .focus)))
+
+(defn- change-stereo! [{:keys [app-state svg-element]} change & args]
+  (when (:stereo-edit @app-state)
+    (let [token (js-obj)
+          {:keys [base ids] :as draft}
+          (:stereo-edit (swap! app-state (fn [state]
+                                          (update (apply change state args) :stereo-edit
+                                                  #(-> % (assoc :pending token) (dissoc :error :apply?))))))
+          finish (fn [document error]
+                   (when (identical? token (get-in @app-state [:stereo-edit :pending]))
+                     (when-not (:stereo-edit (swap! app-state editor/finish-stereo-preview token document error))
+                       (some-> @svg-element .focus))))]
+      (-> (js/Promise.resolve)
+          (.then #(chemistry/edit-stereo base ids (editor/stereo-changes draft)))
+          (.then #(finish % nil) #(finish nil (.-message %)))))))
 
 (defn- download-drawing! [document format]
   (case format
@@ -2032,37 +2036,58 @@
     [:button {:type "button" :on-click #(finish-numbering! session false)} "Cancel"]
     [:button {:type "submit" :disabled (or (empty? order) (boolean error))} "Apply"]]])
 
-(defn stereo-editor [{:keys [app-state] :as session} {:keys [ids kind number visibility pending error]}]
-  [:div.dialog-shade
-   [:form.atom-editor.stereo-editor
-    {:role "dialog" :aria-modal true :aria-label "Stereo groups"
-     :on-submit #(do (.preventDefault %) (apply-stereo! session))
-     :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (close-stereo! session))}
-    [:div.atom-editor-heading [:strong "Stereo groups"]
-     [:span (count ids) (if (= 1 (count ids)) " centre" " centres")]]
-    [:div.atom-properties
-     [:label [:span "Group"]
-      [:select {:aria-label "Group" :auto-focus true :disabled (boolean pending) :value (name kind)
-                :on-change #(swap! app-state editor/change-stereo-kind (keyword (.-value (.-target %))))}
+(defn- stereo-editor-layout [{:keys [view size]} {:keys [base preview ids error]}]
+  (let [{:keys [x y zoom]} view
+        screen-box #(into [] (mapcat (fn [point] (v/scale (v/displacement [x y] point) zoom))) (partition 2 %))
+        document (or preview base)
+        [left _ _ bottom :as target] (screen-box (drawing/bounds document ids []))
+        [width height] size
+        panel-width (max 0 (min 245 (- width 12)))
+        panel-height (max 0 (min (if error 158 112) (- height 12)))
+        preferred {:left (max 6 (min left (- width panel-width 6)))
+                   :top (max 6 (min (+ bottom 8) (- height panel-height 6)))
+                   :max-width panel-width :max-height (- height 12)}]
+    (clear-inline-controls size preferred [panel-width panel-height] target
+                           (mapv screen-box (inline-control-boxes document nil))
+                           {:compact-widths [200 165]})))
+
+(defn stereo-editor [session {:keys [ids kind number visibility preview pending error]} controls]
+  [:form.inline-text-editor {:role "dialog" :aria-label "Stereo groups"
+                            :on-submit #(do (.preventDefault %) (apply-stereo! session))
+                            :on-key-down #(do (.stopPropagation %)
+                                              (when (= "Escape" (.-key %))
+                                                (.preventDefault %) (close-stereo! session)))}
+   [:div.inline-text-tools.atom-label-tools.stereo-tools {:style controls}
+    [:div.caption-controls
+     [:span (count ids) (if (= 1 (count ids)) " centre" " centres")]
+     [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+               :on-click #(close-stereo! session)} [:span {:aria-hidden true} "×"]]
+     [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter"
+               :disabled (and (nil? preview) (not pending))} [:span {:aria-hidden true} "✓"]]]
+    [:div.caption-settings
+     [:label.caption-size "Group"
+      [:select {:aria-label "Group" :auto-focus true :value (name kind)
+                :on-change #(change-stereo! session editor/change-stereo-kind (keyword (.. % -target -value)))}
        [:option {:value "keep"} "Keep current"]
        [:option {:value "none"} "No group"]
        [:option {:value "absolute"} "Absolute (abs)"]
        [:option {:value "or"} "Relative (or)"]
        [:option {:value "and"} "Mixture (&)"]]]
      (when (#{:or :and} kind)
-       [:label [:span "Group number"]
-        [:input {:type "text" :input-mode "numeric" :disabled (boolean pending) :value number :placeholder "Next available"
-                 :on-change #(swap! app-state assoc-in [:stereo-edit :number] (.-value (.-target %)))}]])
-     [:label [:span "Label visibility"]
-      [:select {:aria-label "Label visibility" :disabled (boolean pending) :value (name visibility)
-                :on-change #(swap! app-state assoc-in [:stereo-edit :visibility] (keyword (.-value (.-target %))))}
+       [:label.caption-size {:title "Group number"} [:span {:aria-hidden true} "#"]
+        [:input {:type "text" :input-mode "numeric" :aria-label "Group number" :value number :placeholder "Auto"
+                 :on-key-down (fn [^js event]
+                                (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))
+                                  (.preventDefault event) (apply-stereo! session)))
+                 :on-change #(change-stereo! session assoc-in [:stereo-edit :number] (.. % -target -value))}]])
+     [:label.caption-size "Label"
+      [:select {:aria-label "Label visibility" :value (name visibility)
+                :on-change #(change-stereo! session assoc-in [:stereo-edit :visibility] (keyword (.. % -target -value)))}
        [:option {:value "keep"} "Keep current"]
        [:option {:value "show"} "Show"]
        [:option {:value "hide"} "Hide"]]]]
-    (when error [:p.atom-error {:role "alert"} error])
-    [:div.atom-actions
-     [:button {:type "button" :on-click #(close-stereo! session)} "Cancel"]
-     [:button {:type "submit" :disabled (boolean pending)} (if pending "Checking…" "Apply")]]]])
+    (when pending [:p {:role "status"} "Checking stereochemistry…"])
+    (when error [:p.atom-error {:role "alert"} error])]])
 
 (defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition base id preview remove? settings?]}
                              compact?]
@@ -3872,8 +3897,9 @@
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
+        stereo (:stereo-edit state)
         caption-draft (:text-edit state)
-        compact-inline? (and (some state [:text-edit :atom-edit :math-edit :condense-edit]) (:pane-height state)
+        compact-inline? (and (some state [:text-edit :atom-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
@@ -3962,7 +3988,8 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit :condense-edit])
+                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit
+                                             :condense-edit :stereo-edit])
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-context-menu #(if (:structure-search @app-state) (.preventDefault %)
@@ -3989,9 +4016,10 @@
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform canvas-transform}
           [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document
-                                 (:document existing-bond-preview) (:preview condensation) document)
+                                 (:document existing-bond-preview) (:preview condensation) (:preview stereo) document)
            (or (:base alignment) (:base branch) (:base spacing) (when picking-participant? (:base placement))
                (when (:preview condensation) (:base condensation))
+               (when (:preview stereo) (:base stereo))
                (get-in state [:gesture :base])
                (when (get-in state [:template :branch]) (:base preview))
                (when (or ring-document fill-document existing-bond-preview) document))
@@ -4016,6 +4044,10 @@
               [:g {:opacity 0.45 :pointer-events "none" :data-template-free-preview true}
                (drawing/structure (positioned fragment (:template-point state) angle) nil (str id-prefix "-placement"))]))
           (cond
+            stereo [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
+                    (for [id (sort (:ids stereo))]
+                      ^{:key id} [:g {:data-stereo-preview-target id}
+                                  [item-highlight (or (:preview stereo) document) [:nodes id] zoom false]])]
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [spacing-overlay spacing zoom]
             alignment
@@ -4101,6 +4133,7 @@
           (arrows/render arrow-placement (drawing/style document arrow-placement))]])
       (when atom-input [atom-editor session atom-input])
       (when condensation [condensation-editor session condensation (condensation-input-layout state condensation)])
+      (when stereo [stereo-editor session stereo (stereo-editor-layout state stereo)])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
@@ -4126,7 +4159,6 @@
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])
-     (when-let [edit (:stereo-edit state)] [stereo-editor session edit])
      (when-let [{:keys [value link-steps?] :as input} (:structure-input state)]
        [:div.dialog-shade
         [:form.structure-dialog {:role "dialog" :aria-label "Insert a structure"

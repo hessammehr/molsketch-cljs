@@ -256,8 +256,10 @@
 :where(.molsketch-editor) .sdf-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin-top: 10px; }
 :where(.molsketch-editor) .sdf-field textarea { grid-column: 1 / -1; padding: 7px; border: 1px solid #d5ded9; border-radius: 4px; background: white; color: inherit; font: inherit; resize: vertical; }
 :where(.molsketch-editor) .sdf-add-field { margin: 10px 0; }
-:where(.molsketch-editor) .stereo-editor { position: relative; top: auto; left: auto; }
-:where(.molsketch-editor) .stereo-editor .atom-actions { margin-top: 14px; }
+:where(.molsketch-editor) .stereo-tools { box-sizing: border-box; }
+:where(.molsketch-editor) .stereo-tools .caption-controls > span { margin-inline: 4px auto; color: #526865; }
+:where(.molsketch-editor) .stereo-tools input { width: 4em; }
+:where(.molsketch-editor) .stereo-tools p { margin: 5px 4px; }
 :where(.molsketch-editor) :is(.drawing-style-editor, .repeat-unit-editor, .transform-editor) { max-height: calc(100% - 32px); overflow-y: auto; }
 :where(.molsketch-editor) :is(.repeat-unit-editor .atom-actions, .transform-editor .atom-actions, .bond-dimensions, .arrow-dimensions) { margin-top: 14px; }
 :where(.molsketch-editor) .artwork-inspector { display: flex; flex-direction: column; width: min(330px, calc(100% - 12px)); padding: 0; overflow: hidden; background: #fff; }

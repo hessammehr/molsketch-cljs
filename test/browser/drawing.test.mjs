@@ -2847,12 +2847,24 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await chooseAt([575, 267], "Wedge");
   await click(700, 320);
   const dialog = page.getByRole("dialog", { name: "Stereo groups" });
-  const chooseGroup = async (type, number, centres) => {
+  const markers = canvas.locator("[data-stereo-label]");
+  const named = text => markers.filter({ hasText: text });
+  const groupNumber = dialog.getByLabel("Group number", { exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const chooseGroup = async (type, number, centres, count, useEnter = false) => {
     await dialog.getByText(centres, { exact: true }).waitFor();
     await dialog.getByLabel("Group", { exact: true }).selectOption(type);
-    await dialog.getByLabel("Group number", { exact: true }).fill(number);
+    await groupNumber.fill(number);
     await dialog.getByLabel("Label visibility", { exact: true }).selectOption("show");
-    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    const marker = named((type === "or" ? "or" : "&") + number).nth(count - 1);
+    await marker.waitFor();
+    assert.equal(await canvas.locator("[data-stereo-preview-target]").count(), count);
+    const panel = await dialog.locator(".stereo-tools").boundingBox();
+    const label = await marker.boundingBox();
+    assert.ok(panel.x >= label.x + label.width || panel.x + panel.width <= label.x ||
+              panel.y >= label.y + label.height || panel.y + panel.height <= label.y);
+    if (useEnter) await groupNumber.press("Enter");
+    else await apply.click();
     await dialog.waitFor({ state: "detached" });
   };
   await click(296, 245);
@@ -2860,11 +2872,25 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await click(314, 214);
   await page.keyboard.up("Shift");
   await chooseAt([314, 214], "Stereo groups…");
-  await chooseGroup("or", "7", "2 centres");
+  assert.equal(await dialog.getAttribute("aria-modal"), null);
+  const strokes = await lineGeometry(canvas);
+  await dialog.getByLabel("Group", { exact: true }).selectOption("or");
+  await groupNumber.fill("65536");
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  assert.equal(await markers.count(), 0);
+  await groupNumber.fill("11");
+  await named(/^or11$/).nth(1).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), strokes);
+  await screenshot(page, "stereo-groups-inline.png");
+  await page.mouse.click(...await point([700, 320]));
+  await dialog.waitFor({ state: "detached" });
+  await named(/^or11$/).first().waitFor({ state: "detached" });
+  await chooseAt([314, 214], "Stereo groups…");
+  await chooseGroup("or", "7", "2 centres", 2, true);
   await click(700, 320);
   await chooseAt([575, 267], "Stereo groups…");
-  await chooseGroup("and", "4", "1 centre");
-  const markers = canvas.locator("[data-stereo-label]");
+  await chooseGroup("and", "4", "1 centre", 1);
   const relative = markers.filter({ hasText: /^or7$/ });
   const mixture = markers.filter({ hasText: /^&4$/ });
   await relative.nth(1).waitFor();
@@ -2882,6 +2908,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await dialog.getByText("1 centre", { exact: true }).waitFor();
   assert.equal(await dialog.getByLabel("Group number").inputValue(), "7");
   await dialog.getByLabel("Label visibility", { exact: true }).selectOption("hide");
+  await relative.nth(1).waitFor({ state: "detached" });
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await relative.nth(1).waitFor({ state: "detached" });
   await mixture.waitFor();
@@ -2904,7 +2931,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   const identity = (await save("smiles")).toString().trim();
   assert.equal(identity, "CC[C@@H](Cl)[C@H](C)Br.C[C@H](O)Cl |o1:2,4,&1:8|");
   const files = [];
-  for (const format of ["cdx", "cdxml", "svg"]) {
+  for (const format of ["cdx", "cdxml", "svg", "mol", "sdf"]) {
     const name = `authored-stereo-groups.${format}`;
     files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
   }
@@ -2919,6 +2946,40 @@ test("edit stereochemical groups directly from wedges and their visible labels",
     await mixture.waitFor();
     assert.equal((await save("smiles")).toString().trim(), identity);
   }
+});
+
+test("keep stereo group controls beside their marker in a shallow pane", async t => {
+  const { page, canvas, tools } = await drawing(t, { viewport: { width: 360, height: 224 } });
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/lactic-acid.cdxml"));
+  await page.getByRole("status").getByText(/Opened lactic-acid/).waitFor();
+  const marker = canvas.locator("[data-stereo-label]");
+  await marker.dblclick();
+  const dialog = page.getByRole("dialog", { name: "Stereo groups", exact: true });
+  await page.locator("[data-compact-inline-edit]").waitFor();
+  const entry = dialog.getByRole("textbox", { name: "Group number", exact: true });
+  const original = await entry.inputValue();
+  await entry.fill("17");
+  await marker.filter({ hasText: /^&17$/ }).waitFor();
+  const panel = await dialog.locator(".stereo-tools").boundingBox();
+  const text = await marker.boundingBox();
+  const pane = await canvas.boundingBox();
+  assert.ok(panel.x >= pane.x && panel.y >= pane.y && panel.x + panel.width <= pane.x + pane.width + 0.1 &&
+            panel.y + panel.height <= pane.y + pane.height + 0.1);
+  assert.ok(panel.x >= text.x + text.width || panel.x + panel.width <= text.x ||
+            panel.y >= text.y + text.height || panel.y + panel.height <= text.y);
+  const visibility = dialog.getByLabel("Label visibility", { exact: true });
+  assert.ok(await visibility.evaluate(element => {
+    const r = element.getBoundingClientRect();
+    return element === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  }));
+  await screenshot(page, "stereo-groups-shallow-pane.png");
+  await visibility.selectOption("hide");
+  await marker.waitFor({ state: "detached" });
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await marker.filter({ hasText: `&${original}` }).waitFor();
+  await page.locator("[data-compact-inline-edit]").waitFor({ state: "detached" });
 });
 
 test("drag a selected ethyl branch without stretching its attachment", async t => {
