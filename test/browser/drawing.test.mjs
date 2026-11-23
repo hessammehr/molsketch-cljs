@@ -33844,9 +33844,10 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
     await short.hover();
     await canvas.press("t");
     await edit.getByRole("textbox", { name: "Caption", exact: true }).fill(longText);
-    const label = await conditionPreviewBounds(canvas);
     const badge = await oval.boundingBox();
-    assert.ok(label.y + label.height < badge.y - 3, "The longer caption clears the oval");
+    await page.waitForFunction(y =>
+      document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().bottom < y, badge.y - 3);
+    const label = await conditionPreviewBounds(canvas);
     near(label.x + label.width / 2, baseline.x + baseline.width / 2, 1);
     return label.y;
   }
@@ -34074,8 +34075,9 @@ test("edit a linked reaction condition in place and keep long text clear", async
     document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().width > width, initialDraft.width);
   near((await conditionPreviewBounds(canvas)).top, initialDraft.top, 0.1);
   await entry.fill(expanded);
+  await page.waitForFunction(y =>
+    document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().bottom < y, top - 4);
   await screenshot(page, "edited-condition-preview.png");
-  assert.ok((await conditionPreviewBounds(canvas)).bottom < top - 4, "an edited caption overlaps the rings");
   await textSettings(edit);
   const side = edit.getByRole("combobox", { name: "Condition position" });
   await side.selectOption("below");
