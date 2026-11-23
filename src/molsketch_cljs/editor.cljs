@@ -2794,8 +2794,8 @@
 
 (defn- default-arrow-length [document]
   (let [{:keys [bond-length line-width]} (drawing/style document {})]
-    ;; Include the mitered corners at the left and right of a benzene ring.
-    (* 1.2 (+ (* 2 bond-length) (/ (* 2 line-width) (js/Math.sqrt 3))))))
+    ;; Match the vertical-sided benzene rings in Structures.cdx, including the stroke.
+    (* 1.2 (+ (* (js/Math.sqrt 3) bond-length) line-width))))
 
 (defn- aim-arrow [origin point {:keys [alt align]}]
   (if (or alt align) point

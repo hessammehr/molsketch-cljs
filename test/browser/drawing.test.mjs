@@ -9363,7 +9363,7 @@ test("keep drawer tools ready from their toolbar buttons", async t => {
 });
 
 test("place a horizontal arrow by clicking and override its angle snap during a drag", async t => {
-  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const pose = index => shafts.nth(index).evaluate(path => {
     const a = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
@@ -9376,7 +9376,8 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
     near(arrowWidth / (right - left), 1.2, 0.02);
   };
   await tool("Benzene");
-  await click(121, 198);
+  // Use the vertical-sided orientation predominant in Structures.cdx.
+  await drag([121, 198], [121, 158]);
   await countBonds(6);
   await tool("Arrow");
   const [x, y] = await point([260, 198]);
@@ -9447,7 +9448,8 @@ test("aim a free arrow endpoint with the same angle stops as a new arrow", async
   const tail = await location("from");
   const straight = await location("to");
   const original = await canvas.locator('path[fill="none"][stroke-width]').first().getAttribute("d");
-  const end = [tail[0] + 125, tail[1] + 40];
+  const end = [Math.round(straight[0]) + 30, Math.round(straight[1]) + 40];
+  const draggedLength = Math.hypot(end[0] - tail[0], end[1] - tail[1]);
   const waitTip = target => page.waitForFunction(([x, y]) => {
     const circle = document.querySelector('[data-arrow-handle=":to"]');
     if (!circle) return false;
@@ -9458,7 +9460,7 @@ test("aim a free arrow endpoint with the same angle stops as a new arrow", async
     const tip = await location("to");
     const [dx, dy] = tip.map((value, i) => value - tail[i]);
     near(Math.atan2(dy, dx) * 180 / Math.PI, 15, 0.01);
-    near(Math.hypot(dx, dy), Math.hypot(125, 40), 0.02);
+    near(Math.hypot(dx, dy), draggedLength, 0.02);
     assert.deepEqual(await location("from"), tail);
   };
   await page.mouse.move(...straight);
