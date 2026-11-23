@@ -1226,7 +1226,8 @@
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
         painting-element? (= :element (get-in state [:gesture :mode]))
-        painting-bond? (get-in state [:gesture :painted-bonds])
+        existing-bond (get-in state [:gesture :bond-target :bond])
+        painting-bond? (or existing-bond (get-in state [:gesture :painted-bonds]))
         menu (:item-menu state)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
@@ -1272,6 +1273,9 @@
      [:g {:data-bond-preview "blocked"}
       [:g {:opacity 0.65} (highlighted-bond-primitives stroke "#A86B00")]
       (obstruction-overlay document obstacles :data-bond-label :data-bond-artwork zoom)])
+   (when existing-bond
+     [:g {:data-existing-bond-target existing-bond}
+      (bond-highlight document existing-bond "#A86B00")])
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -3298,10 +3302,13 @@
              "Click an item or drag across several to erase · Esc to finish")
     :bond (let [properties (:bond-properties state)
                 preview-error (get-in state [:bond-hover-preview :error])
+                aimed-at (get-in state [:gesture :bond-target :kind])
                 painted (count (get-in state [:gesture :painted-bonds]))
                 [label] (first (filter #(= properties (second %)) brush-options))
                 active-label (if (m/dative-bond? properties) label (str (or label "Single") " bond"))]
             (cond
+              (= aimed-at :origin) "Release to cancel · Drag away to draw"
+              (= aimed-at :existing) "Already connected · Click the stroke to apply the brush"
               (pos? painted)
               (str active-label " · Release to apply to " painted (if (= 1 painted) " bond" " bonds") " · Esc cancels")
               (= :bond (get-in state [:gesture :mode]))

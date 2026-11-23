@@ -16920,6 +16920,97 @@ test("sprout a bond clear of a printed atom label from the pointer or keyboard",
   }
 });
 
+test("cancel a returning bond drag and distinguish an existing connection from a ring closure", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(430, 260);
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const [from, to] = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  const midpoint = from.map((value, i) => (value + to[i]) / 2);
+  const blank = await point([605, 310]);
+  const outward = await point([565, 260]);
+  const connection = canvas.locator("[data-connect-to]");
+  const connected = canvas.locator("[data-existing-bond-target]");
+
+  async function aim(start, end) {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 5 });
+  }
+
+  await tool("Bond");
+  await aim(from, outward);
+  await countBonds(7);
+  await page.mouse.move(from[0] + 1, from[1] + 1, { steps: 5 });
+  assert.equal(await canvas.locator("[data-bond]").count(), 6, "returning to the press cancels the proposed branch");
+  await status.getByText(/Release to cancel/).waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await aim(blank, [blank[0] + 65, blank[1]]);
+  await countBonds(7);
+  await page.mouse.move(...blank, { steps: 5 });
+  await countBonds(6);
+  await page.mouse.up();
+  await countBonds(6);
+
+  await tool("Double bond");
+  await aim(from, to);
+  await connected.waitFor();
+  await status.getByText(/Already connected/).waitFor();
+  assert.equal(await connection.count(), 0);
+  assert.equal(await canvas.locator("[data-bond-highlight]").count(), 1);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await screenshot(page, "bond-drag-existing-connection.png");
+  await page.mouse.move(...outward, { steps: 5 });
+  await connected.waitFor({ state: "detached" });
+  await countBonds(7);
+  await page.mouse.move(...to, { steps: 5 });
+  await connected.waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+
+  await tool("Bond");
+  await aim(blank, [blank[0] + 1, blank[1] + 1]);
+  await page.mouse.up();
+  await countBonds(7);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+
+  await tool("Eraser");
+  await page.mouse.click(...midpoint);
+  await countBonds(5);
+  await tool("Bond");
+  await aim(from, to);
+  await connection.waitFor();
+  assert.equal(await connected.count(), 0);
+  await countBonds(6);
+  await page.mouse.up();
+  await countBonds(6);
+  const closed = await lineGeometry(canvas);
+  for (const [i, value] of closed.at(-1).entries()) near(value, original[0][i], 0.01);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(5);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+
+  const save = format => saveChainFixture(page, tools, "closed-bond-loop", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1");
+  }
+});
+
 test("drag a new bond clear of unrelated atom labels and foreground artwork", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = context;

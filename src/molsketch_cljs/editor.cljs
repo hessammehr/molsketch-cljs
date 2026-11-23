@@ -2446,19 +2446,21 @@
         pointed (visible-atom-at base point (pointer-radius view) nil)
         end (snapped-end base origin a point free?)
         join (or (when (not= a pointed) pointed)
-                 (when-not free? (snapped-join-atom base point end view)))
-        candidate (if join (add-bond-to doc a join properties)
-                      (construction/extend-bond doc a end properties (not free?)))]
-    (when (and (not free?) (not= candidate doc))
-      (let [id (construction/edge-id candidate a (or join (m/next-id doc)))
-            obstacles (construction/bond-obstacles base candidate id)]
-        (when-let [obstruction (arrange/branch-obstruction obstacles)]
-          (throw (ex-info (str "Bond would cross " obstruction)
-                          {:bond-collision {:stroke (drawing/bond candidate id) :obstacles obstacles}})))))
-    (cond-> {:document candidate} (and join (not= candidate doc)) (assoc :connect-to join))))
+                 (when-not free? (snapped-join-atom base point end view)))]
+    (if-let [existing (when join (construction/edge-id base a join))]
+      {:document base :bond-target {:kind :existing :bond existing}}
+      (let [candidate (if join (add-bond-to doc a join properties)
+                          (construction/extend-bond doc a end properties (not free?)))]
+        (when-not free?
+          (let [id (construction/edge-id candidate a (or join (m/next-id doc)))
+                obstacles (construction/bond-obstacles base candidate id)]
+            (when-let [obstruction (arrange/branch-obstruction obstacles)]
+              (throw (ex-info (str "Bond would cross " obstruction)
+                              {:bond-collision {:stroke (drawing/bond candidate id) :obstacles obstacles}})))))
+        (cond-> {:document candidate} join (assoc :connect-to join))))))
 
 (defn bond-preview [gesture point modifiers]
-  (let [{:keys [base target start view bond-properties painted-bonds swept?]} gesture
+  (let [{:keys [base target start view bond-properties painted-bonds swept? dragged?]} gesture
         [kind id] target
         click? (<= (* (v/distance start point) (:zoom view)) 3)]
     (if (= kind :bonds)
@@ -2470,10 +2472,11 @@
                    :else base)}
       (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
             origin (get-in doc [:nodes a :pos])
-            automatic? (or click? (< (v/distance origin point) 1e-8))]
-        (if automatic?
-          {:document (construction/sprout-bond doc a bond-properties)}
-          (aim-bond base doc a point view bond-properties (:alt modifiers)))))))
+            at-origin? (<= (* (v/distance origin point) (:zoom view)) 3)]
+        (cond
+          (and dragged? (or click? at-origin?)) {:document base :bond-target {:kind :origin}}
+          click? {:document (construction/sprout-bond doc a bond-properties)}
+          :else (aim-bond base doc a point view bond-properties (:alt modifiers)))))))
 
 (defonce ^:private bond-hover-previews (js/WeakMap.))
 
@@ -2924,13 +2927,14 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion shared-atom connect-to replaced-hydrogens condition-drop removed-maps?]} (build)
+    (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target replaced-hydrogens condition-drop removed-maps?]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
           document (mechanism-arrows/reflow-edited-ink base document)
           {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
-      (cond-> (update state :gesture #(-> % (assoc :preview document :reaction-spacing-message (reaction-spacing-message reflow))
+      (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
+                                                  :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
                                                  :connect-to :replaced-hydrogens :condition-drop :removed-maps?)))
         (and error (= error (:message state))) (dissoc :message)
@@ -2945,7 +2949,8 @@
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
-            (update :gesture #(merge (dissoc % :preview :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :connect-to
+            (update :gesture #(merge (dissoc % :preview :bond-target :bond-collision :chain-collision :ring-collision
+                                              :attachment :fusion :shared-atom :connect-to
                                               :reaction-spacing-message :replaced-hydrogens :condition-drop :removed-maps?) failure))
             (assoc :message (:error failure)))))))
 
@@ -3022,19 +3027,20 @@
         steps (max 1 (js/Math.ceil (/ pixels eraser-reach)))]
     (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
 
-(defn- preview-bond-drag [state {:keys [painted-bonds base start last view swept? bond-properties bond-preview-key] :as gesture}
+(defn- preview-bond-drag [state {:keys [painted-bonds base start last view swept? dragged? bond-properties bond-preview-key]}
                           point modifiers]
-  (if-not painted-bonds
-    (preview-construction state #(bond-preview gesture point modifiers))
-    (let [sweep? (or swept? (> (* (:zoom view) (v/distance start point)) 3))
-          from (if swept? last start)
-          painted (if (and sweep? (not= from point))
-                    (merge (selection/swept-bond-contacts base from point) painted-bonds)
-                    painted-bonds)
-          key [painted sweep? bond-properties]]
-      (if (= bond-preview-key key) state
-        (let [state (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)]
-          (preview-construction state #(bond-preview (:gesture state) point modifiers)))))))
+  (let [away? (> (* (:zoom view) (v/distance start point)) 3)
+        preview #(preview-construction % (fn [] (bond-preview (:gesture %) point modifiers)))]
+    (if-not painted-bonds
+      (preview (assoc-in state [:gesture :dragged?] (or dragged? away?)))
+      (let [sweep? (or swept? away?)
+            from (if swept? last start)
+            painted (if (and sweep? (not= from point))
+                      (merge (selection/swept-bond-contacts base from point) painted-bonds)
+                      painted-bonds)
+            key [painted sweep? bond-properties]]
+        (if (= bond-preview-key key) state
+          (preview (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)))))))
 
 (defn- preview-chain-drag [state {:keys [base chain-preview-key] :as gesture} point modifiers]
   (let [{:keys [join] :as options} (chain-options gesture point modifiers)
@@ -3304,9 +3310,9 @@
       (assoc :hover item :bond-preview-paused item))))
 
 (defn- finish-bond [state preview point]
-  (let [{:keys [base bond-properties error]} (:gesture state)
+  (let [{:keys [base bond-properties bond-target error]} (:gesture state)
         display (:display bond-properties)]
-    (if error (cancel state)
+    (if (or error bond-target) (cancel state)
       (let [state (commit state preview)]
         (if (directional-brush? display)
           ;; A sweep can finish away from the bond at which it started.
