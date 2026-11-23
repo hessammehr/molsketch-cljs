@@ -3569,11 +3569,13 @@
                 (for [item (sort items)]
                   ^{:key (pr-str item)} [item-highlight document item zoom false])]])
             placement
-            (if-let [{:keys [artwork blocked? error molecule-box detached-boxes]} (:preview placement)]
+            (if-let [{:keys [artwork blocked? error molecule-box detached-boxes obstructing-artwork]} (:preview placement)]
               (let [blocked? (or blocked? error)]
                 [:g {:pointer-events "none" :opacity (if artwork 0.55 1)
                      :data-reaction-placement (if blocked? "blocked" "ready")}
                  (when artwork (drawing/structure artwork))
+                 (when (seq obstructing-artwork)
+                   (branch-obstruction-overlay document {:objects obstructing-artwork} nil :data-extension-artwork zoom))
                  (when (and molecule-box (or blocked? picking-participant?))
                    (let [[l t r b] molecule-box pad (/ 6 zoom)]
                      [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))

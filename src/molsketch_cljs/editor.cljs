@@ -475,6 +475,7 @@
           "Point at an extra reactant or product · Esc cancels")
         target (if preview "Click or press Enter to insert this intermediate · Esc cancels"
                  "Point at a molecule to preview the two steps · Esc cancels")
+        (seq (:obstructing-artwork preview)) "Foreground artwork blocks the new molecule or arrow · Alt places freely"
         (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
         preview (str "Click or press Enter to place the " (name side) " · Shift snaps the arrow · Esc cancels")
         :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))

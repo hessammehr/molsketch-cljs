@@ -25,12 +25,15 @@
         molecules (map #(padded (arrange/bounds document (m/molecular-items document %))) (m/components document))]
     (into (vec molecules)
           (mapcat (fn [[id object]]
-                    (if (= :arrow (:kind object))
+                    (cond
+                      (= :arrow (:kind object))
                       (let [{:keys [line-width bold-width] :as style} (drawing/style document object)
                             clearance (+ gap (/ (if (= :bold (:line-type object)) bold-width line-width) 2))]
                         (for [path (arrows/painted-paths object style)
                               segment (partition 2 1 (curves/samples path))]
                           (v/segment-box segment clearance)))
+                      (or (not (m/layerable-artwork? object))
+                          (and (= :text (:kind object)) (not (m/background-artwork? document id))))
                       [(padded (arrange/bounds document #{[:objects id]}))])))
           (:objects document))))
 
@@ -96,22 +99,32 @@
         arrow (assoc appearance :kind :arrow :from from :to to)]
     {:offset (v/scale axis length) :arrow arrow}))
 
-(defn- clear-placement? [box obstacles {:keys [offset arrow]}]
-  (let [product (arrange/translated-box box offset)]
-    (not-any? #(or (v/boxes-intersect? product %)
-                   (v/segment-intersects-box? (:from arrow) (:to arrow) %))
-              obstacles)))
+(defn- check-placement [{:keys [base box unit obstacles]} {:keys [offset arrow] :as placement}]
+  (let [[l t r b :as product] (arrange/translated-box box offset)
+        arrow-ink (drawing/arrow-paint-regions base arrow)
+        margin (* 0.18 unit)
+        artwork (drawing/foreground-artwork-contact base
+                  (cons {:box (v/segment-box [[l t] [r b]] margin)} arrow-ink)
+                  #(not= :text (:kind %)))
+        blocked? (or (seq artwork)
+                     (some (fn [extent]
+                             (or (v/boxes-intersect? product extent)
+                                 (some #(drawing/ink-contact? % {:box extent}) arrow-ink)))
+                           @obstacles))]
+    (cond-> placement
+      blocked? (assoc :blocked? true)
+      (seq artwork) (assoc :obstructing-artwork artwork))))
 
-(defn- automatic-placement [{:keys [unit direction box obstacles] :as plan}]
-  (let [obstacles @obstacles]
-    (first (filter #(clear-placement? box obstacles %)
-                   (for [extra [0 2 4]
-                         turn [0 30 -30 60 -60 90 -90 120 -120 150 -150 180]]
-                     (geometry plan (v/rotate-degrees direction turn) 0 (* extra unit)))))))
+(defn- automatic-placement [{:keys [unit direction] :as plan}]
+  (first (remove :blocked?
+                 (for [extra [0 2 4]
+                       turn [0 30 -30 60 -60 90 -90 120 -120 150 -150 180]]
+                   (check-placement plan
+                                    (geometry plan (v/rotate-degrees direction turn) 0 (* extra unit)))))))
 
 (defn preview
   ([plan point snap?] (preview plan point snap? false))
-  ([{:keys [fragment center box obstacles] :as plan} point snap? allow-overlap?]
+  ([{:keys [fragment center box] :as plan} point snap? allow-overlap?]
    (let [[x y :as raw] (when point (v/displacement center point))
          length (if raw (v/len raw) 0)
          placement (if (< length 1e-8)
@@ -119,9 +132,7 @@
                      (let [angle (* (/ js/Math.PI 6) (js/Math.round (/ (js/Math.atan2 y x) (/ js/Math.PI 6))))
                            axis (if snap? [(js/Math.cos angle) (js/Math.sin angle)] (v/normalize raw 1))
                            candidate (geometry plan axis length 0)]
-                       (cond-> candidate
-                         (and (not allow-overlap?) (not (clear-placement? box @obstacles candidate)))
-                         (assoc :blocked? true))))]
+                       (if allow-overlap? candidate (check-placement plan candidate))))]
      (when-let [{:keys [offset arrow]} placement]
        (let [artwork (m/transform-selection fragment (m/all-items fragment) #(v/translate % offset))]
          (assoc placement :artwork (assoc-in artwork [:objects (m/next-id artwork)] arrow)

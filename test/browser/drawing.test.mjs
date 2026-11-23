@@ -30800,6 +30800,104 @@ test("start and branch a linked route without overlapping the existing product",
   }
 });
 
+test("extend a linked reaction through the clear opening in foreground artwork", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const extension = page.getByRole("region", { name: "Extend reaction", exact: true });
+  const ready = canvas.locator('[data-reaction-placement="ready"]');
+  const blocked = canvas.locator('[data-reaction-placement="blocked"]');
+  const obstruction = canvas.locator("[data-extension-artwork]");
+  const save = format => saveChainFixture(page, tools, "extension-through-artwork", format);
+  const artwork = canvas.locator("[data-svg-artwork]");
+  async function drop(source, at, count) {
+    const [clientX, clientY] = await point(at);
+    const transfer = await page.evaluateHandle(source => {
+      const data = new DataTransfer();
+      data.items.add(new File([source], "reaction-frame.svg", { type: "image/svg+xml" }));
+      return data;
+    }, source);
+    await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+    await transfer.dispose();
+    await artwork.nth(count - 1).waitFor();
+  }
+  const frame = '<svg xmlns="http://www.w3.org/2000/svg" width="350pt" height="250pt" viewBox="0 0 350 250">' +
+    '<path fill="#557A68" fill-rule="evenodd" d="M0 0H350V250H0Z M4 4H346V246H4Z"/></svg>';
+  const patch = '<svg xmlns="http://www.w3.org/2000/svg" width="20pt" height="8pt" viewBox="0 0 20 8">' +
+    '<rect width="20" height="8" fill="#557A68"/></svg>';
+  const selectReactant = async () => page.mouse.dblclick(...await point([274, 400]));
+  const start = async () => {
+    await selectReactant();
+    await page.getByRole("button", { name: "Extend reaction…", exact: true }).click();
+    await extension.waitFor();
+  };
+
+  await tool("Benzene");
+  await click(310, 400);
+  await countBonds(6);
+  await tool("Select");
+  await selectReactant();
+  await canvas.press("Alt+r");
+  await extension.waitFor();
+  await canvas.press("Enter");
+  await countBonds(12);
+  const before = await lineGeometry(canvas);
+  await drop(frame, [470, 315], 1);
+  await drop(patch, [310, 246], 2);
+  await start();
+  await page.mouse.move(...await point([445, 113]));
+  await ready.waitFor();
+  assert.equal(await obstruction.count(), 0);
+  await page.mouse.move(...await point([310, 113]));
+  await blocked.waitFor();
+  await obstruction.waitFor();
+  assert.equal(await obstruction.count(), 1);
+  await status.getByText(/Foreground artwork blocks/).waitFor();
+  await screenshot(page, "reaction-extension-obstruction.png");
+  await page.keyboard.down("Alt");
+  await ready.waitFor();
+  await obstruction.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await canvas.press("Escape");
+  await extension.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await page.mouse.click(...await point([310, 246]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await start();
+  await page.mouse.move(...await point([310, 113]));
+  await ready.waitFor();
+  await screenshot(page, "reaction-extension-clear-opening.png");
+  await page.mouse.click(...await point([310, 113]));
+  await extension.waitFor({ state: "detached" });
+  await countBonds(18);
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, before.length), before);
+  await canvas.press("Control+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Control+Shift+z");
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), after);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const xml = new DOMParser().parseFromString(files.at(-1).buffer.toString(), "application/xml");
+  const steps = [...xml.getElementsByTagName("step")];
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepReactants"), steps[1].getAttribute("ReactionStepReactants"));
+  assert.notEqual(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepProducts"));
+  const chemistry = (await save("smiles")).buffer.toString();
+  assert.equal(chemistry.trim().split("\n").length, 2);
+  for (const source of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    if (source.name.endsWith(".svg")) assert.equal(await artwork.count(), 2);
+    assert.equal((await save("smiles")).buffer.toString(), chemistry);
+  }
+});
+
 test("add a precursor to a linked route and reopen all its steps", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

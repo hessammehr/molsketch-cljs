@@ -1712,6 +1712,32 @@
     (is (nil? (extension/preview (extension/prepare crowded selection) nil false)))
     (is (some? (extension/preview (extension/prepare crowded selection) [700 0] false)))))
 
+(deftest extending-a-reaction-tests-the-opening-and-the-arrowhead
+  (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}})
+                   (m/connect 1 2))
+        selection #{[:nodes 1] [:nodes 2]}
+        plan #(extension/prepare % selection)
+        aim [100 0]
+        first-preview (extension/preview (plan source) aim false)
+        {[_ y :as tip] :to} (:arrow first-preview)
+        {:keys [head-length head-width]} (arrows/head-style (:style source))
+        wing (v/translate tip [(* -0.75 head-length) (* 0.58 head-width)])
+        island (assoc (shapes/from-corners :rectangle
+                                          (v/translate wing [-0.1 -0.1])
+                                          (v/translate wing [0.1 0.1]))
+                      :filled? true)
+        frame (shapes/from-corners :rectangle [-16 -26] [150 26])
+        framed (assoc source :objects {4 frame})
+        occupied (assoc-in framed [:objects 5] island)
+        blocked (extension/preview (plan occupied) aim false)]
+    (is (= (extension/preview (plan source) nil false)
+           (extension/preview (plan framed) nil false)))
+    (is (> (second wing) (+ y 0.1)) "The patch sits off the shaft axis")
+    (is (= #{5} (:obstructing-artwork blocked)))
+    (is (not (extension/placeable? blocked)))
+    (is (= first-preview (extension/preview (plan occupied) aim false true)))
+    (is (= first-preview (extension/preview (plan (assoc-in occupied [:objects 5 :layer] -1)) aim false)))))
+
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
 
