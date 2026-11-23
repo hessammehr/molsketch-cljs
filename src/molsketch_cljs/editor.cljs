@@ -849,11 +849,17 @@
       :else (cancel state))))
 
 (defn- atom-pick-radius [document id position radius]
-  ;; Keep the centre of each incident bond available to its own hit test.
-  (reduce (fn [limit neighbour]
-            (let [length (v/distance position (get-in document [:nodes neighbour :pos]))]
+  ;; Leave the centre of each visible stroke available, even when the label
+  ;; at its far end brings that centre closer to this junction.
+  (reduce (fn [limit bond]
+            (let [[a b] (m/ends bond)
+                  neighbour (if (= id a) b a)
+                  visible-end (when (seq (drawing/atom-runs document neighbour))
+                                (let [width (drawing/bond-clearance-width bond (drawing/style document bond))]
+                                  (peek (drawing/visible-bond-axis document id neighbour width (get-in bond [:style :margin])))))
+                  length (v/distance position (or visible-end (get-in document [:nodes neighbour :pos])))]
               (if (> length 1e-8) (min limit (/ length 3)) limit)))
-          radius (m/neighbours document id)))
+          radius (m/incident-bonds document id)))
 
 (defonce ^:private label-pick-cache (js/WeakMap.))
 

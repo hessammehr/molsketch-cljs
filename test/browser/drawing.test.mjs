@@ -18659,6 +18659,68 @@ test("preview single and triple bond changes on a drawn fused-ring structure", a
   }
 });
 
+test("edit a label-clipped bond by pointing at the visible shaft at fit scale", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "clipped-carbonyl-picking", format);
+  await tool("Ring");
+  await click(315, 265);
+  await countBonds(6);
+  await tool("Bond");
+  await click(351, 265);
+  await countBonds(7);
+  await page.mouse.move(...await point([387, 265]));
+  await canvas.press("o");
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await tool("Select");
+  await canvas.press("Escape");
+  const branch = canvas.locator("[data-bond]").last();
+  const id = await branch.getAttribute("data-bond");
+  const stroke = branch.locator("line").first();
+  const contact = fraction => stroke.evaluate((line, fraction) => {
+    const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value);
+    const point = new DOMPoint(x1 + fraction * (x2 - x1), y1 + fraction * (y2 - y1)).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  }, fraction);
+  await page.mouse.move(...await contact(0.5));
+  await page.mouse.wheel(0, 1400);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 0.7);
+  const [junction, midpoint] = await Promise.all([contact(0), contact(0.5)]);
+  const highlight = canvas.locator(`[data-bond-highlight="${id}"]`);
+  const atom = canvas.locator("[data-atom-highlight]");
+  await page.mouse.move(...junction);
+  await atom.waitFor();
+  await page.mouse.move(...midpoint);
+  await highlight.waitFor({ state: "attached" });
+  await atom.waitFor({ state: "detached" });
+  await canvas.press("2");
+  await branch.locator("line").nth(1).waitFor({ state: "attached" });
+  await countBonds(7);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "O=C1CCCCC1");
+
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Double/ }).click();
+  await page.mouse.move(...midpoint);
+  await branch.and(canvas.locator("[data-bond-hover-preview]")).waitFor({ state: "attached" });
+  await page.mouse.click(...midpoint);
+  await countBonds(7);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "O=C1CCCCC1");
+
+  await tool("Select");
+  await click(610, 405);
+  await screenshot(page, "clipped-carbonyl-picking.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "O=C1CCCCC1");
+  }
+});
+
 test("pick and edit the shared double bond of a zoomed-out fused ring", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   await tool("Benzene");
