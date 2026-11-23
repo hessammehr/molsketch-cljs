@@ -264,11 +264,11 @@
 
 (defn sprout-bond
   "Choose the clear terminal continuation after spacing the new bond from its label."
-  [document atom properties]
+  [document atom properties & [{:keys [allow-overlap?]}]]
   (let [[preferred alternate] (m/sprout-positions document atom (:order properties 1))
         extend #(extend-bond document atom % properties true)
         first-choice (extend preferred)]
-    (if alternate
+    (if (and alternate (not allow-overlap?))
       (let [terminal (m/next-id document)]
         (if (sprout-obstructed? document first-choice atom terminal)
           (let [second-choice (extend alternate)]

@@ -86,12 +86,22 @@
         bond (construction/edge-id candidate 2 (m/next-id base))
         [left top right bottom] (drawing/bond-ink-box (drawing/bond candidate bond))
         frame (shapes/from-corners :rectangle [(- left 1) (- top 1)] [(+ right 1) (+ bottom 1)])
-        result #(endpoint % (construction/sprout-bond % 2 properties))]
+        result #(endpoint % (construction/sprout-bond % 2 properties))
+        point (get-in base [:nodes 2 :pos])
+        start (-> (editor/create blocked) (assoc :tool :bond) (editor/pointer-move point {}))
+        hover (editor/bond-hover-preview start)
+        denied (editor/bond-shortcut start properties)
+        allowed (editor/bond-shortcut start properties true)]
     (is (< 1 (v/distance preferred first-end)))
     (is (near? second-end (result foreground)))
     (is (near? first-end (result background)))
     (is (near? first-end (result blocked)))
-    (is (near? first-end (result (assoc-in base [:objects 6] frame))))))
+    (is (near? first-end (result (assoc-in base [:objects 6] frame))))
+    (is (seq (get-in hover [:bond-collision :obstacles :objects])))
+    (is (= blocked (editor/document denied)))
+    (is (= (:history start) (:history denied)))
+    (is (near? first-end (endpoint blocked (editor/document allowed))))
+    (is (= blocked (editor/document (editor/undo allowed))))))
 
 (deftest regular-ring-geometry-and-explicit-attachments
   (doseq [length [(get-in m/blank [:style :bond-length]) 30]

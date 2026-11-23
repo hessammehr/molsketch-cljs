@@ -870,7 +870,10 @@
                 (:atom-edit @app-state) (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
                 (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state)
                 (:sdf-edit @app-state))
-    (let [key (.-key event) lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
+    (let [alt? (.-altKey event)
+          key (or (when alt? (second (re-matches #"(?:Digit|Numpad)([0-3])" (or (.-code event) ""))))
+                  (.-key event))
+          lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
                        (when (or (.-altKey event) (.-shiftKey event))
                          (second (re-matches #"(?:Digit|Numpad)([4-8])" (or (.-code event) "")))))
@@ -1046,13 +1049,13 @@
             (= key ">") (do (swap! app-state editor/arrange-selection :scale 1.1) true)
             (= key "0") (do (when-not (.-repeat event)
                               (if (and (= 1 (count selection)) (= :nodes (ffirst selection)))
-                                (swap! app-state editor/sprout-bond (second (first selection)))
+                                (swap! app-state editor/sprout-bond (second (first selection)) nil alt?)
                                 (message! session "Point at an atom to add a single bond")))
                            true)
             (= key "9") (do (when-not (.-repeat event) (swap! app-state editor/branch-shortcut)) true)
             bond-properties
             (do (when-not (.-repeat event)
-                  (swap! app-state editor/bond-shortcut bond-properties)) true)
+                  (swap! app-state editor/bond-shortcut bond-properties alt?)) true)
             ring-key
             (do (when-not (.-repeat event)
                   (swap! app-state editor/graft-ring (js/parseInt ring-key) (.-shiftKey event) (.-altKey event))) true)
@@ -1344,7 +1347,8 @@
    (when-let [bond (when-not (:existing? bond-preview) (:bond bond-preview))]
      (let [[_ _ strokes] (drawing/bond (:document bond-preview) bond)]
        [:g {:data-bond-hover-preview true :opacity 0.52} strokes]))
-   (when-let [{:keys [stroke obstacles] obstacle-source :document} (get-in state [:gesture :bond-collision])]
+   (when-let [{:keys [stroke obstacles] obstacle-source :document} (or (get-in state [:gesture :bond-collision])
+                                                                     (:bond-collision bond-preview))]
      [:g {:data-bond-preview "blocked"}
       [:g {:opacity 0.65} (highlighted-bond-primitives stroke "#A86B00")]
       (obstruction-overlay obstacle-source obstacles :data-bond-label :data-bond-artwork zoom)])

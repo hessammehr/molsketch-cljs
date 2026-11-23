@@ -18846,6 +18846,86 @@ test("sprout a bond clear of a printed atom label from the pointer or keyboard",
   }
 });
 
+test("block click and keyboard sprouts when both exits are covered", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(400, 270);
+  await tool("Bond");
+  await drag([436, 270], [472, 270]);
+  await countBonds(7);
+  const atom = await lineEnd(canvas, 6, 2);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...atom);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  await tool("Bond");
+  await page.mouse.move(...atom);
+  const ghost = canvas.locator("[data-bond-hover-preview] line");
+  const end = await ghost.evaluate(line => {
+    const p = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const original = await lineGeometry(canvas);
+  const panelCentre = [end[0], atom[1]];
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, panelCentre, 8, 40, false);
+  const position = await panel.getAttribute("transform");
+  await tool("Bond");
+  await page.mouse.move(...atom);
+  const blocked = canvas.locator('[data-bond-preview="blocked"]');
+  const status = page.getByRole("status");
+  await page.mouse.click(...atom);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await blocked.locator("[data-bond-artwork]").waitFor();
+  await status.getByText(/Bond would cross foreground artwork/).waitFor();
+  await screenshot(page, "bond-click-blocked.png");
+  for (const key of ["0", "1"]) {
+    await canvas.press(key);
+    await status.getByText(/Bond would cross foreground artwork/).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), original);
+  }
+
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await ghost.waitFor();
+  await page.mouse.click(...atom);
+  await page.keyboard.up("Alt");
+  await countBonds(8);
+  const expected = await lineGeometry(canvas);
+  assert.equal(await panel.getAttribute("transform"), position);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  await page.mouse.move(...atom);
+  await canvas.dispatchEvent("keydown", { key: "º", code: "Digit0", altKey: true });
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), expected);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+
+  await tool("Select");
+  await page.mouse.click(...panelCentre, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await tool("Bond");
+  await page.mouse.move(...atom);
+  await ghost.waitFor();
+  await canvas.press("1");
+  await countBonds(8);
+  assert.deepEqual(await lineGeometry(canvas), expected);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  const save = format => saveChainFixture(page, tools, "ether-over-backdrop", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "COC1CCCCC1");
+  }
+});
+
 test("cancel a returning bond drag and distinguish an existing connection from a ring closure", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

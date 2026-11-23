@@ -2577,6 +2577,32 @@
           (and (#{:wedge :hash :hollow :dative} display) at-end?)
           (assoc :display (opposite-bond-brush display)))))))
 
+(defn- check-bond-clearance [base drafted document id]
+  ;; Use the placed artwork when reaction layout moves a caption or reagent.
+  (let [source (if (and (identical? (:nodes drafted) (:nodes document))
+                        (identical? (:objects base) (:objects document))
+                        (identical? (:groups base) (:groups document)))
+                 base document)
+        obstacles (construction/bond-obstacles source document id)]
+    (when-let [obstruction (arrange/branch-obstruction obstacles)]
+      (throw (ex-info (str "Bond would cross " obstruction)
+                      {:bond-collision {:stroke (drawing/bond document id) :obstacles obstacles :document source}})))))
+
+(defn- construction-layout [base document check-bond]
+  (let [drafted (mechanism-arrows/reflow-edited-ink base document)
+        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base drafted)]
+    (when check-bond (check-bond-clearance base drafted document check-bond))
+    reflow))
+
+(defn- sprout-candidate [document atom properties allow-overlap?]
+  (let [candidate (construction/sprout-bond document atom properties {:allow-overlap? allow-overlap?})
+        id (construction/edge-id candidate atom (m/next-id document))]
+    {:document candidate :bond id :check-bond (when-not allow-overlap? id)}))
+
+(defn- sprout-preview [state base atom properties allow-overlap?]
+  (let [{:keys [document bond check-bond]} (sprout-candidate base atom properties allow-overlap?)]
+    {:bond bond :document (:document (construction-layout base (colour-new-items state base document) check-bond))}))
+
 (defn- aim-bond [base doc a point view properties free?]
   (let [origin (get-in doc [:nodes a :pos])
         pointed (visible-atom-at base point (pointer-radius view) nil)
@@ -2607,20 +2633,23 @@
             at-origin? (<= (* (v/distance origin point) (:zoom view)) 3)]
         (cond
           (and dragged? (or click? at-origin?)) {:document base :bond-target {:kind :origin}}
-          click? {:document (construction/sprout-bond doc a bond-properties)}
+          click? (sprout-candidate doc a bond-properties (:alt modifiers))
           :else (aim-bond base doc a point view bond-properties (:alt modifiers)))))))
 
 (defonce ^:private bond-hover-previews (js/WeakMap.))
 
-(defn- changed-bond-preview [document id properties]
-  (let [key [id properties]
-        [previous preview] (.get bond-hover-previews document)]
+(defn- cached-bond-preview [document key draw!]
+  (let [[previous preview] (.get bond-hover-previews document)]
     (if (= key previous) preview
-      (let [painted (paint-bond document id properties)
-            preview (when-not (identical? document painted)
-                      {:document (:document (prepare-edit document painted)) :bond id :existing? true})]
+      (let [preview (try (draw!) (catch :default error (construction-error error)))]
         (.set bond-hover-previews document [key preview])
         preview))))
+
+(defn- changed-bond-preview [document id properties]
+  (cached-bond-preview document [id properties]
+    #(let [painted (paint-bond document id properties)]
+       (when-not (identical? document painted)
+         {:document (:document (prepare-edit document painted)) :bond id :existing? true}))))
 
 (defn- bond-brush-hover [state base]
   (when (= :bond (:tool state))
@@ -2628,9 +2657,9 @@
       (let [[kind id :as target] (:hover state)
             {:keys [display] :as properties} (:bond-properties state {:order 1 :display :solid})]
         (case kind
-          :nodes (let [next (construction/sprout-bond base id properties)
-                       bond (first (remove (:bonds base) (keys (:bonds next))))]
-                   (when bond {:document (colour-new-items state base next) :bond bond}))
+          :nodes (let [alt? (get-in state [:pointer-modifiers :alt])]
+                   (cached-bond-preview base [:sprout id properties alt? (:drawing-colour state)]
+                                        #(sprout-preview state base id properties alt?)))
           :bonds (when-not (and (= target (:bond-preview-paused state)) (brush-reversal base target display))
                    (changed-bond-preview base id (pointed-bond-properties base id point properties)))
           nil)))))
@@ -2644,7 +2673,7 @@
             (when (and (= target item) (m/positionable-double? (get-in base item)))
               (changed-bond-preview base (second item) {:double-side side})))
           (bond-brush-hover state base))
-        (catch :default error {:error (.-message error)})))))
+        (catch :default error (construction-error error))))))
 
 (defn- construction-reaction-preview [document options]
   (when (and (some options [:atom :join :bond :attach-to])
@@ -3110,18 +3139,6 @@
         (catch :default error (assoc state :message (:error (construction-error error))))))
     (arm-ring state size alternating?)))
 
-(defn- check-bond-clearance [base drafted document id]
-  ;; Check the final arrangement when the edit moves a linked caption or reagent.
-  ;; Otherwise reuse the stationary drawing's cached label and artwork bounds.
-  (let [source (if (and (identical? (:nodes drafted) (:nodes document))
-                        (identical? (:objects base) (:objects document))
-                        (identical? (:groups base) (:groups document)))
-                 base document)
-        obstacles (construction/bond-obstacles source document id)]
-    (when-let [obstruction (arrange/branch-obstruction obstacles)]
-      (throw (ex-info (str "Bond would cross " obstruction)
-                      {:bond-collision {:stroke (drawing/bond document id) :obstacles obstacles :document source}})))))
-
 (defn preview-construction [state build]
   (try
     (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target check-bond
@@ -3129,9 +3146,7 @@
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
-          drafted (mechanism-arrows/reflow-edited-ink base document)
-          {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base drafted)]
-      (when check-bond (check-bond-clearance base drafted document check-bond))
+          {:keys [document] :as reflow} (construction-layout base document check-bond)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
@@ -3461,7 +3476,7 @@
       (pointer-move state last (key-gesture-modifiers state modifiers))
 
       (and (#{:move :symbol-move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
-           (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
+           (or (not= start last) (#{:bond :ring :template :bridge :box :lasso} mode)))
       (pointer-move state last (key-gesture-modifiers state modifiers))
       mode state
       (:branch-edit state)
@@ -3475,6 +3490,8 @@
           (update :pointer-modifiers merge modifiers)
           (hover-template (:template-point state) modifiers))
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
+      (and (= :bond (:tool state)) (= :nodes (first (:hover state))))
+      (if-let [point (pointer-position state)] (pointer-move state point modifiers) state)
       (or (#{:ring :ring-fill :plus :text} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
       :else state)))
 
@@ -3518,9 +3535,12 @@
       (assoc :hover item :bond-preview-paused item))))
 
 (defn- finish-bond [state preview point]
-  (let [{:keys [base bond-properties bond-target error]} (:gesture state)
+  (let [{:keys [base bond-properties bond-target error dragged?]} (:gesture state)
         display (:display bond-properties)]
-    (if (or error bond-target) (cancel state)
+    (cond
+      (and error (not dragged?)) (assoc (repoint (cancel state)) :message error)
+      (or error bond-target) (cancel state)
+      :else
       (let [state (commit state preview)]
         (if (directional-brush? display)
           ;; A sweep can finish away from the bond at which it started.
@@ -4774,13 +4794,13 @@
         (cond-> (assoc (dissoc applied key) :tool :select :hover nil)
           error (assoc :message (str "Edit discarded. " error)))))))
 
-(defn sprout-bond [state id & [properties]]
+(defn sprout-bond [state id & [properties allow-overlap?]]
   (try
     (let [base (document state)
           properties (or properties {:order 1 :display :solid})
-          document (construction/sprout-bond base id properties)]
-      (commit state (colour-new-items state base document)))
-    (catch :default error (assoc state :message (.-message error)))))
+          {:keys [document]} (sprout-preview state base id properties allow-overlap?)]
+      (commit (dissoc state :message) document))
+    (catch :default error (assoc state :message (:error (construction-error error))))))
 
 (defn branch-shortcut [state]
   (let [pointed (some->> (pointer-position state) (target state))
@@ -4801,10 +4821,10 @@
         (catch :default error (assoc state :message (.-message error))))
       (assoc state :message "Point at an atom to sprout branches or at a bond to add a ring"))))
 
-(defn bond-shortcut [state properties]
+(defn bond-shortcut [state properties & [allow-overlap?]]
   (let [selection (active-selection state)
         [kind id] (when (= 1 (count selection)) (first selection))]
     (cond
       (some #(= :bonds (first %)) selection) (set-bond state properties)
-      (= :nodes kind) (sprout-bond state id properties)
+      (= :nodes kind) (sprout-bond state id properties allow-overlap?)
       :else (assoc state :tool :bond :bond-properties properties :message nil))))
