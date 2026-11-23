@@ -544,20 +544,29 @@
          (every? (fn [[a b]] (and (seq (:products a)) (= (members (:products a)) (members (:reactants b)))))
                  (partition 2 1 steps)))))
 
-(defn- stationary-object-ink [document [id {:keys [kind]}]]
+(defn- rectangular-ink? [{:keys [box contours]}]
+  (and (= 1 (count contours))
+       (= (set (first contours)) (set (v/box-corners box)))))
+
+(defn- stationary-object-ink [document [id {:keys [kind filled? dashed?]}]]
   (when-not (m/background-artwork? document id)
-    (if (= :svg-artwork kind)
-      (map (fn [{:keys [box contours] :as region}]
-             (if (and (= 1 (count contours))
-                      (= (set (first contours)) (set (v/box-corners box))))
-               (let [[frame & others] (drawing/object-ink-boxes document id)]
-                 ;; Preserve exact document coordinates for a solid rectangular panel.
-                 {:box (if (and frame (not (seq others))
-                                (every? #(<= (abs %) (/ 1 polygon/precision)) (map - frame box)))
-                         frame box)})
-               region))
-           (drawing/object-ink-regions document id))
-      (map #(hash-map :box %) (drawing/object-ink-boxes document id)))))
+    (let [regions (drawing/object-ink-regions document id)]
+      (cond
+        (and (= :shape kind) filled? (not dashed?) (rectangular-ink? (first regions)))
+        [{:box (first (drawing/object-ink-boxes document id))}]
+
+        (= :svg-artwork kind)
+        (map (fn [{:keys [box] :as region}]
+               (if (rectangular-ink? region)
+                 (let [[frame & others] (drawing/object-ink-boxes document id)]
+                   ;; Preserve exact document coordinates for a solid rectangular panel.
+                   {:box (if (and frame (not (seq others))
+                                  (every? #(<= (abs %) (/ 1 polygon/precision)) (map - frame box)))
+                           frame box)})
+                 region))
+             regions)
+
+        :else regions))))
 
 (defn- placement-ink [document base items]
   (let [atoms (m/selection-nodes document items)
@@ -647,12 +656,14 @@
 
 (defn- nearby-clear-offset [moving stationary unit]
   (let [gap (* 0.32 unit)
+        touches-ink? (fn [box region clearance]
+                       (drawing/ink-contact? {:box (mapv + box [(- clearance) (- clearance) clearance clearance])}
+                                             region))
         overlaps (fn [box]
-                   (let [padded {:box (mapv + box [(- gap) (- gap) gap gap])}]
-                     (some (fn [region]
-                             (if (:contours region) (drawing/ink-contact? padded region)
-                               (overlap? gap box (:box region))))
-                           stationary)))]
+                   (some (fn [region]
+                           (if (:contours region) (touches-ink? box region gap)
+                             (overlap? gap box (:box region))))
+                         stationary))]
     (if-not (some overlaps moving) [0 0]
       (let [[l t r b] (v/points-box (mapcat v/box-corners moving))
             [x y xx yy] (v/points-box (mapcat (comp v/box-corners :box) stationary))
@@ -663,13 +674,15 @@
             pairs (for [box moving region stationary :when (overlap? (+ padding limit) box (:box region))]
                     [box region])
             {outlined true rectangular false} (group-by (comp boolean :contours second) pairs)
-            blockers (mapv (fn [[box region]] (collision-offsets box (:box region) padding)) rectangular)]
-        (if (seq outlined)
+            blockers (mapv (fn [[box region]] (collision-offsets box (:box region) padding)) rectangular)
+            offset (if (seq blockers) (box-clear-offset blockers limit) [0 0])]
+        ;; Preserve the exact rectangular solution when it also clears the painted contours.
+        (if (some (fn [[box region]] (touches-ink? (v/offset-box box offset) region padding)) outlined)
           (polygon/nearest-clear-offset blockers
             (map (fn [[[l t r b] {:keys [contours]}]]
                    [contours [(- (+ r padding)) (- (+ b padding)) (- padding l) (- padding t)]])
                  outlined))
-          (box-clear-offset blockers limit))))))
+          offset)))))
 
 (defn- retain-arrow-endpoints [before after steps]
   (reduce (fn [document id]

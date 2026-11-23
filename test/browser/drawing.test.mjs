@@ -35730,6 +35730,117 @@ test("arrange a route in an SVG window and move only to clear its painted rim", 
   }
 });
 
+test("arrange a route up to the painted edge of a filled circle", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[175, 215], [495, 352], [838, 276]];
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  await tool("Select");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape])');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const status = page.getByRole("status");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const warning = scheme.getByRole("status").getByText(/Shifted to clear nearby artwork/);
+  const save = format => saveChainFixture(page, tools, "route-beside-filled-circle", format);
+  async function preview() {
+    const at = await shafts.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...at);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+    await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  }
+  async function cancel() {
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+    await scheme.waitFor({ state: "detached" });
+  }
+  const product = async (screen = false) => (await paintedRingBoxes(canvas, [[12, 17]], screen))[0];
+  const initial = await lineGeometry(canvas);
+  await preview();
+  const nominal = await lineGeometry(canvas);
+  const [, , right, bottom] = await product();
+  await cancel();
+
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Oval");
+  await (await openColours(tools, "Drawing colour")).getByRole("button", { name: "#3B7E88", exact: true }).click();
+  const frame = await canvas.boundingBox();
+  const [edgeX, edgeY] = await canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, [right, bottom]);
+  const left = edgeX + 4 - frame.x;
+  const top = edgeY + 4 - frame.y;
+  await drag([left, top], [left + 120, top + 120]);
+  const circle = canvas.locator("[data-shape]");
+  const rim = await circle.evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  await page.mouse.click(...rim, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
+  await menu.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await menu.waitFor({ state: "detached" });
+  const firstPosition = await circle.boundingBox();
+
+  await preview();
+  assert.equal(await warning.count(), 0, "The route fits beside the circle's clear corner");
+  assert.deepEqual(await lineGeometry(canvas), nominal);
+  await cancel();
+
+  const x = firstPosition.x + firstPosition.width / 2;
+  const y = firstPosition.y + firstPosition.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 35, y - 35, { steps: 4 });
+  await page.mouse.up();
+  const moved = await circle.getAttribute("d");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "route-before-circle-arrangement", "svg");
+  await preview();
+  await warning.waitFor();
+  const arranged = await lineGeometry(canvas);
+  const dx = arranged[0][0] - nominal[0][0];
+  const dy = arranged[0][1] - nominal[0][1];
+  assert.ok(dx < -2 && dy < -2 && Math.hypot(dx, dy) < 21, `Expected a short diagonal shift, got ${dx}, ${dy} pt`);
+  const [, , clearedRight, clearedBottom] = await product(true);
+  const obstacle = await circle.boundingBox();
+  const zoom = await canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().a);
+  const gap = 0.32 * bondLength(nominal.at(-1)) * zoom;
+  near(Math.hypot(obstacle.x + obstacle.width / 2 - clearedRight - gap,
+    obstacle.y + obstacle.height / 2 - clearedBottom - gap), obstacle.width / 2, 0.6);
+  assert.equal(await circle.getAttribute("d"), moved);
+  await screenshot(page, "route-beside-filled-circle.png");
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), arranged);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  assert.equal(await circle.getAttribute("d"), moved);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), arranged);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.equal((await circle.getAttribute("fill")).toLowerCase(), "#3b7e88");
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+});
+
 test("arrange a route without crowding a mechanism arrow at its labelled attachment", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const centres = [[160, 230], [530, 410], [845, 323]];
