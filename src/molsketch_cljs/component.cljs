@@ -45,16 +45,16 @@
                                height (.-clientHeight parent)
                                pane-height (.-clientHeight pane)
                                top (.-offsetTop parent)
-                               compact? (.hasAttribute pane "data-compact-caption-edit")
-                               [old-top old-compact? caption-offset] @previous
+                               compact? (.hasAttribute pane "data-compact-inline-edit")
+                               [old-top old-compact? edit-offset] @previous
                                ;; Keep the drawing at the same screen position when the toolbar is hidden or restored.
                                shift (cond
                                        (= compact? old-compact?) 0
                                        compact? (/ (- top (or old-top top)) (get-in @app-state [:view :zoom]))
-                                       :else (- (or caption-offset 0)))
+                                       :else (- (or edit-offset 0)))
                                visible? (and (pos? width) (pos? height))
                                fit-initial? (and visible? @fit?)]
-                           (vreset! previous [top compact? (when compact? (+ (or caption-offset 0) shift))])
+                           (vreset! previous [top compact? (when compact? (+ (or edit-offset 0) shift))])
                            (when fit-initial? (reset! fit? false))
                            (swap! app-state
                                   (fn [state]

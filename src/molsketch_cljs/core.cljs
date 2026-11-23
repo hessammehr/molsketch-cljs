@@ -1821,7 +1821,7 @@
               boxes))]
     (into molecules cat (vals (dissoc objects edited)))))
 
-(defn- math-input-layout [state {:keys [center id base preview tex settings?]}]
+(defn- math-input-layout [state {:keys [center id base preview tex settings?]} compact?]
   (let [formula-box (when (get-in preview [:objects id]) (picking/object-box preview id))
         obstacles (cond-> (inline-control-boxes base id) formula-box (conj formula-box))]
     (inline-text-layout state center {:font "Helvetica" :font-size minimum-inline-font-size}
@@ -1830,7 +1830,8 @@
                          :reserve-controls? true :wrap-to-view? true :text-zoom 1
                          :control-obstacles obstacles
                          :entry-clears-artwork? true
-                         :control-height (if settings? 78 40) :control-width (if settings? 170 70)})))
+                         :control-height (if (and settings? (not compact?)) 78 40)
+                         :control-width (if settings? (if compact? 186 170) 70)})))
 
 (defn- atom-input-layout [state]
   (let [{:keys [id result-id position base preview fields settings?]} (:atom-edit state)
@@ -3782,9 +3783,9 @@
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         caption-draft (:text-edit state)
-        compact-caption? (and caption-draft (:pane-height state)
-                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
-        caption-input (when caption-draft (caption-input-layout state caption-draft compact-caption?))
+        compact-inline? (and (some state [:text-edit :atom-edit :math-edit]) (:pane-height state)
+                             (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
+        caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
         fill-target (editor/ring-fill-target state)
         state (assoc state :ring-fill-target fill-target)
@@ -3804,7 +3805,7 @@
         inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
-    [:div.molsketch-editor {:data-compact-caption-edit (when compact-caption? true)
+    [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
                            :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
@@ -4008,7 +4009,7 @@
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
-      (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit)])
+      (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit compact-inline?)])
       (when (= :bridge (:tool state)) [bridge-controls session state])
       [charge-notation-control session state]
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])

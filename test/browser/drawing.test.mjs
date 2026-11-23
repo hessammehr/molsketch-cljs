@@ -6188,7 +6188,7 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
   const controls = dialog.getByRole("group", { name: "Text formatting", exact: true });
   const place = controls.getByRole("button", { name: "Place", exact: true });
   await field.fill("Discard this draft");
-  await page.locator("[data-compact-caption-edit]").waitFor();
+  await page.locator("[data-compact-inline-edit]").waitFor();
   await field.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await tools.waitFor();
@@ -6262,6 +6262,133 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
     assert.equal(textNode?.textContent.replace(/\r\n?/g, "\n"), text + "\nRecord yield");
     assert.ok(Array.from(textNode.getElementsByTagName("s")).every(run => Number(run.getAttribute("size")) === 12));
   }
+});
+
+test("reach formula settings and atom properties in a shallow pane", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, {
+    viewport: { width: 840, height: 540 },
+  });
+  await tool("Bond");
+  await drag([44, 39], [72, 39]);
+  await drag([72, 39], [110, 39]);
+  await tool("Benzene");
+  await click(249, 39);
+  await tool("Arrow");
+  await drag([80, 39], [249, 39]);
+  await countBonds(8);
+  const bonds = await lineGeometry(canvas);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const arrow = await shaft.getAttribute("d");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const wide = { width: 840, height: 540 };
+  const shallow = { width: 320, height: 180 };
+  async function drawingOrigin() {
+    return layer.evaluate(layer => {
+      const { e, f } = layer.getScreenCTM();
+      return [e, f];
+    });
+  }
+  async function waitForOrigin(origin) {
+    await page.waitForFunction(([x, y]) => {
+      const { e, f } = document.querySelector("[data-canvas-layer]").getScreenCTM();
+      return Math.abs(e - x) < 0.1 && Math.abs(f - y) < 0.1;
+    }, origin);
+  }
+  async function checkControl(control) {
+    await page.waitForFunction(node => {
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      return [[left + 2, top + 2], [right - 2, bottom - 2]]
+        .every(([x, y]) => node.contains(document.elementFromPoint(x, y)));
+    }, await control.elementHandle());
+  }
+
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  await page.setViewportSize(shallow);
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight < 90);
+  const origin = await drawingOrigin();
+  await click(155, 40);
+  const math = page.getByRole("dialog", { name: "Place math formula" });
+  const source = math.getByRole("textbox", { name: "LaTeX" });
+  const formula = canvas.locator("[data-math-formula]");
+  const formulaWidth = () => formula.locator("svg").getAttribute("width");
+  const tex = String.raw`\begin{aligned} k &= \frac{k_{\mathrm{B}}T}{h}\exp\left(-\frac{G^{\ddagger}}{RT}\right) \\ \Delta G &= -RT\ln K \\ K &= k_1/k_{-1} \end{aligned}`;
+  await source.fill(tex);
+  await formula.waitFor();
+  const initialWidth = await formulaWidth();
+  await math.getByRole("button", { name: "Formula settings" }).click();
+  const size = math.getByRole("spinbutton", { name: "Formula size in points" });
+  const place = math.getByRole("button", { name: "Place", exact: true });
+  await waitForOrigin(origin);
+  await checkControl(size);
+  await checkControl(place);
+  await tools.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 430, height: 128 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight === 128);
+  await checkControl(size);
+  await size.click();
+  await size.fill("12");
+  await screenshot(page, "short-pane-math-edit.png");
+  await page.setViewportSize(shallow);
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight === 180);
+  await place.click();
+  await math.waitFor({ state: "detached" });
+  await tools.waitFor();
+  await waitForOrigin(origin);
+  assert.equal(await formula.getAttribute("aria-label"), tex);
+  const resizedWidth = await formulaWidth();
+  assert.notEqual(resizedWidth, initialWidth);
+
+  await tool("Select");
+  await page.mouse.move(...await point([72, 39]));
+  await canvas.press("t");
+  const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const label = atom.getByRole("textbox", { name: "Atom or label" });
+  const properties = atom.getByRole("button", { name: "Atom properties" });
+  const apply = atom.getByRole("button", { name: "Apply", exact: true });
+  await label.fill("O");
+  await properties.click();
+  await checkControl(apply);
+  await label.press("Escape");
+  await atom.waitFor({ state: "detached" });
+  await waitForOrigin(origin);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+
+  await page.mouse.move(...await point([72, 39]));
+  await canvas.press("t");
+  await label.fill("O");
+  await properties.click();
+  await page.setViewportSize({ width: 220, height: 230 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 220);
+  const mass = atom.getByRole("textbox", { name: "Isotope mass", exact: true });
+  await mass.click();
+  await mass.fill("18");
+  const isotope = canvas.locator("text").filter({ hasText: /^18O$/ });
+  await isotope.waitFor();
+  assert.equal(await isotope.evaluate(text => getComputedStyle(text).opacity), "1");
+  await checkControl(apply);
+  await screenshot(page, "short-pane-atom-properties.png");
+  await page.setViewportSize(shallow);
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight === 180);
+  await apply.click();
+  await atom.waitFor({ state: "detached" });
+  await waitForOrigin(origin);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+  await canvas.press("ControlOrMeta+z");
+  await isotope.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await isotope.waitFor();
+  await page.setViewportSize(wide);
+  const saved = await saveChainFixture(page, tools, "short-pane-chemistry-and-formula", "svg");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator('input[type=file]').setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(8);
+  await isotope.waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), tex);
+  assert.equal(await formulaWidth(), resizedWidth);
 });
 
 test("edit an imported variable-spacing caption at its painted baseline", async t => {
