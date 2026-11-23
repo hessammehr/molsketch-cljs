@@ -5516,6 +5516,98 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   }
 });
 
+test("wrap a wide reaction caption while editing in a narrow pane", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, {
+    viewport: { width: 840, height: 690 },
+  });
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(95, 250);
+  await tool("5-ring");
+  await click(285, 250);
+  await countBonds(11);
+  await tool("Arrow");
+  await drag([95, 250], [285, 250]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const bonds = await lineGeometry(canvas);
+
+  await tool("Text");
+  await click(190, 250);
+  const newCondition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await newCondition.getByRole("textbox", { name: "Reaction condition", exact: true }).fill("H2O");
+  await newCondition.getByRole("button", { name: "Place", exact: true }).click();
+  await newCondition.waitFor({ state: "detached" });
+  const water = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  await water.hover();
+  await canvas.press("t");
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const field = edit.getByRole("textbox", { name: "Caption", exact: true });
+  const draft = "H2O, BF4- and bis(triphenylphosphoranylidene)ammoniumtetrafluoroborate in the standard sample";
+  const viewed = draft.replace("BF4-", "BF4−");
+  await field.fill(draft);
+  await page.waitForFunction(text => document.querySelector(".caption-input")?.innerText === text, viewed);
+  await page.setViewportSize({ width: 360, height: 630 });
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.getBoundingClientRect().width < 355);
+  const dimensions = await field.evaluate(el => ({
+    width: el.clientWidth, scrollWidth: el.scrollWidth, height: el.clientHeight, scrollHeight: el.scrollHeight,
+  }));
+  assert.ok(dimensions.scrollWidth - dimensions.width <= 1, JSON.stringify(dimensions));
+  assert.ok(dimensions.height > 60, JSON.stringify(dimensions));
+  assert.ok(dimensions.scrollHeight - dimensions.height <= 1, JSON.stringify(dimensions));
+
+  await field.evaluate(input => {
+    input.focus();
+    const selection = document.getSelection();
+    selection.selectAllChildren(input);
+    selection.collapseToEnd();
+  });
+  await page.keyboard.type(" overnight");
+  const final = viewed + " overnight";
+  await page.waitForFunction(text => document.querySelector(".caption-input")?.innerText === text, final);
+  const layout = await field.evaluate(input => {
+    const caret = document.getSelection().getRangeAt(0).getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    const formatting = input.parentElement.querySelector('[aria-label="Text formatting"]').getBoundingClientRect();
+    const painted = Array.from(input.closest(".molsketch-editor").querySelectorAll("svg.canvas [data-bond]"),
+      bond => bond.getBoundingClientRect());
+    return { caretVisible: caret.y >= box.y && caret.bottom <= box.bottom + 1,
+      controlsClear: formatting.bottom <= box.y || formatting.y >= box.bottom,
+      reactionClear: [box, formatting].every(area => area.bottom <= Math.min(...painted.map(bond => bond.y)) ||
+        area.y >= Math.max(...painted.map(bond => bond.bottom))) };
+  });
+  assert.deepEqual(layout, { caretVisible: true, controlsClear: true, reactionClear: true });
+  await screenshot(page, "caption-wrap-to-pane.png");
+  await page.mouse.click(...await point([358, 40]));
+  await field.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = format => saveChainFixture(page, tools, "caption-wrap-to-pane", format);
+  const check = (source, minus = "−") => {
+    const xml = new DOMParser().parseFromString(source, "application/xml");
+    const caption = Array.from(xml.getElementsByTagName("t")).find(t => t.textContent === final.replace("−", minus));
+    assert.ok(caption, "saved caption keeps its text on one logical line");
+    assert.equal(caption.hasAttribute("WordWrapWidth"), false);
+    const script = (text, face) => Array.from(caption.getElementsByTagName("s")).some(run =>
+      run.textContent === text && (Number(run.getAttribute("face")) & 96) === face);
+    assert.ok(script("2", 32) && script("4", 32) && script(minus, 64));
+    assert.equal(xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow"), caption.getAttribute("id"));
+  };
+  check((await save("cdxml")).buffer.toString());
+  await canvas.press("ControlOrMeta+z");
+  await water.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.locator("text").filter({ hasText: "overnight" }).waitFor();
+  const sources = [];
+  for (const format of ["svg", "cdx", "cdxml"]) sources.push(await save(format));
+  for (const saved of sources) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    check((await save("cdxml")).buffer.toString(), saved.name.endsWith(".cdx") ? "–" : "−");
+  }
+});
+
 test("edit an imported variable-spacing caption at its painted baseline", async t => {
   const { page, canvas, tools } = await drawing(t);
   const source = Buffer.from(`<CDXML CaptionFont="3" CaptionSize="18">
@@ -6022,6 +6114,16 @@ test("format formulas and type superscripts directly in the caption", async t =>
   }
   await canvas.press("Control+z");
   await ink.waitFor({ state: "detached" });
+  await tool("Text");
+  await click(600, 420);
+  await caption.waitFor();
+  await page.keyboard.type("H2");
+  await script(32, "2").waitFor();
+  await editor.getByRole("button", { name: "Italic", exact: true }).click();
+  await page.keyboard.type("O");
+  await script(2, "O").waitFor();
+  assert.equal(await script(32, "2").textContent(), "2");
+  await caption.press("Escape");
 });
 
 test("drop formula text at the pointer inside a linked reaction caption", async t => {

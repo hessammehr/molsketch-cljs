@@ -3792,9 +3792,11 @@
 (defn format-caption [state start end face]
   (let [{:keys [runs formula? typing-face]} (:text-edit state)]
     (if (= start end)
-      (let [bits (captions/toggled-face (:face typing-face (captions/face-at runs start end)) face)]
+      (let [script? (= (captions/face-mask face) 96)
+            typing-runs (if script? runs (formula-text/clear-automatic runs))
+            bits (captions/toggled-face (:face typing-face (captions/face-at typing-runs start end)) face)]
         (assoc-in state [:text-edit :typing-face]
-                  (cond-> (assoc typing-face :face bits) (= (captions/face-mask face) 96) (assoc :manual-script? true))))
+                  (cond-> (assoc typing-face :face bits) script? (assoc :manual-script? true))))
       (change-caption-runs state (captions/toggle-face runs start end face true) formula?))))
 
 (defn toggle-caption-formulas [state]

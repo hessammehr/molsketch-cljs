@@ -46,6 +46,21 @@
                formula-text/format-runs
                (->> (map #(dissoc % :manual-script?)) captions/compact))))))
 
+(deftest typing-style-does-not-extend-automatic-formula-scripts
+  (let [draft (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
+                  (editor/change-caption-text "H2")
+                  (editor/format-caption 2 2 2)
+                  (editor/change-caption-text "H2O"))
+        manual (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
+                   (editor/change-caption-text "x")
+                   (editor/format-caption 1 1 64)
+                   (editor/format-caption 1 1 1)
+                   (editor/change-caption-text "x2"))]
+    (is (= [["H" 0] ["2" 32] ["O" 2]]
+           (mapv (juxt :text #(:face % 0)) (get-in draft [:text-edit :runs]))))
+    (is (= [["x" 0] ["2" 65]]
+           (mapv (juxt :text #(:face % 0)) (get-in manual [:text-edit :runs]))))))
+
 (deftest chemical-text-becomes-an-editable-condensed-ion
   (let [state (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
                   (editor/change-caption-text "BF4-"))

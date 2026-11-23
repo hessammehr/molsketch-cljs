@@ -1510,17 +1510,22 @@
 (def ^:private minimum-inline-font-size 14)
 
 (defn- entry-beside-ink [[canvas-width canvas-height] [left top] [width height]
-                         [ink-left ink-top ink-right ink-bottom :as ink] prefer-above?]
+                         [ink-left ink-top ink-right ink-bottom :as ink] prefer-above? control-reserve]
   (let [gap 12
         above [left (- ink-top height gap) :above]
         below [left (+ ink-bottom gap) :below]
         candidates (into (if prefer-above? [above below] [below above])
                          [[(+ ink-right gap) top] [(- ink-left width gap) top]])
-        fits? (fn [[x y]]
-                (and (<= 6 x (- canvas-width width 6))
-                     (<= 6 y (- canvas-height height 6))))]
-    (if (v/boxes-intersect? [left top (+ left width) (+ top height)] ink)
-      (or (first (filter fits? candidates)) [left top])
+        fits (filter (fn [[x y]]
+                       (and (<= 6 x (- canvas-width width 6))
+                            (<= 6 y (- canvas-height height 6)))) candidates)
+        clear-controls? (fn [[_ y dock]]
+                          (case dock
+                            :above (>= (- y 14) control-reserve)
+                            :below (>= (- canvas-height y height 14) control-reserve)
+                            true))]
+    (if (or control-reserve (v/boxes-intersect? [left top (+ left width) (+ top height)] ink))
+      (or (when control-reserve (first (filter clear-controls? fits))) (first fits) [left top])
       [left top])))
 
 (defn- caption-control-reserve [width height preferred]
@@ -1548,7 +1553,7 @@
 
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width rotated-caption
-                                  avoid-ink compact? text-zoom reserve-controls? caption]}]
+                                  avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
@@ -1558,10 +1563,26 @@
         height-limit (max 26 (- canvas-height (if reserve (+ 20 reserve) 12)))
         font-size (* text-zoom (:font-size style))
         runs (if (string? content) [{:text content}] content)
-        layout (typography/layout style runs caption)
-        line-count (count (:baselines layout))
+        natural (typography/layout style runs caption)
+        [[ink-left _] [ink-right _]] (:box natural [[0 0] [0 0]])
+        text-width (* text-zoom (+ (:width natural) (max 0 (- ink-left)) (max 0 (- ink-right (:width natural)))))
+        wrap-width (or (:wrap-width caption) (when (seq (:wrap-breaks caption)) (:width natural)))
+        desired-width (if wrap-width (+ 12 (* text-zoom wrap-width))
+                          (max min-width (+ (if compact? 10 18) text-width)))
+        width (min width-limit desired-width)
+        fit-width (when (and wrap-to-view? (or (< width desired-width) (< width (+ text-width 12))))
+                    (min captions/max-wrap-width (max 1 (js/Math.floor (/ (- width 12) text-zoom)))))
+        ;; A temporary wrap uses a uniform caret grid for variable-spacing drafts.
+        style (cond-> style (and fit-width (= :variable (:line-spacing style))) (dissoc :line-spacing))
+        layout (if fit-width (typography/layout style runs (captions/with-wrap-width caption fit-width)) natural)
+        line-count (if fit-width
+                     (reduce-kv (fn [total line width]
+                                  ;; The browser can break a word which is wider than the field.
+                                  (+ total (max 1 (js/Math.ceil (/ (get (:aligned-widths layout) line width) fit-width)))))
+                                0 (:line-widths layout))
+                     (count (:baselines layout)))
         line-height (* text-zoom (:line-height layout))
-        [[ink-left ink-top] [ink-right ink-bottom]] (:box layout [[0 0] [0 0]])
+        [[_ ink-top] [_ ink-bottom]] (:box layout [[0 0] [0 0]])
         normal-top (* -0.95 font-size)
         normal-bottom (+ (* line-height (dec line-count)) (* 0.3 font-size))
         [full-top full-bottom] (reduce (fn [[top bottom] {:keys [y size]}]
@@ -1569,15 +1590,9 @@
                                            (max bottom (* text-zoom (+ y (* 0.3 size))))])
                                         [normal-top normal-bottom] (:runs layout))
         extra-top (- normal-top full-top)
-        text-width (* text-zoom (+ (:width layout) (max 0 (- ink-left)) (max 0 (- ink-right (:width layout)))))
         text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
                          (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
-        wrap-width (or (:wrap-width caption) (when (seq (:wrap-breaks caption)) (:width layout)))
-        desired-width (if wrap-width
-                        (+ 12 (* text-zoom wrap-width))
-                        (max min-width (+ (if compact? 10 18) text-width)))
         desired-height (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height))
-        width (min width-limit desired-width)
         height (min height-limit desired-height)
         screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
         [screen-x screen-y] (screen-point [anchor-x anchor-y])
@@ -1597,14 +1612,18 @@
         visible-height (- box-bottom box-top)
         visible-left (max 6 (min box-left (- canvas-width visible-width 6)))
         visible-top (max 6 (min box-top (- canvas-height visible-height 6)))
+        avoid-ink (or (when (and fit-width wrapped-ink) @wrapped-ink) avoid-ink)
         [visible-left visible-top dock] (if (and avoid-ink (not rotated-box))
                                          (entry-beside-ink size [visible-left visible-top] [width height]
-                                                           (into [] (mapcat screen-point) avoid-ink) prefer-above?)
+                                                           (into [] (mapcat screen-point) avoid-ink) prefer-above?
+                                                           (when (and fit-width wrapped-ink) reserve))
                                          [visible-left visible-top])
         {visible-top :top controls :controls}
         (inline-control-position canvas-height visible-top visible-height dock
                                  {:control-height control-height :prefer-above? prefer-above? :reserve reserve})]
-    {:clipped? (or (< width desired-width) (< height desired-height))
+    {:clipped? (or (some? fit-width) (< width desired-width) (< height desired-height))
+     :fit-wrap? (some? fit-width)
+     :text-style style
      :entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
              :font-size font-size :font-family (typography/css-family (:font style))
@@ -1796,16 +1815,22 @@
                                     :control-height (if settings? 166 40)
                                     :control-width (if settings? 336 218)
                                     :reserve-controls? true
+                                    :wrap-to-view? true
+                                    :wrapped-ink (when condition
+                                                   (delay (let [step (get-in base (:step condition))]
+                                                            (mapv vec (partition 2
+                                                              (drawing/bounds base (distinct (m/step-atoms step))
+                                                                              (remove #{id} (m/step-objects step))))))))
                                     :rotated-caption (when-not enlarged? rotated-caption)
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
-           :value value :display-runs display-runs :run-size run-size :style style :text-zoom text-zoom
+           :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
            :editing-caption (when (and (:clipped? layout) (not enlarged?) (not rotated-caption)) id))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition error base id remove?
                               formula? range restore-range typing-face settings? drag] :as draft}
-                      {:keys [entry controls value display-runs run-size style text-zoom]}]
+                      {:keys [entry controls value display-runs run-size style text-zoom fit-wrap?]}]
   (let [atom-size (:font-size (drawing/style base {}))
         size-input (:size-input draft (str (or run-size (:font-size style))))
         spacing (:spacing-input draft (get-in positioned [:style :line-spacing]))
@@ -1818,7 +1843,8 @@
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
                          :fontFamily (:font-family entry) :textAlign (:text-align entry)
-                         :whiteSpace (when (or (:wrap-width positioned) (seq (:wrap-breaks positioned))) "pre-wrap")
+                         :whiteSpace (when (or fit-wrap? (:wrap-width positioned) (seq (:wrap-breaks positioned))) "pre-wrap")
+                         :overflowWrap (when fit-wrap? "anywhere")
                          :transform (:transform entry) :transformOrigin (:transform-origin entry)}
         label (cond definition "R-group name"
                     (and condition (not existing?)) "Reaction condition"
