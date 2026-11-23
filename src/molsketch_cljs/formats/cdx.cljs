@@ -27,6 +27,8 @@
 
 (defn coordinate [value] (bytes (* value 65536) 4))
 (defn read-coordinate [data] (/ (integer data true) 65536))
+(defn point-in-range? [point]
+  (and (= 2 (count point)) (every? #(<= -32768 % (- 32768 (/ 1 65536))) point)))
 (defn point [[x y]] (into (coordinate y) (coordinate x)))
 (defn read-point [data] [(read-coordinate (subvec data 4 8)) (read-coordinate (subvec data 0 4))])
 (defn read-double [data] (.getFloat64 (js/DataView. (.-buffer (js/Uint8Array. (clj->js data)))) 0 true))

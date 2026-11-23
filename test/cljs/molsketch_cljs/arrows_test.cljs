@@ -382,11 +382,27 @@
           document (assoc m/blank :objects {1 arrow})
           geometry (arc/export-arc arrow)
           xml (cdxml/write document)
-          binary (chemdraw/write-binary document)]
+          cdx-tree (cdx/read (chemdraw/write-binary document))
+          binary (chemdraw/read cdx-tree)
+          transfer (cdxml/read (cdxml/write-for-transfer document))
+          placed (get-in (chemdraw/place-on-page document) [:objects 1])
+          {:keys [shafts heads]} (arrows/layout placed (drawing/style document placed))
+          expected (concat (map :path shafts) (map :contour heads))]
       (is (nil? (arc/native-arc arrow)))
       (is (arc/tagged? (:tag geometry)))
       (is (every? #(<= -32768 % 32767.99998) (mapcat (:arc geometry) arc/axis-keys)))
-      (doseq [reopened [(cdxml/read xml) (chemdraw/read (cdx/read binary))]
+      (doseq [tree [cdx-tree (get-in transfer [:cdx-source :tree])]
+              :let [groups (filter arrow-curves/group? (source/objects tree))
+                    visible (filter #(= 0x8008 (:tag %)) (:children (first groups)))]]
+        (is (= 1 (count groups)))
+        (is (= (count visible) (count expected)))
+        (doseq [[native path] (map vector visible expected)
+                :let [points (mapv #(cdx/read-point (vec %))
+                                   (partition 8 (drop 2 (get-in native [:properties 0xa23]))))
+                      actual (mapv vec (partition 4 3 (subvec points 1 (dec (count points)))))]]
+          (is (= (count actual) (count path)))
+          (is (every? true? (map near-point? (mapcat identity actual) (mapcat identity path))))))
+      (doseq [reopened [(cdxml/read xml) transfer binary]
               :let [after (get-in reopened [:objects 1])
                     delta (v/displacement (:from arrow) (:from after))]]
         (is (near? angle (get-in after [:arc :angle])))
@@ -396,6 +412,35 @@
         (is (every? #(near-point? (v/translate (curves/point (arrows/path arrow) %) delta)
                                   (curves/point (arrows/path after) %))
                     [0 0.25 0.5 0.75 1]))))))
+
+(deftest a-long-shallow-arc-group-retains-the-linked-step-and-condition
+  (let [arrow (editor/arrow-draft :equilibrium [80 100] [480 100])
+        bent (assoc arrow :arc (arrows/fit-arc-sweep arrow -0.458))
+        drawing (assoc m/blank
+                       :nodes {1 {:pos [50 100] :elem :O} 2 {:pos [515 100] :elem :O}}
+                       :objects {3 bent 4 {:kind :text :pos [280 79] :text "H₂O" :text-anchor "middle"}})
+        [document scheme] (reactions/save-scheme drawing nil [{:reactants [[1]] :products [[2]] :arrows [3]
+                                                             :above [{:object 4}] :manual-map [[1 2]]}])]
+    (doseq [result [(cdxml/read (cdxml/write-for-transfer document))
+                    (chemdraw/read (cdx/read (chemdraw/write-binary document)))]
+            :let [tree (get-in result [:cdx-source :tree])
+                  group (first (filter arrow-curves/group? (source/objects tree)))
+                  step (first (filter #(= 0x800e (:tag %)) (source/objects tree)))]]
+      (is (= [3] (get-in result [:schemes scheme 0 :arrows])))
+      (is (= (get-in document [:schemes scheme]) (get-in result [:schemes scheme])))
+      (is (= "H2O" (get-in result [:objects 4 :text])))
+      (is (= [["H" 0] ["2" 32] ["O" 0]] (mapv (juxt :text :face) (get-in result [:objects 4 :runs]))))
+      (is (= 1 (count (filter #(= :arrow (:kind %)) (vals (:objects result))))))
+      (is (= (vec (arrow-curves/carrier-ids group)) (native-reactions/native-ids step :arrows)))
+      (is (near? -0.458 (get-in result [:objects 3 :arc :angle]))))))
+
+(deftest projected-arrow-controls-outside-native-range-report-an-export-error
+  (let [arrow (editor/arrow-draft :equilibrium [33000 100] [33400 100])
+        document (assoc m/blank :objects {1 (assoc arrow :arc (arrows/fit-arc-sweep arrow -0.458))})]
+    (is (thrown-with-msg? js/Error #"beyond ChemDraw's coordinate range"
+                          (chemdraw/write-binary document)))
+    (is (thrown-with-msg? js/Error #"beyond ChemDraw's coordinate range"
+                          (cdxml/write-for-transfer document)))))
 
 (deftest native-curve-edits-take-precedence-over-the-saved-original
   (let [arrow (editor/arrow-draft :normal [100 140] [500 140])
@@ -921,6 +966,29 @@
       (is (near? 0.4 rise)))
     (doseq [index [0 3]]
       (is (< 395 (curves/length (nth native index)) 397)))))
+
+(deftest precise-shallow-bends-retain-all-curve-points-after-chemdraw-resave
+  (let [filename "precise-shallow-bends"
+        authored (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" filename ".cdxml") "utf8"))
+        tree (cdx/read (fs/readFileSync (str "test/fixtures/native/" filename ".cdx")))
+        saved (chemdraw/read tree)
+        curve-points (fn [tree]
+                       (vec (for [curve (source/objects tree) :when (= 0x8008 (:tag curve))]
+                              (mapv #(cdx/read-point (vec %)) (partition 8 (drop 2 (get-in curve [:properties 0xa23])))))))
+        before (curve-points (get-in authored [:cdx-source :tree]))
+        after (curve-points tree)
+        delta (v/displacement (ffirst before) (ffirst after))
+        arrows #(into {} (filter (comp #{:arrow} :kind val)) (:objects %))
+        roles #(select-keys (first (mapcat val (:schemes %))) [:reactants :products :arrows :above :manual-map])]
+    (is (= 8 (count before) (count after)))
+    (is (= 84 (reduce + (map count before)) (reduce + (map count after))))
+    (is (= after (mapv (fn [points] (mapv #(v/translate % delta) points)) before)))
+    (is (= 3 (count (arrows authored)) (count (arrows saved))))
+    (doseq [[id original] (arrows authored)]
+      (is (= (get-in original [:arc :angle]) (get-in saved [:objects id :arc :angle]))))
+    (is (= (roles authored) (roles saved)))
+    (is (= 2 (count (:bonds authored)) (count (:bonds saved))))
+    (is (= [["H" 0] ["2" 32] ["O" 0]] (mapv (juxt :text :face) (get-in saved [:objects 10 :runs]))))))
 
 (deftest circular-equilibrium-shafts-and-heads-on-native-controls
   (doseq [[name arms full-shaft-limit full-head-limit]

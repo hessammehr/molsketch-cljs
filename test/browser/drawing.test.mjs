@@ -24257,12 +24257,23 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   });
   const original = await size();
   near(original[1], 0.4, 0.01);
+  const checkCDXML = source => {
+    const native = new DOMParser().parseFromString(source, "application/xml");
+    assert.equal(native.getElementsByTagName("curve").length, 2);
+    assert.equal(native.getElementsByTagName("arrow").length, 0);
+  };
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await tools.getByText("File", { exact: true }).click();
+  await tool("Copy for ChemDraw");
+  await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
+  checkCDXML(await page.evaluate(() => navigator.clipboard.readText()));
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByText("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const buffer = await readFile(await download.path());
+    if (format === "cdxml") checkCDXML(buffer.toString());
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await shaft.waitFor({ state: "detached" });

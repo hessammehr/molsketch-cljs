@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.curves :as curves]
+            [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
@@ -14,13 +15,10 @@
 
 (def axis-keys [:center :major :minor])
 
-(defn- native-point? [point]
-  (and (= 2 (count point)) (every? #(<= -32768 % (- 32768 (/ 1 65536))) point)))
-
 (defn- fitting-frame [{:keys [center] :as arc}]
-  (when (and arc (native-point? center))
+  (when (and arc (cdx/point-in-range? center))
     ;; Reversing both axes represents the same ellipse with a shifted phase.
-    (first (filter #(every? native-point? ((juxt :major :minor) %))
+    (first (filter #(every? cdx/point-in-range? ((juxt :major :minor) %))
                    [arc (reduce (fn [arc key]
                                   (update arc key #(v/translate center (v/displacement % center))))
                                 arc [:major :minor])]))))
@@ -72,7 +70,7 @@
 
 (defn export-arc [{:keys [from to arc arrow-type] :as arrow}]
   (when (and arc (not (zero? (:angle arc))))
-    (when-not (every? native-point? [from to])
+    (when-not (every? cdx/point-in-range? [from to])
       (throw (ex-info "This arrow extends beyond ChemDraw's coordinate range. Save an editable drawing or SVG." {})))
     (if-let [native (native-arc arrow)]
       {:arc native}

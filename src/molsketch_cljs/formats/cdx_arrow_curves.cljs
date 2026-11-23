@@ -115,6 +115,8 @@
 (defn- packed-path [path]
   (let [start (ffirst path) end (peek (peek path))
         points (concat [start start] (mapcat rest path) [end])]
+    (when-not (every? cdx/point-in-range? points)
+      (throw (ex-info "This arrow extends beyond ChemDraw's coordinate range. Save an editable drawing or SVG." {})))
     (into (cdx/bytes (count points) 2) (mapcat cdx/point) points)))
 
 (defn- unpacked-path [curve]
@@ -179,7 +181,7 @@
             move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
         ;; Collapse the group only if every visible curve still agrees with a
         ;; single transform. Independent native edits keep their own geometry.
-        (when (and (= :arrow (:kind arrow)) (or (curve-pair? arrow) (bezier? arrow) (curved-retrosynthetic? arrow))
+        (when (and (= :arrow (:kind arrow)) (or (:arc arrow) (curve-pair? arrow) (bezier? arrow))
                    (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
                    (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
                    (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)

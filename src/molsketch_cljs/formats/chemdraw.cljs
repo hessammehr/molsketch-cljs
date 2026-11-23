@@ -1296,7 +1296,7 @@
                                          0x301 (cdx/bytes (color-id resources color) 2)}}]
                (if (seq (m/bracket-crossings object)) (write-bracket-label document resources graphic object) graphic))
     :arrow (let [curved? (or (:control object) (:beziers object))
-                 {:keys [arc tag]} (arc/export-arc object)
+                 {:keys [arc tag]} (when-not ((:projected-arrows resources #{}) id) (arc/export-arc object))
                  controls (:outer-controls object)
                  points (when curved? (vec (concat [(:from controls (:from object))]
                                                    (mapcat #(take 3 %) (arrows/path object))
@@ -1347,6 +1347,9 @@
           (update :children #(into (filterv (complement arc/tagged?) %) (:children generated)))
           (update :properties #(merge (apply dissoc % managed) properties))))))
 
+(defn- arc-needs-curve? [arrow]
+  (and (some-> arrow :arc :angle abs pos?) (nil? (arc/native-arc arrow))))
+
 (defn- transferable-arrow-curves [document]
   (let [{:keys [baseline tree]} (:cdx-source document)]
     (into {} (filter (fn [[id arrow]]
@@ -1355,7 +1358,8 @@
                             edited? #(or (arrow-curves/group? (get-in tree (:cdx-path arrow)))
                                          (not= before arrow)
                                          (not= (drawing/style baseline before) (drawing/style document arrow)))]
-                        (or (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
+                        (or (arc-needs-curve? arrow)
+                            (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
                             (and (or (arrow-curves/custom-bezier? arrow) (arrow-curves/curved-retrosynthetic? arrow)
                                      (and pair? (or (not= 1 (:equilibrium-ratio arrow 1))
                                                     (arrow-curves/elliptical-pair? arrow))))
@@ -1384,8 +1388,8 @@
       (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (curved %))
                   (or (not= 1 (:equilibrium-ratio % 1)) (arrow-curves/elliptical-pair? %))) objects)
       (conj "ChemDraw may redraw the shafts of unchanged native equilibrium curves. Use SVG for the alignment shown in Molsketch.")
-      (some #(and (not (curved %)) (some-> % :arc :angle abs pos?) (nil? (arc/native-arc %))) objects)
-      (conj "Some arrows use a fitted curve within ChemDraw's coordinate range. Molsketch restores the original curve on reopen."))))
+      (some #(and (not (arrow-curves/curve-pair? %)) (arc-needs-curve? %)) curved)
+      (conj "Arrows outside ChemDraw’s arc range open as editable curve groups. Molsketch restores the original bend."))))
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
@@ -1966,7 +1970,7 @@
 
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
-  [document]
+  [document & [projected-arrows]]
   (let [document (m/retain-tetrahedral-orders document)
         single-source? (empty? (:cdx-imports document))
         document (cond-> document
@@ -1978,7 +1982,8 @@
                                (decorations/attachments tree))
         annotations (drawing/stereo-label-layouts document)
         descriptors (drawing/cip-label-layouts document)
-        resources (export-resources document (or tree (empty-tree document)) (merge annotations descriptors))
+        resources (assoc (export-resources document (or tree (empty-tree document)) (merge annotations descriptors))
+                         :projected-arrows (or projected-arrows #{}))
         tree (:tree resources)
         baseline (or baseline m/blank)
         cut-ids (cut-fragment-ids tree document baseline)
@@ -2047,7 +2052,7 @@
         (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
-(defn write [document]
+(defn write [document & [projected-arrows]]
   (let [document (drawing/with-artwork-placeholders document)
         {:keys [tree baseline ring-fill-graphics reoriented-reaction-maps? ignored-reaction-steps ignored-mechanism-steps]} (:cdx-source document)
         output (if (and tree (not-any? (:cdx-source document) [:partial? :restored-reaction-roles?])
@@ -2055,12 +2060,11 @@
                         (= baseline (dissoc document :cdx-source)))
                  (cond-> (stereo/normalize-tree tree)
                    reoriented-reaction-maps? (reactions/write-map-order document))
-                 (write-edited document))]
+                 (write-edited document projected-arrows))]
     (reactions/without-inferred-steps output (into (or ignored-reaction-steps #{}) ignored-mechanism-steps))))
 
-(defn- project-arrow-curves [tree document]
-  (let [curves (transferable-arrow-curves document)
-        objects (:objects document)]
+(defn- project-arrow-curves [tree document curves]
+  (let [objects (:objects document)]
     (if (and (empty? curves) (not-any? arrow-curves/group? (source/objects tree))) tree
       (let [last-id (volatile! (source/maximum-id tree))
             fresh-id #(vswap! last-id inc)
@@ -2146,11 +2150,12 @@
   "Encode editable chemistry with the native drawing program's display conventions."
   [document]
   (let [document (decorations/project-electrons document)
-        tree (-> (write document)
+        curves (transferable-arrow-curves document)
+        tree (-> (write document (set (keys curves)))
                  (decorations/write-triplets document)
                  (circular/write-order-review document)
                  bond-display/project
-                 (project-arrow-curves document)
+                 (project-arrow-curves document curves)
                  (project-reaction-chords document)
                  (label-margins/project document))
         tree (if (:xml-original tree) tree (reactions/write-route-witnesses tree document))
