@@ -17318,6 +17318,95 @@ test("steer an attached ring around an isolated atom during the same drag", asyn
   }
 });
 
+test("drag a new ring from blank space onto an exposed bond or atom", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 360, height: 700 } });
+  const status = page.getByRole("status");
+  const drop = kind => canvas.locator(`[data-ring-drop-target="${kind}"]`);
+  const move = async (x, y) => page.mouse.move(...await point([x, y]), { steps: 4 });
+  const save = format => saveChainFixture(page, tools, "drag-ring-onto-seam", format);
+  await tool("Benzene");
+  await click(168, 236);
+  await countBonds(6);
+  const benzene = await lineGeometry(canvas);
+  await tool("5-ring");
+
+  await move(168, 325);
+  await page.mouse.down();
+  await move(168, 205);
+  await status.getByText(/This side of the bond already bounds a ring/).waitFor();
+  await canvas.locator("[data-ring-occupied-side]").waitFor();
+  await page.mouse.up();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), benzene);
+
+  const aimAtSeam = async () => {
+    await move(168, 125);
+    await page.mouse.down();
+    await countBonds(11);
+    await move(168, 205);
+    await countBonds(10);
+    await drop("bonds").waitFor();
+    await status.getByText(/Release to fuse/).waitFor();
+  };
+  await aimAtSeam();
+  await page.keyboard.down("Alt");
+  await drop("bonds").waitFor({ state: "detached" });
+  await countBonds(11);
+  await page.keyboard.up("Alt");
+  await drop("bonds").waitFor();
+  await countBonds(10);
+  await move(223, 156);
+  await drop("bonds").waitFor({ state: "detached" });
+  await countBonds(11);
+  await move(168, 205);
+  await drop("bonds").waitFor();
+  await countBonds(10);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), benzene);
+
+  await aimAtSeam();
+  await screenshot(page, "new-ring-fusion-preview.png");
+  await page.mouse.up();
+  await countBonds(10);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, benzene.length), benzene);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+
+  // A benzene carbon has room for a link, so the same gesture attaches the
+  // next ring by a bond. The already fused pentagon stays fixed.
+  const fused = await lineGeometry(canvas);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "3-membered ring", exact: true }).click();
+  await move(295, 236);
+  await page.mouse.down();
+  await move(204, 236);
+  await drop("nodes").waitFor();
+  await status.getByText(/Release to link by a bond/).waitFor();
+  await countBonds(14);
+  await page.mouse.up();
+  await countBonds(14);
+  const attached = await lineGeometry(canvas);
+  assert.deepEqual(attached.slice(0, fused.length), fused);
+  const identity = "c1cc2c(c(C3CC3)c1)CCC2";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(10);
+  assert.deepEqual(await lineGeometry(canvas), fused);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(14);
+  assert.deepEqual(await lineGeometry(canvas), attached);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(14);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("keep one ring at an occupied outline and fuse on the clear side", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

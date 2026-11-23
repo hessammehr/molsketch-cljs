@@ -1240,12 +1240,13 @@
                                      "Branch rotated"))
       :else state)))
 
-(defn ring-target [state point]
-  (let [doc (document state)
-        radius (pointer-radius (:view state))
-        atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
-    (or (when-let [id (visible-atom-at doc point atom-radius :pick)] [:nodes id])
-        (when-let [id (visible-bond-at doc point radius)] [:bonds id]))))
+(defn ring-target
+  ([state point] (ring-target (document state) (:view state) point))
+  ([doc view point]
+   (let [radius (pointer-radius view)
+         atom-radius (min (* 0.6 radius) (* 0.22 (get-in doc [:style :bond-length])))]
+     (or (when-let [id (visible-atom-at doc point atom-radius :pick)] [:nodes id])
+         (when-let [id (visible-bond-at doc point radius)] [:bonds id])))))
 
 (defn template-target [{:keys [import-source join-kind snap? snap-after-drop? branch share-atom?]} hit modifiers]
   (let [kind (first hit)]
@@ -2623,16 +2624,21 @@
          :alternating alternating? :message nil))
 
 (defn ring-options [state {:keys [base target start]} point modifiers]
-  (let [[kind id] target
+  (let [view (:view state)
+        moved? (> (v/distance start point) (/ 3 (:zoom view)))
+        drop-target (when (and moved? (not (or target (:alt modifiers))))
+                      (ring-target base view point))
+        [kind id] (or target drop-target)
         size (:ring-size state 6)
-        options {:size size :alternating? (or (:alternating state) (:shift modifiers))
-                 :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers)}
-        origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
-        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))
-        angle (when moved? (v/angle (v/displacement origin point)))
-        angle (when angle (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30)))))]
+        options (cond-> {:size size :alternating? (or (:alternating state) (:shift modifiers))
+                         :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers)}
+                  drop-target (assoc :drop-target drop-target))
+        angle (when (and moved? (not drop-target))
+                (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
+                      angle (v/angle (v/displacement origin point))]
+                  (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30))))))]
     (case kind
-      :bonds (assoc options :bond id :side (when moved? (construction/side-toward base id point)))
+      :bonds (assoc options :bond id :side (when moved? (construction/side-toward base id (if drop-target start point))))
       :nodes (assoc options (ring-atom-option state base id) id :angle angle)
       (let [radius (construction/ring-radius size (get-in base [:style :bond-length]))]
         (assoc options :at (v/translate start (v/rotate-degrees [(- radius) 0] (or angle 0))) :angle angle)))))
@@ -3125,11 +3131,11 @@
                                (cond-> result (and join (not= base (:document result))) (assoc :connect-to join)))))))
 
 (defn- preview-ring-drag [state {:keys [base ring-preview-key] :as gesture} point modifiers]
-  (let [options (ring-options state gesture point modifiers)
+  (let [{:keys [drop-target] :as options} (ring-options state gesture point modifiers)
         key [options (:drawing-colour state)]]
     (if (= ring-preview-key key) state
-      (preview-construction (assoc-in state [:gesture :ring-preview-key] key)
-                            #(construction/ring base options)))))
+      (preview-construction (update state :gesture assoc :ring-preview-key key :ring-drop-target drop-target)
+                            #(construction/ring base (dissoc options :drop-target))))))
 
 (defn- preview-mark-move [state edit]
   (try

@@ -1307,6 +1307,10 @@
    (when existing-bond
      [:g {:data-existing-bond-target existing-bond}
       (bond-highlight document existing-bond "#A86B00")])
+   (let [{:keys [ring-drop-target preview]} (:gesture state)]
+     (when (and preview ring-drop-target)
+       [:g {:data-ring-drop-target (name (first ring-drop-target)) :aria-hidden true}
+        (item-highlight document ring-drop-target zoom false)]))
    (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -3398,16 +3402,24 @@
                (str title (if (:gesture state) " · Release to draw" " · Drag to draw")
                     (if (= shape :rectangle) " · Shift makes a square" " · Shift makes a circle")
                     " · Option/Alt draws from the centre")))
-    :ring (let [{:keys [error link replaced-hydrogens]} (or (:gesture state) (:ring-preview state))]
+    :ring (let [{:keys [error mode link attachment target ring-drop-target replaced-hydrogens]}
+                (or (:gesture state) (:ring-preview state))]
             (or error
-                (str (if (= :ring (get-in state [:gesture :mode]))
-                       (str (:ring-size state 6) "-membered ring · Release to place · [ / ] adjusts size")
+                (str (if (= :ring mode)
+                       (str (case (first ring-drop-target)
+                              :bonds "Release to fuse"
+                              :nodes (if attachment "Release to link by a bond" "Release to share this atom")
+                              (str (:ring-size state 6) "-membered ring · Release to place"
+                                   (when-not target " · Drag onto a bond or atom to attach")))
+                            (when ring-drop-target " · Alt keeps it free")
+                            " · [ / ] resizes")
                        (case (first (:hover state))
                        :bonds "Click to fuse along this bond · Drag across it to choose the side"
                        :nodes (if link "Click to attach by a single bond · Drag to set direction"
                                 "Click to share this atom · Drag to set the angle")
                        (str (:ring-size state 6) "-membered ring"
-                            (when (:alternating state) " with alternating bonds") " · Click to place at the pointer")))
+                            (when (:alternating state) " with alternating bonds")
+                            " · Click to place or drag onto a bond or atom")))
                      (hydrogen-replacement-note replaced-hydrogens))))
     :bridge (let [{:keys [document link? error replaced-hydrogens]} (editor/bridge-preview state)
                   path (if link? "link" "bridge")]
