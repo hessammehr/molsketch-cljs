@@ -599,30 +599,35 @@
                                [document [first-id]] (map-indexed vector (rest points)))]
     {:document document :atoms ids}))
 
-(defn- chain-obstacles [before {:keys [document atoms]}]
-  (let [bonds (remove (:bonds before) (keys (:bonds document)))
+(defn- chain-obstacles [before {:keys [atoms] draft :document} document]
+  (let [source (cond-> before
+                 (not (identical? (:nodes draft) (:nodes document)))
+                 (assoc :nodes (select-keys (:nodes document) (keys (:nodes before))))
+                 (not (identical? (:objects before) (:objects document)))
+                 (assoc :objects (:objects document)))
+        bonds (remove (:bonds before) (keys (:bonds document)))
         position #(get-in document [:nodes % :pos])
         edges (mapv #(mapv position (m/ends (get-in document [:bonds %]))) bonds)
         width (:line-width (drawing/style document nil))
         radius (/ width 2)
         anchors (into #{} (filter (:nodes before)) [(first atoms) (peek atoms)])
         new-atoms (map position (remove anchors atoms))
-        colliding-atoms (atoms-on-edges before edges anchors radius)
+        colliding-atoms (atoms-on-edges source edges anchors radius)
         strokes (for [id bonds
                       :let [[a b] (m/ends (get-in document [:bonds id]))
                             axis (drawing/visible-bond-axis document a b width)]
                       :when axis]
                   [axis radius])]
-    {:chain-edges edges :crossing-bonds (crossing-bonds before edges nil new-atoms radius)
+    {:document source :chain-edges edges :crossing-bonds (crossing-bonds source edges nil new-atoms radius)
      :colliding-atoms colliding-atoms
-     :overlapping-labels (drawing/atom-labels-across before strokes anchors)
-     :overlapping-artwork (drawing/foreground-artwork-across before strokes)}))
+     :overlapping-labels (drawing/atom-labels-across source strokes anchors)
+     :overlapping-artwork (drawing/foreground-artwork-across source strokes)}))
 
-(defn- choose-chain [document {:keys [atom join alternate? allow-crossings? allow-overlap?]} paths]
+(defn- choose-chain [document {:keys [atom join alternate? allow-crossings? allow-overlap?]} paths preview]
   (let [candidate (fn [points]
                     (let [result (add-chain-path document atom join points)
                           {:keys [crossing-bonds colliding-atoms overlapping-labels overlapping-artwork] :as obstacles}
-                          (chain-obstacles document result)
+                          (chain-obstacles document result (preview (:document result)))
                           skeleton? (or (seq crossing-bonds) (seq colliding-atoms))
                           labels? (seq overlapping-labels)
                           artwork? (seq overlapping-artwork)
@@ -642,13 +647,13 @@
       (throw (ex-info error {:chain-collision obstacles})))
     result))
 
-(defn- fitted-chain [document start {:keys [atom join bonds flip?] :as options}]
+(defn- fitted-chain [document start {:keys [atom join bonds flip?] :as options} preview]
   (let [end (get-in document [:nodes join :pos])
         phase (if (some? flip?) flip? (preferred-join-flip? document start atom join bonds))
         phases (cond-> [phase] (and (> bonds 1) (nil? flip?)) (conj (not phase)))]
-    (choose-chain document options (map #(fit-chain (chain-points start bonds 1 0 %) end) phases))))
+    (choose-chain document options (map #(fit-chain (chain-points start bonds 1 0 %) end) phases) preview)))
 
-(defn- open-chain [document start {:keys [atom bonds angle flip? auto-flip? allow-crossings? allow-overlap?] :as options}]
+(defn- open-chain [document start {:keys [atom bonds angle flip? auto-flip? allow-crossings? allow-overlap?] :as options} preview]
   (let [phase (if (some? flip?) flip? (preferred-flip? document atom angle))
         layout (assoc options :flip? phase)
         layouts (cond-> [layout]
@@ -658,24 +663,26 @@
         points (fn [{:keys [angle flip?]}] (chain-points start bonds length angle flip?))]
     (if (and allow-crossings? allow-overlap? (not auto-flip?))
       (add-chain-path document atom nil (points layout))
-      (choose-chain document options (map points layouts)))))
+      (choose-chain document options (map points layouts) preview))))
 
 (defn chain
-  "Build a regular zigzag from a point or existing atom, fitting it to the optional endpoint atom."
-  [document {:keys [at atom bonds join] :as options}]
-  (when-not (and (js/Number.isInteger bonds) (<= 1 bonds max-chain-bonds))
-    (throw (ex-info "A chain needs between 1 and 128 bonds" {})))
-  (when (and atom (not (get-in document [:nodes atom])))
-    (throw (ex-info "The chain's starting atom is missing" {})))
-  (when (and join (or (= atom join) (not (get-in document [:nodes join]))))
-    (throw (ex-info "The chain's endpoint must be another existing atom" {})))
-  (let [start (if atom (get-in document [:nodes atom :pos]) at)
-        {:keys [atoms] :as result}
-        (if join
-          (fitted-chain document start options)
-          (open-chain document start (merge {:angle 0} options)))]
-    (assoc result :selection (into (set/difference (m/all-items (:document result)) (m/all-items document))
-                                   (map #(vector :nodes %) atoms)))))
+  "Build a regular zigzag, optionally fitting it to an endpoint atom.
+  Preview the surrounding layout for clearance while returning the chosen chain edit."
+  ([document options] (chain document options identity))
+  ([document {:keys [at atom bonds join] :as options} preview]
+   (when-not (and (js/Number.isInteger bonds) (<= 1 bonds max-chain-bonds))
+     (throw (ex-info "A chain needs between 1 and 128 bonds" {})))
+   (when (and atom (not (get-in document [:nodes atom])))
+     (throw (ex-info "The chain's starting atom is missing" {})))
+   (when (and join (or (= atom join) (not (get-in document [:nodes join]))))
+     (throw (ex-info "The chain's endpoint must be another existing atom" {})))
+   (let [start (if atom (get-in document [:nodes atom :pos]) at)
+         {:keys [atoms] :as result}
+         (if join
+           (fitted-chain document start options preview)
+           (open-chain document start (merge {:angle 0} options) preview))]
+     (assoc result :selection (into (set/difference (m/all-items (:document result)) (m/all-items document))
+                                    (map #(vector :nodes %) atoms))))))
 
 (defn- linker-frame [document node ends elements flip?]
   (let [[from to] (mapv #(get-in document [:nodes % :pos]) ends)
@@ -715,7 +722,7 @@
                 (let [shell (linker-frame document (assoc node :label label) ends elements flip?)
                       folded (m/edit-atom with-ports id shell)
                       [expanded members] (abbreviations/expand-with-members folded id)
-                      obstacles (chain-obstacles before {:document expanded :atoms (conj (into [a] (sort members)) b)})]
+                      obstacles (chain-obstacles before {:document expanded :atoms (conj (into [a] (sort members)) b)} expanded)]
                   (when-not (some (comp seq obstacles) [:crossing-bonds :colliding-atoms :overlapping-labels :overlapping-artwork])
                     (m/retain-aromatic folded))))]
       (or (fit flip?) (fit (not flip?))

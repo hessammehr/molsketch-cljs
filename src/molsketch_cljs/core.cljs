@@ -1334,13 +1334,14 @@
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds overlapping-artwork overlapping-labels enclosed-atoms occupied-face template-edges
-                     chain-edges colliding-atoms]}
+                     chain-edges colliding-atoms] collision-document :document}
               (or (get-in state [:gesture :chain-collision])
                   (get-in state [:gesture :ring-collision])
                   (get-in state [:gesture :join-preview :ring-collision])
                   (get-in state [:ring-preview :ring-collision])
                   (get-in state [:template-preview :ring-collision]))]
-     (let [colour "#A86B00"
+     (let [document (or collision-document document)
+           colour "#A86B00"
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
        [:g {(if chain-edges :data-chain-preview :data-ring-preview) "blocked" :stroke colour}
         (when occupied-face

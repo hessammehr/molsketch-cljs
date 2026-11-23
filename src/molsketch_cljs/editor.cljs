@@ -2613,8 +2613,14 @@
         (catch :default error {:error (.-message error)})))))
 
 (defn build-chain [document options]
-  (update (construction/chain document options) :document
-          #(drawing/reflow-imported-labels document % (keep options [:atom :join]))))
+  (let [ends (keep options [:atom :join])
+        labels #(drawing/reflow-imported-labels document % ends)
+        preview (if (and (seq ends) (some :follow-participants? (mapcat val (:schemes document))))
+                  (comp (partial reaction-geometry/follow-edited-participants document)
+                        (partial mechanism-arrows/reflow-edited-ink document)
+                        labels)
+                  identity)]
+    (update (construction/chain document options preview) :document labels)))
 
 (defn- chain-options [gesture point modifiers]
   (let [{:keys [base target start view]} gesture

@@ -20007,6 +20007,7 @@ test("draw bonds and chains past a covered oxygen without joining it", async t =
   const panel = await dropTemplatePanel(page, canvas, target, 20, 12);
   const position = await panel.getAttribute("transform");
   const ready = canvas.locator("[data-connect-to]");
+  const blocked = canvas.locator('[data-bond-preview="blocked"]');
   const save = format => saveChainFixture(page, tools, "visible-chain-join", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const start = async (brush, from, to) => {
@@ -20022,8 +20023,15 @@ test("draw bonds and chains past a covered oxygen without joining it", async t =
   ];
   for (const [brush, from, to, bonds, free] of cases) {
     await start(brush, from, to);
+    if (brush === "Bond") {
+      await blocked.waitFor();
+      await countBonds(0);
+      await ready.waitFor({ state: "detached" });
+      await page.keyboard.down("Alt");
+    }
     await countBonds(bonds);
     await page.mouse.up();
+    if (brush === "Bond") await page.keyboard.up("Alt");
     assert.equal(await identity(), free, `${brush} toward ${to.join(", ")}`);
     assert.equal(await panel.getAttribute("transform"), position);
     await canvas.press("ControlOrMeta+z");
@@ -35107,6 +35115,101 @@ test("move a selected fused reaction intermediate by its shared bond without str
       await follow.waitFor();
       assert.equal(await follow.getAttribute("aria-pressed"), "true");
     }
+  }
+});
+
+test("route an attached chain after moving the step's caption clear", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [240, 420, 690]) await click(x, 300);
+  await countBonds(18);
+  await tool("Arrow");
+  for (const x of [240, 420]) await drag([x, 300], [x === 240 ? 420 : 690, 300]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoints = await shafts.evaluateAll(paths => paths.map(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  assert.equal(midpoints.length, 2);
+
+  const condition = "Add reagent slowly while stirring and allow it to cool";
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  await tool("Text");
+  for (const [i, text] of [condition, "Heat"].entries()) {
+    await page.mouse.click(...midpoints[i]);
+    await entry.fill(text);
+    await entry.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+  }
+  const caption = canvas.getByText(condition, { exact: true });
+  const nextCaption = canvas.getByText("Heat", { exact: true });
+  const oldCaption = await caption.boundingBox();
+  const stationaryCaption = await nextCaption.boundingBox();
+  const original = await lineGeometry(canvas);
+  const start = await point([438, 269]);
+  const end = await point([438, 175]);
+  const startChain = async () => {
+    await tool("Chain");
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 8 });
+  };
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await page.mouse.up();
+    await countBonds(18);
+  };
+  await startChain();
+  await countBonds(21);
+  const preferred = (await lineGeometry(canvas)).slice(original.length);
+  const outside = await lineEnd(canvas, -2, 2);
+  const preview = await caption.boundingBox();
+  assert.ok(preview.y + preview.height < end[1]);
+  assert.deepEqual(await nextCaption.boundingBox(), stationaryCaption);
+  await cancel();
+  assert.deepEqual(await caption.boundingBox(), oldCaption);
+
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, outside, 5, 5, false);
+  const panelPosition = await panel.getAttribute("transform");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "before-chain-clear-of-linked-caption", "svg");
+  }
+  await startChain();
+  await countBonds(21);
+  const alternate = (await lineGeometry(canvas)).slice(original.length);
+  assert.deepEqual(alternate[0], preferred[0]);
+  assert.notDeepEqual(alternate[1], preferred[1]);
+  alternate.forEach((line, i) => near(bondLength(line), bondLength(preferred[i])));
+  assert.equal(await panel.getAttribute("transform"), panelPosition);
+  await page.keyboard.down("Shift");
+  const blocked = canvas.locator('[data-chain-preview="blocked"]');
+  await blocked.locator("[data-chain-artwork]").waitFor();
+  assert.equal(await blocked.locator("[data-chain-artwork]").count(), 1);
+  await countBonds(18);
+  await page.keyboard.up("Shift");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(21);
+  await screenshot(page, "chain-clear-of-linked-caption.png");
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.deepEqual(await caption.boundingBox(), oldCaption);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(21);
+  assert.deepEqual(await lineGeometry(canvas), [...original, ...alternate]);
+
+  const save = format => saveChainFixture(page, tools, "chain-clear-of-linked-caption", format);
+  const file = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const sample = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(sample);
+    await page.getByRole("status").getByText(`Opened ${sample.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    await caption.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>CCCc1ccccc1\nCCCc1ccccc1>>c1ccccc1");
   }
 });
 
