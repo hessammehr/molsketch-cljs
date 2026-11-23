@@ -898,14 +898,22 @@
     (not (or (covering-object document point item)
              (and (not= point ink) (covering-object document ink item))))))
 
+(defn- visible-bond-hit [document point radius]
+  (selection/bond-hit document point radius (partial exposed-bond-contact? document point)))
+
 (defn- visible-bond-at [document point radius]
-  (second (selection/bond-hit document point radius (partial exposed-bond-contact? document point))))
+  (second (visible-bond-hit document point radius)))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
+(defn- curve-pick [document point zoom]
+  (if-let [id (visible-atom-at document point (/ 7 zoom) :pick)]
+    {:item [:nodes id]}
+    (let [[_ id ink] (visible-bond-hit document point (/ 5 zoom))]
+      (when id {:item [:bonds id] :ink-point ink}))))
+
 (defn- curve-target [document point zoom]
-  (or (when-let [id (visible-atom-at document point (/ 7 zoom) :pick)] [:nodes id])
-      (when-let [id (visible-bond-at document point (/ 5 zoom))] [:bonds id])))
+  (:item (curve-pick document point zoom)))
 
 (defn- reaction-ring-target [document point]
   (when-let [id (first (ring-fills/at document point))]
@@ -2576,7 +2584,7 @@
 (defn- curve-contact [document point zoom type]
   (let [{site :point {:keys [item]} :anchor :as mark} (mechanism-arrows/mark-at document point zoom (= :fishhook type))]
     (or (when (and mark (not-any? #(covering-object document % item m/layerable-artwork?) [point site])) mark)
-        (let [[kind id :as item] (curve-target document point zoom)]
+        (let [{[kind id :as item] :item :keys [ink-point]} (curve-pick document point zoom)]
           (case kind
             :nodes (mechanism-arrows/atom-contact document item)
             :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
@@ -2584,10 +2592,14 @@
                          length (v/len-squared axis)]
                      (when (> length 1e-8)
                        (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
-                         (when (and (< 0 fraction 1)
-                                    (not (covering-object document (curves/interpolate a b fraction) item)))
-                           (mechanism-arrows/bond-contact document item ends fraction point)))))
+                         (when (< 0 fraction 1)
+                           (when-let [contact (mechanism-arrows/bond-contact document item ends fraction point)]
+                             (cond-> contact
+                               (covering-object document (:point contact) item) (assoc :visible-point ink-point)))))))
             nil)))))
+
+(defn curve-contact-point [contact]
+  (or (:visible-point contact) (:point contact)))
 
 (defn- curve-reaction-participant [document point zoom type]
   (when-let [ring (reaction-ring-target document point)]
@@ -2651,7 +2663,7 @@
   (let [tail (curve-contact document from zoom (:arrow-type arrow))
         head (curve-contact document to zoom (:arrow-type arrow))]
     (when (or tail head)
-      (let [contacts (into [] (keep :point) [tail head])
+      (let [contacts (into [] (keep curve-contact-point) [tail head])
             fit #(fit-snapped-curve document arrow {:from tail :to head} % bezier?)
             preferred (fit bend)]
         (assoc
@@ -2841,7 +2853,7 @@
                   :else (or (:document linked)
                             (reaction-geometry/update-arrow (mechanism-arrows/remember-electron-sites base updated)
                                                             id updated follow?)))]
-    (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
+    (update state :gesture assoc :preview preview :curve-contacts (when contact [(curve-contact-point contact)])
             :curve-error curve-error :curve-obstacles obstacles :reaction-link linked
             :drag-hint (cond bend-obstacles (str curve-error " · ⌘/Ctrl allows overlap")
                              (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"

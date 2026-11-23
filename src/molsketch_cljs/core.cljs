@@ -1346,12 +1346,13 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
-   (when-let [{[x y] :point :keys [atom mark dots radius]} curve-start]
+   (when-let [{:keys [atom mark dots radius]} curve-start]
      [:g {:data-curve-start (cond mark (name (:symbol mark)) atom "atom" :else "bond") :aria-hidden true}
       (cond
         mark (text-highlight (v/segment-box [(first dots) (peek dots)] radius) zoom nil "#367d80")
         atom (item-highlight document [:nodes atom] zoom false)
-        :else [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}])])
+        :else (let [[x y] (editor/curve-contact-point curve-start)]
+                [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}]))])
    (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
      ^{:key point}
      (let [blocked? (get-in state [:gesture :curve-error])]

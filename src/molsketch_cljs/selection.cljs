@@ -72,15 +72,17 @@
     (apply min-key #(v/distance-squared point %) (map #(v/closest-point-on-edge point %) edges))))
 
 (defn bond-hit
-  "Find the nearest bond stroke, optionally accepting only certain [bond, ink point] contacts."
+  "Return [distance bond ink-point] for the nearest accepted stroke."
   [document point radius & [accept?]]
   (reduce (fn [[nearest _ :as best] {:keys [id] :as outline}]
             (let [distance (outline-distance outline point nearest)]
-              (if (and distance (< distance nearest)
-                       (or (nil? accept?) (accept? id (outline-contact point distance outline))))
-                (let [hit [distance id]] (if (zero? distance) (reduced hit) hit))
+              (if (and distance (< distance nearest))
+                (let [ink (outline-contact point distance outline)]
+                  (if (or (nil? accept?) (accept? id ink))
+                    (let [hit [distance id ink]] (if (zero? distance) (reduced hit) hit))
+                    best))
                 best)))
-          [radius nil] (bond-outlines document true)))
+          [radius nil nil] (bond-outlines document true)))
 
 (defn bond-at [document point radius]
   (second (bond-hit document point radius)))

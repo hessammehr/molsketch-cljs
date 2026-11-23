@@ -25604,6 +25604,112 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   }
 });
 
+test("attach a mechanism arrow to the exposed stroke of a partly covered double bond", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const carbon = [500, 285], oxygen = [536, 285];
+  const save = format => saveChainFixture(page, tools, "partly-covered-carbonyl", format);
+  const startDrag = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 6 });
+  };
+  const gripPoint = locator => locator.evaluate(circle => {
+    const point = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const readDrawing = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const commands = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    const arrow = snapshot.objects.find(object => object.kind === "arrow");
+    assert.deepEqual(arrow.anchors.from.item, ["bonds", snapshot.bonds[0].id]);
+    assert.equal(arrow.anchors.to, undefined);
+    return arrow;
+  };
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  await tool("Select");
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  await canvas.getByText("O", { exact: true }).waitFor();
+  const strokes = await canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const middle = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [middle.x, middle.y];
+  }));
+  assert.equal(strokes.length, 2);
+  const exposed = strokes[1];
+  const centre = [exposed[0], (strokes[0][1] + exposed[1]) / 2];
+
+  const ready = canvas.locator('[data-curve-start="bond"]');
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...exposed);
+  await ready.waitFor();
+  await tool("Select");
+  await dropTemplatePanel(page, canvas, centre, 12, 1.25, false);
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...centre);
+  await ready.waitFor({ state: "detached" });
+  await page.mouse.move(...exposed);
+  await ready.waitFor();
+  near((await gripPoint(ready.locator("circle")))[1], exposed[1], 1);
+  const [x, y] = exposed;
+  const side = Math.sign(y - centre[1]);
+  const contact = canvas.locator("[data-curve-contact]");
+  await startDrag(exposed, [x + 58, y + side * 65]);
+  await contact.waitFor();
+  near((await gripPoint(contact))[1], y, 1);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await contact.waitFor({ state: "detached" });
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  assert.equal(await shaft.count(), 0);
+
+  await startDrag(exposed, [x + 58, y + side * 65]);
+  await contact.waitFor();
+  await page.mouse.up();
+  const first = await readDrawing();
+  const firstPath = await shaft.getAttribute("d");
+  assert.ok(first.anchors.from.fraction > 0.2 && first.anchors.from.fraction < 0.8);
+  await tool("Select");
+  const midpoint = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...midpoint);
+  const tail = canvas.locator('[data-arrow-handle=":from"]');
+  assert.ok(side * ((await gripPoint(tail))[1] - y) > 2, "the tail clears the exposed stroke");
+  await startDrag(await gripPoint(tail), [x - 6, y]);
+  await contact.waitFor();
+  near((await gripPoint(contact))[1], y, 1);
+  await page.mouse.up();
+  const updated = await readDrawing();
+  const updatedPath = await shaft.getAttribute("d");
+  assert.deepEqual(updated.to, first.to);
+  assert.ok(Math.abs(updated.anchors.from.fraction - first.anchors.from.fraction) > 0.1);
+  const waitPath = path => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, path);
+  await canvas.press("ControlOrMeta+z");
+  await waitPath(firstPath);
+  assert.deepEqual((await readDrawing()).anchors, first.anchors);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitPath(updatedPath);
+  assert.deepEqual((await readDrawing()).anchors, updated.anchors);
+  await screenshot(page, "partly-covered-carbonyl.png");
+
+  const outputs = [];
+  for (const format of ["svg", "cdxml", "cdx"]) outputs.push(await save(format));
+  for (const exported of outputs) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText("Opened " + exported.name, { exact: false }).waitFor();
+    await countBonds(1);
+    near((await readDrawing()).anchors.from.fraction, updated.anchors.from.fraction, 0.001);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=O");
+  }
+});
+
 test("reshape a short carbonyl arrow through overlapping grips and across the bond", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const carbon = [570, 285], oxygen = [570, 249];
