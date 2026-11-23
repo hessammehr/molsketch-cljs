@@ -27166,6 +27166,113 @@ test("erase a fast stroke without picking nearby bonds or arrow ink", async t =>
   }
 });
 
+test("erase an exposed bond through the dash gap of a foreground frame", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(745, 330);
+  await tool("5-ring");
+  await click(960, 330);
+  await countBonds(11);
+  await tool("Arrow");
+  await drag([745, 330], [960, 330]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const chemistry = await lineGeometry(canvas);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await (await openColours(tools, "Drawing colour")).getByRole("button", { name: "#3B7E88", exact: true }).click();
+  await drag([260, 290], [580, 475]);
+  const shape = canvas.locator("[data-shape]");
+  await shape.waitFor();
+  await tool("Select");
+  await page.mouse.click(...await point([260, 370]), { button: "right" });
+  const options = page.getByRole("menu", { name: "Shape options", exact: true });
+  await options.getByRole("menuitem", { name: "Use dashed outline", exact: true }).click();
+  await options.waitFor({ state: "detached" });
+
+  const crossing = (fraction, painted) => shape.evaluate((path, [fraction, painted]) => {
+    const { x, y, width } = path.getBBox();
+    for (let offset = 0; offset < 12; offset += 0.1) {
+      const at = x + fraction * width + offset;
+      if ([-0.65, 0, 0.65].every(delta =>
+        path.isPointInStroke(new DOMPoint(at + delta, y)) === painted)) {
+        const screen = new DOMPoint(at, y).matrixTransform(path.getScreenCTM());
+        return [screen.x, screen.y];
+      }
+    }
+    throw new Error("No crossing with the requested paint coverage");
+  }, [fraction, painted]);
+  const gap = await crossing(0.25, false);
+  const dash = await crossing(0.65, true);
+  await tool("Bond");
+  async function drawAcross([x, y], free = false) {
+    if (free) await page.keyboard.down("Alt");
+    await page.mouse.move(x, y - 23);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 23, { steps: 4 });
+    await page.mouse.up();
+    if (free) await page.keyboard.up("Alt");
+  }
+  await drawAcross(gap);
+  await countBonds(12);
+  await drawAcross(dash);
+  await status.getByText(/Bond would cross.*artwork/).waitFor();
+  assert.equal(await canvas.locator("[data-bond]").count(), 12);
+  await drawAcross(dash, true);
+  await countBonds(13);
+  const before = await lineGeometry(canvas);
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape])');
+  const arrow = await shaft.getAttribute("d");
+  await tool("Eraser");
+  await page.mouse.move(...gap);
+  const target = canvas.locator("[data-erase-target]");
+  await target.waitFor({ state: "attached" });
+  assert.equal(await target.getAttribute("data-erase-target"), "bonds");
+  await screenshot(page, "erase-through-frame-dash.png");
+  const sweep = async () => {
+    await page.mouse.move(gap[0], gap[1] - 8);
+    await page.mouse.down();
+    await page.mouse.move(gap[0], gap[1] + 8);
+    await countBonds(12);
+    assert.deepEqual(await lineGeometry(canvas), [...chemistry, before.at(-1)]);
+    await shape.waitFor();
+  };
+  await sweep();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(13);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await sweep();
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(13);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+
+  await page.mouse.move(...dash);
+  await canvas.locator('[data-erase-target="objects"] [data-shape-highlight]').waitFor();
+  await page.mouse.click(...dash);
+  await shape.waitFor({ state: "detached" });
+  await countBonds(12);
+  await canvas.press("ControlOrMeta+z");
+  await shape.waitFor();
+  const expected = await lineGeometry(canvas);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await saveChainFixture(page, tools, "dashed-frame-erase", format);
+    if (format === "cdxml") assert.equal((source.buffer.toString().match(/<step\b/g) ?? []).length, 1);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.ok(await shape.getAttribute("stroke-dasharray"));
+    const restored = await lineGeometry(canvas);
+    assert.equal(restored.length, expected.length);
+    restored.forEach((line, i) => line.forEach((value, j) => near(value, expected[i][j], 0.02)));
+    await shaft.waitFor({ state: "attached" });
+  }
+});
+
 test("pick arrowhead fill and target a bond through a dashed shaft", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

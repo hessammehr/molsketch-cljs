@@ -125,6 +125,30 @@
     (is (= [0 1] (selection/object-ink-hit doc [113 41] 1e-8)))
     (is (= [1e-8 nil] (selection/object-ink-hit doc [104 41] 1e-8)))))
 
+(deftest shape-dashes-and-filled-contours-agree-with-picking-and-clearance
+  (let [frame (assoc (shapes/from-corners :rectangle [0 0] [24 20])
+                     :dashed? true :style {:hash-spacing 4})
+        document (-> (assoc m/blank :nodes {1 {:pos [18 13]} 2 {:pos [18 27]}
+                                            3 {:pos [22 13]} 4 {:pos [22 27]}})
+                     (m/connect 1 2) (m/connect 3 4)
+                     (assoc-in [:objects 7] frame))
+        gap [22 20]
+        dash [18 20]
+        visible? (selection/sweep-visibility document [16 20] [24 20])
+        crossing (fn [doc x] (drawing/foreground-artwork-across doc [[[x 17] [x 23]]] 0.2))]
+    (is (= [:bonds 6] (editor/hit document gap 2)))
+    (is (= [:objects 7] (editor/hit document dash 2)))
+    (is (visible? [:bonds 6] [0.75 0.75]))
+    (is (not (visible? [:bonds 5] [0.25 0.25])))
+    (is (= #{} (crossing document 22)))
+    (is (= #{7} (crossing document 18)))
+    (is (= #{7} (crossing (assoc-in document [:objects 7 :filled?] true) 22))))
+  (let [oval (assoc (shapes/from-corners :oval [0 0] [20 20]) :filled? true)
+        document (assoc-in m/blank [:objects 1] oval)
+        contact #(drawing/foreground-artwork-across document [%] 0.2)]
+    (is (= #{} (contact [[1 1] [3 1]])))
+    (is (= #{1} (contact [[8 1] [12 1]])))))
+
 (deftest rear-artwork-sits-behind-native-ring-fills-through-interchange
   (let [shape (assoc (shapes/from-corners :rectangle [-8 -8] [28 28])
                      :filled? true :style {:color "#DAC5A0"})

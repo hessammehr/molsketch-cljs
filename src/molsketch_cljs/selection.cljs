@@ -1,6 +1,5 @@
 (ns molsketch-cljs.selection
   (:require [clojure.set :as set]
-            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
@@ -16,7 +15,7 @@
   (and (<= left x right) (<= top y bottom)))
 
 (defn- outline [vertices]
-  {:box (v/points-box vertices) :edges (v/polygon-edges vertices) :points vertices})
+  {:box (v/points-box vertices) :edges (v/polygon-edges vertices)})
 
 (def ^:private boundary-slop 1e-8)
 
@@ -166,22 +165,11 @@
     {:points points :box (v/points-box points)
      :segments (bound-segments (partition 2 1 points) 0)}))
 
-(defn- painted-ink [parts]
-  (let [polygons (into [] (comp (mapcat stroke/paint-polygons) (map outline)) parts)]
+(defn- painted-ink [regions]
+  (let [polygons (vec regions)]
     (when (seq polygons)
       {:polygons polygons
        :box (v/points-box (mapcat (fn [{[l t r b] :box}] [[l t] [r b]]) polygons))})))
-
-(defn- path-paint [{:keys [points]} closed? attrs dash-length]
-  (let [points (vec (dedupe points))
-        points (if (and closed? (seq points) (= (first points) (peek points))) (pop points) points)]
-    (when (> (count points) 1)
-      {:points points :closed? closed? :attrs attrs :dash-length dash-length})))
-
-(defn- shape-ink [object style path]
-  (let [[_ attrs] (shapes/artwork object style)]
-    (when-let [paint (path-paint path true attrs (when (:dashed? object) (:hash-spacing style)))]
-      (painted-ink [paint]))))
 
 (defn- object-picking [document]
   ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
@@ -193,20 +181,19 @@
                                                   :text (when-not (zero? (:rotation object 0))
                                                           (let [corners (drawing/caption-corners document object)]
                                                             [(conj corners (first corners))]))
-                                                  :shape [(curves/samples (shapes/path object style))]
                                                   :bracket (let [{:keys [polyline curves]} (brackets/geometry object)]
                                                              [(or polyline (curves/samples curves))])
                                                   (:svg-artwork :raster-artwork :math-formula)
                                                   (let [corners (shapes/corners object)] [(conj corners (first corners))])
                                                   nil)]
-                                 :when (or outlines (= :arrow kind))
+                                 :when (or outlines (#{:arrow :shape} kind))
                                  :let [labels (when (= :bracket kind)
                                                 (keep :box [(drawing/bracket-label document id object style)
                                                             (drawing/bracket-annotation document object)]))]]
                              (let [paths (into [] (keep sampled-path) outlines)
                                    ink (case kind
-                                         :arrow (delay (painted-ink (arrows/sampled-ink-paths object style)))
-                                         :shape (delay (shape-ink object style (first paths)))
+                                         :arrow (delay (painted-ink (drawing/arrow-paint-regions document object)))
+                                         :shape (delay (painted-ink (drawing/shape-paint-regions document object)))
                                          nil)]
                                [id {:paths paths :ink ink
                                     :label-boxes (mapv (fn [[a b]] (into a b)) labels)}])))]
@@ -216,7 +203,7 @@
 (defn box-distance [[left top right bottom] [x y]]
   (v/len [(max 0 (- left x) (- x right)) (max 0 (- top y) (- y bottom))]))
 
-(defn- arrow-distance [ink point limit]
+(defn- painted-distance [ink point limit]
   (let [{:keys [box polygons]} @ink]
     (when (and box (< (box-distance box point) limit))
       (reduce (fn [nearest polygon]
@@ -245,9 +232,7 @@
                    width (:line-width (drawing/style document object))
                    stroke (path-distance paths point limit (/ width 2) false)]
                (reduce min stroke (map #(box-distance % point) label-boxes)))
-    :arrow (arrow-distance (get-in (object-picking document) [id :ink]) point limit)
-    :shape (let [width (shapes/stroke-width object (drawing/style document object))]
-             (path-distance (get-in (object-picking document) [id :paths]) point limit (/ width 2) (:filled? object)))
+    (:arrow :shape) (painted-distance (get-in (object-picking document) [id :ink]) point limit)
     nil))
 
 (defonce ^:private front-objects-cache (js/WeakMap.))
@@ -316,9 +301,8 @@
             :when (inside-edges? boundary (curves/interpolate from to (* 0.5 (+ a b))))]
         [a b]))))
 
-(defn- path-sweep-outlines [path closed? attrs dash-length]
-  (when-let [paint (path-paint path closed? attrs dash-length)]
-    (map outline (stroke/paint-polygons paint))))
+(defn- path-sweep-outlines [{:keys [points]} attrs]
+  (map outline (stroke/paint-polygons {:points (vec (dedupe points)) :attrs attrs})))
 
 (defonce ^:private sweep-artwork-cache (js/WeakMap.))
 
@@ -329,7 +313,7 @@
       (:arrow :shape) (:polygons @ink)
       :bracket (let [stroke {:stroke (:color style) :stroke-width (:line-width style)}]
                  (concat (map (comp outline v/box-corners) label-boxes)
-                         (mapcat #(path-sweep-outlines % false stroke nil) paths)))
+                         (mapcat #(path-sweep-outlines % stroke) paths)))
       (:svg-artwork :math-formula) (if-let [painted (svg-artwork/painted-outline object)]
                                     (when (:box painted) [painted])
                                     [(frame)])
@@ -445,12 +429,12 @@
   (and box (every? #(inside-box? bounds %) (box-corners box))
        (let [nearby (filterv #(v/boxes-intersect? box (second %)) boundary)]
          (if (empty? nearby)
-           (inside? (-> polygons first :points first))
+           (inside? (ffirst (:contours (first polygons))))
            ;; Stroke pieces can overlap with opposite winding. Test each solid on its own.
-           (every? (fn [{:keys [box points]}]
-                     (and (inside? (first points))
+           (every? (fn [{:keys [box contours]}]
+                     (and (inside? (ffirst contours))
                           (or (not-any? #(v/boxes-intersect? box (second %)) nearby)
-                              (polygon/covered-by-lasso? [points] trace))))
+                              (polygon/covered-by-lasso? contours trace))))
                    polygons)))))
 
 (defn lasso [document polygon]

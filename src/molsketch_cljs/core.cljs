@@ -1207,9 +1207,9 @@
                        [:path (assoc attrs :d (str/join " " (map #(str "M" (drawing/points %) "Z") contours)))]
                        [:polygon (assoc attrs :points (drawing/points (shapes/corners object)))]))
                    :shape (let [[tag attrs] (shapes/artwork object (drawing/style document object))]
-                            [tag (-> attrs (dissoc :stroke-dasharray)
-                                     (assoc :fill "none" :stroke colour :stroke-width (/ 2 zoom)
-                                            :data-shape-highlight id))])
+                            [tag (cond-> (assoc attrs :fill "none" :stroke colour :data-shape-highlight id
+                                                :stroke-width (if erase? (max (/ 2 zoom) (:stroke-width attrs)) (/ 2 zoom)))
+                                   (not erase?) (dissoc :stroke-dasharray))])
                    nil))
       nil)))
 

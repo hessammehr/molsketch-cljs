@@ -1660,12 +1660,6 @@
       (path-ink-boxes (shapes/path object s) (/ (shapes/stroke-width object s) 2))
       (#{:shape :text :plus :bracket} kind) [(bounds document [] [id])])))
 
-(defn object-ink-regions [document id]
-  (let [{:keys [kind] :as object} (get-in document [:objects id])]
-    (if-some [outline (when (#{:svg-artwork :math-formula} kind) (svg-artwork/painted-outline object))]
-      (when (:box outline) [outline])
-      (mapv #(hash-map :box %) (object-ink-boxes document id)))))
-
 (defn- paint-region [points]
   (let [edges (v/polygon-edges points)]
     {:box (v/points-box points) :contours [points] :edges edges
@@ -1675,6 +1669,33 @@
   (for [part (arrows/sampled-ink-paths arrow (style document arrow))
         points (stroke/paint-polygons part)]
     (paint-region points)))
+
+(defonce ^:private shape-ink-cache (js/WeakMap.))
+
+(defn shape-paint-regions [document shape]
+  (let [s (style document shape)
+        cached (.get shape-ink-cache shape)]
+    (if (= s (:style cached))
+      (:regions cached)
+      (let [path (shapes/path shape s)
+            points (if (and (= :rectangle (:shape shape)) (empty? (:beziers shape))
+                            (not (pos? (:corner-radius shape 0))))
+                     (mapv first path)
+                     (vec (dedupe (butlast (curves/samples path)))))
+            [_ attrs] (shapes/artwork shape s)
+            paint {:points points :closed? true :attrs attrs
+                   :dash-length (when (:dashed? shape) (:hash-spacing s))}
+            regions (mapv paint-region (stroke/paint-polygons paint))]
+        (.set shape-ink-cache shape {:style s :regions regions})
+        regions))))
+
+(defn object-ink-regions [document id]
+  (let [{:keys [kind] :as object} (get-in document [:objects id])]
+    (if (= :shape kind)
+      (shape-paint-regions document object)
+      (if-some [outline (when (#{:svg-artwork :math-formula} kind) (svg-artwork/painted-outline object))]
+        (when (:box outline) [outline])
+        (mapv #(hash-map :box %) (object-ink-boxes document id))))))
 
 (defn plus-paint-regions [document mark]
   (for [line (rest (plus-artwork mark (style document mark)))
