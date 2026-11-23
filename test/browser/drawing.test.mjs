@@ -24902,7 +24902,11 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await fill.waitFor();
   await canvas.getByText("Step B", { exact: true }).waitFor();
   assert.equal(await shaft.getAttribute("d"), reshapedPath);
-  await click(320, 255);
+  const reopenedArrow = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.5).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...reopenedArrow);
   await open.click();
   await chooser.selectOption("1");
   assert.equal(await chooser.locator("option").count(), 2);
