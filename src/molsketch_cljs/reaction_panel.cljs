@@ -82,6 +82,7 @@
                              "Click the corresponding product atom"
                              "Click the corresponding reactant atom")
                  (and layout-offset (not= [0 0] layout-offset)) "Shifted to clear nearby artwork · Apply scheme to keep it"
+                 (= :step (:action member-preview)) (str "Click to select Step " (inc (:index member-preview)))
                  member-preview (if (= :move (:action member-preview))
                                   (case role
                                     :reactants "Click to make this molecule a reactant"
@@ -209,11 +210,12 @@
                :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
                :data-reaction-role (name slot)}])
      (when-let [{:keys [action entry]} member-preview]
-       (let [[left top right bottom] (arrange/bounds document (set (entry-items role entry)))
+       (let [slot (if (= :step action) :arrows role)
+             [left top right bottom] (arrange/bounds document (set (entry-items slot entry)))
              inset (/ 8 zoom)
              removing? (= :remove action)
              colour (if removing? "#A86B00"
-                        (some (fn [[slot _ colour]] (when (= slot role) colour)) role-controls))]
+                        (some (fn [[role _ colour]] (when (= slot role) colour)) role-controls))]
          [:rect {:x (- left inset) :y (- top inset) :width (+ (- right left) (* 2 inset))
                  :height (+ (- bottom top) (* 2 inset)) :rx (/ 4 zoom)
                  :stroke colour :fill (if removing? "none" colour) :fill-opacity 0.07

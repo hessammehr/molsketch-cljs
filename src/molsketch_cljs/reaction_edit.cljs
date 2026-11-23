@@ -300,14 +300,19 @@
     (case role
       :new-step
       (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))
-      (:reactants :products)
-      (if atom (update-step draft toggle-molecule base role atom)
-          (assoc draft :error "Click an exposed reactant or product molecule"))
-      (:above :below)
-      (cond
-        atom (update-step draft toggle-condition base role [:nodes atom])
-        object (update-step draft toggle-condition base role [:objects id])
-        :else (assoc draft :error "Click a caption or molecule"))
+      (:reactants :products :above :below)
+      (let [participant? (#{:reactants :products} role)
+            existing? (and object (some #(= id (:object %)) (get (current-step draft) role)))
+            arrow-step (when arrow? (get (indexes-by-arrow steps) id))]
+        (cond
+          atom (if participant? (update-step draft toggle-molecule base role atom)
+                   (update-step draft toggle-condition base role [:nodes atom]))
+          ;; Let the user remove an existing link to imported artwork.
+          (and (not participant?) (or existing? (reactions/condition-object? object)))
+          (update-step draft toggle-condition base role [:objects id])
+          (some? arrow-step) (choose-step draft arrow-step)
+          :else (assoc draft :error (if participant? "Click an exposed reactant or product molecule"
+                                       "Click a caption or molecule"))))
       :pluses
       (if (reactions/plus-sign? object) (update-step draft update :pluses toggle-entry #{id} id)
           (assoc draft :error "Click a plus sign"))
@@ -328,16 +333,19 @@
 
 (defn member-preview [{:keys [role] :as draft} item]
   (when (and item (member-roles role))
-    (let [current (current-step draft)
-          updated (current-step (pick draft item))
-          before (get current role)
-          after (get updated role)]
-      (if-let [entry (first (remove (set after) before))]
-        {:action :remove :entry entry}
-        (when-let [entry (first (remove (set before) after))]
-          (let [opposite (opposite-role role)
-                moved? (not= (get current opposite) (get updated opposite))]
-            {:action (if moved? :move :add) :entry entry}))))))
+    (let [next (pick draft item)]
+      (if (not= (:active draft) (:active next))
+        {:action :step :entry (second item) :index (:active next)}
+        (let [current (current-step draft)
+              updated (current-step next)
+              before (get current role)
+              after (get updated role)]
+          (if-let [entry (first (remove (set after) before))]
+            {:action :remove :entry entry}
+            (when-let [entry (first (remove (set before) after))]
+              (let [opposite (opposite-role role)
+                    moved? (not= (get current opposite) (get updated opposite))]
+                {:action (if moved? :move :add) :entry entry}))))))))
 
 (defn active-bond-review [{:keys [bond-review active]}]
   (get-in bond-review [:results active]))
@@ -359,7 +367,7 @@
   (let [originals (into {} (map (juxt :id identity)) (mapcat val (:schemes base)))]
     (first (keep-indexed (fn [index step]
                            (when (not= step (get originals (:id step)))
-                             (when-let [error (reactions/step-error base step)]
+                             (when-let [error (reactions/authored-step-error base step)]
                                (str "Step " (inc index) " · " error)))) steps))))
 
 (defn toggle-layout [draft]

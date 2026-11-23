@@ -635,6 +635,10 @@
         linked (agent/execute {:document document :selection #{}} {:op "reaction" :steps [step]})
         moved (:document (agent/execute linked {:op "translate" :items [["nodes" 3] ["nodes" 4]] :delta [0 -28]}))
         first-step (first (mapcat val (:schemes moved)))]
+    (doseq [role [:above :below]]
+      (is (thrown-with-msg? js/Error #"cannot also be its condition"
+                            (agent/execute {:document document :selection #{}}
+                                           {:op "reaction" :steps [(assoc step role [["objects" 7]])]}))))
     (is (:follow-participants? first-step))
     (is (= [[1 2]] (:reactants first-step)))
     (is (= [[3 4]] (:products first-step)))

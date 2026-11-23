@@ -119,6 +119,9 @@
 
 (defn valid-pair? [[left right] [a b]] (and (left a) (right b)))
 
+(defn condition-object? [{:keys [kind pos]}]
+  (and (#{:text :plus} kind) (some? pos)))
+
 (defn step-error [document step]
   (let [[left right :as atoms] (atom-roles step)]
     (cond
@@ -128,6 +131,11 @@
       (seq (set/intersection left right)) "A molecule can only be on one side of a step"
       (not (every? #(valid-pair? atoms %) (mapcat step m/reaction-map-roles)))
       "Map each reactant atom to a product atom")))
+
+(defn authored-step-error [document step]
+  (or (step-error document step)
+      (when (some (set (:arrows step)) (keep :object (mapcat step m/reaction-condition-roles)))
+        "A step’s arrow cannot also be its condition")))
 
 (defn mapped-pairs [step]
   (into [] (comp (mapcat step) (distinct)) m/reaction-map-roles))

@@ -24,7 +24,7 @@
   (if (seq atoms)
     (atom-items document atoms)
     (do
-      (when-not (#{:text :plus} (get-in document [:objects object :kind]))
+      (when-not (reactions/condition-object? (get-in document [:objects object]))
         (throw (ex-info "Use captions or molecules for reaction conditions" {})))
       (object-items object))))
 

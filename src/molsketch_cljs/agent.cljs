@@ -294,7 +294,7 @@
                                        (require! (and (vector? pair) (= 2 (count pair))) "An atom map needs two atom ids")
                                        (mapv node pair))]]
         step (into {} (for [[fields resolve] roles field fields] [field (mapv resolve (get step field))]))]
-    (when-let [error (reactions/step-error document step)]
+    (when-let [error (reactions/authored-step-error document step)]
       (throw (ex-info error {})))
     (if following?
       (do (require! (reactions/single-participant-arrow document step)

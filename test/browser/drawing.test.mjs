@@ -36816,11 +36816,25 @@ test("arrange a two-step route with a shared caption and a step-specific conditi
     await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   };
   await open();
-  await scheme.getByLabel("Reaction step", { exact: true }).selectOption("1");
   const above = scheme.getByRole("button", { name: "Above arrow", exact: true });
   await above.click();
-  const captionBox = await canvas.getByText(shared, { exact: true }).boundingBox();
-  await page.mouse.move(captionBox.x + 8, captionBox.y + captionBox.height / 2);
+  await page.mouse.move(...await midpoint(1));
+  await scheme.getByText("Click to select Step 2", { exact: true }).waitFor();
+  await canvas.locator('[data-reaction-role-preview="step"]').waitFor();
+  await page.mouse.click(...await midpoint(1));
+  await page.waitForFunction(() => document.querySelector('[aria-label="Reaction step"]')?.value === "1");
+  assert.equal(await above.getAttribute("aria-pressed"), "true");
+  await page.mouse.click(...await midpoint(1));
+  await scheme.getByTitle(/Above arrow.*1 assigned/).waitFor();
+  const wordGap = await canvas.getByText(shared, { exact: true }).evaluate(mark => {
+    const space = mark.textContent.indexOf(" ");
+    const start = mark.getStartPositionOfChar(space);
+    const end = mark.getEndPositionOfChar(space);
+    const box = mark.getBBox();
+    const point = new DOMPoint((start.x + end.x) / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...wordGap);
   await scheme.getByText("Click to add this condition", { exact: true }).waitFor();
   await page.mouse.down();
   await page.mouse.up();
@@ -36902,6 +36916,67 @@ test("arrange a two-step route with a shared caption and a step-specific conditi
     await checkIdentity();
     checkRoles((await save("cdxml", "shared-route-condition-reopened")).buffer);
   }
+});
+
+test("remove a saved arrow from its own reaction conditions at page fit", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 360, height: 680 } });
+  const fixture = await readFile(new URL("../fixtures/transfer/shared-route-condition.cdxml", import.meta.url), "utf8");
+  const document = new DOMParser().parseFromString(fixture, "application/xml");
+  const step = document.getElementsByTagName("step")[1];
+  const conditionRole = "ReactionStepObjectsAboveArrow";
+  step.setAttribute(conditionRole, [step.getAttribute(conditionRole), step.getAttribute("ReactionStepArrows")].join(" "));
+  const importDrawing = async (name, buffer) => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+  };
+  await importDrawing("legacy-arrow-condition.cdxml", Buffer.from(new XMLSerializer().serializeToString(document)));
+  await countBonds(17);
+  const secondShaft = canvas.locator('path[fill="none"][stroke-width]').nth(1);
+  const position = () => secondShaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const selectCondition = async () => {
+    await page.mouse.move(...await position());
+    await canvas.press("r");
+    await scheme.getByRole("button", { name: "Above arrow", exact: true }).click();
+    await page.mouse.move(...await position());
+  };
+  await selectCondition();
+  await scheme.getByTitle(/Above arrow.*3 assigned/).waitFor();
+  await scheme.getByText("Click to remove this condition", { exact: true }).waitFor();
+  await page.mouse.click(...await position());
+  await scheme.getByTitle(/Above arrow.*2 assigned/).waitFor();
+  await canvas.press("Enter");
+  await scheme.waitFor({ state: "detached" });
+
+  await canvas.press("ControlOrMeta+z");
+  await selectCondition();
+  await scheme.getByTitle(/Above arrow.*3 assigned/).waitFor();
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await selectCondition();
+  await scheme.getByTitle(/Above arrow.*2 assigned/).waitFor();
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+
+  const save = format => saveChainFixture(page, tools, "repaired-arrow-condition", format);
+  const checkRoles = async () => {
+    const output = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const repaired = output.getElementsByTagName("step")[1];
+    const ids = repaired.getAttribute(conditionRole).split(/\s+/);
+    const names = [...output.getElementsByTagName("t")].filter(node => ids.includes(node.getAttribute("id")));
+    assert.deepEqual(names.map(node => node.textContent).sort(), ["Hydrogen atmosphere", "Workup"]);
+    assert.equal(ids.length, 2);
+  };
+  await checkRoles();
+  const saved = await save("cdx");
+  await importDrawing(saved.name, saved.buffer);
+  await countBonds(17);
+  await checkRoles();
 });
 
 test("match two reaction captions to sampled type without editing their text", async t => {

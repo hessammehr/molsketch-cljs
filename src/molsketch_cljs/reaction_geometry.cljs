@@ -125,8 +125,7 @@
                 (seq (reagent-components document (set atoms)))
                 (m/molecular-items document (set atoms))
 
-                (and (#{:text :plus} (get-in document [:objects object :kind]))
-                     (get-in document [:objects object :pos]))
+                (reactions/condition-object? (get-in document [:objects object]))
                 #{[:objects object]})]
     (when (every? #(or (= :bonds (first %)) (= 1 (uses %))) items)
       items)))
