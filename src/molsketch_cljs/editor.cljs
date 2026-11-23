@@ -392,7 +392,7 @@
     (if preview
       (cond-> (assoc (commit state preview) :message (if mark "Atom symbol moved" "Selection moved"))
         mark (assoc :symbol-selection mark))
-      state)))
+      (dissoc state :nudge))))
 
 (defn nudge [state key delta repeat?]
   (let [continuing? (and repeat? (= key (get-in state [:nudge :key])))]
@@ -409,9 +409,12 @@
                    :message (if mark "Moving atom symbol · Esc cancels" "Moving selection · Esc cancels"))
             state)
           (catch :default error
-            (if (= :mechanism-clearance (:feature (ex-data error)))
-              (assoc state :message (.-message error))
-              (throw error)))))
+            (let [{:keys [feature obstacles]} (ex-data error)]
+              (if (= :mechanism-clearance feature)
+                (-> state
+                    (update :nudge assoc :key key :obstacles obstacles)
+                    (assoc :message (.-message error)))
+                (throw error))))))
       state)))
 
 (defn reaction-selection [document selection hover]
@@ -3209,7 +3212,8 @@
                         :scale (arrange/scale base selection value pivot {:allow-overlap? (:align modifiers)})
                         :wrap (arrange/wrap-caption base selection value)
                         :stretch (brackets/stretch-pair base (:pair frame) value pivot)
-                        :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot))]
+                        :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot
+                                                           {:allow-overlap? (:align modifiers)}))]
           (update state :gesture assoc :transformation transform :preview preview))
         (catch :default error
           (let [{:keys [feature obstacles]} (ex-data error)]

@@ -25,6 +25,30 @@
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
 
+(deftest changing-other-artwork-checks-a-stationary-mechanism-arrow
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml" "utf8"))
+        [arrow-id arrow] (first (:objects document))
+        spectator #{[:bonds 13]}
+        blocked (arrange/translation document spectator [0 13])
+        overlapping (arrange/translate document spectator [0 13] {:allow-overlap? true})
+        clear (arrange/translate document spectator [0 30.8])
+        arrow-in #(get-in % [:objects arrow-id])
+        panel-id (m/next-id document)
+        panel [:objects panel-id]
+        with-panel (assoc-in document panel (assoc (shapes/from-corners :rectangle [151 79] [166 88]) :filled? true))]
+    (is (= document (:document blocked)))
+    (is (= #{[:stationary-arrow arrow-id]} (:obstacles (ex-data (:mechanism-error blocked)))))
+    (is (= #{[:bonds 13]} (mechanism-arrows/new-obstructions document arrow overlapping (arrow-in overlapping))))
+    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (arrow-in clear))))
+    (is (= arrow (arrow-in clear) (arrow-in overlapping)))
+    (is (= arrow (arrow-in (arrange/translate overlapping spectator [0 1]))))
+    (is (thrown-with-msg? js/Error #"would cross a mechanism arrow"
+                          (arrange/translate with-panel #{panel} [0 15])))
+    (is (thrown-with-msg? js/Error #"would cross a mechanism arrow"
+                          (arrange/resize-shape with-panel panel [1 3] [151 79])))
+    (is (= arrow (arrow-in (arrange/resize-shape with-panel panel [1 3] [151 79] {:allow-overlap? true}))))
+    (is (= arrow (arrow-in (arrange/resize-shape (assoc-in with-panel (conj panel :layer) -1) panel [1 3] [151 79]))))))
+
 (deftest reflection-checks-the-paint-of-a-carried-mechanism-arrow
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml" "utf8"))
         [id arrow] (first (:objects document))

@@ -231,8 +231,8 @@
                        (:anchors arrow))]
     (fit-contact-heads document arrow contacts)))
 
-(defn- charge-obstructions [document paint]
-  (for [[id node] (:nodes document)
+(defn- charge-obstructions [document paint ids]
+  (for [id ids :let [node (get-in document [:nodes id])]
         :when (some (comp symbols/charge-signs :symbol) (:chemical-symbols node))
         charge (drawing/atom-symbols document id)
         :when (symbols/charge-signs (:symbol charge))
@@ -240,18 +240,33 @@
         :when (some #(drawing/ink-contact? % {:box box}) paint)]
     id))
 
-(defn obstructions [document {:keys [anchors] :as arrow}]
-  (when (and (:from anchors) (:to anchors))
-    (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
-          ;; Each attached atom's own label is handled when fitting the end.
-          attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))
-          ;; A mechanism may intentionally run over its own participating structure.
-          participants (into #{} (mapcat #(m/component document %))
-                             (m/selection-nodes document (map :item (vals anchors))))]
-      (into #{} (concat (map #(vector :objects %) (drawing/foreground-artwork-contact document paint))
-                        (map #(vector :nodes %) (drawing/atom-label-contact document paint attached))
-                        (map #(vector :charges %) (charge-obstructions document paint))
-                        (map #(vector :bonds %) (drawing/bond-ink-contact document paint participants)))))))
+(defn- artwork-obstructions [document paint ids]
+  (for [id ids
+        :when (and (m/layerable-artwork? (get-in document [:objects id]))
+                   (not (m/background-artwork? document id)))
+        :let [regions (drawing/object-ink-regions document id)]
+        :when (some (fn [mark] (some #(drawing/ink-contact? mark %) regions)) paint)]
+    id))
+
+(defn obstructions
+  ([document arrow] (obstructions document arrow nil nil))
+  ([document {:keys [anchors] :as arrow} candidates base]
+   (when (and (:from anchors) (:to anchors))
+     (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
+           atoms (if candidates (:nodes candidates) (keys (:nodes document)))
+           bonds (if candidates (:bonds candidates) (keys (:bonds document)))
+           ;; The attached labels are handled at the ends, and participant bonds may be crossed intentionally.
+           attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))
+           participants (when (seq bonds)
+                          (into #{} (mapcat #(m/component document %))
+                                (m/selection-nodes document (map :item (vals anchors)))))
+           objects (if candidates
+                     (artwork-obstructions document paint (:objects candidates))
+                     (drawing/foreground-artwork-contact document paint))]
+       (into #{} (concat (map #(vector :objects %) objects)
+                         (map #(vector :nodes %) (drawing/atom-label-contact document paint attached atoms))
+                         (map #(vector :charges %) (charge-obstructions document paint atoms))
+                         (map #(vector :bonds %) (drawing/bond-ink-contact document paint participants bonds base))))))))
 
 (defn obstruction-description [items]
   (let [kinds (set (map first items))]
@@ -265,16 +280,32 @@
    (when-let [hits (not-empty (obstructions after updated))]
      (not-empty (set/difference hits (obstructions before original))))))
 
-(defn check-moved-arrow-clearance [before after]
-  (when-let [[id blocked]
-             (first (for [[id original] (:objects before)
-                          :let [arrow (get-in after [:objects id])]
-                          :when (not= original arrow)
-                          :let [blocked (new-obstructions before original after arrow)]
-                          :when blocked]
-                      [id blocked]))]
-    (throw (ex-info (str "The mechanism arrow would cross " (obstruction-description blocked))
-                    {:feature :mechanism-clearance :arrow id :obstacles blocked}))))
+(defn- changed-obstruction-items [before after]
+  (let [atoms (drawing/changed-components after before)
+        bonds (when (seq atoms)
+                (into #{} (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id))) (:bonds after)))
+        artwork (into #{}
+                      (keep (fn [[id object]]
+                              (when (and (m/layerable-artwork? object)
+                                         (not (identical? object (get-in before [:objects id]))))
+                                id))) (:objects after))]
+    {:nodes atoms :bonds bonds :objects artwork}))
+
+(defn check-arrow-clearance [before after]
+  (when-not (identical? before after)
+    (let [changed (delay (changed-obstruction-items before after))]
+      (doseq [[id original] (:objects before)
+              :let [arrow (get-in after [:objects id])]
+              :when (and (get-in arrow [:anchors :from]) (get-in arrow [:anchors :to]))]
+        (if (= original arrow)
+          (let [candidates @changed]
+            (when-let [hits (not-empty (obstructions after arrow candidates before))]
+              (when (seq (set/difference hits (obstructions before original candidates nil)))
+                (throw (ex-info "The edit would cross a mechanism arrow"
+                                {:feature :mechanism-clearance :arrow id :obstacles #{[:stationary-arrow id]}})))))
+          (when-let [blocked (new-obstructions before original after arrow)]
+            (throw (ex-info (str "The mechanism arrow would cross " (obstruction-description blocked))
+                            {:feature :mechanism-clearance :arrow id :obstacles blocked}))))))))
 
 (defn- atom-label-box [document atom]
   (when atom

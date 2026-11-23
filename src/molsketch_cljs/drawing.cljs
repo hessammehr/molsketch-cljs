@@ -1224,14 +1224,16 @@
 (defn- changed-entries [before after]
   (remove (fn [[id item]] (identical? item (get before id))) after))
 
-(defn- changed-components [document base]
+(defn changed-components [document base]
   ;; An edited ring can change stroke placement on bonds away from the edited atom.
   (let [before (:bonds base) after (:bonds document)
         ;; Both ends of removed bonds matter when a component splits.
         edited-ends (when-not (identical? before after)
                       (mapcat (comp :nodes second) (concat (changed-entries before after)
                                                           (changed-entries after before))))
-        seeds (concat (map first (changed-entries (:nodes base) (:nodes document))) edited-ends)]
+        edited-atoms (when-not (identical? (:nodes base) (:nodes document))
+                       (map first (changed-entries (:nodes base) (:nodes document))))
+        seeds (concat edited-atoms edited-ends)]
     (reduce (fn [changed id]
               (if (changed id) changed (into changed (m/component document id))))
             #{} seeds)))
@@ -1803,14 +1805,16 @@
 (defn- stroke-region [[axis radius]]
   {:axis axis :radius radius :box (v/segment-box axis radius)})
 
-(defn atom-label-contact [document marks attached]
-  (into #{}
-        (for [id (keys (:nodes document))
-              :when (and (not (attached id)) (seq (atom-runs document id)))
-              :let [[[left top] [right bottom]] (:box (label-layout document id))
-                    label {:box [left top right bottom]}]
-              :when (some #(ink-contact? % label) marks)]
-          id)))
+(defn atom-label-contact
+  ([document marks attached] (atom-label-contact document marks attached (keys (:nodes document))))
+  ([document marks attached ids]
+   (into #{}
+         (for [id ids
+               :when (and (not (attached id)) (seq (atom-runs document id)))
+               :let [[[left top] [right bottom]] (:box (label-layout document id))
+                     label {:box [left top right bottom]}]
+               :when (some #(ink-contact? % label) marks)]
+           id))))
 
 (defn atom-labels-across [document strokes attached]
   (atom-label-contact document (mapv stroke-region strokes) attached))
@@ -1837,17 +1841,20 @@
         (.set bond-ink-boxes shape box)
         box))))
 
-(defn bond-ink-contact [document marks excluded-atoms]
-  (into #{}
-        (for [[id shape] (bond-artwork document)
-              :when (not-any? excluded-atoms (get-in document [:bonds id :nodes]))
-              :let [box (bond-ink-box shape)]
-              :when box
-              :let [nearby (filter #(v/boxes-intersect? box (:box %)) marks)]
-              :when (and (seq nearby)
-                         (some (fn [stroke] (some #(ink-contact? stroke %) nearby))
-                               (bond-shape-regions shape)))]
-          id)))
+(defn bond-ink-contact
+  ([document marks excluded-atoms] (bond-ink-contact document marks excluded-atoms (keys (:bonds document)) nil))
+  ([document marks excluded-atoms ids base]
+   (let [shapes (delay (:bonds (bond-layout document base)))]
+     (into #{}
+           (for [id ids
+                 :when (not-any? excluded-atoms (get-in document [:bonds id :nodes]))
+                 :let [shape (get @shapes id) box (bond-ink-box shape)]
+                 :when box
+                 :let [nearby (filter #(v/boxes-intersect? box (:box %)) marks)]
+                 :when (and (seq nearby)
+                            (some (fn [stroke] (some #(ink-contact? stroke %) nearby))
+                                  (bond-shape-regions shape)))]
+             id)))))
 
 (defn- painted-artwork-points [{:keys [kind] :as object}]
   (or (when (#{:svg-artwork :math-formula} kind)

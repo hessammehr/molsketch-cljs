@@ -1485,6 +1485,7 @@
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
+                               (get-in state [:nudge :obstacles])
                                (when-not (get-in state [:transform-edit :allow-overlap?])
                                  (get-in state [:transform-edit :obstacles]))
                                (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))]
@@ -1500,6 +1501,9 @@
                               (text-highlight (into a b) zoom nil "#A86B00")])
        :molecule ^{:key item} [:g {:data-arrow-molecule true :stroke "#A86B00"}
                                (text-highlight (drawing/bounds document id []) zoom nil "#A86B00")]
+       :stationary-arrow (let [arrow (get-in document [:objects id])]
+                           ^{:key item} [:g {:data-stationary-mechanism-obstacle id :aria-hidden true}
+                                         (arrows/render arrow (assoc (drawing/style document arrow) :color "#A86B00"))])
        :objects (when-let [shape (item-highlight document item zoom false true)]
                   ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])))
    (when-let [{[x y] :contact :keys [role]} condition-drop]

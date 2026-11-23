@@ -190,7 +190,7 @@
             moved (abbreviations/follow-linker-attachments document translated (m/selection-nodes document items))
             fitted (mechanism-arrows/refit-translated-anchors document moved)
             result (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?)]
-        (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document (:document result)))
+        (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document (:document result)))
         result)
       (catch :default error
         (if (= :mechanism-clearance (:feature (ex-data error)))
@@ -274,7 +274,7 @@
 
 (defn rotate [document selection angle origin & [{:keys [stationary allow-overlap?]}]]
   (let [rotated (rotate-artwork document selection angle origin stationary)]
-    (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document rotated))
+    (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document rotated))
     rotated))
 
 (defn- complete-bond-artwork [document bond components]
@@ -1045,7 +1045,7 @@
 (defn scale [document selection factor origin & [{:keys [stationary allow-overlap?]}]]
   (let [scaled (scale-artwork document selection factor origin stationary)
         fitted (mechanism-arrows/refit-transformed-anchors document scaled {:require-clearance? true})]
-    (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document fitted))
+    (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document fitted))
     fitted))
 
 (defn placement-center [document selection]
@@ -1063,7 +1063,7 @@
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
     (let [moved (if (every? zero? delta) result (translate result selection delta {:allow-overlap? true}))
           final (mechanism-arrows/refit-transformed-anchors document moved {:require-clearance? true})]
-      (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document final))
+      (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document final))
       final)))
 
 (defn- box-frame [[l t r b :as box] zoom pair & [to-world grip-operation]]
@@ -1171,13 +1171,15 @@
       (some? axis-index) (assoc [1 1] axis-index (max (minimum axis-index) (ratio axis-index)))
       :else (mapv #(max (minimum %) (ratio %)) [0 1]))))
 
-(defn resize-shape [document item factors pivot]
+(defn resize-shape [document item factors pivot & [{:keys [allow-overlap?]}]]
   (if (= [1 1] factors) document
     (let [{:keys [to-local to-world]} (curves/ellipse-basis (get-in document item))
           fixed (to-local pivot)
-          stretch #(mapv * factors %)]
-      (update-in document item m/transform-object
-                 #(to-world (v/transform-with-origin stretch (to-local %) fixed))))))
+          stretch #(mapv * factors %)
+          resized (update-in document item m/transform-object
+                             #(to-world (v/transform-with-origin stretch (to-local %) fixed)))]
+      (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document resized))
+      resized)))
 
 (defn pointer-rotation [pivot from to minimum-radius]
   (let [initial (v/displacement pivot from)
@@ -1266,7 +1268,7 @@
                                         (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)
         fitted (mechanism-arrows/refit-transformed-anchors document (reflect-bonds document result ids)
                 {:require-clearance? true})]
-    (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document fitted))
+    (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document fitted))
     fitted))
 
 (defn- mirror-side [document {:keys [moving atoms] :as side} attachment]

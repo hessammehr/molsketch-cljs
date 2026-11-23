@@ -27698,6 +27698,95 @@ test("move an attached molecule past an obstructed mechanism arrow", async t => 
   }
 });
 
+test("drag a spectator clear of a stationary mechanism arrow", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shaft = layer.locator(':scope > g[shape-rendering] path[fill="none"][stroke-width]');
+  const spectator = layer.locator("[data-bond] line").nth(5);
+  const blocked = canvas.locator("[data-stationary-mechanism-obstacle]");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname,
+    "../fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"));
+  await status.getByText(/Opened mechanism-between-neighbouring-bonds/).waitFor();
+  await countBonds(6);
+  const original = await shaft.getAttribute("d");
+  const start = await spectator.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const at = delta => [start[0], start[1] + delta];
+  const base = await lineGeometry(canvas);
+  const pressAtBond = async () => {
+    await page.mouse.dblclick(...start);
+    await page.mouse.move(...start);
+    await page.mouse.down();
+  };
+  const aimAtArrow = async () => {
+    await page.mouse.move(...at(65), { steps: 4 });
+    await blocked.waitFor({ state: "attached" });
+    await status.getByText(/would cross a mechanism arrow.*allows overlap/).waitFor();
+  };
+  await page.mouse.dblclick(...start);
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("ArrowDown");
+  await blocked.waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("Shift");
+  await blocked.waitFor({ state: "detached" });
+
+  await pressAtBond();
+  await aimAtArrow();
+  assert.equal(await shaft.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await screenshot(page, "stationary-mechanism-blocked.png");
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  assert.notDeepEqual((await lineGeometry(canvas))[5], base[5]);
+  await page.keyboard.up("Control");
+  await blocked.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), base);
+
+  await pressAtBond();
+  await aimAtArrow();
+  await page.mouse.move(...at(154), { steps: 4 });
+  await blocked.waitFor({ state: "detached" });
+  await page.mouse.up();
+  const moved = await lineGeometry(canvas);
+  assert.notDeepEqual(moved[5], base[5]);
+  assert.deepEqual(moved.filter((_, i) => i !== 5), base.filter((_, i) => i !== 5));
+  assert.equal(await shaft.getAttribute("d"), original);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), moved);
+  await screenshot(page, "stationary-mechanism-clear.png");
+
+  const save = format => saveChainFixture(page, tools, "spectator-clear-of-mechanism", format);
+  const length = await shaft.evaluate(path => path.getTotalLength());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    near(await shaft.evaluate(path => path.getTotalLength()), length, 0.05);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CC.CC(C)=O.C[O-]");
+    const { buffer } = await save("cdxml");
+    const arrow = new DOMParser().parseFromString(buffer.toString(), "application/xml").getElementsByTagName("arrow")[0];
+    const tags = [...arrow.getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+  }
+});
+
 test("flip two molecules without carrying a mechanism arrow through a stationary bond", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });
