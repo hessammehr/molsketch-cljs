@@ -33814,9 +33814,11 @@ test("place a condition directly on each step of a drawn route", async t => {
   }, fraction);
   const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
   const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  const placement = canvas.locator("[data-caption-placement-preview]");
   const first = canvas.locator("text").filter({ hasText: /^Oxidation$/ });
   const singleDraft = async (caption, text) => {
-    await caption.waitFor({ state: "detached" });
+    await placement.waitFor({ state: "attached" });
+    assert.equal(await caption.count(), 0, "Only the editor should show the draft text");
     assert.equal(await entry.textContent(), text);
     assert.equal(await entry.isVisible(), true);
   };
@@ -33853,7 +33855,9 @@ test("place a condition directly on each step of a drawn route", async t => {
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
   const carbonateDraft = canvas.locator("text").filter({ hasText: /^K₂CO₃$/ });
   await singleDraft(carbonateDraft, "K₂CO₃");
-  assert.ok((await conditionPreviewBounds(canvas)).top > (await onShaft(1))[1] + 6);
+  const [, secondArrowY] = await onShaft(1);
+  await page.waitForFunction(y =>
+    document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().top > y + 6, secondArrowY);
   await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
   assert.equal(await carbonateDraft.evaluate(text => getComputedStyle(text).opacity), "1");
@@ -34324,10 +34328,10 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const freshEntry = add.getByRole("textbox", { name: "Reaction condition" });
   await freshEntry.fill("NaHCO3");
   const draft = canvas.locator("text").filter({ hasText: /^NaHCO3$/ });
-  await draft.waitFor({ state: "detached" });
+  await placement.waitFor({ state: "attached" });
+  assert.equal(await draft.count(), 0);
   assert.equal(await freshEntry.textContent(), "NaHCO3");
   assert.equal(await freshEntry.isVisible(), true);
-  await placement.waitFor({ state: "attached" });
   assert.equal(await original.evaluate(text => getComputedStyle(text).opacity), "1");
   await screenshot(page, "add-condition-at-fit-single-text.png");
   await freshEntry.press("Escape");
@@ -34335,7 +34339,8 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await placement.waitFor({ state: "detached" });
   await addCondition.click();
   await freshEntry.fill("NaHCO3");
-  await draft.waitFor({ state: "detached" });
+  await placement.waitFor({ state: "attached" });
+  assert.equal(await draft.count(), 0);
   await freshEntry.press("Enter");
   await add.waitFor({ state: "detached" });
   await draft.waitFor();
