@@ -3523,17 +3523,7 @@
   (begin-math-edit state point (math-id (document state) (target state point))))
 
 (defn change-math [state field value token]
-  (update state :math-edit (fn [draft] (-> draft (assoc field value :pending token) (dissoc :error)))))
-
-(defn finish-math-preview [state token formula error]
-  (let [{:keys [pending base id previous center colour] :as draft} (:math-edit state)]
-    (if (identical? token pending)
-      (let [placed (when formula
-                     (cond-> (math-formula/placed formula center previous)
-                       (and (nil? previous) colour) (assoc :style {:color colour})))]
-        (assoc state :math-edit (cond-> (-> draft (assoc :error error) (dissoc :pending))
-                                  placed (assoc :preview (assoc-in base [:objects id] placed)))))
-      state)))
+  (update state :math-edit (fn [draft] (-> draft (assoc field value :pending token) (dissoc :error :finish-after-preview)))))
 
 (defn apply-math [state]
   (let [{:keys [base preview id pending error tex]} (:math-edit state)]
@@ -3543,6 +3533,27 @@
       :else (-> (commit state preview)
                 (assoc :tool :select :selection (m/expand-selection preview #{[:objects id]})
                        :hover nil :message "Formula applied")))))
+
+(defn request-math-apply [state]
+  (if (get-in state [:math-edit :pending])
+    (assoc-in state [:math-edit :finish-after-preview] :apply)
+    (apply-math state)))
+
+(defn finish-math-preview [state token formula error]
+  (let [{:keys [pending base id previous center colour finish-after-preview] :as draft} (:math-edit state)]
+    (if (identical? token pending)
+      (let [placed (when formula
+                     (cond-> (math-formula/placed formula center previous)
+                       (and (nil? previous) colour) (assoc :style {:color colour})))
+            draft (cond-> (-> draft (assoc :error error) (dissoc :pending :finish-after-preview))
+                    placed (assoc :preview (assoc-in base [:objects id] placed)))
+            state (assoc state :math-edit draft)]
+        (cond
+          (and error (= :dismiss finish-after-preview))
+          (assoc (dissoc state :math-edit) :tool :select :message (str "Edit discarded. " error))
+          finish-after-preview (apply-math state)
+          :else state))
+      state)))
 
 (defn selected-caption [state]
   (let [doc (document state)
@@ -4381,11 +4392,13 @@
   (some #(when (state %) %) (keys item-edit-appliers)))
 
 (defn dismiss-item-edit [state key]
-  (let [{:keys [id error fields initial]} (state key)
-        empty-atom? (and (= :atom-edit key) (nil? id) (= fields initial))
-        applied (if empty-atom? state ((item-edit-appliers key) state))]
-    (cond-> (assoc (dissoc applied key) :tool :select :hover nil)
-      error (assoc :message (str "Edit discarded. " error)))))
+  (let [{:keys [id error fields initial pending]} (state key)]
+    (if (and (= :math-edit key) pending)
+      (assoc-in state [:math-edit :finish-after-preview] :dismiss)
+      (let [empty-atom? (and (= :atom-edit key) (nil? id) (= fields initial))
+            applied (if empty-atom? state ((item-edit-appliers key) state))]
+        (cond-> (assoc (dissoc applied key) :tool :select :hover nil)
+          error (assoc :message (str "Edit discarded. " error)))))))
 
 (defn sprout-bond [state id & [properties]]
   (try

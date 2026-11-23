@@ -1761,38 +1761,53 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   const formula = canvas.locator("[data-math-formula]");
   const latex = page.getByRole("textbox", { name: "LaTeX" });
   const initial = String.raw`k = \frac{k_{\mathrm B}T}{h}\exp\!\left(-\frac{\Delta G^{\ddagger}}{RT}\right)`;
-  const changed = String.raw`\begin{aligned}\Delta G &= -RT\ln K \\ k &= \sqrt{k_1k_2}\end{aligned}`;
+  const multiline = String.raw`\begin{aligned}\Delta G &= -RT\ln K \\ k &= \sqrt{k_1k_2}\end{aligned}`;
+  const changed = multiline + "\n";
   const requests = [];
+  let releaseRenderer;
+  const rendererReleased = new Promise(resolve => { releaseRenderer = resolve; });
+  await page.route("**/formula-renderer.js", async route => {
+    await rendererReleased;
+    await route.continue();
+  });
+  t.after(() => releaseRenderer());
   page.on("request", request => {
     if (request.url().includes("formula-renderer.js")) requests.push(request.url());
   });
   await tool("Benzene");
-  await click(325, 300);
+  await click(90, 180);
   await countBonds(6);
   const bonds = await lineGeometry(canvas);
   assert.deepEqual(requests, []);
 
   await tools.getByLabel("More text tools").click();
   await tool("Math formula");
-  await click(570, 300);
+  await click(173, 300);
   await page.getByRole("dialog", { name: "Place math formula" }).waitFor();
   const panel = await latex.boundingBox();
-  const [x, y] = await point([570, 300]);
+  const [x, y] = await point([173, 300]);
   assert.ok(Math.abs(panel.x + panel.width / 2 - x) < 100);
   assert.ok(Math.abs(panel.y - y) < 60);
+  assert.equal(await latex.evaluate(input => input === document.activeElement), true);
+  assert.equal(await page.getByRole("spinbutton", { name: "Formula size in points" }).count(), 0);
   await latex.fill(initial);
+  await latex.press("Enter");
+  await page.waitForFunction(() => document.querySelector("button[aria-label=Place]")?.disabled === true);
+  await page.getByRole("status").getByText("Typesetting formula…", { exact: true }).waitFor();
+  releaseRenderer();
+  await latex.waitFor({ state: "detached", timeout: 10000 });
   await formula.waitFor({ timeout: 10000 });
   assert.ok(await formula.locator("path").count() > 12);
   assert.equal(requests.length, 1);
-  await latex.press("Enter");
-  await latex.waitFor({ state: "detached" });
   await page.keyboard.press("ControlOrMeta+z");
   await formula.waitFor({ state: "detached" });
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await formula.waitFor();
 
   const before = await formula.boundingBox();
-  await formula.dblclick({ force: true });
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await canvas.press("t");
+  await latex.waitFor();
   assert.equal(await latex.inputValue(), initial);
   await latex.fill(String.raw`\unknownCommand`);
   await page.getByRole("alert").getByText(/undefined control sequence/i).waitFor();
@@ -1800,11 +1815,39 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   await latex.press("Escape");
   await latex.waitFor({ state: "detached" });
   await formula.dblclick({ force: true });
-  await latex.fill(changed);
-  await page.getByRole("button", { name: "Apply", exact: true }).waitFor();
+  await latex.fill(multiline);
+  await latex.press("End");
+  await latex.press("Shift+Enter");
   await page.waitForFunction(tex => document.querySelector("[data-math-formula]")?.getAttribute("aria-label") === tex, changed);
-  await page.mouse.click(...await point([840, 540]));
+  const dialog = page.getByRole("dialog", { name: "Edit math formula" });
+  assert.equal(await canvas.locator("[data-transform-frame]").count(), 0);
+  const settings = dialog.getByRole("button", { name: "Formula settings" });
+  await settings.click();
+  const size = dialog.getByRole("spinbutton", { name: "Formula size in points" });
+  await size.fill("12");
+  await page.setViewportSize({ width: 360, height: 620 });
+  await page.waitForFunction(() => document.querySelector(".formula-source")?.getBoundingClientRect().width <= 348);
+  const pane = await canvas.boundingBox();
+  const field = await latex.boundingBox();
+  const controls = await dialog.locator(".caption-tools").boundingBox();
+  const equation = await formula.boundingBox();
+  assert.ok(equation.x >= pane.x && equation.x + equation.width <= pane.x + pane.width);
+  for (const box of [field, controls]) {
+    assert.ok(box.x >= pane.x && box.x + box.width <= pane.x + pane.width);
+    assert.ok(box.y >= pane.y && box.y + box.height <= pane.y + pane.height);
+    assert.ok(box.y >= equation.y + equation.height || box.y + box.height <= equation.y,
+      JSON.stringify({ box, equation }));
+  }
+  const dimensions = await latex.evaluate(input => ({
+    width: input.clientWidth, scrollWidth: input.scrollWidth, height: input.clientHeight, scrollHeight: input.scrollHeight,
+  }));
+  assert.ok(dimensions.scrollWidth <= dimensions.width + 1, JSON.stringify(dimensions));
+  assert.ok(dimensions.scrollHeight <= dimensions.height + 1, JSON.stringify(dimensions));
+  await page.getByRole("status").getByText(/Shift\+Enter adds a line/).waitFor();
+  await screenshot(page, "math-formula-inline-narrow.png");
+  await page.mouse.click(...await point([12, 28]));
   await latex.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 850 });
   const after = await formula.boundingBox();
   assert.ok(Math.abs((before.x + before.width / 2) - (after.x + after.width / 2)) < 3);
   assert.deepEqual(await lineGeometry(canvas), bonds);
@@ -1840,6 +1883,8 @@ test("place, edit and export a vector math formula beside a molecule", async t =
     await countBonds(6);
     await formula.dblclick({ force: true });
     assert.equal(await latex.inputValue(), changed);
+    await settings.click();
+    assert.equal(await size.inputValue(), "12");
     await latex.press("Escape");
   }
   await page.keyboard.press("ControlOrMeta+Shift+k");

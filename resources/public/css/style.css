@@ -211,12 +211,7 @@
 :where(.molsketch-editor) .caption-input:empty::before { content: "Text"; color: #647870; pointer-events: none; }
 :where(.molsketch-editor) .caption-input::selection, :where(.molsketch-editor) .caption-input ::selection { background: #cde5df; }
 :where(.molsketch-editor) .inline-text-tools { position: absolute; pointer-events: auto; width: max-content; max-width: min(330px, calc(100% - 12px)); overflow: auto; padding: 3px; border: 1px solid #d5ded9; border-radius: 6px; background: white; box-shadow: 0 2px 9px #26383b16; font-size: 13px; }
-:where(.molsketch-editor) .math-editor { box-sizing: border-box; width: 280px; padding: 7px; }
-:where(.molsketch-editor) .math-editor textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; font: 13px/1.4 monospace; }
-:where(.molsketch-editor) .math-editor-actions { display: flex; align-items: center; justify-content: end; gap: 4px; margin-top: 5px; }
-:where(.molsketch-editor) .math-editor-actions label { margin-right: auto; }
-:where(.molsketch-editor) .math-editor-actions input { width: 45px; }
-:where(.molsketch-editor) .math-editor-error { color: #a13c35; margin-top: 4px; }
+:where(.molsketch-editor) .formula-source { white-space: pre-wrap; overflow-wrap: anywhere; resize: none; }
 :where(.molsketch-editor) .caption-controls { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 :where(.molsketch-editor) .caption-tools { box-sizing: border-box; }
 :where(.molsketch-editor) :is(.atom-label-tools, .caption-tools) > .caption-controls { position: sticky; top: 0; z-index: 1; background: white; }

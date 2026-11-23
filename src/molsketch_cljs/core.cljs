@@ -1212,12 +1212,12 @@
         editing-bonds (get-in state [:bond-edit :ids])
         selected (if (seq editing-bonds)
                    (into #{} (map #(vector :bonds %)) editing-bonds)
-                   (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join?
+                   (when-not (or bridge? erase? painting-element? painting-bond? menu-target drop-join? (:math-edit state)
                                  placing-template? (#{:ring :ring-fill} (:tool state)))
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         linked-arrow (:id (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
-        frame (when-not (seq editing-bonds)
+        frame (when-not (or (seq editing-bonds) (:math-edit state))
                 (when-let [frame (editor/selection-frame state)]
                   (cond-> frame condition-drop (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not frame (editor/active-arrow-handle state))
@@ -1631,6 +1631,15 @@
              :transform (when rotated-box (str "rotate(" angle "deg)"))
              :transform-origin (when rotated-box (let [[dx dy] (v/displacement [left top] pivot)] (str dx "px " dy "px")))}
      :controls (assoc controls :left (max 6 (min visible-left (- canvas-width (or control-width 336)))))}))
+
+(defn- math-input-layout [state {:keys [center id preview tex settings?]}]
+  (let [[x y] center
+        equation (get-in preview [:objects id])
+        ink (when equation (mapv vec (partition 2 (picking/object-box preview id))))]
+    (inline-text-layout state [x y] {:font "Helvetica" :font-size minimum-inline-font-size}
+                        (if (empty? tex) "LaTeX" tex) :center 214
+                        {:avoid-ink ink :reserve-controls? true :wrap-to-view? true :text-zoom 1
+                         :control-height (if settings? 78 40) :control-width (if settings? 170 70)})))
 
 (defn- atom-input-layout [state]
   (let [{:keys [id result-id position base preview fields settings?]} (:atom-edit state)
@@ -3674,7 +3683,7 @@
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
-      (when-let [edit (:math-edit state)] [math-editor/panel session edit])
+      (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit)])
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
@@ -3768,6 +3777,10 @@
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
              (:message state)
+             (when-let [draft (:math-edit state)]
+               (if (:finish-after-preview draft)
+                 "Typesetting formula…"
+                 "Enter applies · Shift+Enter adds a line · Esc cancels"))
              (when (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
                "Click to select the molecule · Drag to move it")
              (tool-hint state))]

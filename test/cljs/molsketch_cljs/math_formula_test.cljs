@@ -74,7 +74,15 @@
     (is (= draft (editor/finish-math-preview draft first-token nil "Stale error")))
     (is (= draft (editor/apply-math draft)))
     (is (= cancelled (editor/finish-math-preview cancelled last-token nil "Late error")))
-    (is (= m/blank (editor/document cancelled)))))
+    (is (= m/blank (editor/document cancelled)))
+    (let [apply-request (editor/request-math-apply draft)
+          dismiss-request (editor/dismiss-item-edit draft :math-edit)
+          rejected (editor/finish-math-preview apply-request last-token nil "Invalid LaTeX")
+          dismissed (editor/finish-math-preview dismiss-request last-token nil "Invalid LaTeX")]
+      (is (= "Invalid LaTeX" (get-in rejected [:math-edit :error])))
+      (is (nil? (:math-edit dismissed)))
+      (is (= "Edit discarded. Invalid LaTeX" (:message dismissed)))
+      (is (nil? (get-in (editor/change-math apply-request :tex "z" (js-obj)) [:math-edit :finish-after-preview]))))))
 
 (deftest formula-definitions-are-local-to-one-source
   (async done
