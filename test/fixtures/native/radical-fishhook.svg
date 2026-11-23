@@ -1,0 +1,17 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="115px" height="27px" viewBox="0 0 115 27" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 3.34598 16.2008)" style="font:normal normal normal 150px 'Helvetica'" >
+13</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 11.6883 19.7872)" style="font:normal normal normal 200px 'Helvetica'" >
+C</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 2410.73,2086.67 L 2419.8,2102.38 L 2292.54,2175.86 L 2283.46,2160.14 L 2410.73,2086.67 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 2791.31,2160.14 L 2782.24,2175.86 L 2629.47,2087.65 L 2638.54,2071.94 L 2791.31,2160.14 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 2489.78,1792.99 A 14.4564,14.4564 0 1 0 2518.69,1792.99A 14.4564,14.4564 0 1 0 2489.78,1792.99Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 2745.78,1760.99 A 14.4564,14.4564 0 1 0 2774.69,1760.99A 14.4564,14.4564 0 1 0 2745.78,1760.99Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 4487.97,1933.01 L 4487.97,1951.15 L 4200,1951.15 L 4200,1933.01 L 4487.97,1933.01 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 4487.97,1984.85 L 4487.97,2002.99 L 4200,2002.99 L 4200,1984.85 L 4487.97,1984.85 Z " />
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 2845.22,1845.37 C 3142.83,2201.07 3701.93,2290.96 4096.03,2046.47 " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 4162.77,2001.35 C 4162.77,2001.35 4089.03,2051.97 4089.03,2051.97 C 4082.83,2027.43 4055.41,2010.17 4055.41,2010.17 C 4055.41,2010.17 4162.77,2001.35 4162.77,2001.35 C 4162.77,2001.35 4162.77,2001.35 4162.77,2001.35 " />
+<path stroke="#000000" stroke-width="1" fill="transparent" transform="matrix(0.05 0 0 0.05 -112 -85)" d="M 4162.77,2001.35 C 4162.77,2001.35 4089.03,2051.97 4089.03,2051.97 C 4082.83,2027.43 4055.41,2010.17 4055.41,2010.17 C 4055.41,2010.17 4162.77,2001.35 4162.77,2001.35 C 4162.77,2001.35 4162.77,2001.35 4162.77,2001.35 " />
+</svg>

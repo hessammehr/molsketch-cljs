@@ -791,7 +791,7 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (labels/restore tree document)
-            document (decorations/restore-triplets tree document)
+            document (decorations/restore-triplets tree document symbol-attachments)
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             free-arrows (reactions/read-free-arrows tree document)
@@ -1343,7 +1343,7 @@
 
 (defn radical-warnings [document]
   (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
-    ["ChemDraw 18 treats triplets as singlets. Molsketch restores supported triplets on reopen when both saved dots and the atom chemistry still match."]))
+    ["ChemDraw 18 can reinterpret triplets as singlets or doublets. Molsketch restores supported triplets on reopen when both saved dots and the atom chemistry still match."]))
 
 (defn reaction-warnings [document]
   (when (some (comp seq :pluses) (mapcat val (:schemes document)))

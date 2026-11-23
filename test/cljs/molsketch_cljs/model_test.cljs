@@ -107,6 +107,20 @@
     (is (= #{1 3} (set (keys (:nodes joined)))))
     (is (= [1 3] (m/ends (first (vals (:bonds joined))))))))
 
+(deftest joining-atoms-does-not-transfer-a-fishhook-to-a-different-dot
+  (let [radical (fn [pos offset]
+                  {:pos pos :radical 2
+                   :chemical-symbols [{:symbol :electron :electron-id 1 :offset offset}]})
+        anchor (fn [id] {:item [:nodes id] :electron-id 1})
+        arrow {:kind :arrow :arrow-type :fishhook :from [5 8] :to [40 10]}
+        doc (assoc m/blank :nodes {1 (radical [0 0] [2 5]) 2 (radical [14 0] [7 2])}
+                   :objects {3 (assoc arrow :anchors {:from (anchor 1)})
+                             4 (assoc arrow :anchors {:from (anchor 2)})})
+        joined (m/join-atoms doc 1 2)]
+    (is (= {2 (get-in doc [:nodes 2])} (:nodes joined)))
+    (is (= arrow (get-in joined [:objects 3])))
+    (is (= (get-in doc [:objects 4]) (get-in joined [:objects 4])))))
+
 (deftest a-copied-reaction-uses-only-the-selected-annotations
   (let [step {:id 11 :reactants [[1 2] [3]] :products [[4]] :arrows [9]
               :pluses [10] :above [{:object 6} {:atoms [7 8]}]

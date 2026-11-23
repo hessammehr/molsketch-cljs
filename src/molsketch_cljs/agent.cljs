@@ -61,7 +61,7 @@
         snapshot
         {:version 1 :revision (revision document selection) :selection (vec (sort selection))
          :style (:style document) :bounds (drawing/bounds document)
-         :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys node (concat atoms/chemical-keys
+         :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys (symbols/identify-electrons node) (concat atoms/chemical-keys
                                                                             [:pos :label :mol-alias :generic-nickname :style :label-visibility
                                                                              :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
                                                                              :atom-number :atom-number-hidden? :ring-bond-count
@@ -284,19 +284,28 @@
           (assoc step :follow-participants? true))
       step)))
 
-(defn- arrow-anchor [context {:keys [atom bond pair fraction] :as command}]
+(defn- arrow-anchor [context {:keys [atom bond pair electron fraction] :as command}]
   (let [atom? (contains? command :atom)
         bond? (contains? command :bond)
-        pair? (contains? command :pair)]
+        pair? (contains? command :pair)
+        electron? (contains? command :electron)]
     (require! (not (and atom? bond?)) "Choose either an atom or a bond")
     (require! (or atom? (not pair?)) "A lone pair needs its atom")
+    (require! (or atom? (not electron?)) "An electron needs its atom")
+    (require! (not (and pair? electron?)) "Choose one electron mark")
     (require! (or bond? (not (contains? command :fraction))) "A fraction needs a bond")
     (cond
-      atom? (let [id (reference context :nodes atom)]
+      atom? (let [id (reference context :nodes atom)
+                  node (get-in context [:document :nodes id])]
               (when pair?
-                (require! (symbols/pair-by-id (get-in context [:document :nodes id]) pair)
+                (require! (symbols/pair-by-id node pair)
                           "Choose a lone pair present on the atom"))
-              (cond-> {:item [:nodes id]} pair? (assoc :pair-id pair)))
+              (when electron?
+                (require! (symbols/electron-by-id (symbols/identify-electrons node) electron)
+                          "Choose an electron dot present on the atom"))
+              (cond-> {:item [:nodes id]}
+                pair? (assoc :pair-id pair)
+                electron? (assoc :electron-id electron)))
       bond? (let [id (reference context :bonds bond)
                   fraction (finite-number (:fraction command 0.5) "Bond fraction")]
               (require! (<= 0 fraction 1) "Bond fraction must be between zero and one")
@@ -317,7 +326,8 @@
    "set-atom" [:id :properties] "set-atom-labels" [:items :properties]
    "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
    "crossing-order" [:over :under]
-   "lone-pair" [:id :toward :enabled :pair] "overall-charge" [:id :pos :charge :style]
+   "lone-pair" [:id :toward :enabled :pair] "move-electron" [:id :electron :at]
+   "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
    "invert-stereocentres" [:items]
    "draw-as-chair" [:id]
@@ -335,7 +345,7 @@
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
-   "attach-arrow" [:id :end :atom :bond :pair :fraction]
+   "attach-arrow" [:id :end :atom :bond :pair :electron :fraction]
    "link-arrow" [:arrow :reactant :product]
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
@@ -487,6 +497,13 @@
                     (require! (boolean? enabled) "enabled must be true or false")
                     (let [toward (when (or enabled (nil? pair)) (point (:toward command)))]
                       (update context :document annotations/set-lone-pair atom-id toward enabled pair)))
+      "move-electron" (let [atom (reference context :nodes id)
+                            document (update-in document [:nodes atom] symbols/identify-electrons)
+                            target (when-let [electron (:electron command)]
+                                     (annotations/resolve-mark document {:atom atom :symbol :electron :electron-id electron}))]
+                        (require! target "Choose an electron dot present on the atom")
+                        (assoc context :document
+                               (annotations/move-mark document target (v/displacement (:pos target) (point (:at command))))))
       "overall-charge" (let [object-id (m/next-id document)
                              charge (:charge command)
                              _ (require! (and (js/Number.isInteger charge) (<= 1 (abs charge) 127)) "Enter a nonzero overall charge up to 127")
@@ -679,10 +696,13 @@
                           (do (require! (and (#{:normal :fishhook :both} (:arrow-type arrow :normal))
                                              (not (reactions/linked-step document id)))
                                         "Choose a normal, fishhook or resonance arrow outside a reaction step")
-                              (let [contact (mechanism-arrows/attached-contact document (arrow end) anchor)
+                              (require! (or (nil? (:electron-id anchor)) (= :fishhook (:arrow-type arrow)))
+                                        "Choose a fishhook arrow to attach to a single electron")
+                              (let [document (mechanism-arrows/remember-electron-sites document {:anchors {end anchor}})
+                                    contact (mechanism-arrows/attached-contact document (arrow end) anchor)
                                     attached (mechanism-arrows/attach-end document arrow end contact)]
                                 (require! attached "Leave space between the attachment and the opposite arrow end")
-                                (assoc-in context [:document :objects id] attached)))))
+                                (assoc context :document (assoc-in document [:objects id] attached))))))
       "link-arrow" (let [id (reference context :objects (:arrow command))
                          arrow (get-in document [:objects id])
                          reactant (m/component document (reference context :nodes (:reactant command)))

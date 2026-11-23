@@ -1317,10 +1317,10 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
-   (when-let [{[x y] :point :keys [atom pair]} curve-start]
-     [:g {:data-curve-start (cond pair "lone-pair" atom "atom" :else "bond") :aria-hidden true}
+   (when-let [{[x y] :point :keys [atom mark dots radius]} curve-start]
+     [:g {:data-curve-start (cond mark (name (:symbol mark)) atom "atom" :else "bond") :aria-hidden true}
       (cond
-        pair (let [[a b] (symbols/bounds pair)] (text-highlight (into a b) zoom nil "#367d80"))
+        mark (text-highlight (v/segment-box [(first dots) (peek dots)] radius) zoom nil "#367d80")
         atom (item-highlight document [:nodes atom] zoom false)
         :else [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}])])
    (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
@@ -3074,7 +3074,8 @@
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
                curve-rerouted-around (str "Bent away from " curve-rerouted-around " · Release to place the arrow")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
-               (:curve-start state) (str "Drag from this " (cond (get-in state [:curve-start :pair]) "lone pair"
+               (:curve-start state) (str "Drag from this " (cond (= :electron (get-in state [:curve-start :mark :symbol])) "electron dot"
+                                                               (get-in state [:curve-start :mark]) "lone pair"
                                                                 (get-in state [:curve-start :atom]) "atom"
                                                                 :else "bond")
                                           " · ⌘/Ctrl draws freely")

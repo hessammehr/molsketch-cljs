@@ -651,11 +651,13 @@
   (let [objects (:objects document)]
     (if (some #(contains? % :anchors) (vals objects))
       (update document :objects update-vals
-              #(map-arrow-anchors % (fn [{:keys [item fraction pair-id] :as anchor}]
+              #(map-arrow-anchors % (fn [{:keys [item fraction pair-id electron-id] :as anchor}]
                                     (when (and (vector? item) (= 2 (count item))
                                                (#{:nodes :bonds} (first item)) (get-in document item)
                                                (or (nil? pair-id)
                                                    (and (= :nodes (first item)) (symbols/pair-by-id (get-in document item) pair-id)))
+                                               (or (nil? electron-id)
+                                                   (and (= :nodes (first item)) (symbols/electron-by-id (get-in document item) electron-id)))
                                                (or (= :nodes (first item)) (and (number? fraction) (<= 0 fraction 1))))
                                       anchor))))
       document)))
@@ -1067,7 +1069,8 @@
                        {:seen #{} :bonds {}} ordered))
         move-anchor (fn [{[kind id] :item :as anchor}]
                       (case kind
-                        :nodes (assoc anchor :item [:nodes (replace id)])
+                        :nodes (when-not (and (:electron-id anchor) (contains? atoms id))
+                                 (assoc anchor :item [:nodes (replace id)]))
                         :bonds (if-let [target (shared-bonds id)]
                                  (cond-> (assoc anchor :item [:bonds target])
                                    (not= (mapv replace (ends (get-in document [:bonds id])))

@@ -14,6 +14,7 @@
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.symbols :as symbols]
             ["fs" :as fs]))
 
 (def source
@@ -363,6 +364,37 @@
       (is (= 13 (get-in doc [:nodes 7 :isotope])))
       (is (= 0 (m/hydrogens doc 7)))
       (is (= [:electron :electron] (mapv :symbol (drawing/atom-symbols doc 7)))))))
+
+(deftest native-saves-retain-a-fishhook-on-a-positioned-electron
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/radical-fishhook.cdxml" "utf8"))
+        fixture #(str "test/fixtures/native/radical-fishhook-resaved." %)
+        raw (fs/readFileSync (fixture "cdxml") "utf8")
+        binary (-> (fs/readFileSync (fixture "cdx")) cdx/read chemdraw/read)
+        arrow #(some (fn [[_ object]] (when (= :arrow (:kind object)) object)) (:objects %))
+        initial (arrow source)
+        removed (cdxml/read (str/replace raw #"<graphic\s+id=\"14\"[\s\S]*?</graphic>" ""))
+        isotope-changed (cdxml/read (str/replace raw "Isotope=\"13\"" "Isotope=\"14\""))]
+    (is (= "Doublet" (get-in (find-element (parsed raw) "n" 2) [:attrs "Radical"])))
+    (doseq [drawing [source binary (cdxml/read raw)]
+            :let [{:keys [anchors from to]} (arrow drawing)
+                  source (get-in anchors [:from :item])
+                  donor (get-in drawing source)]]
+      (is (= [:nodes 2] source))
+      (is (= [:nodes 6] (get-in anchors [:to :item])))
+      (is (= [13 3] ((juxt :isotope :radical) donor)))
+      (is (= 2 (count (:chemical-symbols donor))))
+      (is (= :electron (:symbol (symbols/electron-by-id donor (get-in anchors [:from :electron-id])))))
+      (is (empty? (:schemes drawing)))
+      (is (< (v/distance from (:from initial)) 0.004))
+      (is (< (v/distance to (:to initial)) 0.004)))
+    (is (= 2 (get-in removed [:nodes 2 :radical]) (get-in isotope-changed [:nodes 2 :radical])))
+    (is (nil? (get-in (arrow removed) [:anchors :from])))
+    (is (< (v/distance (:from (arrow removed)) (:from initial)) 0.004))
+    (let [dots-only (cdxml/write-for-transfer (assoc source :objects {}))
+          reopened (cdxml/read dots-only)
+          cleared (m/edit-atom reopened 2 (dissoc (get-in reopened [:nodes 2]) :radical :chemical-symbols))]
+      (is (str/includes? dots-only "/molsketch/arrow-anchor/electron/"))
+      (is (not (str/includes? (cdxml/write-for-transfer cleared) "/molsketch/arrow-anchor/electron/"))))))
 
 (deftest a-saved-inline-doublet-gets-a-native-electron-on-binary-transfer
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/legacy-keyboard-doublet.cdxml" "utf8"))

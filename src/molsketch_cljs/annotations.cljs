@@ -117,7 +117,7 @@
 (defn- save-pairs [document id node marks moving?]
   (let [updated (m/retain-arrow-anchors
                   (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols marks))))]
-    (mechanism-arrows/reflow-edited-ink document updated {:require-pair-clearance? moving?})))
+    (mechanism-arrows/reflow-edited-ink document updated {:require-mark-clearance? moving?})))
 
 (defn add-lone-pair [document id]
   (let [{:keys [pos chemical-symbols] :as node} (get-in document [:nodes id])
@@ -170,15 +170,17 @@
 (defn- atom-targets [document id node]
   (let [indices (keep-indexed #(when (symbols/visible? node %2) %1) (:chemical-symbols node))
         inline (keep identity [(drawing/inline-unit-charge document id) (drawing/inline-doublet document id)])]
-    (into (mapv (fn [index {:keys [symbol pos pair-id] :as artwork}]
+    (into (mapv (fn [index {:keys [symbol pos pair-id electron-id] :as artwork}]
                     (let [style (drawing/style document artwork)
-                          dot-radius (* 0.75 (:line-width style))
+                          dot-radius (symbols/electron-radius style)
                           box (if (= :electron symbol)
                                 [(v/translate pos [(- dot-radius) (- dot-radius)])
                                  (v/translate pos [dot-radius dot-radius])]
                                 (symbols/bounds artwork))]
                       (cond-> {:atom id :index index :symbol symbol :pos pos :box box}
                         pair-id (assoc :pair-id pair-id)
+                        electron-id (assoc :electron-id electron-id)
+                        (= :electron symbol) (assoc :dot-radius dot-radius)
                         (= :lone-pair symbol) (assoc :dots (symbols/dot-centres artwork)
                                                      :dot-radius (symbols/lone-pair-radius
                                                                   (symbols/lone-pair-separation artwork))))))
@@ -205,11 +207,12 @@
                      [[distance (v/distance-squared pos point) (:atom target)] target]))))
          (sort-by first) first second)))
 
-(defn resolve-mark [document {:keys [atom index symbol pair-id] :as key}]
+(defn resolve-mark [document {:keys [atom index symbol pair-id electron-id] :as key}]
   (when key
     (some (fn [target]
             (when (and (= symbol (:symbol target))
                        (cond pair-id (= pair-id (:pair-id target))
+                             electron-id (= electron-id (:electron-id target))
                              (some? index) (= index (:index target))
                              :else true))
               target))
@@ -290,4 +293,4 @@
                                    (= :lone-pair (:symbol mark))
                                    (assoc :separation (pair-tangent offset (symbols/lone-pair-separation mark)))))))]
     (mechanism-arrows/reflow-edited-ink document (m/edit-atom document atom updated)
-                                       {:require-pair-clearance? (= :lone-pair symbol)})))
+                                       {:require-mark-clearance? (#{:lone-pair :electron} symbol)})))

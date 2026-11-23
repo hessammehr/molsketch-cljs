@@ -21585,6 +21585,139 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   }
 });
 
+test("follow a single radical dot with a fishhook through moves and native reopens", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const donor = [367, 303], acceptor = [575, 296];
+  const dots = canvas.locator('[data-chemical-symbol="electron"] circle');
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const ready = canvas.locator("[data-curve-start]");
+  const status = page.getByRole("status");
+  const path = () => shaft.getAttribute("d");
+  const dotPoint = dot => dot.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const tail = () => shaft.evaluate(stroke => {
+    const p = stroke.getPointAtLength(0).matrixTransform(stroke.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const moveDot = async (dot, dx, dy) => {
+    const [x, y] = await dotPoint(dot);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 5 });
+    await page.mouse.up();
+  };
+  const waitForPath = expected => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, expected);
+  const changedPath = async previous => {
+    await page.waitForFunction(d =>
+      document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== d, previous);
+    return path();
+  };
+  const undo = () => canvas.press("ControlOrMeta+z");
+  const redo = () => canvas.press("ControlOrMeta+Shift+z");
+  const save = format => saveChainFixture(page, tools, "radical-fishhook", format);
+
+  await tool("Bond");
+  await drag([336, 321], donor);
+  await drag(donor, [398, 321]);
+  await tool("Text");
+  await click(...donor);
+  const editor = page.getByRole("textbox", { name: "Atom or label" });
+  await editor.fill("13C••");
+  await editor.press("Enter");
+  await dots.nth(1).waitFor();
+  await tool("Double bond");
+  await drag(acceptor, [611, 296]);
+  await countBonds(3);
+  await arrowStyle(tools, "Fishhook arrow");
+  const from = await dotPoint(dots.nth(1));
+  await page.mouse.move(...from);
+  await ready.and(canvas.locator('[data-curve-start="electron"]')).waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point(acceptor), { steps: 6 });
+  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
+  await screenshot(page, "fishhook-electron-preview.png");
+  await page.mouse.up();
+  await shaft.waitFor();
+  const original = await path();
+  const originalTail = await tail();
+  const gap = Math.hypot(...originalTail.map((v, i) => v - from[i]));
+  assert.ok(gap > 3 && gap < 13, `Unexpected tail clearance ${gap}px`);
+
+  await tool("Select");
+  await moveDot(dots.first(), -10, -13);
+  await waitForPath(original);
+  await moveDot(dots.nth(1), 15, -17);
+  const moved = await changedPath(original);
+  const movedTail = await tail();
+  assert.ok(Math.hypot(...movedTail.map((v, i) => v - originalTail[i])) > 6);
+  await undo();
+  await waitForPath(original);
+  await redo();
+  await waitForPath(moved);
+  await click(820, 368);
+  await screenshot(page, "fishhook-electron-moved.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const xml = files[2].buffer.toString();
+  assert.match(xml, /molsketch\/arrow-anchor\/from\//);
+
+  const midpoint = await shaft.evaluate(stroke => {
+    const p = stroke.getPointAtLength(stroke.getTotalLength() / 2).matrixTransform(stroke.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...midpoint);
+  const grip = canvas.locator('[data-arrow-handle=":from"]');
+  await grip.waitFor();
+  await page.mouse.move(...await dotPoint(grip));
+  await page.mouse.down();
+  await page.mouse.move(...await dotPoint(dots.first()), { steps: 6 });
+  await canvas.locator("[data-curve-contact]").waitFor();
+  await page.mouse.up();
+  const retargeted = await changedPath(moved);
+  const newTail = await tail();
+  const newSource = await dotPoint(dots.first());
+  assert.ok(Math.hypot(...newTail.map((v, i) => v - newSource[i])) < 15);
+  await moveDot(dots.first(), -6, -7);
+  await changedPath(retargeted);
+  await undo();
+  await waitForPath(retargeted);
+  await undo();
+  await waitForPath(moved);
+
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `radical-fishhook-resaved.${format}`;
+    files.push({ name, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
+  }
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await dots.nth(1).waitFor();
+    const prior = await path();
+    await tool("Select");
+    await page.mouse.click(...await dotPoint(dots.first()));
+    await canvas.press("Delete");
+    await dots.nth(1).waitFor({ state: "detached" });
+    await waitForPath(prior);
+    await moveDot(dots.first(), 8, -11);
+    const adjusted = await changedPath(prior);
+    await page.mouse.click(...await dotPoint(dots.first()));
+    await canvas.press("Delete");
+    await dots.first().waitFor({ state: "detached" });
+    await waitForPath(adjusted);
+    await undo();
+    await dots.first().waitFor();
+    await moveDot(dots.first(), -8, -8);
+    await changedPath(adjusted);
+  }
+});
+
 test("attach a mechanism arrow to one lone pair and move it with the dots", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];

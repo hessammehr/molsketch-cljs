@@ -27,6 +27,27 @@
   (into #{} (keep #(some->> (token %) (re-matches #"(?:from|to)/[1-9][0-9]{0,9}")))
         (:children object)))
 
+(defn- electron-tokens [object]
+  (into #{} (keep #(some->> (token %) (re-matches #"electron/[1-9][0-9]{0,9}/[1-9][0-9]{0,9}")))
+        (:children object)))
+
+(defn tagged-electron? [object]
+  (or (seq (tokens object)) (seq (electron-tokens object))))
+
+(defn electron-owners [tree]
+  (let [objects (source/objects tree)
+        owners (reduce (fn [index {:keys [tag id] :as object}]
+                         (if (= 0x8004 tag)
+                           (reduce #(update %1 %2 (fnil conj #{}) id) index (electron-tokens object))
+                           index))
+                       {} objects)
+        dots (group-by (comp first electron-tokens)
+                       (filter #(and (= 0x8007 (:tag %)) (= 1 (count (electron-tokens %)))) objects))]
+    (into {} (keep (fn [[name [object :as matches]]]
+                     (when (and (= 1 (count matches)) (= 1 (count (owners name))))
+                       [(:id object) (first (owners name))])))
+          dots)))
+
 (defn- placement-token [{:keys [from to]}]
   (str "standalone/" (str/join "/" (map #(js/Math.round (* 100 %)) (concat from to)))))
 
@@ -52,7 +73,10 @@
     (case tag
       0x8004 {:item [:nodes id]}
       0x8005 {:item [:bonds id]}
-      0x8007 (when (= :lone-pair (:symbol mark)) {:item [:nodes atom] :pair-id id})
+      0x8007 (case (:symbol mark)
+               :lone-pair {:item [:nodes atom] :pair-id id}
+               :electron {:item [:nodes atom] :electron-id id}
+               nil)
       nil)))
 
 (defn restore [tree document symbol-attachments]
@@ -85,26 +109,36 @@
 (def entity-kinds {0x8004 :nodes 0x8005 :bonds 0x8008 :objects 0x8021 :objects 0x8027 :objects})
 
 (defn write-tags [tree document baseline]
-  (if-not (some :anchors (concat (vals (:objects document)) (vals (:objects baseline)))) tree
-    (let [reaction-arrows (into #{} (mapcat :arrows) (mapcat val (:schemes document)))
-          tags (reduce (fn [index [id {:keys [anchors] :as arrow}]]
-                         (let [standalone? (and (seq anchors) (not (reaction-arrows id)))
-                               index (cond-> index
-                                       standalone? (update [:objects id] (fnil conj []) "standalone")
-                                       (and standalone? (= 1 (count anchors)))
-                                       (update [:objects id] conj (placement-token arrow)))]
-                           (reduce (fn [index [end {:keys [item pair-id]}]]
-                                     (let [token (str (name end) "/" id)
-                                           target (if pair-id [:pairs (second item) pair-id] item)]
-                                       (-> index (update [:objects id] (fnil conj []) token)
-                                           (update target (fnil conj []) token))))
-                                   index (sort-by key anchors))))
-                       {} (sort-by key (:objects (m/retain-arrow-anchors document))))]
-      (letfn [(visit [{:keys [tag id children pair-site] :as object}]
-                (let [kind (if (and (= 0x8002 tag) (get-in document [:objects id])) :objects (entity-kinds tag))
-                      new (tags (or pair-site [kind id]))]
-                  (cond-> object
-                    (or (seq children) (seq new))
-                    (assoc :children (into (into [] (comp (remove anchor-tag?) (map visit)) children)
-                                           (map tag-tree) new)))))]
-        (visit tree)))))
+  (let [electron-tags (for [[atom node] (sort-by key (:nodes document))
+                            {:keys [electron-id]} (:chemical-symbols node) :when electron-id]
+                        [[:nodes atom] [:electrons atom electron-id] (str "electron/" atom "/" electron-id)])
+        anchor-tags? (some :anchors (concat (vals (:objects document)) (vals (:objects baseline))))
+        old-electron-tags? (some #(some :electron-id (:chemical-symbols %)) (vals (:nodes baseline)))]
+    (if-not (or (seq electron-tags) anchor-tags? old-electron-tags?) tree
+      (let [reaction-arrows (into #{} (mapcat :arrows) (mapcat val (:schemes document)))
+            sites (reduce (fn [index [atom dot token]]
+                            (-> index (update atom (fnil conj []) token) (update dot (fnil conj []) token)))
+                          {} electron-tags)
+            tags (reduce (fn [index [id {:keys [anchors] :as arrow}]]
+                           (let [standalone? (and (seq anchors) (not (reaction-arrows id)))
+                                 index (cond-> index
+                                         standalone? (update [:objects id] (fnil conj []) "standalone")
+                                         (and standalone? (= 1 (count anchors)))
+                                         (update [:objects id] conj (placement-token arrow)))]
+                             (reduce (fn [index [end {:keys [item pair-id electron-id]}]]
+                                       (let [token (str (name end) "/" id)
+                                             target (cond pair-id [:pairs (second item) pair-id]
+                                                          electron-id [:electrons (second item) electron-id]
+                                                          :else item)]
+                                         (-> index (update [:objects id] (fnil conj []) token)
+                                             (update target (fnil conj []) token))))
+                                     index (sort-by key anchors))))
+                         sites (sort-by key (:objects (m/retain-arrow-anchors document))))]
+        (letfn [(visit [{:keys [tag id children anchor-site] :as object}]
+                  (let [kind (if (and (= 0x8002 tag) (get-in document [:objects id])) :objects (entity-kinds tag))
+                        new (tags (or anchor-site [kind id]))]
+                    (cond-> object
+                      (or (seq children) (seq new))
+                      (assoc :children (into (into [] (comp (remove anchor-tag?) (map visit)) children)
+                                             (map tag-tree) new)))))]
+          (visit tree))))))

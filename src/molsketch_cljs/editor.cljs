@@ -1376,17 +1376,26 @@
 (defn transform-handle [frame point]
   (first (filter #(<= (v/distance point (:point %)) (/ 7 (:zoom frame))) (:handles frame))))
 
+(declare visible-symbol-at)
+
 (defn handle-at [state point]
   (when (and point (#{:select :lasso :arrow} (:tool state)))
-    (let [radius (/ 7 (get-in state [:view :zoom]))
-          objects (:objects (document state))]
-      (second (first (sort-by first
-                              (for [[kind id] (:selection state) :when (= kind :objects)
-                                    :let [object (objects id)] :when (= :arrow (:kind object))
-                                    {:keys [key] p :point} (arrows/handles object)
-                                    :let [distance (v/distance p point)]
-                                    :when (< distance radius)]
-                                [distance [id key p]])))))))
+    (let [zoom (get-in state [:view :zoom])
+          radius (/ 7 zoom)
+          doc (document state)
+          candidates (for [[kind id] (:selection state) :when (= kind :objects)
+                           :let [object (get-in doc [:objects id])] :when (= :arrow (:kind object))
+                           {:keys [key] p :point} (arrows/handles object)
+                           :let [distance (v/distance p point)]
+                           :when (< distance radius)]
+                       [distance [id key p]])]
+      (when-let [[distance handle] (first (sort-by first candidates))]
+        (let [{:keys [dots pos dot-radius]}
+              (when (#{:select :lasso} (:tool state)) (visible-symbol-at doc point zoom))]
+          ;; A grip's larger target should leave the adjacent dot itself selectable.
+          (when-not (and dot-radius (some #(let [d (v/distance point %)]
+                                             (and (<= d dot-radius) (< d distance))) (or dots [pos])))
+            handle))))))
 
 (defn active-arrow-handle [state]
   (if-let [{:keys [mode handle]} (:gesture state)]
@@ -2364,9 +2373,9 @@
 (defn curve-bend [state]
   (:curve-bend state default-curve-bend))
 
-(defn- curve-contact [document point zoom]
-  (let [{site :point {:keys [item]} :anchor :as pair} (mechanism-arrows/pair-at document point zoom)]
-    (or (when (and pair (not-any? #(covering-object document % item m/layerable-artwork?) [point site])) pair)
+(defn- curve-contact [document point zoom type]
+  (let [{site :point {:keys [item]} :anchor :as mark} (mechanism-arrows/mark-at document point zoom (= :fishhook type))]
+    (or (when (and mark (not-any? #(covering-object document % item m/layerable-artwork?) [point site])) mark)
         (let [[kind id :as item] (curve-target document point zoom)]
           (case kind
             :nodes (mechanism-arrows/atom-contact document item)
@@ -2389,7 +2398,7 @@
     (let [doc (document state)]
       (when-let [point (pointer-position state)]
         (when-not (or (arrow-item? doc (:hover state)) (handle-at state point))
-          (curve-contact doc point (get-in state [:view :zoom])))))))
+          (curve-contact doc point (get-in state [:view :zoom]) (:arrow-style state)))))))
 
 (defn- shape-curve [{:keys [from to arrow-type] :as arrow} bend bezier?]
   (let [midpoint (curves/interpolate from to 0.5)
@@ -2434,8 +2443,8 @@
             (mechanism-arrows/fit-contact-heads document (m/with-arrow-anchors (shape start end) anchors) contacts)))))))
 
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier?]
-  (let [tail (curve-contact document from zoom)
-        head (curve-contact document to zoom)]
+  (let [tail (curve-contact document from zoom (:arrow-type arrow))
+        head (curve-contact document to zoom (:arrow-type arrow))]
     (when (or tail head)
       (let [contacts (into [] (keep :point) [tail head])
             fit #(fit-snapped-curve document arrow {:from tail :to head} % bezier?)
@@ -2505,7 +2514,8 @@
                  (when (and product (not= source product))
                    (reaction-edit/preview-direct-link base context id arrow source product))))
         error (:error snapped)
-        preview (if (or error (:error link)) base (assoc-in base [:objects id] (:arrow link arrow)))]
+        preview (if (or error (:error link)) base
+                    (assoc-in (mechanism-arrows/remember-electron-sites base arrow) [:objects id] (:arrow link arrow)))]
     (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
             :reaction-link link)))
@@ -2570,7 +2580,7 @@
                         (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
                         (#{:normal :fishhook :both} (:arrow-type arrow)))
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
-                  (curve-contact base point (:zoom view)))
+                  (curve-contact base point (:zoom view) (:arrow-type arrow)))
         attached (when contact (mechanism-arrows/attach-end base arrow end contact))
         updated (or attached (if (= end :bend)
                                (bend-arrow base arrow grip point snap (drawing/style base arrow))
@@ -2591,7 +2601,9 @@
         preview (cond
                   (or curve-error (:error new-link)) base
                   new-link (assoc-in base [:objects id] (:arrow new-link))
-                  :else (or (:document linked) (reaction-geometry/update-arrow base id updated (not (:alt modifiers)))))]
+                  :else (or (:document linked)
+                            (reaction-geometry/update-arrow (mechanism-arrows/remember-electron-sites base updated)
+                                                            id updated (not (:alt modifiers)))))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(:point contact)])
             :curve-error curve-error :curve-obstacles obstacles :reaction-link linked
             :drag-hint (cond (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
@@ -2617,7 +2629,9 @@
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
                              linking? "Point at a molecule with the other end near its partner to link a step"
                              (and curve-end? (:align modifiers)) "Free endpoint · Release ⌘/Ctrl to snap"
-                             curve-end? "Drag onto an atom, bond or lone pair to attach this arrow end"
+                             curve-end? (if (= :fishhook (:arrow-type arrow))
+                                          "Drag onto an electron dot, atom, bond or lone pair to attach this end"
+                                          "Drag onto an atom, bond or lone pair to attach this end")
                              reaction-context "Drag to move the endpoint · ⌘/Ctrl links a reaction step"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 

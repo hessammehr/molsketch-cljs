@@ -43,6 +43,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `number-atoms` | `atoms` ordered list of atom ids/aliases, optional positive integer `start` (default 1) |
 | `adjust-charge` | Atom `id` and `delta` of `-1` or `1`. Uses the same hydrogen adjustment as the canvas brush. Set `circled:true` for a circled unit charge or `false` for plain text. |
 | `lone-pair` | Atom `id` and `toward:[x,y]`. Places a pair on that side of the atom. Pass its `pair-id` as `pair` to reposition that pair. Set `enabled:false` to remove the specified pair or the pair at `toward`. |
+| `move-electron` | Atom `id`, `electron` from the mark's `electron-id`, and target `at:[x,y]` in drawing points. Moves that dot and refits its attached fishhook. |
 | `overall-charge` | `pos`, signed integer `charge`, optional `id` alias and `style`. Places an editable charge sign for the artwork. |
 | `set-bond` | `id` numeric/alias, `properties` |
 | `crossing-order` | Bond IDs or aliases `over` and `under`. Read the bond IDs and position `at` in the snapshot's `crossings` array. Moves the gap to the lower bond and preserves the other crossings. A cyclic stack rejects the plan. |
@@ -65,7 +66,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `shape` | `shape` of `"rectangle"` or `"oval"`, opposite bounding-box corners `from` and `to`, optional `id` alias and `style`. Use the alias as an `objects` item for transforms. |
 | `brackets` | Opposite corners `from` and `to`, optional `shape` of `"square"`, `"round"`, or `"curly"`, optional `id` alias and `style`. Address the pair as a `groups` item. |
 | `set-arrow` | `id` numeric/alias and `properties` for in-place appearance edits |
-| `attach-arrow` | Free normal, resonance or fishhook arrow `id` and `end` (`from` or `to`). Set `atom` with optional `pair` or `bond` with optional `fraction`. Omit the target to detach at the current position. |
+| `attach-arrow` | Free normal, resonance or fishhook arrow `id` and `end` (`from` or `to`). Set `atom` with optional `pair`, or `bond` with optional `fraction`. For a fishhook, `atom` and `electron` attach to the dot's `electron-id` shown in the snapshot. Omit the target to detach at the current position. |
 | `set-arrow-handle` | arrow `id`, `handle`, `at:[x,y]`, optional `follow-conditions` (defaults to true). Handles include `from`, `to`, `bend`, `control`, `control2`, `["beziers",i,j]` and `["outer-controls","from"]` or `["outer-controls","to"]` when present on the arrow. |
 | `retarget-reaction-end` | Linked arrow `id`, `end` (`from` or `to`), and an `atom` ID or alias in the target molecule. Refits the arrow and its conditions and keeps maps between the remaining participants. Set `scope:"route"` to replace the shared participant in all affected steps of this scheme. Target the current molecule to resume following after manual placement. |
 | `move-reaction-condition` | Caption `id`, one reagent `atom`, or an `atoms` array with a representative atom per reagent, plus destination `arrow` and `side` (`above` or `below`). Use IDs or aliases. A set of standalone reagents or a set from the same condition row moves together, preserving its layout. |

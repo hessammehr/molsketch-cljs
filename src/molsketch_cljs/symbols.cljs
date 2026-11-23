@@ -60,13 +60,21 @@
   (when id (some #(when (and (= :lone-pair (:symbol %)) (= id (:pair-id %))) %)
                  (:chemical-symbols node))))
 
-(defn identify-lone-pairs [node]
+(defn- identify-marks [node symbol id-key]
   (let [marks (:chemical-symbols node)
-        unnumbered? #(and (= :lone-pair (:symbol %)) (nil? (:pair-id %)))]
+        unnumbered? #(and (= symbol (:symbol %)) (nil? (id-key %)))]
     (if-not (some unnumbered? marks) node
-      (let [serial (volatile! (reduce max 0 (keep :pair-id marks)))]
+      (let [serial (volatile! (reduce max 0 (keep id-key marks)))]
         (assoc node :chemical-symbols
-               (mapv #(cond-> % (unnumbered? %) (assoc :pair-id (vswap! serial inc))) marks))))))
+               (mapv #(cond-> % (unnumbered? %) (assoc id-key (vswap! serial inc))) marks))))))
+
+(defn identify-lone-pairs [node] (identify-marks node :lone-pair :pair-id))
+(defn identify-electrons [node] (identify-marks node :electron :electron-id))
+
+(defn electron-by-id [node id]
+  (when id (some #(when (and (= :electron (:symbol %)) (= id (:electron-id %))) %) (marks node))))
+
+(defn electron-radius [style] (* 0.75 (:line-width style)))
 
 (defn lone-pair-separation [{:keys [separation span]}]
   ;; Older Molsketch drawings store a horizontal pair sized from its symbol span.
@@ -86,14 +94,14 @@
     (let [[x y] (v/scale span 0.5)]
       [(v/translate pos [(- x) (- y)]) (v/translate pos [x y])])))
 
-(defn artwork [{:keys [pos span symbol] :as mark} {:keys [line-width color]}]
+(defn artwork [{:keys [pos span symbol] :as mark} {:keys [line-width color] :as style}]
   (let [[x y] pos
         [rx ry] (v/scale span 0.5)
         circled? (circled-charges symbol)
         width (if circled? (* 0.49 rx) rx)
         height (if circled? (* 0.49 ry) ry)
         dots (case symbol :lone-pair (dot-centres mark) :electron [pos] nil)
-        radius (if (= :lone-pair symbol) (lone-pair-radius (lone-pair-separation mark)) (* line-width 0.75))]
+        radius (if (= :lone-pair symbol) (lone-pair-radius (lone-pair-separation mark)) (electron-radius style))]
     [:g {:data-chemical-symbol (name symbol)}
      (if dots
        (for [[index [cx cy]] (map-indexed vector dots)]

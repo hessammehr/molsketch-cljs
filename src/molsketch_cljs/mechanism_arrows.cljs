@@ -24,29 +24,51 @@
   (when-let [point (get-in document [:nodes id :pos])]
     {:atom id :point point :anchor {:item item}}))
 
-(defn- pair-contact [id {:keys [pos pair-id] :as pair}]
-  {:pair pair :point pos :anchor {:item [:nodes id] :pair-id pair-id}})
+(defn- mark-contact [document id {:keys [pos symbol] :as mark}]
+  (let [pair? (= :lone-pair symbol)]
+    {:mark mark :point pos
+     :dots (if pair? (symbols/dot-centres mark) [pos])
+     :radius (if pair? (symbols/lone-pair-radius (symbols/lone-pair-separation mark))
+                 (symbols/electron-radius (drawing/style document mark)))
+     :anchor (assoc (select-keys mark [:pair-id :electron-id]) :item [:nodes id])}))
 
-(defn pair-at [document point zoom]
-  (let [candidates (for [[id node] (:nodes document)
-                         :when (some :pair-id (:chemical-symbols node))
-                         pair (drawing/atom-symbols document id)
-                         :when (and (= :lone-pair (:symbol pair)) (:pair-id pair))
-                         :let [[a b] (symbols/dot-centres pair)
-                               radius (symbols/lone-pair-radius (symbols/lone-pair-separation pair))
-                               limit (+ radius (min 1.25 (/ 3 zoom)))
-                               distance (v/distance-line-section a b point)]
-                         :when (<= distance limit)]
-                     [distance id pair])]
-    (when-let [[_ id pair] (first (sort-by #(subvec % 0 2) candidates))]
-      (pair-contact id pair))))
+(defn mark-at [document point zoom fishhook?]
+  (let [padding (min 1.25 (/ 3 zoom))
+        eligible? #(or (:pair-id %) (and fishhook? (= :electron (:symbol %))))
+        candidates (for [[id node] (:nodes document)
+                         :when (some eligible? (:chemical-symbols node))
+                         :let [numbered (if fishhook? (symbols/identify-electrons node) node)]
+                         [raw painted] (map vector (symbols/marks numbered) (drawing/atom-symbols document id))
+                         :when (eligible? raw)
+                         :let [{[a b] :dots :keys [radius] :as contact}
+                               (mark-contact document id (merge painted (select-keys raw [:electron-id])))
+                               distance (if b (v/distance-line-section a b point) (v/distance a point))]
+                         :when (<= distance (+ radius padding))]
+                     [distance id contact])]
+    (some-> (first (sort-by #(subvec % 0 2) candidates)) peek)))
 
-(defn attached-contact [document point {:keys [item fraction pair-id]}]
+(defn remember-electron-sites [document arrow]
+  ;; Keep the chosen dot at its painted position if another dot is later removed.
+  (reduce (fn [doc {:keys [electron-id item]}]
+            (if electron-id
+              (let [node (symbols/identify-electrons (get-in doc item))
+                    mark (symbols/electron-by-id node electron-id)]
+                (if (and mark (nil? (:offset mark)))
+                  (let [painted (map vector (symbols/marks node) (drawing/atom-symbols doc (second item)))
+                        point (some (fn [[raw drawn]] (when (= mark raw) (:pos drawn))) painted)
+                        offset (v/displacement (:pos node) point)]
+                    (assoc-in doc item (update node :chemical-symbols
+                                               #(mapv (fn [other] (if (= mark other) (assoc other :offset offset) other)) %))))
+                  (assoc-in doc item node)))
+              doc))
+          document (vals (:anchors arrow))))
+
+(defn attached-contact [document point {:keys [item fraction pair-id electron-id]}]
   (let [[kind id] item]
     (case kind
-      :nodes (if pair-id
-               (when-let [pair (some #(when (= pair-id (:pair-id %)) %) (drawing/atom-symbols document id))]
-                 (pair-contact id pair))
+      :nodes (if-let [key (cond pair-id :pair-id electron-id :electron-id)]
+               (when-let [mark (some #(when (= (or pair-id electron-id) (key %)) %) (drawing/atom-symbols document id))]
+                 (mark-contact document id mark))
                (atom-contact document item))
       :bonds (let [[a b :as ends] (bond-ends document id)]
                (when (and a b (not= a b) (number? fraction))
@@ -75,20 +97,20 @@
             (some #(bond-contact document item ends % point)
                   (sort-by #(abs (- fraction %)) positions)))))))
 
-(defn- clear-pair [{:keys [pos] :as pair} tangent gap]
+(defn- clear-mark [{:keys [point dots radius]} tangent gap]
   (let [direction (v/normalize tangent 1)
-        radius (+ gap (symbols/lone-pair-radius (symbols/lone-pair-separation pair)))
+        radius (+ gap radius)
         exits (keep (fn [dot]
-                      (let [offset (v/displacement pos dot)
+                      (let [offset (v/displacement point dot)
                             along (v/inner-product direction offset)
                             remaining (+ (- (* radius radius) (v/len-squared offset)) (* along along))]
                         (when (>= remaining 0) (+ along (js/Math.sqrt remaining)))))
-                    (symbols/dot-centres pair))]
-    (v/translate pos (v/scale direction (reduce max gap exits)))))
+                    dots)]
+    (v/translate point (v/scale direction (reduce max gap exits)))))
 
-(defn clear-end [document {:keys [atom pair point ink approach]} tangent {:keys [margin line-width]}]
+(defn clear-end [document {:keys [atom mark point ink approach] :as contact} tangent {:keys [margin line-width]}]
   (cond
-    pair (clear-pair pair tangent (+ margin (/ line-width 2)))
+    mark (clear-mark contact tangent (+ margin (/ line-width 2)))
     atom
     (let [direction (v/normalize tangent 1)
           clipped (drawing/clip-label document atom (v/translate point direction) line-width margin)
@@ -402,7 +424,7 @@
           old-end (clear-end before old direction (drawing/style before arrow))
           new-end (clear-end after current direction (drawing/style after arrow))]
       ;; Compare required clearances in local coordinates so a rigid move leaves the gap alone.
-      (when (or (and (:pair current) (not= (:point old) (:point current)))
+      (when (or (and (:mark current) (not= (:point old) (:point current)))
                 (> (v/distance-squared (v/displacement (:point old) old-end)
                                        (v/displacement (:point current) new-end)) 1e-12))
         new-end))))
@@ -417,10 +439,10 @@
                  arrow))
              arrow current))
 
-(defn- moved-pair-contacts [previous current]
+(defn- moved-mark-contacts [previous current]
   (into (array-map)
-        (filter (fn [[end {:keys [pair point]}]]
-                  (and pair (previous end) (not= (:point (previous end)) point))))
+        (filter (fn [[end {:keys [mark point]}]]
+                  (and mark (previous end) (not= (:point (previous end)) point))))
         current))
 
 (defn- covered-bond-ends [document previous current]
@@ -431,7 +453,7 @@
                     [end anchor]))))
         previous))
 
-(defn reflow-edited-ink [before after & [{:keys [require-pair-clearance? require-bond-clearance?]}]]
+(defn reflow-edited-ink [before after & [{:keys [require-mark-clearance? require-bond-clearance?]}]]
   (if (every? #(identical? (before %) (after %)) [:nodes :bonds :style])
     after
     (reduce-kv
@@ -445,8 +467,8 @@
                reclipped (cond
                            (= [from to] [start end]) arrow
                            (clear-span? from to start end (:line-width style)) (m/fit-arrow-ends arrow [start end])
-                           require-pair-clearance?
-                           (let [contacts (moved-pair-contacts previous current)]
+                           require-mark-clearance?
+                           (let [contacts (moved-mark-contacts previous current)]
                              (if (seq contacts)
                                (or (fit-ends after arrow contacts) (throw (clearance-error id)))
                                arrow))

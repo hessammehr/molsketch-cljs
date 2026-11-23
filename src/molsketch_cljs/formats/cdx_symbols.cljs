@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
@@ -74,16 +75,18 @@
            (hash [elem (or charge 0) (or isotope 0) (m/hydrogens document id)
                   (m/bond-order document id) (count (m/incident-bonds document id)) label])))))
 
-(defn restore-triplets [tree document]
-  (reduce-kv
-   (fn [document id {:keys [radical label cdx-path]}]
-     (if-let [name (when (= 1 radical) (triplet-name document id label))]
-       (let [stored (filter triplet-marker? (:children (get-in tree cdx-path)))]
-         (if (= [(text/utf8 name)] (mapv #(get-in % [:properties 0x8]) stored))
-           (assoc-in document [:nodes id :radical] 3)
-           document))
-       document))
-   document (:nodes document)))
+(defn restore-triplets [tree document attachments]
+  (let [recovered (into #{} (keep #(when (:recovered-electron? %) (:atom %))) (vals attachments))]
+    (reduce-kv
+     (fn [document id {:keys [radical label cdx-path]}]
+       (if-let [name (when (or (= 1 radical) (and (= 2 radical) (recovered id)))
+                       (triplet-name document id label))]
+         (let [stored (filter triplet-marker? (:children (get-in tree cdx-path)))]
+           (if (= [(text/utf8 name)] (mapv #(get-in % [:properties 0x8]) stored))
+             (assoc-in document [:nodes id :radical] 3)
+             document))
+         document))
+     document (:nodes document))))
 
 (defn write-triplets [tree document]
   (let [names (into {} (keep (fn [[id node]]
@@ -148,7 +151,8 @@
       [midpoint (if (= :lone-pair symbol) axis (mapv abs axis))])))
 
 (defn attachments [tree]
-  (let [nodes (into {} (keep (fn [{:keys [id tag] :as object}]
+  (let [owners (anchors/electron-owners tree)
+        nodes (into {} (keep (fn [{:keys [id tag] :as object}]
                               (when (= tag 0x8004) (when-let [pos (node-position object)] [id pos]))))
                     (source/objects tree))]
     (letfn [(visit [{:keys [id tag children] :as object} parent-tag fragment hidden-electron line-width out]
@@ -164,27 +168,35 @@
                             (mapv #(cdx/read-point (vec %)) (partition 8 box)))
                     [pos span] (when a (symbol-position object symbol a b line-width))
                     pair? (= :lone-pair symbol)
+                    electron-owner (when (= :electron symbol)
+                                     (some #(when (nodes %) %) [(representation object 0x422) hidden-electron]))
                     target (when (and pos (if pair? (> (v/len span) 1e-8) (every? pos? span)))
                              (case symbol
                                :lone-pair (or (representation object 0x422) (closest-atom fragment pos))
-                               :electron (or (representation object 0x422) hidden-electron)
+                               ;; Native saves can drop ownership when a positioned dot is far from its label.
+                               :electron (or electron-owner (owners id))
                                (representation object 0x421)))
                     mark (when-let [anchor (nodes target)]
                            (assoc {:symbol symbol :offset (v/displacement anchor pos)}
                                   (if pair? :separation :span) span))]
                 (reduce (fn [out child] (visit child tag fragment hidden-electron line-width out))
-                        (cond-> out mark (assoc id {:atom target :mark mark :object object})) children)))]
+                        (cond-> out mark (assoc id (cond-> {:atom target :mark mark :object object}
+                                                     (and (= :electron symbol) (nil? electron-owner))
+                                                     (assoc :recovered-electron? true))))
+                        children)))]
       (visit tree nil nil nil (:line-width m/reference-style) {}))))
 
 (defn groups [attachments read-style]
   (reduce (fn [out {:keys [atom mark object]}]
             (let [style (read-style object)
                   mark (cond-> mark
-                         (and (= :lone-pair (:symbol mark)) (pos? (:id object))) (assoc :pair-id (:id object)))]
+                         (and (= :lone-pair (:symbol mark)) (pos? (:id object))) (assoc :pair-id (:id object))
+                         (and (= :electron (:symbol mark)) (pos? (:id object)) (anchors/tagged-electron? object))
+                         (assoc :electron-id (:id object)))]
               (update out atom (fnil conj []) (cond-> mark (seq style) (assoc :style style)))))
           {} (map val (sort-by key attachments))))
 
-(defn graphic [document colour-id id atom {:keys [symbol pair-id pos span] :as mark}]
+(defn graphic [document colour-id id atom {:keys [symbol pair-id electron-id pos span] :as mark}]
   (let [style (drawing/style document mark)
         property (if (#{:lone-pair :electron} symbol) 0x422 0x421)
         extent (when (symbols/circled-charges symbol)
@@ -202,7 +214,8 @@
                           0x807 (cdx/coordinate (:line-width style))
                           0x301 (cdx/bytes (colour-id (:color style)) 2)
                           0xe (into (cdx/bytes atom 4) (cdx/bytes property 2))}}
-      (and (= :lone-pair symbol) pair-id) (assoc :pair-site [:pairs atom pair-id]))))
+      (and (= :lone-pair symbol) pair-id) (assoc :anchor-site [:pairs atom pair-id])
+      (and (= :electron symbol) electron-id) (assoc :anchor-site [:electrons atom electron-id]))))
 
 (defn write-marks [tree document existing colour-id]
   (let [marked (into #{} (keep (fn [[id node]] (when (seq (:chemical-symbols node)) id))) (:nodes document))
