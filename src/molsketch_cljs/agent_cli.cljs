@@ -14,11 +14,12 @@
             [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.drawio :as drawio]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]))
 
-(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--properties], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot. --properties includes the formula, masses in Da and charge.")
+(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--properties], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .drawio .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot. --properties includes the formula, masses in Da and charge.")
 
 (defn options [args]
   (loop [args args result {:write []}]
@@ -56,8 +57,7 @@
 (defn export-warnings [document filename]
   (let [extension (str/lower-case (path/extname filename))]
     (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
-                      ".svg" (drawing/artwork-warnings document)
-                      ".emf" (drawing/artwork-warnings document)
+                      (".svg" ".emf" ".drawio") (drawing/artwork-warnings document)
                       (".mol" ".sdf" ".rxn") (concat (chemdraw/radical-warnings document)
                                                     (drawing/embedded-artwork-omission document))
                       (".smi" ".smiles") (concat (reaction-smiles/warnings document)
@@ -69,8 +69,8 @@
   (let [extension (str/lower-case (path/extname filename))
         warnings (export-warnings document filename)]
     (cond
-      (= ".svg" extension)
-      (-> (svg/export-drawing document)
+      (#{".svg" ".drawio"} extension)
+      (-> (if (= ".svg" extension) (svg/export-drawing document) (drawio/export-drawing document))
           (.then (fn [{:keys [source] losses :warnings}]
                    {:path filename :content source :warnings (into warnings losses)})))
       (= ".emf" extension)

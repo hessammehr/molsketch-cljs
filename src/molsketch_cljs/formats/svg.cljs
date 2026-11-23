@@ -135,8 +135,10 @@
        node))
    tree))
 
-(defn export-drawing [document]
-  (let [tree (artwork document (drawing/export-frame document))
+(defn prepare-drawing
+  "Return the SVG export immediately, or a promise when WebP images need conversion."
+  [document frame]
+  (let [tree (artwork document frame)
         webp (filter #(str/starts-with? % "data:image/webp;base64,") (raster/image-urls tree))]
     (if (seq webp)
       (-> (js/Promise.all
@@ -148,4 +150,7 @@
                      {:source (serialize document (portable-images tree replacements))
                       :warnings (when (< (count replacements) (count webp))
                                   ["Some WebP images could not be converted to PNG and may be missing in other SVG applications."])}))))
-      (js/Promise.resolve {:source (serialize document tree)}))))
+      {:source (serialize document tree)})))
+
+(defn export-drawing [document]
+  (js/Promise.resolve (prepare-drawing document (drawing/export-frame document))))

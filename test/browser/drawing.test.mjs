@@ -1328,6 +1328,83 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
   await nested.locator("image[clip-path]").waitFor();
 });
 
+test("copy and save a reaction as a draw.io vector image cell", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const save = (format, selected = false) => saveChainFixture(page, tools,
+    selected ? "drawio-reaction-selection" : "drawio-reaction", format, selected);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const copy = async () => {
+    await file.click();
+    await tool("Copy for draw.io");
+    await status.getByText("Diagram copied. Use Edit → Paste in draw.io.", { exact: true }).waitFor();
+    return page.evaluate(() => navigator.clipboard.readText());
+  };
+  const parse = source => new DOMParser().parseFromString(source.toString(), "application/xml");
+  function embeddedSVG(model) {
+    const cell = Array.from(model.getElementsByTagName("mxCell")).find(cell => cell.getAttribute("vertex") === "1");
+    assert.ok(cell);
+    const style = cell.getAttribute("style");
+    assert.match(style, /(?:^|;)shape=image;/);
+    assert.match(style, /(?:^|;)aspect=fixed;/);
+    const [, payload] = /(?:^|;)image=data:image\/svg\+xml,([^;]+);/.exec(style);
+    const svg = Buffer.from(payload, "base64");
+    const root = parse(svg).documentElement;
+    const geometry = cell.getElementsByTagName("mxGeometry")[0];
+    for (const axis of ["width", "height"]) {
+      near(Number(geometry.getAttribute(axis)), parseFloat(root.getAttribute(axis)) * 4 / 3, 0.001);
+    }
+    return svg;
+  }
+
+  await tool("Benzene");
+  await click(160, 328);
+  await tool("Ring");
+  await click(550, 328);
+  await tool("Arrow");
+  await drag([160, 328], [550, 328]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Text");
+  await click(350, 328);
+  const editor = page.getByRole("dialog", { name: "Add reaction condition" });
+  const field = editor.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("H₂O");
+  await field.press("Enter");
+  await editor.waitFor({ state: "detached" });
+  await fillColour(tools, "#E1ECF3");
+  await click(160, 328);
+  await canvas.locator("[data-ring-fill]").waitFor();
+  await tool("Benzene");
+  await click(900, 590);
+  await countBonds(18);
+  await tool("Select");
+  await click(1034, 620);
+  const fullSVG = (await save("svg")).buffer;
+  const full = parse(await copy()).documentElement;
+  assert.equal(full.nodeName, "mxGraphModel");
+  assert.ok(embeddedSVG(full).equals(fullSVG), "clipboard retains the complete SVG");
+  const diagram = parse((await save("drawio")).buffer).documentElement;
+  assert.equal(diagram.nodeName, "mxfile");
+  assert.ok(embeddedSVG(diagram).equals(fullSVG), "download retains the complete SVG");
+
+  await drag([100, 235], [605, 398]);
+  const selectedSVG = (await save("svg", true)).buffer;
+  const selected = parse(await copy()).documentElement;
+  assert.ok(embeddedSVG(selected).equals(selectedSVG), "clipboard retains the selected SVG");
+  const selectedFile = parse((await save("drawio", true)).buffer).documentElement;
+  assert.ok(embeddedSVG(selectedFile).equals(selectedSVG), "download retains the selected SVG");
+  assert.ok(!selectedSVG.equals(fullSVG));
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "from-drawio.svg", mimeType: "image/svg+xml", buffer: embeddedSVG(selectedFile),
+  });
+  await status.getByText("Opened from-drawio.svg", { exact: true }).waitFor();
+  await countBonds(12);
+  await canvas.locator("[data-ring-fill]").waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+});
+
 test("place PDF pages as vector artwork beside editable chemistry", async t => {
   const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -19202,7 +19279,8 @@ test("edit SDF data from a retained counterion and author a new record", async t
 async function saveChainFixture(page, tools, name, format, selection = false) {
   await tools.getByText("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption(format);
-  const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true });
+  const label = format === "drawio" ? "draw.io" : format.toUpperCase();
+  const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${label}`, exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   const filename = `${name}.${format}`;
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;

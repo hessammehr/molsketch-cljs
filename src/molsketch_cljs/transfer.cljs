@@ -6,6 +6,7 @@
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.drawio :as drawio]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.pdf :as pdf]
@@ -283,6 +284,25 @@
                                         (when-let [warnings (seq (reaction-smiles/warnings document))]
                                                         (str " · " (str/join " " warnings)))))))
                  (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead.")))))))
+
+(defn copy-drawio [document]
+  (cond
+    (empty? (m/all-items document))
+    (js/Promise.reject (js/Error. "Draw or select artwork first."))
+
+    (not (some-> js/navigator .-clipboard))
+    (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save draw.io."))
+
+    :else
+    (let [clipboard (.-clipboard js/navigator)
+          export (drawio/clipboard-drawing document)
+          write (if (map? export)
+                  (.writeText clipboard (:source export))
+                  (write-deferred-text clipboard (.then export #(:source %))))]
+      (-> (js/Promise.all #js [export write])
+          (.then (fn [[{:keys [warnings]}]]
+                   (str/join " · " (cons "Diagram copied. Use Edit → Paste in draw.io."
+                                         (concat (drawing/artwork-warnings document) warnings)))))))))
 
 (defn copy-svg [document]
   (if-let [clipboard (.-clipboard js/navigator)]

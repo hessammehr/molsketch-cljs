@@ -43,6 +43,7 @@
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.drawio :as drawio]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.rxn :as rxn]
             [molsketch-cljs.chemistry :as chemistry]
@@ -210,6 +211,14 @@
   (let [failed! #(message! session (str "Could not copy for ChemDraw: " (.-message %)))]
     (try
       (-> (transfer/copy-chemdraw (exported session))
+          (.then #(message! session %))
+          (.catch failed!))
+      (catch :default error (failed! error)))))
+
+(defn copy-drawio! [session]
+  (let [failed! #(message! session (str "Could not copy for draw.io: " (.-message %)))]
+    (try
+      (-> (transfer/copy-drawio (exported session))
           (.then #(message! session %))
           (.catch failed!))
       (catch :default error (failed! error)))))
@@ -469,6 +478,10 @@
              (.then (fn [{:keys [bytes warnings]}]
                       (transfer/download bytes "image/emf" "structure.emf")
                       warnings)))
+    :drawio (-> (drawio/export-drawing document)
+                (.then (fn [{:keys [source warnings]}]
+                         (transfer/download source "application/vnd.jgraph.mxfile" "drawing.drawio")
+                         warnings)))
     :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
     :cdxml (transfer/download (cdxml/write-for-transfer document) "chemical/x-cdxml" "structure.cdxml")
     (:mol :sdf)
@@ -488,8 +501,7 @@
 
 (defn- export-message [document format format-warnings]
   (let [warnings (seq (case format
-                        :svg (concat (drawing/artwork-warnings document) format-warnings)
-                        :emf (concat (drawing/artwork-warnings document) format-warnings)
+                        (:svg :emf :drawio) (concat (drawing/artwork-warnings document) format-warnings)
                         :cdx (chemdraw/export-warnings document)
                         :cdxml (cdxml/export-warnings document)
                         (:mol :sdf :rxn) (concat format-warnings (drawing/embedded-artwork-omission document))
@@ -2480,7 +2492,7 @@
 
 (defn file-menu [{:keys [app-state svg-element] :as session}]
   (let [{:keys [selection export-format chemdraw-stereobonds?] :or {export-format :svg}} @app-state
-        format-name (str/upper-case (name export-format))
+        format-name (if (= export-format :drawio) "draw.io" (str/upper-case (name export-format)))
         pdf? (= :pdf export-format)
         save (fn [selection?]
                (if pdf? (print! session selection?) (save! session export-format selection? chemdraw-stereobonds?)))]
@@ -2508,10 +2520,11 @@
       [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
       [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
       [menu-action session "Copy for ChemDraw" #(copy-chemdraw! session) {:title "CDXML text (⌘/Ctrl-Alt-C)"}]
+      [menu-action session "Copy for draw.io" #(copy-drawio! session)]
       [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]
       [:div.toolbox-rule]
       [menu-choice "Export format" (name export-format)
-       [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["cdx" "CDX"] ["cdxml" "CDXML"]
+       [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["drawio" "draw.io"] ["cdx" "CDX"] ["cdxml" "CDXML"]
         ["mol" "MOL"] ["sdf" "SDF"] ["rxn" "RXN"] ["smiles" "SMILES"]]
        #(swap! app-state assoc :export-format (keyword %))]
       (when (and (#{:cdx :cdxml} export-format) (some :tetrahedral-order (vals (:nodes (current session)))))
