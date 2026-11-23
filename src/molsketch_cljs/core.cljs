@@ -1922,6 +1922,8 @@
              [atom-field session :atom-number "Atom number" {:placeholder "None"}]
              [atom-choices session :ring-bond-count "Ring bonds (query)"
               (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/ring-bond-counts)]
+             [atom-choices session :unsaturation "Unsaturation (query)"
+              (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/unsaturation-modes)]
              [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
              [atom-choices session :alignment "Label position" label-positions]]
             [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)

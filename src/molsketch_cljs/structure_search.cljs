@@ -28,7 +28,7 @@
 
 (defn- query-graph? [graph]
   (boolean (or (some (some-fn :query-order :topology) (vals (:bonds graph)))
-               (some (some-fn :element-list :ring-bond-count) (vals (:nodes graph))))))
+               (some (some-fn :element-list :ring-bond-count :unsaturation) (vals (:nodes graph))))))
 
 (defn- molecule-json [^js molecule]
   (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true))
@@ -45,22 +45,38 @@
       (finally (.delete predicate)))))
 
 (defn- use-search-query [toolkit graph input f]
-  (let [at-least-four (keep-indexed (fn [index [_ node]]
-                                     (when (= :four-or-more (:ring-bond-count node)) index))
-                                   (sort-by key (:nodes graph)))]
+  (let [atoms (keep-indexed (fn [index [_ node]]
+                              (let [spiro? (= :four-or-more (:ring-bond-count node))
+                                    saturated? (= :saturated (:unsaturation node))]
+                                (when (or spiro? saturated?) [index spiro? saturated?])))
+                            (sort-by key (:nodes graph)))]
     (rdkit/use-molecule toolkit input
       (fn [query]
-        (if (seq at-least-four)
-          ;; RDKit reads MDL's r4 code as exactly four. Preserve the MDL range
-          ;; in searches while keeping the standard code in interchange files.
+        (if (seq atoms)
           (let [data (update-in (molecule-json query) [:molecules 0] dissoc :conformers)
-                predicate (minimum-ring-bonds toolkit)
+                minimum (when (some second atoms) (minimum-ring-bonds toolkit))
                 path [:molecules 0 :extensions (query-extension data) :atomQueries]
-                fix (fn [part] (if (and (= "AtomRingBondCount" (:descr part)) (= 4 (:val part))) predicate part))
-                data (reduce (fn [data index] (update-in data (conj path index) #(walk/postwalk fix %)))
-                             data at-least-four)]
+                data (reduce (fn [data [index spiro? saturated?]]
+                               (update-in data (conj path index)
+                                          (fn [predicate]
+                                            (walk/postwalk
+                                             (fn [part]
+                                               (cond
+                                                 ;; RDKit reads MDL's r4 code as exactly four.
+                                                 (and spiro? (= "AtomRingBondCount" (:descr part)) (= 4 (:val part))) minimum
+                                                 (and saturated? (= "AtomUnsaturated" (:descr part))) (assoc part :negated true)
+                                                 :else part))
+                                             predicate))))
+                             data atoms)]
             (rdkit/use-molecule toolkit (js/JSON.stringify (clj->js data)) f))
           (f query))))))
+
+(defn- query-input [graph mode]
+  (let [graph (chemistry/check-expanded-graph graph mode)]
+    ;; The MOL query is temporary. Negate the native unsaturation predicate
+    ;; before handing the query to RDKit's matcher.
+    (molfile/write (update graph :nodes update-vals
+                           #(cond-> % (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated))))))
 
 (defn- match-component [toolkit document component query query-charges]
   (try
@@ -110,7 +126,7 @@
                            (:graph (expanded-component document atoms)))
                    drawn-query? (query-graph? graph)
                    input (if graph
-                           (molfile/write (chemistry/check-expanded-graph graph (if drawn-query? :ctfile :chemical)))
+                           (query-input graph (if drawn-query? :ctfile :chemical))
                            text)]
                (use-search-query toolkit graph input
                  (fn [^js query]

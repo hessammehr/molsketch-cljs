@@ -39068,6 +39068,77 @@ test("number a drawn ring in click order and keep its annotation editable", asyn
   }
 });
 
+test("edit atom unsaturation queries and find both kinds of match", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([305, 350], [341, 350]);
+  await drag([520, 350], [556, 350]);
+  await page.mouse.move(...await point([538, 350]));
+  await canvas.press("2");
+  await tool("Benzene");
+  await click(760, 350);
+  await countBonds(8);
+
+  const origin = [160, 220];
+  await tool("Oxygen (O)");
+  await click(...origin);
+  await tool("Select");
+  await page.mouse.move(...await point(origin));
+  await canvas.press("c");
+  await click(...origin);
+  const marker = canvas.locator("[data-atom-unsaturation]");
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const mode = inspector.getByRole("combobox", { name: "Unsaturation (query)" });
+  const search = page.getByRole("search", { name: "Find structure" });
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const mark = text => marker.filter({ hasText: new RegExp("^" + text + "$") });
+  async function edit(value, text, apply) {
+    await canvas.press("Enter");
+    await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+    await mode.selectOption(value);
+    await mark(text).waitFor();
+    await inspector.getByRole("button", { name: apply ? "Apply" : "Cancel", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+  }
+  async function find(count) {
+    await marker.click();
+    await canvas.press("ControlOrMeta+f");
+    await search.getByText(`1 of ${count} matches`, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  }
+  async function reopen(format, text, matches) {
+    const saved = await saveChainFixture(page, tools, `atom-unsaturation-${text}`, format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await mark(text).waitFor();
+    await find(matches);
+  }
+  await edit("unsaturated", "u", true);
+  await find(8);
+  await marker.click();
+  await edit("saturated", "u0", false);
+  await mark("u").waitFor();
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) await reopen(format, "u", 8);
+
+  await marker.click();
+  await edit("saturated", "u0", true);
+  await find(2);
+  await canvas.press("ControlOrMeta+z");
+  await mark("u").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await mark("u0").waitFor();
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("mol");
+  await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
+  await status.getByText(/MOL and SDF cannot require saturated atoms/).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) await reopen(format, "u0", 2);
+  await screenshot(page, "atom-unsaturation-query.png");
+});
+
 test("edit alternative bond orders and find their matching structures", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");

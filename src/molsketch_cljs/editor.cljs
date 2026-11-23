@@ -1000,7 +1000,7 @@
                      (some (fn [[id {:keys [box]}]]
                              (when (selection/inside-box? (apply into box) point) [:nodes id]))
                            (concat (drawing/atom-number-layouts doc)
-                                   (drawing/atom-ring-query-layouts doc)))))]
+                                   (drawing/atom-query-layouts doc)))))]
      (or (when label (or (covering-object doc point label) label))
          (let [[kind id :as item] (or (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
                                     (hit doc point radius (when painted-svg-only? (complement selection/painted-svg-outline))))]
@@ -4437,6 +4437,7 @@
    :charge [:charge] :isotope [:isotope] :radical [:radical] :hydrogens [:hydrogen-count]
    :atom-number [:atom-number :atom-number-hidden?] :show-atom-number [:atom-number-hidden?]
    :ring-bond-count [:ring-bond-count]
+   :unsaturation [:unsaturation]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]

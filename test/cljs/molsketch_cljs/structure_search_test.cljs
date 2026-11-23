@@ -6,6 +6,24 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.structure-search :as search]))
 
+(deftest drawn-unsaturation-queries-distinguish-aromatic-and-aliphatic-carbons
+  (async done
+    (-> (chemistry/read-smiles "CC.C=C.C#C.c1ccccc1")
+        (.then (fn [document]
+                 (let [[document id] (m/add-atom document [160 45] {:elem :* :element-list {:elements [:C]}})
+                       matches (fn [mode]
+                                 (search/find-matches (assoc-in document [:nodes id :unsaturation] mode) #{[:nodes id]} ""))]
+                   (-> (matches :unsaturated)
+                       (.then (fn [result]
+                                (is (:drawn-query? result))
+                                (is (= 10 (count (:matches result))))
+                                (matches :saturated)))
+                       (.then (fn [result]
+                                (is (:drawn-query? result))
+                                (is (= 2 (count (:matches result))))))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
 (deftest drawn-atom-lists-can-search-for-concrete-molecules
   (async done
     (-> (chemistry/read-smiles "CF.CCl.CBr")

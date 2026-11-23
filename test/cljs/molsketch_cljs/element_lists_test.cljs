@@ -18,6 +18,38 @@
 (defn lists [document]
   (into #{} (keep :element-list) (vals (:nodes document))))
 
+(deftest atom-unsaturation-round-trips-without-weakening-the-query
+  (let [document (assoc m/blank :nodes {1 {:pos [30 65] :elem :C :unsaturation :unsaturated}})
+        mode #(get-in % [:nodes 1 :unsaturation])
+        v2000 (molfile/write-v2000 document)
+        v3000 (molfile/write-v3000 document)
+        native-xml (cdxml/write document)
+        native-binary #(-> % chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (is (str/includes? v2000 "M  UNS  1   1   1"))
+    (is (str/includes? v3000 "UNSAT=1"))
+    (is (str/includes? native-xml "UnsaturatedBonds=\"MustBePresent\""))
+    (doseq [readback [(chemistry/read-mol v2000) (chemistry/read-mol v3000)
+                      (cdxml/read native-xml) (native-binary document)]]
+      (is (= :unsaturated (mode readback)))
+      (is (empty? (:warnings readback))))
+    (let [readback (chemistry/read-mol v3000)
+          unrestricted (update-in readback [:nodes 1] dissoc :unsaturation)]
+      (is (nil? (mode (chemistry/read-mol (chemistry/write-mol unrestricted))))))
+    (let [saturated (assoc-in (cdxml/read native-xml) [:nodes 1 :unsaturation] :saturated)
+          cleared (update-in (cdxml/read (cdxml/write saturated)) [:nodes 1] dissoc :unsaturation)]
+      (is (str/includes? (cdxml/write saturated) "UnsaturatedBonds=\"MustBeAbsent\""))
+      (is (= :saturated (mode (native-binary saturated))))
+      (is (nil? (mode (native-binary cleared))))
+      (is (nil? (mode (cdxml/read (cdxml/write cleared)))))
+      (doseq [write [molfile/write-v2000 molfile/write-v3000 chemistry/write-sdf]]
+        (is (thrown-with-msg? js/Error #"cannot require saturated atoms" (write saturated)))))
+    (doseq [source [(str/replace v3000 "UNSAT=1" "UNSAT=2")
+                    (str/replace v2000 "M  UNS  1   1   1" "M  UNS  2   1   1")]]
+      (let [unsupported (chemistry/read-mol source)]
+        (is (nil? (mode unsupported)))
+        (is (= :unsaturation (:feature (first (:warnings unsupported)))))))
+    (is (thrown-with-msg? js/Error #"retain atom unsaturation" (chemistry/write-smiles document)))))
+
 (deftest ctfile-element-lists-have-query-semantics
   (async done
     (let [source (fixture)

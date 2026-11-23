@@ -69,8 +69,8 @@
     id (assoc :items #{[:nodes id]})))
 
 (defn- query-warnings [text]
-  (when (or (re-find #"(?m)^M  (?:RGP|LOG|SUB|UNS|LIN)\b" text)
-            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|UNSAT|HCOUNT)=" text))
+  (when (or (re-find #"(?m)^M  (?:RGP|LOG|SUB|LIN)\b" text)
+            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|SUBST|HCOUNT)=" text))
     [{:kind :unsupported-mol :message "Some query information is not yet represented in the editor."}]))
 
 (defn- read-ring-bond-count [document id code]
@@ -81,6 +81,19 @@
     (update document :warnings (fnil conj [])
             {:kind :unsupported-mol :feature :ring-bond-count :items #{[:nodes id]}
              :message "A MOL ring-bond count is unsupported. The original file retains its value."})))
+
+(defn- warn-unsaturation [document id]
+  (update document :warnings (fnil conj [])
+          (cond-> {:kind :unsupported-mol :feature :unsaturation
+                   :message "A MOL atom unsaturation query is unsupported. The original file retains its value."}
+            (contains? (:nodes document) id) (assoc :items #{[:nodes id]}))))
+
+(defn- read-unsaturation [document id code]
+  (if (and (contains? (:nodes document) id) (#{0 1} code))
+    (if (= 1 code)
+      (assoc-in document [:nodes id :unsaturation] :unsaturated)
+      (update-in document [:nodes id] dissoc :unsaturation))
+    (warn-unsaturation document id)))
 
 (defn- v2000-properties [document lines]
   ;; Alias and legacy group labels occupy a whole line, even if the text
@@ -164,12 +177,15 @@
         [doc properties] (v2000-properties doc tail)]
     (validate
      (reduce (fn [doc line]
-               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD|RBC)\s+(.*)" line)]
+               (if-let [[_ kind values] (re-matches #"M  (CHG|ISO|RAD|RBC|UNS)\s+(.*)" line)]
                  (let [values (map number-field (str/split (str/trim values) #"\s+"))
                        property (get {"CHG" :charge "ISO" :isotope "RAD" :radical} kind)
                        pairs (partition 2 (rest values))]
-                   (if (= kind "RBC")
-                     (reduce (fn [doc [id value]] (read-ring-bond-count doc id value)) doc pairs)
+                   (case kind
+                     "RBC" (reduce (fn [doc [id value]] (read-ring-bond-count doc id value)) doc pairs)
+                     "UNS" (if (and (<= 1 (first values) 8) (= (* 2 (first values)) (dec (count values))))
+                             (reduce (fn [doc [id value]] (read-unsaturation doc id value)) doc pairs)
+                             (warn-unsaturation doc nil))
                      (reduce (fn [doc [id value]] (assoc-in doc [:nodes id property] value)) doc pairs)))
                  doc))
              (-> doc
@@ -249,6 +265,8 @@
                              (cond-> (assoc-in doc [:nodes id] node)
                                (some #(str/starts-with? % "RBCNT=") attributes)
                                (read-ring-bond-count id (get attrs "RBCNT" js/NaN))
+                               (some #(str/starts-with? % "UNSAT=") attributes)
+                               (read-unsaturation id (get attrs "UNSAT" js/NaN))
                                (and query-atom (not query)) (update :warnings (fnil conj []) (query-warning id)))))
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
@@ -316,8 +334,17 @@
     (if (some? hydrogen-count)
       (+ (m/bond-order document id) hydrogen-count) valence)))
 
+(defn- check-atom-query-export [document]
+  (when (some #(= :saturated (:unsaturation %)) (vals (:nodes document)))
+    (fail "MOL and SDF cannot require saturated atoms. Use CDX, CDXML or editable SVG to retain this query."
+          {:kind :unsaturation})))
+
+(defn- unsaturation-code [node]
+  (when (= :unsaturated (:unsaturation node)) 1))
+
 (defn write-v2000 [document]
   (validate document)
+  (check-atom-query-export document)
   (when (seq (m/stereo-groups document)) (fail "Use V3000 to retain enhanced stereo groups" {}))
   (when (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
     (fail "Use V3000 for atom lists with more than 16 elements" {}))
@@ -344,6 +371,7 @@
                       (property-lines nodes mapping :isotope "ISO")
                       (property-lines nodes mapping :radical "RAD")
                       (property-lines nodes mapping #(get-in atom-query/ring-bond-counts [(:ring-bond-count %) :mdl]) "RBC")
+                      (property-lines nodes mapping unsaturation-code "UNS")
                       (for [[id {{:keys [elements exclude?]} :element-list}] nodes :when (seq elements)]
                         (str "M  ALS " (pad (mapping id) 3) (pad (count elements) 3) (if exclude? " T " " F ")
                              (apply str (map #(.padEnd (name %) 4 " ") elements))))
@@ -367,6 +395,7 @@
   (when (some :mol-alias (vals (:nodes document)))
     (fail "Resolve the atom aliases before V3000 export, or save as editable SVG to retain them." {:kind :atom-alias}))
   (validate document)
+  (check-atom-query-export document)
   (let [document (stereobonds/materialize document)
         nodes (sort-by key (:nodes document)) bonds (sort-by key (:bonds document))
         mapping (into {} (map-indexed (fn [i [id _]] [id (inc i)]) nodes))
@@ -381,6 +410,7 @@
                               (for [[id {:keys [pos elem atom-map element-list] :as node}] nodes
                                     :let [valence (export-valence document id)
                                           props (assoc node :valence (if (= 0 valence) -1 valence)
+                                                            :unsaturation (unsaturation-code node)
                                                             :ring-bond-count (get-in atom-query/ring-bond-counts
                                                                                     [(:ring-bond-count node) :mdl]))
                                           atom-type (if element-list
@@ -390,7 +420,8 @@
                                 (str (mapping id) " " atom-type " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
                                      " 0 " (or atom-map 0)
                                      (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD"
-                                                                 :valence "VAL" :mol-parity "CFG" :ring-bond-count "RBCNT"}
+                                                                 :valence "VAL" :mol-parity "CFG" :ring-bond-count "RBCNT"
+                                                                 :unsaturation "UNSAT"}
                                                       :let [value (get props key)] :when (some? value)]
                                                   (str " " code "=" value))))))
                       ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
@@ -414,7 +445,7 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :element-list :ring-bond-count :mol-alias :charge :isotope :radical :valence :hydrogen-count
+                       properties [:elem :element-list :ring-bond-count :unsaturation :mol-alias :charge :isotope :radical :valence :hydrogen-count
                                    :mol-parity :mass-difference :atom-map :stereo-group :tetrahedral-order]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)

@@ -59,7 +59,7 @@
       (seq label-runs) (or (when facing (formula-in-style label-runs facing)) label-runs)
       (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
-      :else (let [h (if (:ring-bond-count node)
+      :else (let [h (if (or (:ring-bond-count node) (:unsaturation node))
                       (:hydrogen-count node 0)
                       (m/hydrogens document id))]
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
@@ -1390,9 +1390,10 @@
                       :when (and (seq (:atom-number node)) (not (:atom-number-hidden? node)))]
                   [:number id (:atom-number node)])
         queries (for [[id node] nodes
-                      :let [marker (get-in atom-query/ring-bond-counts [(:ring-bond-count node) :marker])]
-                      :when marker]
-                  [:query id marker])
+                      :let [markers (keep identity [(get-in atom-query/ring-bond-counts [(:ring-bond-count node) :marker])
+                                                    (get-in atom-query/unsaturation-modes [(:unsaturation node) :marker])])]
+                      :when (seq markers)]
+                  [:query id (str/join " " markers)])
         notes (sort-by (juxt first second) (concat numbers queries))]
     (when (seq notes)
       (let [polygons (bond-ink document)
@@ -1419,7 +1420,7 @@
       labels)))
 
 (defn atom-number-layouts [document] (:number (atom-note-layouts document)))
-(defn atom-ring-query-layouts [document] (:query (atom-note-layouts document)))
+(defn atom-query-layouts [document] (:query (atom-note-layouts document)))
 
 (defn- uses-z-order? [document]
   (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
@@ -1463,8 +1464,11 @@
                 (for [[id {:keys [style runs pos]}] number]
                   [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-number] id)
                                  {:key (str "number" id)})])
-                (for [[id {:keys [style runs pos]}] query]
-                  [[:nodes id] (with-meta (assoc-in (typography/text style {} runs pos) [1 :data-atom-ring-query] id)
+                (for [[id {:keys [style runs pos]}] query
+                      :let [node (get-in document [:nodes id])
+                            attrs (cond-> {} (:ring-bond-count node) (assoc :data-atom-ring-query id)
+                                             (:unsaturation node) (assoc :data-atom-unsaturation id))]]
+                  [[:nodes id] (with-meta (update (typography/text style {} runs pos) 1 merge attrs)
                                  {:key (str "atom-query" id)})])
                 (for [id (sort (keys (:objects document))) :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta (cond-> shape
