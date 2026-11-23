@@ -176,7 +176,7 @@
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :molecular-properties :sdf-edit :structure-search
-                  :paste-placement? :bond-preview-paused)
+                  :paste-placement? :bond-preview-paused :import-drop)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -1282,6 +1282,14 @@
                  (nil? (template-join-mode template)))
         (when-let [target (reaction-geometry/imported-reagent-target drawing point)]
           [:reagent target]))))
+
+(defn hover-import-drop [state content point {:keys [shift alt] :as modifiers}]
+  (if (and content point (not (or (editing? state) (import-placement? state))))
+    (let [target (when (and shift (not alt) (= :drawing content))
+                   (template-point-target (document state) {:snap? true :reagent-drop? true}
+                                          (target (assoc state :tool :template) point) point modifiers))]
+      (assoc state :import-drop {:point point :target target :preview? shift}))
+    (dissoc state :import-drop)))
 
 (defn- template-target-key [[kind info :as target]]
   (if (= :reagent kind) [kind (dissoc info :contact)] target))

@@ -280,8 +280,19 @@
   (receive-import! session (transfer/read-clipboard (:style (current session)))
                    {:pos (insert-position session true) :preview? true :from-clipboard? true} "Could not paste: "))
 
+(defn- hover-import-drop! [{:keys [app-state] :as session} event]
+  (.preventDefault event)
+  (let [content (transfer/drop-kind (.-dataTransfer event))]
+    (swap! app-state editor/hover-import-drop content (when content (point session event)) (modifiers session event))))
+
+(defn- leave-import-drop! [{:keys [app-state]} event]
+  (let [destination (.-relatedTarget event)]
+    (when-not (and (some-> destination .-nodeType) (.contains (.-currentTarget event) destination))
+      (swap! app-state dissoc :import-drop))))
+
 (defn drop! [{:keys [app-state svg-element] :as session} event]
   (.preventDefault event)
+  (swap! app-state dissoc :import-drop)
   (when-not (get-in @app-state [:text-edit :drag])
     (when-let [source (transfer/read-data (.-dataTransfer event) (:style (current session)))]
       (some-> @svg-element .focus)
@@ -1237,6 +1248,28 @@
                                    (not erase?) (dissoc :stroke-dasharray))])
                    nil))
       nil)))
+
+(defn- import-drop-overlay [document {:keys [point target]} zoom]
+  (let [[kind info] target
+        contact (:contact info)
+        dash (str (/ 3 zoom) " " (/ 2 zoom))]
+    [:g {:data-import-drop (name (or kind :free)) :pointer-events "none" :aria-hidden true
+         :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
+     (if (#{:nodes :bonds} kind)
+       (item-highlight document target zoom false)
+       (let [[x y] (or contact point)]
+         [:<>
+          (when contact (drawing/line point contact {:stroke-dasharray dash}))
+          [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-dasharray (when-not contact dash)
+                    :data-import-drop-role (some-> info :role name)}]]))]))
+
+(defn- import-drop-hint [{:keys [preview? target]}]
+  (let [[kind info] target]
+    (case kind
+      :nodes "Drop to preview a join at this atom"
+      :bonds "Drop to preview a fusion on this bond"
+      :reagent (str "Drop to preview a reagent " (name (:role info)) " the arrow")
+      (if preview? "Drop to preview placement here" "Drop to insert here · Hold Shift to preview placement"))))
 
 (defn separator-highlights [document {:keys [arrow box]} zoom]
   (when arrow
@@ -3886,7 +3919,8 @@
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(canvas-pointer-change! session % :cancel)
                     :on-double-click #(when-not (some @app-state [:structure-search :number-edit]) (canvas-double-click! session %))
-                    :on-drag-over #(.preventDefault %)
+                    :on-drag-over #(hover-import-drop! session %)
+                    :on-drag-leave #(leave-import-drop! session %)
                     :on-drop #(drop! session %)}
        (let [preview (case (:tool state)
                        :template (:template-preview state)
@@ -3997,7 +4031,9 @@
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
-                     (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])])]
+                     (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])
+          (when-let [drop (:import-drop state)]
+            [import-drop-overlay document drop zoom])])]
       (when arrow-placement
         [:svg.arrow-placement-preview {:aria-hidden true}
          [:g {:transform canvas-transform}
@@ -4057,7 +4093,8 @@
                 branch [branch-controls session branch]
                 :else [active-tool-controls session state]))
         [:span {:role "status"}
-         (or (when-let [edit (:alternative-edit state)] (alternative-hint edit))
+         (or (when-let [drop (:import-drop state)] (import-drop-hint drop))
+             (when-let [edit (:alternative-edit state)] (alternative-hint edit))
              (:error alignment)
              (when alignment
                (cond

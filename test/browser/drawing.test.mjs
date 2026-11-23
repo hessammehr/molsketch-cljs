@@ -15738,17 +15738,20 @@ test("shift-drop opens a join preview at the pointed atom or bond", async t => {
     const { x, y } = new DOMPoint(lerp("x"), lerp("y")).matrixTransform(line.getScreenCTM());
     return [x, y];
   }, fraction);
-  async function drop(position, { text, filename }, altKey = false) {
+  async function dragImport(event, position, { text, filename, type = "application/xml" }, keys = {}) {
+    await canvas.evaluate((element, { event, text, filename, type, position, keys }) => {
+      const dataTransfer = new DataTransfer();
+      if (filename) dataTransfer.items.add(new File([text], filename, { type }));
+      else dataTransfer.setData("text/plain", text);
+      element.dispatchEvent(new DragEvent(event, {
+        bubbles: true, cancelable: true, dataTransfer, shiftKey: true, ...keys, clientX: position[0], clientY: position[1],
+      }));
+    }, { event, text, filename, type, position, keys });
+  }
+  async function drop(position, source, altKey = false) {
     await page.mouse.move(...position);
     await page.keyboard.down("Shift");
-    await canvas.evaluate((element, { text, filename, position, altKey }) => {
-      const dataTransfer = new DataTransfer();
-      if (filename) dataTransfer.items.add(new File([text], filename, { type: "application/xml" }));
-      else dataTransfer.setData("text/plain", text);
-      element.dispatchEvent(new DragEvent("drop", {
-        bubbles: true, cancelable: true, dataTransfer, shiftKey: true, altKey, clientX: position[0], clientY: position[1],
-      }));
-    }, { text, filename, position, altKey });
+    await dragImport("drop", position, source, { altKey });
     await picker.waitFor();
     await page.keyboard.up("Shift");
   }
@@ -15761,6 +15764,26 @@ test("shift-drop opens a join preview at the pointed atom or bond", async t => {
   const atom = await coordinate(0, 0);
   const seam = await coordinate(6, 0.5);
   const expectAttach = () => status.getByText("Click or press Enter to attach", { exact: false }).waitFor();
+  const dropCue = canvas.locator("[data-import-drop]");
+  async function hoverImport(position, source, target, keys) {
+    await dragImport("dragover", position, source, keys);
+    await canvas.locator(`[data-import-drop="${target}"]`).waitFor();
+    await countBonds(12);
+    assert.equal(await picker.count(), 0);
+  }
+  await hoverImport(atom, alcohol, "nodes");
+  await status.getByText("Drop to preview a join at this atom", { exact: true }).waitFor();
+  await screenshot(page, "shift-drop-atom-hover.png");
+  await hoverImport(atom, alcohol, "free", { shiftKey: false });
+  await status.getByText(/Hold Shift to preview placement/).waitFor();
+  await hoverImport(seam, { text: "C1CCCC1" }, "bonds");
+  await status.getByText("Drop to preview a fusion on this bond", { exact: true }).waitFor();
+  await hoverImport(seam, { text: "C1CCCC1" }, "free", { altKey: true });
+  await hoverImport(seam, { text: "", filename: "photo.png", type: "image/png" }, "free");
+  await hoverImport(seam, { text: "", filename: "figure.pdf", type: "application/pdf" }, "free");
+  await dragImport("dragleave", seam, alcohol);
+  await dropCue.waitFor({ state: "detached" });
+  await countBonds(12);
 
   await page.keyboard.down("Alt");
   await drop(atom, alcohol, true);
@@ -15790,7 +15813,10 @@ test("shift-drop opens a join preview at the pointed atom or bond", async t => {
   await picker.waitFor({ state: "detached" });
   await countBonds(14);
   await canvas.getByText("O", { exact: true }).waitFor();
+  await dragImport("dragover", seam, { text: "C1CCCC1" });
+  await dropCue.waitFor();
   await drop(seam, { text: "C1CCCC1" });
+  await dropCue.waitFor({ state: "detached" });
   await status.getByText("Click or press Enter to fuse", { exact: false }).waitFor();
   await fusionPreview.waitFor();
   await countBonds(18);
@@ -34986,19 +35012,36 @@ test("shift-drop a reagent into either step of a drawn reaction", async t => {
   const ghost = canvas.locator("[data-template-free-preview]");
   const status = page.getByRole("status");
 
-  async function drop(position, text, type = "text/plain", filename = null, shiftKey = true) {
-    await canvas.evaluate((element, { position, text, type, filename, shiftKey }) => {
+  async function dragImport(event, position, text, type = "text/plain", filename = null, shiftKey = true) {
+    await canvas.evaluate((element, { event, position, text, type, filename, shiftKey }) => {
       const dataTransfer = new DataTransfer();
       if (filename) dataTransfer.items.add(new File([text], filename, { type }));
       else dataTransfer.setData(type, text);
-      element.dispatchEvent(new DragEvent("drop", {
+      element.dispatchEvent(new DragEvent(event, {
         bubbles: true, cancelable: true, dataTransfer, shiftKey, clientX: position[0], clientY: position[1],
       }));
-    }, { position, text, type, filename, shiftKey });
+    }, { event, position, text, type, filename, shiftKey });
   }
+  const drop = (...args) => dragImport("drop", ...args);
+  const hover = canvas.locator("[data-import-drop-role]");
+  const contact = cue => cue.evaluate(node => [node.cx.baseVal.value, node.cy.baseVal.value]);
+  await dragImport("dragover", second, "n1ccccc1");
+  await status.getByText("Drop to preview a reagent below the arrow", { exact: true }).waitFor();
+  assert.equal(await hover.getAttribute("data-import-drop-role"), "below");
+  const secondContact = await contact(hover);
+  await dragImport("dragover", first, "n1ccccc1");
+  await status.getByText("Drop to preview a reagent above the arrow", { exact: true }).waitFor();
+  assert.equal(await hover.getAttribute("data-import-drop-role"), "above");
+  const firstContact = await contact(hover);
+  assert.ok(firstContact[0] < secondContact[0]);
+  await countBonds(17);
+  assert.deepEqual(await bondMarkup(), originalBonds);
+  await screenshot(page, "shift-drop-reagent-hover.png");
   await drop(first, "n1ccccc1");
+  await hover.waitFor({ state: "detached" });
   await status.getByText("place reagent above the arrow", { exact: false }).waitFor();
   assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  assert.deepEqual(await contact(marker), firstContact);
   await countBonds(23);
   await page.keyboard.down("Alt");
   await ghost.waitFor();
@@ -35014,6 +35057,9 @@ test("shift-drop a reagent into either step of a drawn reaction", async t => {
   await drop(first, cover, "image/svg+xml", "cover.svg", false);
   const panel = canvas.locator("[data-svg-artwork]");
   await panel.waitFor();
+  await dragImport("dragover", first, "n1ccccc1");
+  await canvas.locator('[data-import-drop="free"]').waitFor();
+  assert.equal(await hover.count(), 0);
   await drop(first, "n1ccccc1");
   await ghost.waitFor();
   assert.equal(await marker.count(), 0);

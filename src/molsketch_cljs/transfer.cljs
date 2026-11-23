@@ -183,6 +183,17 @@
                                                        :message (str "Could not read the " format ". Pasted another clipboard format.")}]
                                                      %))))))))))
 
+(defn drop-kind [data]
+  ;; A drag-over exposes MIME types, but the files and text can only be read at drop.
+  (let [types (set (array-seq (some-> data .-types)))]
+    (cond
+      (types "Files")
+      (let [file-types (into [] (comp (filter #(= "file" (.-kind %))) (map #(.-type %)))
+                             (array-seq (.-items data)))]
+        (if (and (seq file-types) (every? (some-fn raster-artwork/mime? pdf/mime?) file-types))
+          :artwork :drawing))
+      (types "text/plain") :drawing)))
+
 (defn read-data [data style & [clipboard?]]
   (when data
     ;; Capture the files and strings while the browser's transfer event is live.
