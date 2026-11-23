@@ -191,6 +191,10 @@
     (with-fills document (select-keys (:ring-fills document) (faces document)))
     document))
 
+(defn fill-matches? [document face colour]
+  (= (some-> (get-in document [:ring-fills face]) str/lower-case)
+     (some-> colour str/lower-case)))
+
 (defn set-fill [document face colour]
   (with-fills document (if colour (assoc (:ring-fills document) face colour) (dissoc (:ring-fills document) face))))
 

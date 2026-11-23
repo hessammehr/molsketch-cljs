@@ -1719,32 +1719,57 @@
   (let [exposed? (selection/sweep-visibility document from to)]
     (fn [face interval] (exposed? (drawing/ring-fill-item document face) interval))))
 
+(defn ring-fill-sampling? [state]
+  (and (= :ring-fill (:tool state))
+       (contains? #{nil :ring-fill} (get-in state [:gesture :mode]))
+       (get-in state [:pointer-modifiers :alt])))
+
 (defn ring-fill-target [state]
-  (when (and (= :ring-fill (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))
-    (when-let [point (pointer-position state)]
-      (let [doc (document state)
-            {:keys [face] :as shape} (ring-fills/shape-at doc point)]
-        (when (and face ((ring-fill-visibility doc point point) face [0 1])) shape)))))
+  (let [sampling? (ring-fill-sampling? state)]
+    (when (and (= :ring-fill (:tool state)) (or sampling? (not-any? state [:gesture :ring-preview-paused?])))
+      (when-let [point (pointer-position state)]
+        (let [doc (document state)
+              {:keys [face] :as shape} (if sampling? (ring-fills/painted-shape-at doc point)
+                                         (ring-fills/shape-at doc point))]
+          (when (and face ((ring-fill-visibility doc point point) face [0 1]))
+            shape))))))
 
 (defn arm-ring-fill [state colour]
   (assoc (dissoc (cancel state) :ring-preview-paused?) :tool :ring-fill :ring-fill-colour colour :hover nil
-         :message (if colour "Click or drag through ring interiors to colour them · Esc to finish"
-                      "Click or drag through ring interiors to clear their fills · Esc to finish")))
+         :message nil))
 
 (defn- paint-rings [state from to]
-  (let [{:keys [base painted]} (:gesture state)
-        new-faces (remove painted (ring-fills/swept-faces base from to (ring-fill-visibility base from to)))
-        colour (ring-fill-colour state)]
-    (if (seq new-faces)
-      (update state :gesture assoc :painted (into painted new-faces)
-              :preview (reduce #(ring-fills/set-fill %1 %2 colour) (document state) new-faces))
-      state)))
+  (if (ring-fill-sampling? state)
+    (update state :gesture dissoc :preview)
+    (let [{:keys [base painted preview]} (:gesture state)
+          touched (ring-fills/swept-faces base from to (ring-fill-visibility base from to))
+          colour (ring-fill-colour state)
+          changes (remove #(or (painted %) (ring-fills/fill-matches? base % colour)) touched)
+          painted (into painted changes)]
+      (cond-> state
+        (seq touched) (assoc-in [:gesture :reached?] true)
+        (seq painted) (update :gesture assoc :painted painted
+                              :preview (reduce #(ring-fills/set-fill %1 %2 colour) (or preview base)
+                                               (if preview changes painted)))))))
 
 (defn- begin-ring-fill [state point modifiers]
   (-> state (track-pointer point modifiers)
       (assoc :gesture {:mode :ring-fill :base (document state) :start point :last point :painted #{}}
              :message nil)
       (paint-rings point point)))
+
+(defn- finish-ring-fill [state preview]
+  (let [{:keys [painted reached?]} (:gesture state)
+        colour (ring-fill-colour state)]
+    (if (ring-fill-sampling? state)
+      (if-let [picked (get-in preview [:ring-fills (:face (ring-fill-target state))])]
+        (let [swatch (str/upper-case picked)]
+          (assoc (cancel state) :ring-fill-colour swatch :custom-fill-colour swatch :message "Ring fill colour picked"))
+        (assoc (cancel state) :message "Point at a filled ring to pick its colour"))
+      (cond
+        (seq painted) (assoc (commit state preview) :message (if colour "Ring colours applied" "Ring fills cleared"))
+        reached? (assoc (cancel state) :message (if colour "Reached rings already use this colour" "Reached rings are already clear"))
+        :else (assoc (cancel state) :message "Click or drag through a bounded ring")))))
 
 (defn arm-eraser [state]
   (assoc (cancel state) :tool :erase :hover nil :selection #{} :message nil))
@@ -3132,7 +3157,7 @@
         :else (case (:tool state)
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
-          :ring-fill (assoc state :cursor point :hover nil)
+          :ring-fill (assoc state :cursor point :hover nil :message nil)
           :element (let [[kind :as item] (target state point)]
                      (assoc state :cursor point :hover (when (= :nodes kind) item)))
           :erase (let [target (erase-target (document state) point (:view state))]
@@ -3252,6 +3277,9 @@
     (cond
       (get-in state [:gesture :drag-pan]) (update state :pointer-modifiers merge modifiers)
 
+      (and (= :ring-fill mode) (not= (:alt modifiers) (get-in state [:pointer-modifiers :alt])))
+      (pointer-move state last (key-gesture-modifiers state modifiers))
+
       (and (#{:move :symbol-move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
            (or (not= start last) (#{:ring :template :bridge :box :lasso} mode)))
       (pointer-move state last (key-gesture-modifiers state modifiers))
@@ -3267,7 +3295,7 @@
           (update :pointer-modifiers merge modifiers)
           (hover-template (:template-point state) modifiers))
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
-      (or (#{:ring :plus :text} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
+      (or (#{:ring :ring-fill :plus :text} (:tool state)) (curved-arrow-tool? state)) (update state :pointer-modifiers merge modifiers)
       :else state)))
 
 (defn finish-bridge-drag [state point modifiers moved?]
@@ -3419,9 +3447,7 @@
                      (not= base result) (commit state result)
                      (:mark gesture) (assoc (cancel state) :message "Use Select to remove a lone pair")
                      :else (assoc (cancel state) :message "Drag from the atom to choose an open side")))
-      :ring-fill (if (seq (get-in state [:gesture :painted]))
-                   (assoc (commit state doc) :message (if (ring-fill-colour state) "Ring colours applied" "Ring fills cleared"))
-                   (assoc (cancel state) :message "Click or drag through a bounded ring"))
+      :ring-fill (finish-ring-fill state doc)
       :erase (if (seq (get-in state [:gesture :erased])) (commit state doc) (cancel state))
       :element (finish-element state)
       :template (if (get-in state [:gesture :error])

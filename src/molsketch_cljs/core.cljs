@@ -2449,7 +2449,7 @@
     [:div.toolbox-split.ring-fill-tool
      [toolbar-button session [:<> chip "Ring fill"] nil (= :ring-fill (:tool state))
       #(editor/arm-ring-fill % (editor/ring-fill-colour %))
-      {:description "Ring fill" :compact chip :options? true}]
+      {:description "Ring fill" :compact chip :options? true :title "Ring fill · Alt-click a filled ring to pick its colour"}]
      [colour-menu session {:label "Ring fill colours" :class "tool-variants ring-fill-menu" :trigger ""
                            :colours (map second ring-fills/palette) :current current :recent (:custom-fill-colour state)
                            :clear? true
@@ -3355,11 +3355,19 @@
                      (get-in state [:bridge :start]) "Point at the second atom · C N O S changes element"
                      :else "Click two atoms or drag between them · C N O S changes element")
                    (hydrogen-replacement-note replaced-hydrogens)))
-    :ring-fill (when-let [painted (get-in state [:gesture :painted])]
-                 (let [rings (count painted)]
-                   (if (pos? rings)
-                     (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
-                     "Drag through ring interiors · Esc cancels")))
+    :ring-fill (let [{:keys [painted reached?] :as stroke} (:gesture state)
+                     rings (count painted)
+                     colour (editor/ring-fill-colour state)]
+                 (cond
+                   (editor/ring-fill-sampling? state)
+                   (if (:ring-fill-target state)
+                     (if stroke "Release to pick this fill" "Click to pick this fill")
+                     "Point at a filled ring to pick its colour")
+                   (pos? rings) (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
+                   reached? "Drag through another face to change its fill"
+                   stroke "Drag through ring interiors · Esc cancels"
+                   :else (str (if colour "Click or drag to fill rings" "Click or drag to clear ring fills")
+                              " · Alt-click to pick a fill")))
     :arrow (let [{:keys [dragged? preview reaction-source reaction-context reaction-link curve-error curve-rerouted-around]} (:gesture state)]
              (cond
                (and dragged? (nil? preview)) "Release to cancel · Drag away to draw"
@@ -3643,9 +3651,10 @@
         caption-input (when caption-draft (caption-input-layout state caption-draft))
         ring-document (get-in state [:ring-preview :document])
         fill-target (editor/ring-fill-target state)
-        fill-document (when-let [face (:face fill-target)]
+        state (assoc state :ring-fill-target fill-target)
+        fill-document (when-let [face (when-not (editor/ring-fill-sampling? state) (:face fill-target))]
                         (let [colour (editor/ring-fill-colour state)]
-                          (when (not= colour (get-in document [:ring-fills face]))
+                          (when-not (ring-fills/fill-matches? document face colour)
                             (ring-fills/set-fill document face colour))))
         alignment (:alignment state)
         aligned (:preview alignment)
@@ -3946,6 +3955,7 @@
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
+             (when (editor/ring-fill-sampling? state) (tool-hint state))
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

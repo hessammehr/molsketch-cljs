@@ -128,11 +128,31 @@
     (is (= [two] (get-in saved [:history :past])))
     (is (= (editor/document stroke) (editor/document saved)))))
 
+(deftest sampling-and-matching-ring-fills-keep-document-history
+  (let [face [1 2 3 4]
+        colour "#dcebe6"
+        filled (ring-fills/set-fill square-with-branch face colour)
+        state (editor/arm-ring-fill (editor/create filled) blue)
+        centre [6 6]
+        preview (editor/pointer-down state centre {})
+        sampling (editor/refresh-modifiers preview {:alt true})
+        sampled (editor/pointer-up sampling centre {:alt true})
+        repeated (-> sampled (editor/pointer-down centre {}) (editor/pointer-up centre {}))]
+    (is (= blue (get-in (editor/document preview) [:ring-fills face])))
+    (is (= filled (editor/document sampling) (editor/document sampled) (editor/document repeated)))
+    (is (= "#DCEBE6" (editor/ring-fill-colour sampled)))
+    (is (identical? (:history state) (:history sampled)))
+    (is (identical? (:history state) (:history repeated)))))
+
 (deftest sweep-uses-ring-interiors-and-the-same-face-priority-as-a-click
   (let [outer [1 2 3 4]
         [nested] (m/append-document square-with-branch
                                     (m/transform-selection square-with-branch #{} #(v/scale % 0.1)) [3 3])
-        inner (ring-fills/at nested [3.5 3.5])]
+        centre [3.5 3.5]
+        inner (ring-fills/at nested centre)
+        painted (ring-fills/set-fill nested outer blue)
+        brush (editor/arm-ring-fill (editor/create painted) nil)
+        sampled (-> brush (editor/pointer-down centre {:alt true}) (editor/pointer-up centre {:alt true}))]
     (is (some? inner))
     (is (not= inner outer))
     (is (= #{outer} (ring-fills/swept-faces nested [-2 2.2] [2.2 -2])
@@ -142,6 +162,8 @@
                 (ring-fills/swept-faces nested [0 0] [0 0])))
     (is (= #{inner} (ring-fills/swept-faces nested [3.2 3.5] [4 3.5])
                      (ring-fills/swept-faces nested [3.5 3.5] [3.5 3.5])))
+    (is (= blue (editor/ring-fill-colour sampled)))
+    (is (identical? (:history brush) (:history sampled)))
     (is (= #{outer inner} (ring-fills/swept-faces nested [-1 3.5] [13 3.5])))))
 
 (deftest ring-fill-picking-follows-the-rendered-artwork-order
@@ -170,8 +192,13 @@
     (doseq [doc [covered other-back]]
       (is (= doc (editor/document (stroke (arm doc blue) [-4 6] [15 6])))))
     (is (= {face blue} (:ring-fills (editor/document (stroke (arm partial blue) [-4 6] [15 6])))))
-    (let [filled (ring-fills/set-fill covered face blue)]
-      (is (= filled (editor/document (stroke (arm filled nil) centre centre)))))))
+    (let [filled (ring-fills/set-fill covered face blue)
+          sample (fn [doc] (-> (arm doc nil)
+                               (editor/pointer-down centre {:alt true})
+                               (editor/pointer-up centre {:alt true})))]
+      (is (= filled (editor/document (stroke (arm filled nil) centre centre))))
+      (is (nil? (editor/ring-fill-colour (sample filled))))
+      (is (= blue (editor/ring-fill-colour (sample (assoc-in filled [:objects 11 :layer] -1))))))))
 
 (deftest ring-fill-faces-in-fused-macrocyclic-and-spiro-structures
   (async done

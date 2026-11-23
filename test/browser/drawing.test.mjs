@@ -10174,6 +10174,100 @@ test("preview a ring’s replacement fill and clearing beneath its bonds", async
   }
 });
 
+test("pick a custom ring fill from the canvas and count only changed faces", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const benzene = [400, 350], pentagon = [420, 304];
+  const custom = "#DCEBE6", sage = "#E7EEE1";
+  const fills = canvas.locator("[data-ring-fill]");
+  const byColour = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const countFills = count => page.waitForFunction(n =>
+    document.querySelectorAll("svg.canvas [data-ring-fill]").length === n, count);
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  let palette = await openColours(tools, "Ring fill colours");
+  await palette.getByRole("textbox", { name: "Hex colour", exact: true }).fill(custom);
+  await palette.getByRole("button", { name: "Apply", exact: true }).click();
+  await click(...benzene);
+  await byColour(custom).waitFor();
+  await fillColour(tools, sage);
+
+  const source = await point(benzene);
+  await page.mouse.move(...source);
+  await byColour(sage).waitFor();
+  await page.keyboard.down("Alt");
+  await status.getByText(/Click to pick this fill/).waitFor();
+  assert.equal(await fills.first().getAttribute("fill"), custom, "sampling shows the fill already on the ring");
+  await page.keyboard.up("Alt");
+  await byColour(sage).waitFor();
+
+  await page.mouse.down();
+  await byColour(sage).waitFor();
+  await page.keyboard.down("Alt");
+  await status.getByText(/Release to pick this fill/).waitFor();
+  await byColour(custom).waitFor();
+  await screenshot(page, "sampling-ring-fill.png");
+  await page.keyboard.up("Alt");
+  await byColour(sage).waitFor();
+  await page.keyboard.down("Alt");
+  await byColour(custom).waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await status.getByText("Ring fill colour picked", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await countFills(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await byColour(custom).waitFor();
+  palette = await openColours(tools, "Ring fill colours");
+  await palette.getByRole("button", { name: custom, exact: true, pressed: true }).waitFor();
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.down("Alt");
+  await click(...pentagon);
+  await page.keyboard.up("Alt");
+  await countFills(1);
+  await page.mouse.move(...source);
+  await page.mouse.down();
+  await page.mouse.move(...await point(pentagon), { steps: 1 });
+  await countFills(2);
+  await status.getByText("1 ring · Release to apply · Esc cancels", { exact: true }).waitFor();
+  await page.mouse.up();
+  assert.equal(await byColour(custom).count(), 2);
+  await canvas.press("ControlOrMeta+z");
+  await countFills(1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countFills(2);
+  await tool("Select");
+  await screenshot(page, "sampled-indane-fills.png");
+
+  const save = format => saveChainFixture(page, tools, "sampled-indane-fills", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exportFile = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exportFile);
+    await status.getByText(`Opened ${exportFile.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    await countFills(2);
+    assert.equal(await byColour(custom).count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  }
+  const importedCentre = await byColour(custom).first().evaluate(polygon => {
+    const { x, y, width, height } = polygon.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  });
+  await fillColour(tools, sage);
+  await page.mouse.move(...importedCentre);
+  await byColour(sage).waitFor();
+  await page.keyboard.down("Alt");
+  await page.mouse.click(...importedCentre);
+  await page.keyboard.up("Alt");
+  await status.getByText("Ring fill colour picked", { exact: true }).waitFor();
+  assert.equal(await byColour(custom).count(), 2);
+});
+
 test("keep ring colours while drawing and removing an internal link", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const fillSelector = "polygon[data-ring-fill]";

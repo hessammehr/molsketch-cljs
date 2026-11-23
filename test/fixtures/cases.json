@@ -1,4 +1,5 @@
 [
+  {"id":"sampled-indane-fills","cdxml":"transfer/sampled-indane-fills.cdxml","identity":"c1ccc2c(c1)CCC2","covers":["one custom fill sampled and swept onto both fused faces","a filled shared seam beneath the alternating aromatic strokes","editable colour and molecular identity after native-format reopen"]},
   {"id":"bond-drag-clearance","svg":"transfer/bond-drag-clearance.svg","identity":"Cc1ccccc1.O","covers":["a dragged methyl clear of a large water label","embedded vector panel behind the new stroke","unchanged ring geometry after undo and redo"]},
   {"id":"wide-wavy-isotope","cdxml":"transfer/wide-wavy-isotope.cdxml","native":"native/wide-wavy-isotope.svg","identity":"[15NH2]O","covers":["a compact wavy bond with a narrow label margin","wave amplitude fitting around isotopic label ink","independent ChemDraw wave and label placement"]},
   {"id":"clear-linked-bend","cdxml":"transfer/clear-linked-bend.cdxml","native":"native/clear-linked-bend.svg","identity":"c1ccccc1.C1CCCCC1.C1CCCC1.C1CCCC1","covers":["a linked reaction arrow bent away from a spectator ring","a stationary second step and independent ChemDraw shaft and head contours"]},
