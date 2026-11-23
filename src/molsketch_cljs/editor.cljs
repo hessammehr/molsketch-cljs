@@ -2676,7 +2676,7 @@
         curved? (curved-arrow-tool? state)
         bezier? (or (:alt modifiers) (= :bezier (:curve-shape state)))
         bend (curve-bend state)
-        {:keys [reaction-source reaction-context]} (:gesture state)
+        {:keys [dragged? reaction-source reaction-context]} (:gesture state)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
         link (when (and dragging? reaction-context (not free?))
                (let [context @reaction-context
@@ -2692,11 +2692,13 @@
         snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow (:zoom view) bend bezier?))
         error (:error snapped)
-        preview (if (or error (:error link)) base
-                    (let [drawn (assoc arrow :to drawn-end)
-                          arrow (or (:arrow link) (:arrow snapped) (if curved? (shape-curve drawn bend bezier?) drawn))]
-                      (assoc-in (mechanism-arrows/remember-electron-sites base arrow) [:objects id] arrow)))]
-    (update state :gesture assoc :preview preview :curve-contacts (:contacts snapped)
+        preview (cond
+                  (and dragged? (not dragging?)) nil
+                  (or error (:error link)) base
+                  :else (let [drawn (assoc arrow :to drawn-end)
+                              arrow (or (:arrow link) (:arrow snapped) (if curved? (shape-curve drawn bend bezier?) drawn))]
+                          (assoc-in (mechanism-arrows/remember-electron-sites base arrow) [:objects id] arrow)))]
+    (update state :gesture assoc :preview preview :dragged? (or dragged? dragging?) :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
             :reaction-link link)))
 
@@ -3255,14 +3257,14 @@
       :bond (if (get-in state [:gesture :error]) (cancel state) (commit state doc))
       :chain (if (and moved? (not (get-in state [:gesture :error])))
                (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
-      :arrow (let [link (get-in state [:gesture :reaction-link])
-                   error (get-in state [:gesture :curve-error])
+      :arrow (let [{:keys [reaction-link curve-error preview]} (:gesture state)
                    id (m/next-id base)]
                (cond
-                 error (assoc (cancel state) :selection (:before-selection gesture) :message error)
-                 (:error link) (assoc (cancel state) :message (:error link))
-                 link (cond-> (commit-reaction-arrow state doc id link)
-                        (curved-arrow-tool? state) (assoc :selection #{[:objects id]} :hover nil))
+                 (nil? preview) (cancel-gesture state)
+                 curve-error (assoc (cancel state) :selection (:before-selection gesture) :message curve-error)
+                 (:error reaction-link) (assoc (cancel state) :message (:error reaction-link))
+                 reaction-link (cond-> (commit-reaction-arrow state doc id reaction-link)
+                                 (curved-arrow-tool? state) (assoc :selection #{[:objects id]} :hover nil))
                  :else (cond-> (commit state doc)
                          (curved-arrow-tool? state)
                          (assoc :selection #{[:objects id]} :hover nil :message nil))))

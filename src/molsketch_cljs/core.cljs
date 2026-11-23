@@ -3272,8 +3272,9 @@
                    (if (pos? rings)
                      (str rings (if (= rings 1) " ring" " rings") " · Release to apply · Esc cancels")
                      "Drag through ring interiors · Esc cancels")))
-    :arrow (let [{:keys [reaction-source reaction-context reaction-link curve-error curve-rerouted-around]} (:gesture state)]
+    :arrow (let [{:keys [dragged? preview reaction-source reaction-context reaction-link curve-error curve-rerouted-around]} (:gesture state)]
              (cond
+               (and dragged? (nil? preview)) "Release to cancel · Drag away to draw"
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
                curve-rerouted-around (str "Bent away from " curve-rerouted-around " · Release to place the arrow")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"

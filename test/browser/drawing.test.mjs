@@ -8754,9 +8754,12 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   await click(121, 198);
   await countBonds(6);
   await tool("Arrow");
-  await click(260, 198);
-  await shafts.first().waitFor({ state: "attached" });
   const [x, y] = await point([260, 198]);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 1, y + 1);
+  await page.mouse.up();
+  await shafts.first().waitFor({ state: "attached" });
   const [tailX, tailY, angle] = await pose(0);
   near(tailX, x);
   near(tailY, y);
@@ -8785,6 +8788,16 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
   await canvas.press("ControlOrMeta+Shift+z");
   await shafts.nth(1).waitFor();
   near((await pose(1))[2], exact);
+
+  const start = await point([815, 495]);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(start[0] + 110, start[1] + 30, { steps: 6 });
+  await shafts.nth(2).waitFor();
+  await page.mouse.move(...start, { steps: 6 });
+  await page.mouse.up();
+  await shafts.nth(2).waitFor({ state: "detached" });
+
   await screenshot(page, "click-arrow-and-free-angle.png");
   const { buffer } = await saveChainFixture(page, tools, "snapped-arrow-placement", "cdxml");
   await tools.getByText("File", { exact: true }).click();
@@ -27172,6 +27185,15 @@ test("drag directly between molecules to create one linked route", async t => {
   await canvas.press("Escape");
   await page.mouse.up();
   await arrows.first().waitFor({ state: "detached" });
+
+  await startDrag(225, 460);
+  await participants.nth(1).waitFor();
+  await page.mouse.move(...await point([225, 255]), { steps: 4 });
+  await page.getByText("Release to cancel · Drag away to draw", { exact: true }).waitFor();
+  await arrows.first().waitFor({ state: "detached" });
+  await participants.first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.equal(await arrows.count(), 0);
 
   for (const [from, to] of [[190, 495], [530, 765]]) {
     await startDrag(from, to);
