@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.mol-sgroups
   "Read and write the supported CTfile abbreviation and repeat-unit records."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [molsketch-cljs.model :as m]))
 
 (defn tokens [text] (str/split (str/trim text) #"\s+"))
 
@@ -71,9 +72,19 @@
                   (assoc groups id group))))
       nil)))
 
+(defn- v2000-unsupported-group [line]
+  ;; These records address one group. A broken membership or hierarchy line
+  ;; leaves the scope unknown, so it cannot be isolated from the other groups.
+  (when-let [[_ id] (re-find #"^M  (?:CRS|SDT|SDD|SCD|SED|SDI|SBL|SMT|SBV)\s+([1-9]\d*)\b" line)]
+    (js/Number id)))
+
 (defn read-v2000 [tail atom-count]
   (let [lines (filter #(re-find #"^M  (?:S[A-Z]{2}|CRS)\b" %) (take-while #(not (str/starts-with? % "M  END")) tail))]
-    (when-let [groups (reduce (fn [groups line] (when groups (v2000-entry groups line))) {} lines)]
+    (when-let [groups (reduce (fn [groups line]
+                               (when groups
+                                 (or (v2000-entry groups line)
+                                     (when-let [id (v2000-unsupported-group line)]
+                                       (assoc-in groups [id :unsupported?] true))))) {} lines)]
       (mapv (fn [[_ group]]
               (cond-> group
                 (:bonds group) (update :bonds #(mapv (partial + atom-count) %))
@@ -92,35 +103,45 @@
     (when (and (= 9 (count values)) (every? zero? (map values [2 5 6 7 8])))
       [(subvec values 0 2) (subvec values 3 5)])))
 
+(defn- v3000-group [id type attributes]
+  (reduce (fn [group [_ key value]]
+            (when group
+              (let [property ({"ATOMS" :atoms "XBONDS" :bonds "LABEL" :label "CONNECT" :connectivity
+                               "BRKTYP" :shape "XBHEAD" :head-bonds "XBCORR" :bond-pairs} key)
+                    list (when (str/starts-with? value "(") (tokens (subs value 1 (dec (count value)))))]
+                (cond
+                  (and property (not (contains? group property)))
+                  (when-let [parsed (case property
+                                      :label (when-not list (v3000-label value))
+                                      :connectivity (connection-codes value)
+                                      :shape ({"BRACKET" :square "PAREN" :round} value)
+                                      :bond-pairs (when-let [bonds (indices (counted 1 list))]
+                                                    (when (even? (count bonds)) (mapv vec (partition 2 bonds))))
+                                      (indices (counted 1 list)))]
+                    (assoc group property parsed))
+                  (= key "BRKXYZ")
+                  (when-let [bracket (v3000-bracket list)]
+                    (update group :brackets (fnil conj []) bracket))
+                  (= key "CSTATE")
+                  (when-let [[bond & xyz] (counted 1 list)]
+                    (when-let [[bond] (and (= 3 (count xyz)) (indices [bond]))]
+                      (add-vector group bond xyz)))
+                  :else nil))))
+          {:id id :type type} attributes))
+
 (defn v3000-entry [line]
   (when-let [[_ id type fields] (re-matches #"([1-9]\d*)\s+([A-Z]+)\s+\d+\s+(.+)" (str/trim line))]
-    (let [fields (str " " fields)
+    (let [id (js/Number id)
+          fields (str " " fields)
           attributes (re-seq v3000-attribute fields)]
       (when (= fields (apply str (map first attributes)))
-        (reduce (fn [group [_ key value]]
-                  (when group
-                    (let [property ({"ATOMS" :atoms "XBONDS" :bonds "LABEL" :label "CONNECT" :connectivity
-                                     "BRKTYP" :shape "XBHEAD" :head-bonds "XBCORR" :bond-pairs} key)
-                          list (when (str/starts-with? value "(") (tokens (subs value 1 (dec (count value)))))]
-                      (cond
-                        (and property (not (contains? group property)))
-                        (when-let [parsed (case property
-                                            :label (when-not list (v3000-label value))
-                                            :connectivity (connection-codes value)
-                                            :shape ({"BRACKET" :square "PAREN" :round} value)
-                                            :bond-pairs (when-let [bonds (indices (counted 1 list))]
-                                                          (when (even? (count bonds)) (mapv vec (partition 2 bonds))))
-                                            (indices (counted 1 list)))]
-                          (assoc group property parsed))
-                        (= key "BRKXYZ")
-                        (when-let [bracket (v3000-bracket list)]
-                          (update group :brackets (fnil conj []) bracket))
-                        (= key "CSTATE")
-                        (when-let [[bond & xyz] (counted 1 list)]
-                          (when-let [[bond] (and (= 3 (count xyz)) (indices [bond]))]
-                            (add-vector group bond xyz)))
-                        :else nil))))
-                {:id (js/Number id) :type type} attributes)))))
+        (or (v3000-group id type attributes)
+            (let [[membership & duplicates] (filter #(= "ATOMS" (second %)) attributes)
+                  locator (nth membership 2 nil)
+                  hierarchy? (some #(#{"PARENT" "PATOMS" "CBONDS"} (second %)) attributes)
+                  atoms (when (and (not hierarchy?) (empty? duplicates) (some-> locator (str/starts-with? "(")))
+                          (indices (counted 1 (tokens (subs locator 1 (dec (count locator)))))))]
+              {:id id :type type :atoms atoms :unsupported? true}))))))
 
 (defn read-v3000 [records bond-ids]
   (let [records (map str/trim records)
@@ -148,24 +169,38 @@
   (and (string? label) (seq (str/trim label)) (<= (count label) 40)
        (not (re-find #"[\r\n\t]" label))))
 
-(defn supported? [document groups]
-  (and groups
-       (let [members (mapcat :atoms groups)] (= (count members) (count (set members))))
-       (every? (fn [{:keys [type atoms bonds vectors label brackets connectivity shape head-bonds bond-pairs]}]
-                 (let [ids (set atoms) crossing (crossing-bonds document ids)]
-                   (and (seq ids) (every? (:nodes document) ids)
-                        (or (nil? bonds) (and (= (count bonds) (count crossing)) (= (set bonds) crossing)))
-                        (case type
-                          "SUP" (and (display-label? label) (every? crossing (keys vectors))
-                                     (not-any? some? [brackets connectivity shape head-bonds bond-pairs]))
-                          "SRU" (and (<= 2 (count crossing)) (nil? vectors)
-                                     (or (nil? label) (display-label? label))
-                                     (or (nil? brackets) (= 2 (count brackets)))
-                                     (every? crossing head-bonds) (= (count head-bonds) (count (set head-bonds)))
-                                     (every? crossing (mapcat identity bond-pairs))
-                                     (= (* 2 (count bond-pairs)) (count (set (mapcat identity bond-pairs)))))
-                          false))))
-               groups)))
+(defn- supported-group? [document {:keys [type atoms bonds vectors label brackets connectivity shape head-bonds bond-pairs
+                                          unsupported?]}]
+  (let [ids (set atoms) crossing (crossing-bonds document ids)]
+    (and (not unsupported?) (seq ids) (= (count atoms) (count ids)) (every? (:nodes document) ids)
+         (or (nil? bonds) (and (= (count bonds) (count crossing)) (= (set bonds) crossing)))
+         (case type
+           "SUP" (and (display-label? label) (every? crossing (keys vectors))
+                      (not-any? some? [brackets connectivity shape head-bonds bond-pairs]))
+           "SRU" (and (<= 2 (count crossing)) (nil? vectors)
+                      (or (nil? label) (display-label? label))
+                      (or (nil? brackets) (= 2 (count brackets)))
+                      (every? crossing head-bonds) (= (count head-bonds) (count (set head-bonds)))
+                      (every? crossing (mapcat identity bond-pairs))
+                      (= (* 2 (count bond-pairs)) (count (set (mapcat identity bond-pairs)))))
+           false))))
+
+(defn supported-groups [document groups]
+  (let [counts (frequencies (mapcat :atoms groups))
+        independent? (fn [group]
+                       (and (supported-group? document group)
+                            (every? #(= 1 (counts %)) (:atoms group))))
+        {valid true invalid false} (group-by (comp boolean independent?) groups)
+        unsupported? (or (nil? groups) (seq invalid))
+        scoped? (and unsupported? (seq invalid)
+                     (every? #(and (seq (:atoms %)) (every? (:nodes document) (:atoms %))) invalid))
+        affected (when scoped?
+                   (let [members (into #{} (mapcat :atoms) invalid)
+                         parts (m/coalesce-components (m/components document) (map (comp set :atoms) valid))]
+                     (into #{} cat (filter #(some members %) parts))))]
+    {:groups (cond (not unsupported?) valid
+                   scoped? (filterv #(not-any? affected (:atoms %)) valid))
+     :unsupported? (boolean unsupported?) :affected affected}))
 
 (defn- v2000-coordinate [value]
   (let [text (.toFixed value 4)]

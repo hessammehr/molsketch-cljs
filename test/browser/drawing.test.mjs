@@ -20565,6 +20565,48 @@ test("switch aromatic depiction directly on one connected system", async t => {
   }
 });
 
+test("open mixed CTfile groups and export the independent abbreviation", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  async function open(source, name) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  }
+  for (const [version, label, count] of [[2000, "Boc", 6], [3000, "OCH2CH2O", 2]]) {
+    const name = `mixed-v${version}-groups.mol`;
+    const input = resolve(import.meta.dirname, "../fixtures/transfer", name);
+    const caption = canvas.locator("text").filter({ hasText: new RegExp(`^${label}$`) });
+    await open(input, name);
+    await caption.waitFor();
+    await countBonds(count);
+    await canvas.locator("text").filter({ hasText: /Cl/ }).waitFor();
+    const save = (format, selection = false) => saveChainFixture(page, tools, `mixed-v${version}-selection`, format, selection);
+    const original = await save("mol");
+    assert.deepEqual(original.buffer, await readFile(input));
+    await screenshot(page, `mixed-v${version}-groups.png`);
+    await caption.dblclick();
+    const selection = await save("mol", true);
+    assert.match(selection.buffer.toString(), /\bSUP\b/);
+    assert.doesNotMatch(selection.buffer.toString(), /SampleNote|\bDAT\b/);
+    const copies = [];
+    for (const format of ["svg", "cdx", "cdxml"]) copies.push(await save(format, true));
+    for (const copied of copies) {
+      await open(copied, copied.name);
+      await countBonds(count);
+      await caption.waitFor();
+      await canvas.locator("text").filter({ hasText: /Cl/ }).waitFor({ state: "detached" });
+    }
+    const sdf = await save("sdf");
+    assert.match(sdf.buffer.toString(), /\bSUP\b/);
+    assert.match(sdf.buffer.toString(), /\$\$\$\$/);
+    await open(sdf, sdf.name);
+    await countBonds(count);
+    await caption.waitFor();
+  }
+});
+
 test("keep SDF abbreviation attachment vectors after reflecting and reopening a drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

@@ -65,25 +65,41 @@
                            [bond [x (- y) (* z length)]]))))
             (abbreviations/external-bonds document id)))))
 
+(defn- display-mol-groups [document groups]
+  (let [[displayed vectors] (reduce (fn [[doc pending] {:keys [type label atoms vectors] :as group}]
+                                      (if (= "SRU" type)
+                                        [(mol-repeats/display doc group) pending]
+                                        (let [selection (into #{} (map #(vector :nodes %)) atoms)
+                                              [doc id] (abbreviations/condense doc selection label nil)]
+                                          [doc (cond-> pending (seq vectors) (assoc id vectors))])))
+                                    [document {}] groups)]
+    (reduce-kv store-abbreviation-vectors displayed vectors)))
+
+(defn- mol-group-batches [document groups]
+  (let [parts (m/coalesce-components (m/components document) (map (comp set :atoms) groups))
+        owner (into {} (mapcat (fn [part] (map #(vector % part) part))) parts)
+        component #(owner (first (:atoms %)))
+        grouped (group-by component groups)]
+    (map #(vector % (grouped %)) (distinct (map component groups)))))
+
 (defn display-mol
   ([document] (display-mol document (:bond-length m/default-style)))
   ([document length]
    (let [document (normalize-display document length)
          groups (get-in document [:mol-source :groups])]
-     (if (and (seq groups) (not-any? #(= :unsupported-mol (:kind %)) (:warnings document)))
-       (try
-         (let [[displayed vectors] (reduce (fn [[doc pending] {:keys [type label atoms vectors] :as group}]
-                                             (if (= "SRU" type)
-                                               [(mol-repeats/display doc group) pending]
-                                               (let [selection (into #{} (map #(vector :nodes %)) atoms)
-                                                     [doc id] (abbreviations/condense doc selection label nil)]
-                                                 [doc (cond-> pending (seq vectors) (assoc id vectors))])))
-                                           [document {}] groups)
-               displayed (reduce-kv store-abbreviation-vectors displayed vectors)]
-           (assoc-in displayed [:mol-source :display-baseline] (mol-display-geometry displayed)))
-         (catch ExceptionInfo error
-           (update document :warnings conj {:kind :unsupported-mol
-                                            :message (str "Could not display MOL groups. " (.-message error))})))
+     (if (and (seq groups) (not-any? #(and (= :unsupported-mol (:kind %)) (nil? (:items %))) (:warnings document)))
+       (let [[displayed represented?]
+             (reduce (fn [[doc represented?] [component groups]]
+                       (try
+                         [(display-mol-groups doc groups) true]
+                         (catch ExceptionInfo error
+                           (let [warning {:kind :unsupported-mol :feature :mol-sgroups
+                                          :items (m/molecular-items doc component)
+                                          :message (str "Could not display MOL groups on one structure. " (.-message error))}]
+                             [(update doc :warnings conj warning) represented?]))))
+                     [document false] (mol-group-batches document groups))]
+         (cond-> displayed
+           represented? (assoc-in [:mol-source :display-baseline] (mol-display-geometry displayed))))
        document))))
 
 (defn read-mol [text]
@@ -1042,6 +1058,10 @@
 (defn original-mol? [document]
   (= (mol-display-geometry document) (get-in document [:mol-source :display-baseline])))
 
+(defn- untouched-mol-with-unsupported-groups [document]
+  (when (and (original-mol? document) (some #(= :mol-sgroups (:feature %)) (:warnings document)))
+    (get-in document [:mol-source :text])))
+
 (defn mol-warnings [document format & [explicit-stereo?]]
   (let [ids (abbreviations/expandable-ids document (m/all-items document))
         joined (when (= :sdf format) (filter #(> (count %) 1) (map second (sdf-record-parts document))))]
@@ -1103,10 +1123,11 @@
       (seq groups) (assoc :mol-sgroups groups))))
 
 (defn write-mol [document]
-  (let [graph (mol-graph document)]
-    (if (original-mol? document)
-      (get-in document [:mol-source :text])
-      (molfile/write graph))))
+  (or (untouched-mol-with-unsupported-groups document)
+      (let [graph (mol-graph document)]
+        (if (original-mol? document)
+          (get-in document [:mol-source :text])
+          (molfile/write graph)))))
 
 (defn write-sdf [document]
   (molfile/write-sdf (sdf-documents (mol-graph document))))
@@ -1232,17 +1253,19 @@
                    (.then #(vec prepared)))))))
 
 (defn export-ctfile [document format]
-  (let [graph (mol-graph document)
-        graphs (if (= format :sdf) (sdf-documents graph) [graph])]
-    (-> (js/Promise.all (into-array (map #(retain-legacy-stereo % format) graphs)))
-        (.then (fn [result]
-                 (let [result (vec (array-seq result))
-                       promoted? (not= graphs result)
-                       warnings (mol-warnings document format promoted?)]
-                   (if (and (= format :mol) (not promoted?) (original-mol? document))
-                     {:text (get-in document [:mol-source :text]) :warnings warnings}
-                     (-> (prepare-ctfile-graphs result)
-                         (.then (fn [prepared]
-                                  {:text (if (= format :sdf) (molfile/write-sdf prepared)
-                                             (molfile/write (first prepared)))
-                                   :warnings warnings}))))))))))
+  (if-let [text (when (= :mol format) (untouched-mol-with-unsupported-groups document))]
+    (js/Promise.resolve {:text text :warnings ["Saved the original MOL, including its unsupported Sgroup annotations."]})
+    (let [graph (mol-graph document)
+          graphs (if (= format :sdf) (sdf-documents graph) [graph])]
+      (-> (js/Promise.all (into-array (map #(retain-legacy-stereo % format) graphs)))
+          (.then (fn [result]
+                   (let [result (vec (array-seq result))
+                         promoted? (not= graphs result)
+                         warnings (mol-warnings document format promoted?)]
+                     (if (and (= format :mol) (not promoted?) (original-mol? document))
+                       {:text (get-in document [:mol-source :text]) :warnings warnings}
+                       (-> (prepare-ctfile-graphs result)
+                           (.then (fn [prepared]
+                                    {:text (if (= format :sdf) (molfile/write-sdf prepared)
+                                               (molfile/write (first prepared)))
+                                     :warnings warnings})))))))))))

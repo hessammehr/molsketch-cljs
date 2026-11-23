@@ -5,6 +5,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.mol-sgroups :as sgroups]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
@@ -17,6 +18,64 @@
 
 (defn labels [document]
   (set (keep (fn [node] (when (:abbreviation node) (:label node))) (vals (:nodes document)))))
+
+(deftest mixed-groups-keep-independent-abbreviations-and-the-original-file
+  (doseq [[version label chloride field overlap] [["2000" "Boc" 14 "M  SAL   2  1  14" "M  SAL   2  1   1"]
+                                                ["3000" "OCH2CH2O" 7 "ATOMS=(1 7)" "ATOMS=(1 2)"]]
+          :let [source (fs/readFileSync (str "test/fixtures/transfer/mixed-v" version "-groups.mol") "utf8")
+                document (chemistry/read-mol source)
+                unsupported (first (filter #(= :unsupported-mol (:kind %)) (:warnings document)))
+                valid-atoms (into #{} (remove #{chloride}) (keys (:nodes document)))
+                selection (m/molecular-items document valid-atoms)
+                selected (m/selected-document document selection)
+                moved (m/transform-selection document selection #(v/translate % [10 0]))]]
+    (is (= #{label} (labels document)))
+    (is (= #{[:nodes chloride]} (:items unsupported)))
+    (is (= source (chemistry/write-mol document)))
+    (is (= #{label} (labels (-> document svg/write svg/read))))
+    (is (= #{label} (labels (-> selected chemistry/write-mol chemistry/read-mol))))
+    (is (= #{label} (labels (-> selected chemistry/write-sdf molfile/sdf-records first chemistry/display-mol))))
+    (is (empty? (filter #(= :unsupported-mol (:kind %)) (:warnings selected))))
+    (is (thrown-with-msg? js/Error #"unsupported MOL" (chemistry/write-mol moved)))
+    (is (empty? (labels (chemistry/read-mol (str/replace source field overlap)))))))
+
+(deftest linked-components-share-unsupported-group-scope
+  (let [graph (->> (fs/readFileSync fixture "utf8") molfile/sdf-records (mapv chemistry/display-mol)
+                   chemistry/combine-records chemistry/mol-graph)
+        [left right] (m/components graph)
+        ends #(sort (filter (fn [id] (= 1 (count (m/neighbours graph id)))) %))
+        [a b] (ends left)
+        [c d] (ends right)
+        unsupported {:type "DAT" :atoms [a]}
+        shared {:type "SRU" :atoms [b c]}
+        other {:type "SUP" :label "OMe" :atoms [d]}
+        {:keys [groups affected unsupported?]} (sgroups/supported-groups graph [unsupported shared other])]
+    (is (= [shared other] (:groups (sgroups/supported-groups graph [shared other]))))
+    (is unsupported?)
+    (is (empty? groups))
+    (is (= (set (keys (:nodes graph))) affected))))
+
+(deftest a-display-failure-keeps-all-groups-on-that-molecule-expanded
+  (let [members (->> (fs/readFileSync fixture "utf8") molfile/sdf-records (mapv chemistry/display-mol))
+        graph (-> members chemistry/combine-records chemistry/mol-graph)
+        [boc linker] (:mol-sgroups graph)
+        boc-atoms (set (:atoms boc))
+        mapped (apply min boc-atoms)
+        same (m/component graph mapped)
+        acid (first (for [carbon (sort same)
+                          :let [oxygens (filter #(= :O (get-in graph [:nodes % :elem])) (m/neighbours graph carbon))]
+                          :when (and (not (boc-atoms carbon)) (= 2 (count oxygens)))]
+                      (into #{carbon} oxygens)))
+        acid-group {:type "SUP" :atoms acid :label "COOH"}
+        source (-> graph (assoc-in [:nodes mapped :atom-map] 35)
+                   (assoc :mol-sgroups [acid-group boc linker]) molfile/write-v3000)
+        displayed (chemistry/read-mol source)
+        unknown (first (filter #(= :unsupported-mol (:kind %)) (:warnings displayed)))]
+    (is (seq acid))
+    (is (= #{"OCH2CH2O"} (labels displayed)))
+    (is (seq (:items unknown)))
+    (is (= 35 (some :atom-map (vals (:nodes displayed)))))
+    (is (= source (chemistry/write-mol displayed)))))
 
 (deftest grouped-sdf-preserves-labels-chemistry-and-record-data
   (async done

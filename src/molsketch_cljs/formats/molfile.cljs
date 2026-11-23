@@ -301,10 +301,12 @@
                   (update :bonds #(into {} (map (fn [[id b]] [(bond-ids id) b])) %))
                   (assoc :mol-sgroups (sgroups/read-v3000 records bond-ids))))))
 
-(defn import-warnings [groups]
+(defn import-warnings [document {:keys [unsupported? groups affected]}]
   (cond-> []
-    (nil? groups)
-    (conj {:kind :unsupported-mol :message "Some MOL Sgroups could not be represented. Their annotations are retained in the original file."})
+    unsupported?
+    (conj (cond-> {:kind :unsupported-mol :feature :mol-sgroups
+                   :message "Some MOL Sgroups could not be displayed. The original file retains their annotations."}
+            (seq affected) (assoc :items (m/molecular-items document affected))))
     (some (comp seq :vectors) groups)
     (conj {:kind :mol-sgroup-label-placement
            :message "MOL/SDF export retains abbreviation bond vectors. The editor places these labels using the expanded atom coordinates."})))
@@ -315,10 +317,9 @@
                       (str/includes? (nth lines 3 "") "V2000") :v2000
                       :else (fail "Unsupported or missing MOL file version" {}))
         document ((if (= version :v3000) read-v3000 read-v2000) lines)
-        groups (:mol-sgroups document)
-        groups (when (sgroups/supported? document groups) groups)
+        {:keys [groups] :as supported} (sgroups/supported-groups document (:mol-sgroups document))
         document (cond-> (-> document (dissoc :mol-sgroups) (assoc :mol-scale 20 :mol-version version)
-                             (update :warnings (fnil into []) (import-warnings groups)))
+                             (update :warnings (fnil into []) (import-warnings document supported)))
                    (= version :v3000) (update :warnings into (query-warnings text)))]
     (assoc document :mol-source (cond-> {:text text :baseline document} (seq groups) (assoc :groups groups)))))
 
