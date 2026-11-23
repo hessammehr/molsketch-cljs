@@ -3699,8 +3699,12 @@
   (preview-transform-draft state (assoc-in (:transform-edit state) [:fields field] input) field))
 
 (defn allow-transform-overlap [state allow?]
-  (let [draft (:transform-edit state)]
-    (preview-transform-draft state (assoc draft :allow-overlap? allow?) (:error-field draft))))
+  (let [{:keys [kind base selection axis] :as draft} (:transform-edit state)
+        draft (assoc draft :allow-overlap? allow?)]
+    (if (= :reflect kind)
+      (assoc state :transform-edit (assoc draft :preview (when allow?
+                                                           (arrange/reflect base selection axis {:allow-overlap? true}))))
+      (preview-transform-draft state draft (:error-field draft)))))
 
 (defn begin-transform-edit [state]
   (let [state (cancel state)
@@ -3736,7 +3740,10 @@
   (let [{:keys [base preview expanded-selection kind notice]} (:transform-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Transform again.")
-      preview (cond-> (assoc (commit state preview) :message (if (= :spacing kind) "Selection spaced" "Selection transformed"))
+      preview (cond-> (assoc (commit state preview) :message (case kind
+                                                               :spacing "Selection spaced"
+                                                               :reflect "Selection reflected"
+                                                               "Selection transformed"))
                 expanded-selection (assoc :selection expanded-selection)
                 notice (assoc :reaction-spacing-message notice))
       :else state)))
@@ -3763,8 +3770,15 @@
         (-> state (commit result) (assoc :selection selected :hover nil
                                         :message (case operation :group "Selection grouped" :ungroup "Selection ungrouped"
                                                        :layer (if (= :front argument) "Artwork brought to front" "Artwork sent to back")
+                                                       :reflect "Selection reflected"
                                                        "Selection arranged"))))
-      (catch :default error (assoc state :message (.-message error))))))
+      (catch :default error
+        (let [{:keys [feature arrow obstacles]} (ex-data error)]
+          (if (and (= :reflect operation) (= :mechanism-clearance feature) (seq obstacles))
+            (assoc state :message nil :transform-edit
+                   {:kind :reflect :base (document state) :selection (:selection state) :axis argument
+                    :arrow arrow :obstacles obstacles :error (.-message error)})
+            (assoc state :message (.-message error))))))))
 
 (defn- resume-history [{:keys [drawing-views history size] :as state} previous message]
   (let [from (drawing-start drawing-views (:history previous))
@@ -4826,12 +4840,13 @@
 
 (defn item-edit-key [state]
   (or (when (:stereo-edit state) :stereo-edit)
+      (when (= :reflect (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
 
 (defn dismiss-item-edit [state key]
   (let [{:keys [id error fields initial pending] :as draft} (state key)]
     (cond
-      (= :stereo-edit key) (dissoc state key)
+      (#{:stereo-edit :transform-edit} key) (dissoc state key)
       (and (= :math-edit key) pending)
       (-> (assoc (dissoc state key) :tool :select :hover nil)
           (enqueue-import {:token pending :formula-draft (select-keys draft [:id :previous :center :colour])}))

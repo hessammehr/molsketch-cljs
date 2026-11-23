@@ -26,10 +26,9 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
-(deftest scale-and-transform-accept-an-explicit-arrow-overlap-override
+(deftest arrangement-commands-accept-an-explicit-arrow-overlap-override
   (let [context {:document ethanol :selection (m/all-items ethanol) :ids {}}]
-    (doseq [op ["scale" "transform"]
-            :let [command {:op op :factor 1.3}]]
+    (doseq [command [{:op "scale" :factor 1.3} {:op "transform" :factor 1.3} {:op "reflect" :axis "y"}]]
       (is (= (agent/execute context command) (agent/execute context (assoc command :allow-overlap true))))
       (is (thrown-with-msg? js/Error #"allow-overlap must be true or false"
                             (agent/execute context (assoc command :allow-overlap "true")))))))

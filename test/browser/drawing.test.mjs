@@ -27698,6 +27698,117 @@ test("move an attached molecule past an obstructed mechanism arrow", async t => 
   }
 });
 
+test("flip two molecules without carrying a mechanism arrow through a stationary bond", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shaft = layer.locator('path[fill="none"][stroke-width]');
+  const lines = layer.locator("[data-bond] line");
+  const reflection = page.getByRole("dialog", { name: "Flip vertically", exact: true });
+  const overlap = reflection.getByRole("checkbox", { name: "Allow arrow overlap", exact: true });
+  const flip = reflection.getByRole("button", { name: "Flip", exact: true });
+  const marked = canvas.locator("[data-curve-bond]");
+  const point = (line, fraction) => line.evaluate((line, fraction) => {
+    const x = line.x1.baseVal.value + (line.x2.baseVal.value - line.x1.baseVal.value) * fraction;
+    const y = line.y1.baseVal.value + (line.y2.baseVal.value - line.y1.baseVal.value) * fraction;
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname,
+    "../fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"));
+  await status.getByText(/Opened mechanism-between-neighbouring-bonds/).waitFor();
+  await countBonds(6);
+  const original = await shaft.getAttribute("d");
+  const [x, y] = await point(lines.last(), 0.5);
+  await page.mouse.dblclick(x, y);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 100, { steps: 4 });
+  await page.mouse.up();
+  near((await point(lines.last(), 0.5))[1], y - 100, 0.1);
+  const base = await lineGeometry(canvas);
+
+  async function selectMolecules() {
+    await page.mouse.dblclick(...await point(lines.first(), 0));
+    await page.keyboard.down("Shift");
+    await page.mouse.dblclick(...await point(lines.nth(4), 0));
+    await page.keyboard.up("Shift");
+    await canvas.locator("[data-transform-frame] polygon").waitFor();
+  }
+  await selectMolecules();
+  await canvas.press("y");
+  await reflection.getByRole("alert").getByText("The mechanism arrow would cross a bond", { exact: true }).waitFor();
+  await marked.waitFor({ state: "attached" });
+  assert.equal(await flip.isDisabled(), true);
+  assert.equal(await shaft.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await screenshot(page, "mechanism-reflection-blocked.png");
+  await overlap.click();
+  await marked.waitFor({ state: "detached" });
+  assert.equal(await overlap.isChecked(), true);
+  assert.notEqual(await shaft.getAttribute("d"), original);
+  await overlap.press("Escape");
+  await reflection.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), base);
+
+  await canvas.press("y");
+  await marked.waitFor({ state: "attached" });
+  await overlap.click();
+  await marked.waitFor({ state: "detached" });
+  await page.mouse.click(1060, 650);
+  await reflection.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await selectMolecules();
+  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Arrange selection").selectOption("flip-y");
+  await overlap.click();
+  await marked.waitFor({ state: "detached" });
+  const reflected = await lineGeometry(canvas);
+  assert.deepEqual(reflected.slice(5), base.slice(5));
+  assert.notDeepEqual(reflected.slice(0, 5), base.slice(0, 5));
+  await flip.click();
+  await reflection.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), reflected);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), reflected);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await selectMolecules();
+  await canvas.press("x");
+  await status.getByText("Selection reflected", { exact: true }).waitFor();
+  assert.equal(await reflection.count(), 0);
+  const cleared = await lineGeometry(canvas);
+  assert.notDeepEqual(cleared.slice(0, 5), base.slice(0, 5));
+  assert.deepEqual(cleared.slice(5), base.slice(5));
+  assert.notEqual(await shaft.getAttribute("d"), original);
+  const length = await shaft.evaluate(path => path.getTotalLength());
+  await screenshot(page, "mechanism-reflection-clear.png");
+
+  const save = format => saveChainFixture(page, tools, "reflected-mechanism-clear-of-bond", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    near(await shaft.evaluate(path => path.getTotalLength()), length, 0.05);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CC.CC(C)=O.C[O-]");
+    const { buffer } = await save("cdxml");
+    const arrow = new DOMParser().parseFromString(buffer.toString(), "application/xml").getElementsByTagName("arrow")[0];
+    const tags = [...arrow.getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+  }
+});
+
 test("rotate both ends of a mechanism arrow clear of a stationary bond", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByText("File", { exact: true });

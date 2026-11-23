@@ -1246,7 +1246,7 @@
                               (cond-> (m/reflect-bond bond) axial-tie? (assoc :double-side (- side))))
                             bond)]))))
 
-(defn reflect [document selection axis]
+(defn reflect [document selection axis & [{:keys [allow-overlap?]}]]
   (when-not (seq selection) (throw (ex-info "Select something to reflect" {})))
   (when-not (#{:x :y} axis) (throw (ex-info "Reflection axis must be x or y" {})))
   (let [items (transform-items document selection)
@@ -1263,8 +1263,11 @@
                                       (cond-> node
                                         (:label-alignment node) (update :label-alignment #(get alignment % %))
                                         (and (= axis :x) (:label-anchor node)) (update :label-anchor #(get {:start :end :end :start} % %))
-                                        (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)]
-    (mechanism-arrows/refit-transformed-anchors document (reflect-bonds document result ids))))
+                                        (and (= axis :x) (contains? node :label-reverse?)) (update :label-reverse? not))))) result ids)
+        fitted (mechanism-arrows/refit-transformed-anchors document (reflect-bonds document result ids)
+                {:require-clearance? true})]
+    (when-not allow-overlap? (mechanism-arrows/check-moved-arrow-clearance document fitted))
+    fitted))
 
 (defn- mirror-side [document {:keys [moving atoms] :as side} attachment]
   (let [selection (into #{} (map #(vector :nodes %)) atoms)

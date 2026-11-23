@@ -25,6 +25,25 @@
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
 
+(deftest reflection-checks-the-paint-of-a-carried-mechanism-arrow
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml" "utf8"))
+        [id arrow] (first (:objects document))
+        atoms (into #{} (mapcat #(m/component document %))
+                    (m/selection-nodes document (map :item (vals (:anchors arrow)))))
+        selected (m/molecular-items document atoms)
+        obstacle (apply max (keys (:bonds document)))
+        document (arrange/translate document #{[:bonds obstacle]} [0 -20])
+        conflict (arrange/reflect document selected :y {:allow-overlap? true})
+        clear (arrange/reflect document selected :x)
+        arrow-in #(get-in % [:objects id])
+        stationary #(apply dissoc (:nodes %) atoms)]
+    (is (= #{[:bonds obstacle]} (mechanism-arrows/new-obstructions document arrow conflict (arrow-in conflict))))
+    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (arrow-in clear))))
+    (is (= (:anchors arrow) (:anchors (arrow-in conflict)) (:anchors (arrow-in clear))))
+    (is (= (stationary document) (stationary conflict) (stationary clear)))
+    (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a bond"
+                          (arrange/reflect document selected :y)))))
+
 (deftest rotation-checks-the-paint-of-a-carried-mechanism-arrow
   (let [path "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"
         document (cdxml/read (fs/readFileSync path "utf8"))

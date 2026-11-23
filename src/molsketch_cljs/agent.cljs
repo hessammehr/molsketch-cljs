@@ -394,7 +394,7 @@
    "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
-   "duplicate" [:items :offset] "reflect" [:items :axis] "align" [:items :mode :to] "distribute" [:items :axis :gap]
+   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to] "distribute" [:items :axis :gap]
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
    "align-by-atom" [:atom :axis :to]
@@ -985,7 +985,10 @@
           (.then (fn [{:keys [document count]}]
                    (require! (pos? count) "Choose a flagged ring with its original circle")
                    (assoc context :document document))))
-      "reflect" (update context :document arrange/reflect (targets context command) (choice (:axis command) #{:x :y} "reflection axis"))
+      "reflect" (let [axis (choice (:axis command) #{:x :y} "reflection axis")
+                      allow-overlap? (:allow-overlap command false)]
+                  (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                  (update context :document arrange/reflect (targets context command) axis {:allow-overlap? allow-overlap?}))
       "layer-artwork" (update context :document arrange/layer-artwork (targets context command)
                               (choice (:direction command) #{:front :back} "artwork layer"))
       "align" (update context :document arrange/align (targets context command)

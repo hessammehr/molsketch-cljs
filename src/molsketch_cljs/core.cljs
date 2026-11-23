@@ -1047,8 +1047,8 @@
             (= key "]") (do (rotate! session -15) true)
             (and (= :template (:tool state)) (= lower "x"))
             (do (when-not (.-repeat event) (swap! app-state editor/reverse-template-fusion)) true)
-            (= lower "x") (do (swap! app-state editor/arrange-selection :reflect :x) true)
-            (= lower "y") (do (swap! app-state editor/arrange-selection :reflect :y) true)
+            (#{"x" "y"} lower)
+            (do (when-not (.-repeat event) (swap! app-state editor/arrange-selection :reflect (keyword lower))) true)
             (= key "<") (do (swap! app-state editor/arrange-selection :scale (/ 1 1.1)) true)
             (= key ">") (do (swap! app-state editor/arrange-selection :scale 1.1) true)
             (= key "0") (do (when-not (.-repeat event)
@@ -1485,7 +1485,8 @@
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
-                               (get-in state [:transform-edit :obstacles])
+                               (when-not (get-in state [:transform-edit :allow-overlap?])
+                                 (get-in state [:transform-edit :obstacles]))
                                (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))]
      (case kind
        :bonds ^{:key item} [:g {:data-curve-bond id} (bond-highlight document id "#A86B00")]
@@ -2036,9 +2037,11 @@
     [:button {:type "button" :on-click #(finish-numbering! session false)} "Cancel"]
     [:button {:type "submit" :disabled (or (empty? order) (boolean error))} "Apply"]]])
 
+(defn- screen-ink-box [{:keys [x y zoom]} box]
+  (into [] (mapcat #(v/scale (v/displacement [x y] %) zoom)) (partition 2 box)))
+
 (defn- stereo-editor-layout [{:keys [view size]} {:keys [base preview ids error]}]
-  (let [{:keys [x y zoom]} view
-        screen-box #(into [] (mapcat (fn [point] (v/scale (v/displacement [x y] point) zoom))) (partition 2 %))
+  (let [screen-box (partial screen-ink-box view)
         document (or preview base)
         [left _ _ bottom :as target] (screen-box (drawing/bounds document ids []))
         [width height] size
@@ -2312,6 +2315,31 @@
 (defn finish-transform! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/apply-transform-edit editor/cancel))
   (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))
+
+(defn- reflection-controls [{:keys [app-state] :as session} {:keys [size view]}
+                            {:keys [axis base arrow error preview allow-overlap?]}]
+  (let [[width height] size
+        screen-box (partial screen-ink-box view)
+        [left _ _ bottom :as target] (screen-box (picking/object-box base arrow))
+        panel-width (max 0 (min 246 (- width 12)))
+        panel-height (max 0 (min 118 (- height 12)))
+        preferred {:left (max 6 (min left (- width panel-width 6)))
+                   :top (max 6 (min (+ bottom 6) (- height panel-height 6))) :max-height panel-height}
+        controls (clear-inline-controls size preferred
+                   [panel-width panel-height] target (mapv screen-box (inline-control-boxes base nil)) {})]
+    [:form.inline-text-editor {:role "dialog" :aria-label (if (= axis :x) "Flip horizontally" "Flip vertically")
+                               :on-submit #(do (.preventDefault %) (finish-transform! session true))
+                               :on-key-down #(when (= "Escape" (.-key %))
+                                               (.preventDefault %) (.stopPropagation %) (finish-transform! session false))}
+     [:div.inline-text-tools.reflection-tools {:style (assoc controls :width panel-width)}
+      [:p.atom-error {:role "alert"} error]
+      [:label.transform-overlap
+       [:input {:type "checkbox" :auto-focus true :checked (boolean allow-overlap?)
+                :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
+       "Allow arrow overlap"]
+      [:div.atom-actions
+       [:button {:type "button" :title "Esc" :on-click #(finish-transform! session false)} "Cancel"]
+       [:button {:type "submit" :disabled (nil? preview)} "Flip"]]]]))
 
 (defn transform-editor [{:keys [app-state] :as session} {:keys [fields preview error error-field obstacles allow-overlap?]}]
   [:form.atom-editor.transform-editor
@@ -4138,7 +4166,11 @@
       (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
-      (when (and (:transform-edit state) (not spacing)) [transform-editor session (:transform-edit state)])
+      (when-let [draft (:transform-edit state)]
+        (case (:kind draft)
+          :spacing nil
+          :reflect [reflection-controls session state draft]
+          [transform-editor session draft]))
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
