@@ -7646,6 +7646,106 @@ test("keep the floating bond toolbar usable in a shallow pane", async t => {
   await waitForPosition();
 });
 
+test("keep single-bond Bold editing consistent with the stroke it can change", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const bold = bar.getByRole("button", { name: "Bold", exact: true });
+  const status = page.getByRole("status");
+  const bonds = canvas.locator("[data-bond]");
+  const save = format => saveChainFixture(page, tools, "bold-preserves-wedge", format);
+
+  await tool("5-ring");
+  await click(360, 240);
+  await countBonds(5);
+  await tool("Nitrogen (N)");
+  await click(329.4, 240);
+  await tool("Wedge bond");
+  await drag([384.8, 222], [416, 204]);
+  await countBonds(6);
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tools.getByRole("button", { name: "Bromine (Br)" }).click();
+  await click(416, 204);
+  await canvas.getByText("Br", { exact: true }).waitFor();
+  await tool("Bond");
+  await drag([630, 240], [680, 240]);
+  await countBonds(7);
+  await tool("Select");
+
+  const wedge = bonds.nth(5);
+  const centre = await wedge.locator("polygon").first().evaluate(polygon => {
+    const points = Array.from(polygon.points);
+    const x = points.reduce((total, point) => total + point.x, 0) / points.length;
+    const y = points.reduce((total, point) => total + point.y, 0) / points.length;
+    const p = new DOMPoint(x, y).matrixTransform(polygon.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const wedgeInk = await wedge.innerHTML();
+  const middle = bond => bond.locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  async function edit(position) {
+    await page.mouse.move(...position);
+    await canvas.press("Enter");
+    await bar.waitFor();
+  }
+  async function close(key = "Enter") {
+    await page.keyboard.press(key);
+    await dialog.waitFor({ state: "detached" });
+  }
+
+  await edit(centre);
+  assert.equal(await bold.isDisabled(), true, "the Bold toggle must keep an isolated wedge intact");
+  await page.keyboard.press("b");
+  await close();
+  assert.equal(await wedge.innerHTML(), wedgeInk);
+  const original = (await save("smiles")).buffer.toString().trim();
+  assert.match(original, /\[C@+H\]/);
+
+  const line = bonds.last();
+  const end = await middle(line);
+  await edit(end);
+  await page.keyboard.press("b");
+  await bold.and(bar.locator('[aria-pressed="true"]')).waitFor();
+  await line.locator('line[stroke-width="2"]').waitFor({ state: "attached" });
+  await bar.getByRole("button", { name: "Triple bond", exact: true }).click();
+  await bold.and(bar.locator(":disabled")).waitFor();
+  const styles = dialog.getByRole("group", { name: "Stroke styles", exact: true });
+  await bar.getByRole("button", { name: "Stroke styles", exact: true }).click();
+  await styles.waitFor();
+  assert.equal(await styles.getByRole("button", { name: "Bold", exact: true }).count(), 0);
+  await close();
+  await line.locator("line").nth(2).waitFor({ state: "attached" });
+  assert.equal(await line.locator('line[stroke-width="2"]').count(), 0);
+
+  const regular = bonds.nth(0);
+  await edit(await middle(regular));
+  await bold.click();
+  await regular.locator('line[stroke-width="2"]').waitFor({ state: "attached" });
+  await screenshot(page, "bold-regular-stroke-with-stereochemistry.png");
+  await close();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await regular.locator('line[stroke-width="2"]').count(), 0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await regular.locator('line[stroke-width="2"]').waitFor({ state: "attached" });
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.deepEqual(identity.split(".").sort(), original.split(".").map(smiles => smiles === "CC" ? "C#C" : smiles).sort());
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    assert.equal(await regular.locator('line[stroke-width="2"]').count(), 1);
+    assert.equal(await wedge.locator("polygon").count(), 1);
+    assert.equal(await line.locator("line").count(), 3);
+  }
+});
+
 test("bold selected ring bonds in the floating editor and leave the wedge intact", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 360, height: 470 } });
   const dialog = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });

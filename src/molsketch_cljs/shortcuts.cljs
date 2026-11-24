@@ -44,6 +44,7 @@
      ["Options for an atom, bond, ring or object" "Right-click / Shift + F10 / Touch and hold"]
      ["Edit item under pointer" "Enter"]
      ["Edit selected bonds" "Enter over a selected bond / Edit menu"]
+     ["Toggle Bold in the bond editor" "B"]
      ["Place selected double strokes left / right / centre" "L / R / C"]
      ["Find structure" "⌘/Ctrl + F"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]

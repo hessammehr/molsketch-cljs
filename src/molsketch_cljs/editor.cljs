@@ -5156,8 +5156,15 @@
                           (selected id) selected
                           :else [id]))))
 
+(def ^:private bold-stroke-orders #{1 1.5 2})
+
+(defn bold-stroke? [{:keys [order display] :or {order 1 display :solid}}]
+  (and (bold-stroke-orders order) (#{:solid :bold} display)))
+
 (defn multiple-bond-displays [order]
-  (cond-> #{:solid :dash :bold} (= 2 order) (conj :wavy)))
+  (cond-> #{:solid :dash}
+    (bold-stroke-orders order) (conj :bold)
+    (= 2 order) (conj :wavy)))
 
 (def bond-dimensions
   [[:line-width "Line width (pt)"] [:bold-width "Bold width (pt)"]
@@ -5260,10 +5267,7 @@
     {:double-ids double-ids :initial-side (if (next sides) :mixed (first sides))}))
 
 (defn- bold-stroke-ids [document ids]
-  (filterv (fn [id]
-             (let [{:keys [order display] :or {order 1 display :solid}} (get-in document [:bonds id])]
-               (and (#{1 1.5 2} order) (#{:solid :bold} display))))
-           ids))
+  (filterv #(some-> (get-in document [:bonds %]) bold-stroke?) ids))
 
 (defn- fillable-wedges [document ids]
   (select-keys (:bonds document)

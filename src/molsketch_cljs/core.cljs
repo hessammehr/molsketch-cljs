@@ -2652,6 +2652,13 @@
                     (.querySelector (str ".bond-toolbar button[aria-keyshortcuts='" key "']"))
                     (.focus #js {:preventScroll true})))
 
+        (= "b" (str/lower-case key))
+        (do (.preventDefault event)
+            (when-not (.-repeat event)
+              (some-> (.-currentTarget event)
+                      (.querySelector ".bond-toolbar button[aria-keyshortcuts=B]:enabled")
+                      .click)))
+
         (and side? (#{"l" "c" "r"} (str/lower-case key)))
         (do (.preventDefault event)
             (change! :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
@@ -2713,10 +2720,11 @@
 
 (defn bond-editor [{:keys [app-state] :as session}
                    {:keys [ids base preview double-ids initial-side shown-side fields panel error focus-drawer?] :as edit}]
-  (let [{:keys [order query-order display]} fields
+  (let [{:keys [order query-order]} fields
+        display (drawing/stroke-display fields 0)
         {:keys [shown-order bold-enabled? bold-state outline-enabled? outline-state]}
         (if ids (editor/selected-bond-format (or preview base) ids)
-          {:shown-order (or query-order order) :bold-enabled? true :bold-state (= display :bold)})
+          {:shown-order (or query-order order) :bold-enabled? (editor/bold-stroke? fields) :bold-state (= display :bold)})
         side? (if ids (seq double-ids) (m/positionable-double? fields))
         stroke-control? (or (not ids) outline-enabled?)
         button-count (+ 7 (if stroke-control? 1 0) (if side? 1 0))
@@ -2748,7 +2756,7 @@
                    :aria-pressed (= n shown-order) :auto-focus (= n (if (#{2 3} shown-order) shown-order 1))
                    :on-click #(choose-order! n)}
           (bond-preview-icon {:order n :display :solid})])
-       [:button {:type "button" :aria-label "Bold" :title (if ids "Bold stroke on regular bonds" "Bold stroke")
+       [:button {:type "button" :aria-label "Bold" :title "Bold stroke on regular bonds · B" :aria-keyshortcuts "B"
                  :aria-pressed bold-state :disabled (not bold-enabled?)
                  :on-click #(if ids
                               (change! :bold? (not (true? bold-state)))
