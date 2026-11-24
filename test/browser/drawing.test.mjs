@@ -23440,19 +23440,19 @@ test("retain both aromatic circles when reshaping one face of a fused ring", asy
   });
   await page.mouse.click(...leftCircle, { button: "right" });
   await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
-  const inspector = page.getByRole("region", { name: "Delocalisation circle preview" });
+  const inspector = page.getByRole("dialog", { name: "Edit delocalisation circle" });
   await inspector.getByRole("spinbutton", { name: "Radius (pt)" }).fill((after[0][2] - 0.1).toFixed(3));
   await inspector.getByRole("button", { name: "Apply", exact: true }).and(inspector.locator("button:enabled")).waitFor();
   await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
-test("adjust a single aromatic circle on a fused system from the ring menu", async t => {
-  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const centre = [480, 300];
+test("adjust one aromatic circle with a floating toolbar", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
+  const centre = [139, 184];
   await tool("Benzene");
   await click(...centre);
   await countBonds(6);
-  await click(507, 316);
+  await click(166, 200);
   await countBonds(11);
   await tool("Select");
   await page.mouse.move(...await point(centre));
@@ -23464,10 +23464,12 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
     Number(circle.getAttribute("stroke-width")),
   ]).sort(([a], [b]) => a - b));
   const before = await geometry();
-  const preview = page.getByRole("region", { name: "Delocalisation circle preview" });
+  const preview = page.getByRole("dialog", { name: "Edit delocalisation circle" });
+  const bar = preview.getByRole("toolbar", { name: "Delocalisation circle formatting" });
   const radius = preview.getByRole("spinbutton", { name: "Radius (pt)" });
   const width = preview.getByRole("spinbutton", { name: "Stroke width (pt)" });
   const apply = preview.getByRole("button", { name: "Apply", exact: true });
+  const original = bar.getByRole("button", { name: "Show original circle", exact: true });
   const begin = async () => {
     await page.mouse.click(...await point(centre), { button: "right" });
     await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
@@ -23481,10 +23483,18 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
       Math.abs(Number(first.getAttribute("stroke-width")) - width) < tolerance;
   }, { radius, width, tolerance });
 
-  await begin();
+  const beforeCanvas = await canvas.boundingBox();
+  await canvas.press("Shift+Enter");
+  await bar.waitFor();
+  assert.equal(await radius.evaluate(input => input === document.activeElement), true);
+  assert.deepEqual(await canvas.boundingBox(), beforeCanvas);
+  const toolbarBox = await bar.boundingBox();
+  assert.ok(toolbarBox.width <= 308 && toolbarBox.height <= 34, JSON.stringify(toolbarBox));
   await radius.fill("30");
   await preview.getByRole("alert").getByText(/Leave room/).waitFor();
   assert.equal(await apply.isDisabled(), true);
+  await radius.press("Enter");
+  assert.equal(await radius.evaluate(input => input === document.activeElement), true);
   assert.deepEqual(await geometry(), before);
   await radius.fill("5.7");
   await width.fill("1.25");
@@ -23492,9 +23502,9 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
   const after = await geometry();
   near(after[0][3], 1.25);
   assert.deepEqual(after[1], before[1]);
-  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await original.click();
   await waitCircle(before[0][2], before[0][3]);
-  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await original.click();
   await waitCircle(5.7, 1.25);
   await screenshot(page, "adjust-fused-circle.png");
   await radius.press("Escape");
@@ -23505,7 +23515,7 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
   await radius.fill("5.7");
   await width.fill("1.25");
   await waitCircle(5.7, 1.25);
-  await apply.click();
+  await radius.press("Enter");
   await preview.waitFor({ state: "hidden" });
   await canvas.press("ControlOrMeta+z");
   await waitCircle(before[0][2], before[0][3]);
@@ -23516,6 +23526,17 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
   await waitCircle(before[0][2], before[0][3]);
   assert.deepEqual(await geometry(), before);
   await preview.getByRole("button", { name: "Cancel" }).click();
+  await waitCircle(5.7, 1.25);
+
+  await begin();
+  await radius.fill("5.9");
+  await waitCircle(5.9, 1.25);
+  await original.click();
+  await waitCircle(5.7, 1.25);
+  await page.mouse.click(...await point([302, 236]));
+  await preview.waitFor({ state: "detached" });
+  await waitCircle(5.9, 1.25);
+  await page.keyboard.press("ControlOrMeta+z");
   await waitCircle(5.7, 1.25);
 
   await page.mouse.move(...await point(centre));

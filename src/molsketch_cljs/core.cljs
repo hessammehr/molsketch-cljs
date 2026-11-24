@@ -373,7 +373,7 @@
 
 (defn finish-structure-preview! [{:keys [app-state svg-element]} apply?]
   (swap! app-state editor/finish-structure-preview apply?)
-  (when-not (get-in @app-state [:structure-preview :ring-fill-edit])
+  (when-not (get-in @app-state [:structure-preview :floating?])
     (some-> @svg-element .focus)))
 
 (defn run-structure-edit! [{:keys [app-state] :as session} preview?
@@ -652,6 +652,17 @@
                 (swap! app-state editor/begin-caption (when at-caption? point) caption))
       bond (swap! app-state editor/begin-bond-edit bond)
       :else (edit-atom! session))))
+
+(defn- edit-at-pointer! [{:keys [app-state] :as session} circle?]
+  (let [state @app-state
+        point (when (and (= :select (:tool state)) (not (:symbol-hover state)))
+                (editor/pointer-position state))
+        hit (when point (editor/hover-target state point))
+        face (:face (editor/ring-interior-at state point hit))
+        circle (when (and circle? point) (editor/circle-face-at state point hit face))]
+    (cond circle (swap! app-state editor/begin-circle-edit circle)
+          face (swap! app-state editor/begin-ring-fill-edit face)
+          :else (edit-item! session))))
 
 (defn finish-atom-edit! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-atom-edit) (swap! app-state dissoc :atom-edit))
@@ -1042,12 +1053,7 @@
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position session) (drawing-modifiers event)) true)
             (= key "Enter")
-            (do (if-let [face (when (and (= :select (:tool state)) (not (:symbol-hover state)))
-                                (when-let [point (editor/pointer-position state)]
-                                  (:face (editor/ring-interior-at state point (editor/hover-target state point)))))]
-                  (swap! app-state editor/begin-ring-fill-edit face)
-                  (edit-item! session))
-                true)
+            (do (edit-at-pointer! session (.-shiftKey event)) true)
             (and (= lower "i") (.-shiftKey event) (not (.-altKey event)))
             (do (when-not (.-repeat event)
                   (let [document (editor/document state)
@@ -1514,6 +1520,9 @@
                       (:points fill-target))]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                 :stroke-opacity 0.65 :fill "none" :data-ring-fill-target true}])
+   (when-let [face (get-in state [:structure-preview :circle-edit :face])]
+     [:polygon {:points (drawing/points (ring-fills/points document face))
+                :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :stroke-opacity 0.65 :data-circle-edit-target true}])
    (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
                        (get-in state [:ring-interior-hover :points]))]
      [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-ring-interior-hover true}])
@@ -2908,6 +2917,16 @@
 (defn colour-chip [colour class]
   [:span.colour-chip {:aria-hidden true :class class :style {:background-color colour}}])
 
+(defn- floating-preview-form [session label]
+  {:role "dialog" :aria-label label :no-validate true
+   :on-submit #(do (.preventDefault %) (finish-structure-preview! session true))
+   :on-key-down (fn [event]
+                  (.stopPropagation event)
+                  (case (.-key event)
+                    "Enter" (do (.preventDefault event) (finish-structure-preview! session true))
+                    "Escape" (do (.preventDefault event) (finish-structure-preview! session false))
+                    (inline-toolbar-navigation! event)))})
+
 (defn- ring-fill-editor [{:keys [app-state] :as session}
                          {:keys [base preview error] {:keys [face colour hex custom?]} :ring-fill-edit}]
   (let [swatches (mapv second ring-fills/palette)
@@ -2916,15 +2935,7 @@
         change! #(swap! app-state editor/preview-ring-fill %)
         tools-height (if custom? (if error 97 77) 38)
         style (artwork-formatting-style @app-state base (map #(vector :nodes %) face) 298 tools-height 38)]
-    [:form.inline-text-editor
-     {:role "dialog" :aria-label "Edit ring fill"
-      :on-submit #(do (.preventDefault %) (finish! true))
-      :on-key-down (fn [event]
-                     (.stopPropagation event)
-                     (case (.-key event)
-                       "Enter" (do (.preventDefault event) (finish! true))
-                       "Escape" (do (.preventDefault event) (finish! false))
-                       (inline-toolbar-navigation! event)))}
+    [:form.inline-text-editor (floating-preview-form session "Edit ring fill")
      [:div.inline-text-tools.ring-fill-edit-tools
       {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
       [:div.caption-controls.floating-formatting-toolbar.ring-fill-edit-toolbar {:role "toolbar" :aria-label "Ring fill"}
@@ -4279,26 +4290,44 @@
      (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))
      (when error [:div.preview-error {:role "alert"} error])]))
 
-(defn- circle-fields [{:keys [app-state] :as session} {:keys [fields]} error]
-  [:div.preview-fields {:on-key-down #(preview-field-keys! session %)}
-   (for [[key label] [[:radius "Radius (pt)"] [:line-width "Stroke width (pt)"]]]
-     ^{:key key}
-     [:label [:span label]
-      [:input {:type "number" :step (if (= key :radius) 0.1 0.05)
-               :value (fields key) :auto-focus (= key :radius) :placeholder "Automatic"
-               :on-change #(swap! app-state editor/change-circle-edit {key (.-value (.-target %))})}]])
-   [:button {:type "button"
-             :on-click #(swap! app-state editor/change-circle-edit {:radius "" :line-width ""})}
-    "Reset"]
-   (when error [:div.preview-error {:role "alert"} error])])
+(defn- circle-editor [{:keys [app-state] :as session}
+                      {:keys [base preview before? error] {:keys [face fields]} :circle-edit}]
+  (let [state @app-state
+        height (+ (if (< (first (:size state)) 314) 70 38) (if error 42 0))
+        style (artwork-formatting-style state base (map #(vector :nodes %) face) 304 height 38)]
+    [:form.inline-text-editor (floating-preview-form session "Edit delocalisation circle")
+     [:div.inline-text-tools.circle-edit-tools
+      {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
+      [:div.caption-controls.floating-formatting-toolbar.circle-formatting
+       {:role "toolbar" :aria-label "Delocalisation circle formatting"}
+       (for [[key label icon step] [[:radius "Radius (pt)" :circle-radius 0.1]
+                                   [:line-width "Stroke width (pt)" :stroke-width 0.05]]]
+         ^{:key key}
+         [:label {:title label}
+          (tool-icons/icon icon)
+          [:input {:type "number" :step step :input-mode "decimal" :aria-label label
+                   :value (fields key) :auto-focus (= key :radius) :placeholder "Auto"
+                   :on-change #(swap! app-state editor/change-circle-edit {key (.. % -target -value)})}]])
+       [:button {:type "button" :aria-label "Show original circle" :title "Compare with the original circle"
+                 :aria-pressed (boolean before?) :disabled (nil? preview)
+                 :on-click #(swap! app-state update-in [:structure-preview :before?] not)}
+        (tool-icons/icon :compare)]
+       [:button {:type "button" :aria-label "Reset" :title "Restore automatic radius and stroke width"
+                 :on-click #(swap! app-state editor/change-circle-edit {:radius "" :line-width ""})}
+        (tool-icons/icon :reset)]
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+                 :on-click #(finish-structure-preview! session false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}
+        (tool-icons/icon :apply)]]
+      (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
-                                          atom-labels circle-edit error hint resize-obstacles allow-overlap?]}]
+                                          atom-labels error hint resize-obstacles allow-overlap?]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
-   (when circle-edit [circle-fields session circle-edit error])
    (when insertion
      (let [change! (fn [f & args]
                      (apply swap! app-state f args)
@@ -4336,7 +4365,7 @@
     [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
     [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter"
               :disabled (or (nil? preview) (and resize-obstacles (not allow-overlap?)))} apply-label]]
-   (when (and error (not (or atom-labels circle-edit))) [:p {:role "alert"} error])
+   (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
 (defn- editor-footer [captured-height & content]
@@ -4346,14 +4375,15 @@
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
+        {:keys [floating? ring-fill-edit circle-edit]} (:structure-preview state)
         curve-start (editor/curve-start-contact state)
         arrow-placement (when-not curve-start (editor/arrow-placement-preview state))
-        state (assoc state :ring-preview (editor/ring-preview state) :curve-start curve-start :arrow-placement arrow-placement
+        state (assoc state :ring-preview (when-not floating? (editor/ring-preview state))
+                     :curve-start curve-start :arrow-placement arrow-placement
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
         caption-draft (:text-edit state)
         document (editor/document state)
-        ring-fill-edit (get-in state [:structure-preview :ring-fill-edit])
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
@@ -4362,7 +4392,7 @@
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
-        fill-target (when-not ring-fill-edit (editor/ring-fill-target state))
+        fill-target (when-not floating? (editor/ring-fill-target state))
         state (assoc state :ring-fill-target fill-target)
         fill-document (when-let [face (when-not (editor/ring-fill-sampling? state) (:face fill-target))]
                         (let [colour (editor/ring-fill-colour state)]
@@ -4394,7 +4424,7 @@
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (:structure-search state) [search-panel/panel session (:structure-search state)]
        spacing [spacing-controls session spacing]
-       (and (:structure-preview state) (not ring-fill-edit)) [structure-preview-controls session (:structure-preview state)]
+       (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
        destination-choice [reaction-panel/destination-panel destination-choice (:error reaction)
                            (fn [destination]
                              (swap! app-state editor/finish-reaction-destination destination)
@@ -4454,8 +4484,8 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (or ring-fill-edit (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
-                                                                :text-edit :math-edit :condense-edit :stereo-edit]))
+                    :style (when (or floating? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
+                                                            :text-edit :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-context-menu #(if (:structure-search @app-state) (.preventDefault %)
@@ -4582,7 +4612,7 @@
                                        (when-not before?
                                          (cond insertion [:nodes (:atom insertion)]
                                                removal [:bonds (:bond removal)]))))
-                              (or ring-fill-edit (get-in state [:structure-preview :circle-edit])
+                              (or floating?
                                   (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
                       fill-target])
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
@@ -4612,6 +4642,7 @@
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when ring-fill-edit [ring-fill-editor session (:structure-preview state)])
+      (when circle-edit [circle-editor session (:structure-preview state)])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when-let [draft (:transform-edit state)]
@@ -4717,6 +4748,7 @@
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
              (when-let [{:keys [preview summary pending-label layout-scheme]} (:structure-preview state)]
                (cond ring-fill-edit "Choose a fill · Enter applies · Esc cancels"
+                     circle-edit "Enter applies · Esc cancels"
                      layout-scheme (if preview "Enter applies · Esc cancels" "Esc closes the layout preview")
                      :else (if preview summary pending-label)))
              (when (get-in state [:gesture :connect-to])

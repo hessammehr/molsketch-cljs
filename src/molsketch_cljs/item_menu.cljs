@@ -5,14 +5,12 @@
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chairs :as chairs]
-            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
-            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
@@ -83,9 +81,7 @@
           ring (when point
                  (:face (editor/ring-interior-at snapshot point pointed)))
           target (when-not ring pointed)
-          circle-context? (and (seq (:aromatic document)) (#{:nodes :bonds} (first target)))
-          face (or ring (when (and point circle-context?) (ring-fills/at document point)))
-          circle-face (when (and face (circle-style/site document face)) face)]
+          circle-face (editor/circle-face-at snapshot point pointed ring)]
       (when (or target ring)
         (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
           (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring :circle-face circle-face
@@ -561,7 +557,7 @@
     [:div.item-menu (menu-attrs session style label)
      (when multiple? [target-choices app-state document menu])
      (when circle-face
-       [:button {:type "button" :role "menuitem"
+       [:button {:type "button" :role "menuitem" :title "Shift+Enter over the ring"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-circle-edit circle-face)) true)}
         "Edit delocalisation circle…"])
      (case kind

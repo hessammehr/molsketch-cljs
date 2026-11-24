@@ -269,8 +269,7 @@
             display #(.toFixed % 3)
             fields {:radius (display r) :line-width (display stroke-width)}]
         (assoc (cancel state) :hover nil :message nil
-               :structure-preview {:base base :selection (:selection state)
-                                   :title "Delocalisation circle" :apply-label "Apply"
+               :structure-preview {:base base :selection (:selection state) :floating? true
                                    :circle-edit {:face face :fields fields}}))
       state)))
 
@@ -292,7 +291,7 @@
   (let [base (document state)
         colour (some-> (get-in base [:ring-fills face]) str/upper-case)]
     (assoc (cancel state) :hover nil :message nil
-           :structure-preview {:base base :selection (:selection state)
+           :structure-preview {:base base :selection (:selection state) :floating? true
                                :ring-fill-edit {:face face :colour colour :hex colour}})))
 
 (defn preview-ring-fill [state value]
@@ -310,20 +309,20 @@
                          :summary (if colour "Ring fill applied" "Ring fill cleared"))))))))
 
 (defn finish-structure-preview [state apply?]
-  (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap? ring-fill-edit error]}
+  (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap? floating? error]}
         (:structure-preview state)]
     (cond
       (not apply?) (-> state (assoc :view (view-before-frame state :structure-preview)) (dissoc :structure-preview))
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
       (assoc (finish-structure-preview state false) :message "The drawing or selection changed. Start the edit again.")
-      (and ring-fill-edit error) state
+      (and floating? error) state
       (and preview (or allow-overlap? (nil? resize-obstacles)))
       (cond-> (assoc (commit state preview) :message summary)
                 insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
                                  :message (str "Inserted " (name (:element insertion))))
                 removal (assoc :selection (m/expand-selection preview #{[:bonds (:bond removal)]})
                                :message "Atom removed and bonds reconnected"))
-      ring-fill-edit (finish-structure-preview state false)
+      floating? (finish-structure-preview state false)
       :else state)))
 
 (defn- blocked-structure-edit [state operation error]
@@ -1198,6 +1197,12 @@
                          (not (selection/bond-at doc point (min (/ 3 (:zoom view))
                                                               (/ (get-in doc [:style :bond-length]) 6))))))
             shape))))))
+
+(defn circle-face-at [state point [kind] ring-face]
+  (let [doc (document state)]
+    (when (seq (:aromatic doc))
+      (let [face (or ring-face (when (and point (#{:nodes :bonds} kind)) (ring-fills/at doc point)))]
+        (when (and face (circle-style/site doc face)) face)))))
 
 (defn- artwork-with-ring-interior [state point item]
   (if-let [[atom] (:face (ring-interior-at state point item))]
@@ -5193,7 +5198,7 @@
    :math-edit apply-math :condense-edit apply-condensation})
 
 (defn item-edit-key [state]
-  (or (when (get-in state [:structure-preview :ring-fill-edit]) :structure-preview)
+  (or (when (get-in state [:structure-preview :floating?]) :structure-preview)
       (when (:stereo-edit state) :stereo-edit)
       (when (= :reflect (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
