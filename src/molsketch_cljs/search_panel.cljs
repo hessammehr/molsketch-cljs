@@ -6,6 +6,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.structure-search :as search]
+            [molsketch-cljs.tool-icons :as icons]
             [molsketch-cljs.util :as v]))
 
 (defn- canvas-bounds [{:keys [view size]}]
@@ -73,19 +74,20 @@
              state)))
   (some-> @svg-element .focus))
 
-(defn key! [{:keys [app-state] :as session} event]
-  (let [{:keys [index result]} (:structure-search @app-state)
-        command (or (.-metaKey event) (.-ctrlKey event))]
-    (when-let [action (case (.-key event)
-                       "Escape" #(finish! session nil)
-                       "ArrowDown" #(move! app-state 1)
-                       "ArrowUp" #(move! app-state -1)
-                       "Enter" (when (and command (seq (:matches result))) #(finish! session index))
-                       nil)]
-      (.preventDefault event)
-      (.stopPropagation event)
-      (action)
-      true)))
+(defn key! [{:keys [app-state] :as session} ^js event]
+  (when-not (.-isComposing (.-nativeEvent event))
+    (let [{:keys [index result]} (:structure-search @app-state)
+          command (or (.-metaKey event) (.-ctrlKey event))]
+      (when-let [action (case (.-key event)
+                         "Escape" #(finish! session nil)
+                         "ArrowDown" #(move! app-state 1)
+                         "ArrowUp" #(move! app-state -1)
+                         "Enter" (when (and command (seq (:matches result))) #(finish! session index))
+                         nil)]
+        (.preventDefault event)
+        (.stopPropagation event)
+        (action)
+        true))))
 
 (defn panel [{:keys [app-state] :as session} {:keys [text pending? error result index]}]
   (let [{:keys [matches limited? skipped drawn-query?]} result
@@ -101,31 +103,31 @@
                  result (str (if (pos? n) (str (inc index) " of " n " matches") "No matches")
                              (when limited? " · More possible matches")
                              (when (pos? skipped) (str " · " skipped " unresolved"))))]
-    [:section.reaction-panel.structure-search {:role "search" :aria-label "Find structure"
-                                               :on-key-down #(key! session %)}
-     [:form.reaction-row {:on-submit submit-query!}
+    [:section.structure-search {:role "search" :aria-label "Find structure" :on-key-down #(key! session %)}
+     [:form.structure-search-bar {:on-submit submit-query!}
       [:input {:type "text" :aria-label "Find structure by SMILES"
-               :placeholder (if drawn-query? "Using drawn query" "Find structure by SMILES")
+               :placeholder (if drawn-query? "Drawn query" "Find SMILES")
                :spell-check false :auto-complete "off" :auto-focus true :value text
-               :on-key-down (fn [event]
-                              (when (and (= "Enter" (.-key event)) (not (or (.-metaKey event) (.-ctrlKey event))))
+               :on-key-down (fn [^js event]
+                              (when (and (= "Enter" (.-key event))
+                                         (not (or (.-metaKey event) (.-ctrlKey event) (.-isComposing (.-nativeEvent event)))))
                                 (submit-query! event)))
                :on-change #(swap! app-state update :structure-search
                                  (fn [search]
                                    (-> search (assoc :text (.. % -target -value))
                                        (dissoc :token :pending? :error :result :hover-index))))}]
-      [:button {:type "submit" :disabled (str/blank? text)} "Find"]
-      [:div.reaction-actions
-       [:button {:type "button" :aria-label "Previous match" :title "Previous match (↑)" :disabled (< n 2)
-                 :on-click #(move! app-state -1)} "‹"]
-       [:button {:type "button" :aria-label "Next match" :title "Next match (↓)" :disabled (< n 2)
-                 :on-click #(move! app-state 1)} "›"]
-       [:button {:type "button" :disabled (zero? n) :title "Select match (⌘/Ctrl-Enter)"
-                 :on-click #(finish! session index)} "Select match"]
-       [:button {:type "button" :disabled (< n 2) :on-click #(finish! session :all)} "Select all matches"]
-       [:button {:type "button" :aria-label "Close structure search" :title "Close (Esc)"
-                 :on-click #(finish! session nil)} "×"]]]
-     (when status [:p {:aria-live "polite"} status])]))
+      [:button {:type "submit" :aria-label "Find" :title "Find · Enter" :disabled (str/blank? text)} (icons/icon :search)]
+      [:button {:type "button" :aria-label "Previous match" :title "Previous match · ↑" :disabled (< n 2)
+                :on-click #(move! app-state -1)} (icons/icon :previous)]
+      [:button {:type "button" :aria-label "Next match" :title "Next match · ↓" :disabled (< n 2)
+                :on-click #(move! app-state 1)} (icons/icon :next)]
+      [:button {:type "button" :aria-label "Select match" :disabled (zero? n) :title "Select match · ⌘/Ctrl+Enter"
+                :on-click #(finish! session index)} (icons/icon :apply)]
+      [:button {:type "button" :aria-label "Select all matches" :title "Select all matches" :disabled (< n 2)
+                :on-click #(finish! session :all)} (icons/icon :apply-all)]
+      [:button {:type "button" :aria-label "Close structure search" :title "Close · Esc"
+                :on-click #(finish! session nil)} (icons/icon :cancel)]]
+     [:p.structure-search-status {:aria-live "polite" :title status} status]]))
 
 (defn- padded-bounds [[left top right bottom] pad]
   [(- left pad) (- top pad) (+ right pad) (+ bottom pad)])

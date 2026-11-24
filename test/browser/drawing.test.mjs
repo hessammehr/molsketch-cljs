@@ -4199,6 +4199,80 @@ test("submit the latest structure query before the input has redrawn", async t =
   await page.getByRole("status").getByText("Matching fragment selected", { exact: true }).waitFor();
 });
 
+test("keep the canvas still while searching and selecting a repeated carbonyl in a narrow pane", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 540 } });
+  for (const y of [100, 307]) {
+    await tool("Ring");
+    await click(87, y);
+    await tool("Double bond");
+    await drag([123, y], [159, y]);
+    await page.mouse.move(...await point([159, y]));
+    await canvas.press("o");
+  }
+  await countBonds(14);
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const editor = page.locator(".molsketch-editor");
+  const search = page.getByRole("search", { name: "Find structure" });
+  const input = search.getByRole("textbox", { name: "Find structure by SMILES" });
+  const geometry = () => canvas.evaluate(svg => {
+    const { x, y, width, height } = svg.getBoundingClientRect();
+    const { e, f } = svg.querySelector("[data-canvas-layer]").getScreenCTM();
+    return [x, y, width, height, e, f];
+  });
+  const before = await geometry();
+  await canvas.press("ControlOrMeta+f");
+  await search.waitFor();
+  assert.deepEqual(await geometry(), before);
+  const buttons = search.getByRole("button");
+  assert.equal(await buttons.count(), 6);
+  assert.equal(await search.locator("button > svg").count(), 6);
+  const bar = await search.locator("form").boundingBox();
+  const field = await input.boundingBox();
+  assert.ok(bar.height <= 43 && field.width >= 120);
+  assert.ok(bar.y + bar.height <= before[1], "the toolbar does not cover the canvas");
+  await input.fill("C1");
+  await input.press("Enter");
+  await search.getByText("The chemical structure could not be parsed", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await input.fill("C=O");
+  await search.getByRole("button", { name: "Find", exact: true }).click();
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await input.dispatchEvent("keydown", { key: "ArrowDown", isComposing: true, cancelable: true });
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  await search.getByRole("button", { name: "Next match", exact: true }).click();
+  const matchCount = search.getByText("2 of 2 matches", { exact: true });
+  await matchCount.waitFor();
+  const countBox = await matchCount.boundingBox();
+  assert.ok(countBox.y >= bar.y + bar.height && countBox.y + countBox.height <= before[1]);
+  await screenshot(page, "compact-structure-search.png");
+  assert.deepEqual(await geometry(), before);
+  await canvas.locator("[data-active-match]").click();
+  await search.waitFor({ state: "detached" });
+  assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
+  const colour = "#3B7E88";
+  await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  const coloured = canvas.locator(`[data-bond]:has([stroke="${colour}" i])`);
+  await coloured.waitFor();
+  assert.equal(await coloured.getAttribute("data-bond"), await canvas.locator("[data-bond]").last().getAttribute("data-bond"));
+  await canvas.press("ControlOrMeta+z");
+  await coloured.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await coloured.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  const save = format => saveChainFixture(page, tools, "compact-structure-search", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await editor.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await coloured.waitFor();
+    await countBonds(14);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "O=C1CCCCC1.O=C1CCCCC1");
+  }
+});
+
 test("pick the closer carbonyl when structure search highlights overlap", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

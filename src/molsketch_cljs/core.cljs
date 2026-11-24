@@ -4696,6 +4696,7 @@
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
+                           :data-structure-search (when (:structure-search state) true)
                            :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
@@ -4706,7 +4707,6 @@
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
-       (:structure-search state) [search-panel/panel session (:structure-search state)]
        (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
        destination-choice [reaction-panel/destination-panel destination-choice (:error reaction)
                            (fn [destination]
@@ -4720,6 +4720,7 @@
          :caption! #(swap! app-state editor/begin-reaction-caption)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        :else [toolbox session state document (or inspector? alignment branch placement)])
+     (when-let [search (:structure-search state)] [search-panel/panel session search])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
                         :on-drop #(drop-caption! session %)}
@@ -4959,7 +4960,7 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     (when-not (or (:reaction-edit state) (:structure-search state))
+     (when-not (:reaction-edit state)
        [editor-footer (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
         (when-not (or inspector? alignment branch (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
           [active-tool-controls session state])
