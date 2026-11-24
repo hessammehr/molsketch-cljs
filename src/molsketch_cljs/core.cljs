@@ -2504,10 +2504,10 @@
     (when-let [button (.closest (.-target event) "button")]
       (.focus button #js {:preventScroll true}))))
 
-(defn- inline-toolbar-navigation! [event]
+(defn- inline-toolbar-navigation! [event & [selector]]
   (when-let [step ({"ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
     (let [target (.-target event)]
-      (when-let [toolbar (.closest target "[role=toolbar]")]
+      (when-let [toolbar (.closest target (or selector "[role=toolbar]"))]
         (let [buttons (vec (array-seq (.querySelectorAll toolbar "button:not([disabled])")))
               index (first (keep-indexed #(when (identical? %2 target) %1) buttons))]
           (when (some? index)
@@ -2541,7 +2541,7 @@
 
 (defn- bond-preview-icon [properties]
   (let [document (assoc m/blank :nodes {1 {:pos [2 6]} 2 {:pos [20 6]}}
-                        :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2])})]
+                        :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2] :style {:color "currentColor"})})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
 (defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]}]
@@ -2552,7 +2552,23 @@
     (artwork-formatting-style state (or preview base) targets toolbar-width panel-height
                           (case panel :settings 126 :strokes 90 :positions 74 toolbar-height))))
 
-(defn- bond-editor-keys! [session change! side? event]
+(defn- bond-stroke-navigation! [event open!]
+  (let [key (.-key event)
+        target (.-target event)]
+    (when (#{"ArrowDown" "ArrowUp"} key)
+      (when-let [panel (.closest target ".bond-tools")]
+        (let [trigger (.querySelector panel "[data-bond-strokes]")]
+          (when-let [next (case key
+                            "ArrowDown" (when (identical? target trigger)
+                                          (when (= "false" (.getAttribute trigger "aria-expanded"))
+                                            (flushSync #(do (open!) (r/flush))))
+                                          (.querySelector panel ".bond-strokes button"))
+                            "ArrowUp" (when (.closest target ".bond-strokes") trigger))]
+            (.preventDefault event)
+            (.focus next)
+            true))))))
+
+(defn- bond-editor-keys! [session change! side? open-strokes! event]
   (let [key (.-key event)
         target (.-target event)
         typing? (#{"INPUT" "SELECT"} (.-tagName target))
@@ -2570,7 +2586,8 @@
         (do (.preventDefault event)
             (change! :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
 
-        :else (inline-toolbar-navigation! event)))))
+        :else (or (bond-stroke-navigation! event open-strokes!)
+                  (inline-toolbar-navigation! event "[role=toolbar], .bond-strokes"))))))
 
 (defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field]} displays]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
@@ -2637,11 +2654,12 @@
                      [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
         change! (if ids #(swap! app-state editor/preview-selected-bonds {%1 %2})
                     #(swap! app-state editor/preview-bond %1 %2))
-        toggle! #(swap! app-state update-in [:bond-edit :panel] (fn [current] (when (not= current %) %)))]
+        toggle! #(swap! app-state update-in [:bond-edit :panel] (fn [current] (when (not= current %) %)))
+        stroke-panel (if ids :positions :strokes)]
     [:form.inline-text-editor.bond-editor
      {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
-      :on-key-down #(bond-editor-keys! session change! side? %)}
+      :on-key-down #(bond-editor-keys! session change! side? (fn [] (toggle! stroke-panel)) %)}
      [:div.inline-text-tools.bond-tools
       {:style (bond-toolbar-style @app-state edit)
        :on-click #(focus-inline-button! app-state :bond-edit %)}
@@ -2649,6 +2667,7 @@
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
          ^{:key n}
          [:button {:type "button" :aria-label label :title (str label " · " n)
+                   :aria-keyshortcuts (str n)
                    :aria-pressed (= n shown-order) :auto-focus (= n (if (#{2 3} shown-order) shown-order 1))
                    :on-click #(change! :order n)}
           (bond-preview-icon {:order n :display :solid})])
@@ -2660,10 +2679,12 @@
         (bond-preview-icon {:order 1 :display :bold})]
        (if ids
          [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
-                   :disabled (not side?) :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
+                   :data-bond-strokes true
+                   :disabled (not side?) :aria-expanded (= panel stroke-panel) :on-click #(toggle! stroke-panel)}
           (tool-icons/icon :double)]
-         [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles" :aria-expanded (= panel :strokes)
-                   :on-click #(toggle! :strokes)}
+         [:button {:type "button" :aria-label "Stroke styles" :title (if side? "Stroke styles and placement" "Stroke styles")
+                   :data-bond-strokes true :aria-expanded (= panel stroke-panel)
+                   :on-click #(toggle! stroke-panel)}
           (tool-icons/icon :wedge)])
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
                  :on-click #(toggle! :settings)}
@@ -2679,7 +2700,7 @@
            [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
                      :on-click #(change! :display value)}
             (bond-preview-icon {:order order :display value})])])
-      (when (and side? (= panel (if ids :positions :strokes)))
+      (when (and side? (= panel stroke-panel))
         [bond-editor-positions (if ids shown-side (:double-side fields)) initial-side change!])
       (when (= panel :settings)
         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays]))
@@ -4972,7 +4993,7 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
-             (when (or (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
+             (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

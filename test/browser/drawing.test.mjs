@@ -7011,6 +7011,7 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await edit();
   assert.equal(await focused(single), true);
   assert.equal(await dialog.getByRole("combobox").count(), 0);
+  await status.getByText("Enter applies · Esc cancels", { exact: true }).waitFor();
   assert.equal(await bar.getByRole("button").count(), await bar.locator("button > svg").count());
   const [[x, y], placed, area] = await Promise.all([atEdge(), panel.boundingBox(), canvas.boundingBox()]);
   assert.ok(placed.height <= 40, "the default controls use one row");
@@ -7031,10 +7032,18 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   assert.deepEqual(await lineGeometry(canvas), original);
 
   await edit();
-  await bar.getByRole("button", { name: "Stroke styles", exact: true }).click();
+  const strokePicker = bar.getByRole("button", { name: "Stroke styles", exact: true });
+  await strokePicker.focus();
+  await page.keyboard.press("ArrowDown");
   const styles = dialog.getByRole("group", { name: "Stroke styles", exact: true });
-  await styles.getByRole("button", { name: "Dashed", exact: true }).click();
+  assert.equal(await focused(styles.getByRole("button", { name: "Solid", exact: true })), true);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(styles.getByRole("button", { name: "Dashed", exact: true })), true);
+  await page.keyboard.press("Space");
   await edge.locator("[stroke-dasharray]").first().waitFor();
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(strokePicker), true);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), original);
@@ -17524,10 +17533,13 @@ test("place the second strokes of several selected bonds in one edit", async t =
   await selectTargets();
   await page.mouse.click(...await midpoint(targets[1]), { button: "right" });
   await bondMenu.getByRole("menuitem", { name: "Edit selected bonds…", exact: true }).click();
-  await batch.getByRole("button", { name: "Second stroke position", exact: true }).click();
+  await batch.getByRole("button", { name: "Second stroke position", exact: true }).focus();
+  await page.keyboard.press("ArrowDown");
   await placement.waitFor();
   assert.equal(await restore.getAttribute("aria-pressed"), "true");
-  await placement.getByRole("button", { name: "Automatic placement", exact: true }).click();
+  const automatic = placement.getByRole("button", { name: "Automatic placement", exact: true });
+  assert.ok(await automatic.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("Space");
   assert.deepEqual(await read(), initial);
   await rightButton.click();
   assert.deepEqual(await read(), right);
