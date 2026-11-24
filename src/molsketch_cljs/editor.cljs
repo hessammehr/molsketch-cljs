@@ -308,6 +308,9 @@
                   (assoc :preview (ring-fills/set-fill base face colour)
                          :summary (if colour "Ring fill applied" "Ring fill cleared"))))))))
 
+(defn linker-preview? [{:keys [insertion removal]}]
+  (or (some? insertion) (some? removal)))
+
 (defn finish-structure-preview [state apply?]
   (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap? floating? error]}
         (:structure-preview state)]
@@ -5234,7 +5237,8 @@
    :math-edit apply-math :condense-edit apply-condensation :repeat-edit apply-repeat})
 
 (defn item-edit-key [state]
-  (or (when (get-in state [:structure-preview :floating?]) :structure-preview)
+  (or (when (or (get-in state [:structure-preview :floating?]) (linker-preview? (:structure-preview state)))
+        :structure-preview)
       (when (:stereo-edit state) :stereo-edit)
       (when (#{:reflect :transform :spacing} (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
@@ -5242,7 +5246,7 @@
 (defn dismiss-item-edit [state key]
   (let [{:keys [kind id error fields initial pending] :as draft} (state key)]
     (cond
-      (= :structure-preview key) (finish-structure-preview state (not error))
+      (= :structure-preview key) (finish-structure-preview state (not (or error (linker-preview? draft))))
       (and (= :transform-edit key) (= :transform kind))
       (cond-> (dissoc (apply-transform-edit state) key)
         error (assoc :message (str "Edit discarded. " error)))

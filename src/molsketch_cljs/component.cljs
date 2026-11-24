@@ -167,17 +167,21 @@
 (defn listen-for-edit-dismissal! [{:keys [app-state svg-element]}]
   (let [dismiss (fn [event]
                   (when-let [canvas (when (= 0 (.-button event)) @svg-element)]
-                    (when-let [key (editor/item-edit-key @app-state)]
-                      (let [target (.-target event)
-                            form (when (instance? js/Element target)
-                                   (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
-                            root (.closest canvas ".molsketch-editor")]
-                        (when-not (and form root (.contains root form))
-                          (swap! app-state editor/dismiss-item-edit key)
-                          (when (and (#{:structure-preview :repeat-edit :transform-edit} key)
-                                     (identical? target (.-parentElement canvas)))
-                            (.preventDefault event)
-                            (.focus canvas #js {:preventScroll true})))))))]
+                    (let [state @app-state]
+                      (when-let [key (editor/item-edit-key state)]
+                        (let [target (.-target event)
+                              form (when (instance? js/Element target)
+                                     (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
+                              root (.closest canvas ".molsketch-editor")
+                              linker-canvas? (and (= key :structure-preview)
+                                                  (editor/linker-preview? (:structure-preview state))
+                                                  (instance? js/Node target) (.contains canvas target))]
+                          (when-not (or linker-canvas? (and form root (.contains root form)))
+                            (swap! app-state editor/dismiss-item-edit key)
+                            (when (and (#{:structure-preview :repeat-edit :transform-edit} key)
+                                       (identical? target (.-parentElement canvas)))
+                              (.preventDefault event)
+                              (.focus canvas #js {:preventScroll true}))))))))]
     (.addEventListener js/document "pointerdown" dismiss true)
     #(.removeEventListener js/document "pointerdown" dismiss true)))
 

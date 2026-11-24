@@ -45,6 +45,7 @@
    :double-dagger "M8 2.5v11M4 5.4h8M4 10.6h8"
    :number-atoms "M2 5l2-2v10M2 13h4M9.5 5c0-2.6 4.5-2.6 4.5 0 0 2.4-4.5 4.3-4.5 8H14"
    :flip-barb "M2 8h12M11 5l3 3m-3 3 3-3M5 5l-2 3 2 3"
+   :flip-bend "M2 8l6-4 6 4m-9 2 3 2 3-2"
    :reaction-arrow "M1.5 8h13m-3-3 3 3-3 3"
    :reverse-fusion "M1.5 5h13m-2.5-2.5 2.5 2.5L12 7.5M14.5 11h-13M4 8.5 1.5 11 4 13.5"
    :rotate-left "M3.1 6.5A5 5 0 1 1 5 12m-2.5-9v3.7h3.7"

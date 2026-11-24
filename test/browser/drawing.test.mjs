@@ -202,6 +202,13 @@ function pathPoints(data) {
     .reduce((points, value, index, all) => index % 2 ? points : [...points, [value, all[index + 1]]], []);
 }
 
+function canvasMatrix(canvas) {
+  return canvas.locator("[data-canvas-layer]").evaluate(layer => {
+    const { a, b, c, d, e, f } = layer.getScreenCTM();
+    return [a, b, c, d, e, f];
+  });
+}
+
 async function lineGeometry(canvas) {
   return canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line =>
     ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
@@ -3952,10 +3959,10 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
   await oxygen.waitFor();
   const ether = await lineGeometry(canvas);
   assert.deepEqual(ether.slice(0, 6), original.slice(0, 6));
-  await controls.getByRole("button", { name: "Before", exact: true }).click();
+  await controls.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(14);
   assert.deepEqual(await lineGeometry(canvas), original);
-  await controls.getByRole("button", { name: "After", exact: true }).click();
+  await controls.getByRole("button", { name: "Show original structure", exact: true }).click();
   await oxygen.waitFor();
   await controls.getByRole("button", { name: "Flip bend", exact: true }).click();
   await waitGeometry(ether, false);
@@ -4333,11 +4340,11 @@ test("expand a filled cyclohexanone to a substituted lactone from a ring bond", 
   assert.equal(await fill.getAttribute("fill"), fillColour);
   const newFace = await fill.getAttribute("points");
   assert.notEqual(newFace, oldFace);
-  await controls.getByRole("button", { name: "Before", exact: true }).click();
+  await controls.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(8);
   assert.equal(await fill.getAttribute("points"), oldFace);
   assert.deepEqual(await lineGeometry(canvas), geometry);
-  await controls.getByRole("button", { name: "After", exact: true }).click();
+  await controls.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(9);
   assert.equal(await fill.getAttribute("points"), newFace);
   await canvas.press("Escape");
@@ -4433,11 +4440,11 @@ test("highlight a foreground panel that would cover an expanded ring", async t =
   await screenshot(page, "ring-resize-foreground-preview.png");
   await canvas.press("Enter");
   assert.equal(await preview.isVisible(), true);
-  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(6);
   await obstruction.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);
-  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await obstruction.waitFor();
   const allow = preview.getByRole("button", { name: "Allow overlap", exact: true });
   await allow.click();
@@ -4584,6 +4591,110 @@ test("fit a ring expansion around a nearby bond without moving the bond", async 
   }
 });
 
+test("expand and contract a fused ring from floating controls in a narrow canvas", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } =
+    await drawing(t, { viewport: { width: 320, height: 500 } });
+  await tool("Ring");
+  await click(156, 235);
+  await drag([156, 204], [156, 170]);
+  await countBonds(11);
+  await tool("Ring fill");
+  await click(156, 235);
+  await fillColour(tools, "#E7EEE1");
+  await click(156, 174);
+  await tool("Bond");
+  await drag([116, 218], [116, 254]);
+  await countBonds(12);
+  await tool("Select");
+  const initial = await lineGeometry(canvas);
+  const fixedRing = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
+  const fixed = await fixedRing.getAttribute("points");
+  const oxygen = canvas.getByText("O", { exact: true });
+  const toolbar = title => page.getByRole("toolbar", { name: title, exact: true });
+  const insert = toolbar("Insert atom");
+  const remove = toolbar("Remove atom and reconnect");
+  const button = (bar, name) => bar.getByRole("button", { name, exact: true });
+  const view = () => canvasMatrix(canvas);
+  const originalView = await view();
+  const compare = button(insert, "Show original structure");
+  const open = async () => {
+    await page.mouse.click(...await point([156, 266]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+    await button(insert, "O").click();
+    await oxygen.waitFor();
+  };
+
+  await open();
+  const box = await insert.boundingBox();
+  assert.ok(box.height <= 32 && box.x >= 0 && box.x + box.width <= 320);
+  assert.deepEqual(await view(), originalView);
+  const expanded = await lineGeometry(canvas);
+  assert.equal(await fixedRing.getAttribute("points"), fixed);
+  await compare.click();
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  assert.equal(await compare.getAttribute("aria-pressed"), "true");
+  await compare.click();
+  await oxygen.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), expanded);
+  assert.deepEqual(await insert.boundingBox(), box);
+  const controls = await insert.locator("..").boundingBox();
+  const painted = await canvas.locator("[data-bond], text").evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().toJSON()));
+  assert.ok(painted.every(b => b.bottom <= controls.y || b.top >= controls.y + controls.height ||
+    b.right <= controls.x || b.left >= controls.x + controls.width), "the preview stays visible beside the toolbar");
+  await screenshot(page, "floating-ring-resize-preview.png");
+
+  const pan = async (from, to) => {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(...await point(to), { steps: 4 });
+    await page.mouse.up({ button: "middle" });
+  };
+  const waitPan = x => page.waitForFunction(x =>
+    Math.abs(document.querySelector("[data-canvas-layer]").getScreenCTM().e - x) < 0.001, x);
+  await pan([294, 353], [274, 353]);
+  await waitPan(originalView[4] - 20);
+  assert.deepEqual(await lineGeometry(canvas), expanded);
+  await pan([274, 353], [294, 353]);
+  await waitPan(originalView[4]);
+  assert.deepEqual(await view(), originalView);
+  await page.mouse.click(...await point([294, 353]));
+  await insert.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await open();
+  assert.equal(await button(insert, "O").evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press("Enter");
+  await insert.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), expanded);
+  await oxygen.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true }).click();
+  await remove.waitFor();
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  assert.equal(await fixedRing.getAttribute("points"), fixed);
+  await button(remove, "Remove").click();
+  await remove.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), expanded);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await oxygen.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor();
+  const save = format => saveChainFixture(page, tools, "floating-ring-resize", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const input = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+    await oxygen.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCOCCC2C1.CC");
+  }
+});
+
 test("fit a fused ring expansion while holding its shared edge and neighbour fixed", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Ring");
@@ -4687,11 +4798,11 @@ test("show the bond crossing introduced by a ring expansion before applying it",
   await screenshot(page, "ring-resize-bond-crossing-preview.png");
   await canvas.press("Enter");
   assert.equal(await preview.isVisible(), true);
-  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await obstacle.first().waitFor({ state: "detached" });
   await countBonds(8);
   assert.deepEqual(await lineGeometry(canvas), original);
-  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await obstacle.first().waitFor({ state: "attached" });
   await canvas.press("Escape");
   await preview.waitFor({ state: "detached" });
@@ -4809,10 +4920,10 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
   const contracted = await fill.getAttribute("points");
   assert.notEqual(contracted, expanded);
   assert.equal(await preview.getByRole("button", { name: "Swap fixed end", exact: true }).count(), 0);
-  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(9);
   assert.equal(await fill.getAttribute("points"), expanded);
-  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(8);
   await canvas.press("Escape");
   await countBonds(9);
@@ -4936,10 +5047,10 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), geometry.slice(0, 6));
   const expanded = await outer.getAttribute("points");
   assert.notEqual(expanded, face);
-  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(17);
   assert.equal(await outer.getAttribute("points"), face);
-  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
   await countBonds(18);
   await canvas.press("Enter");
   await preview.waitFor({ state: "detached" });
@@ -5975,7 +6086,7 @@ test("rotate a branch using the floating icons in a narrow canvas", async t => {
   await countBonds(8);
   await tool("Select");
   const before = await lineGeometry(canvas);
-  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const view = () => canvasMatrix(canvas);
   const originalView = await view();
   const bar = page.getByRole("toolbar", { name: "Rotate branch", exact: true });
   const clockwise = bar.getByRole("button", { name: "Rotate clockwise", exact: true });
@@ -5998,7 +6109,7 @@ test("rotate a branch using the floating icons in a narrow canvas", async t => {
   const strip = await bar.boundingBox();
   assert.ok(strip.height <= 32 && strip.width < 175, "the branch controls stay in a single icon row");
   assert.ok(Math.hypot(strip.x + strip.width / 2 - originalPivot[0], strip.y + strip.height / 2 - originalPivot[1]) < 110);
-  assert.equal(await view(), originalView);
+  assert.deepEqual(await view(), originalView);
   await clockwise.click();
   await waitForAngle(30);
   await expectToolbarFocus(clockwise);
@@ -18090,7 +18201,7 @@ test("space selected rings around a fixed edge or centre in a narrow drawing", a
   const start = await artwork();
   const initial = await lineGeometry(canvas);
   const fixedCaption = await caption.boundingBox();
-  const transform = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const transform = () => canvasMatrix(canvas);
   const view = await transform();
   const bar = page.getByRole("toolbar", { name: "Selection spacing", exact: true });
   const dialog = page.getByRole("dialog", { name: /^Space (horizontally|vertically)$/ });
@@ -18112,7 +18223,7 @@ test("space selected rings around a fixed edge or centre in a narrow drawing", a
     assert.equal(await gap.evaluate(node => node === document.activeElement), true);
   }
   await open();
-  assert.equal(await transform(), view);
+  assert.deepEqual(await transform(), view);
   assert.ok((await bar.boundingBox()).height <= 34);
   await gap.fill("6");
   await waitGap("x", 6);
@@ -18206,12 +18317,12 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
 
   await pickInterior(4, 5);
-  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const view = () => canvasMatrix(canvas);
   const initialView = await view();
   await canvas.press("Shift+p");
   await label.fill("m");
   assert.equal(await label.evaluate(input => input === document.activeElement), true);
-  assert.equal(await view(), initialView);
+  assert.deepEqual(await view(), initialView);
   const controls = await bar.boundingBox();
   assert.ok(controls.width <= 300 && controls.height <= 34);
   await bar.getByRole("button", { name: "Round brackets", exact: true }).click();
@@ -43265,7 +43376,7 @@ test("open exact transforms from a selection grip in a narrow drawing", async t 
   const rect = selector => canvas.locator(selector).boundingBox();
   const original = await lineGeometry(canvas);
   const captionBox = await caption.boundingBox();
-  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const view = () => canvasMatrix(canvas);
   const startView = await view();
   const openFrom = async handle => {
     const { x, y, width, height } = await rect(`[data-transform-handle="${handle}"]`);
@@ -43275,7 +43386,7 @@ test("open exact transforms from a selection grip in a narrow drawing", async t 
   const focused = control => control.evaluate(node => node === document.activeElement);
   await openFrom("rotate");
   assert.ok(await focused(angle));
-  assert.equal(await view(), startView);
+  assert.deepEqual(await view(), startView);
   const [panel, ink] = await Promise.all([toolbar.boundingBox(), rect("[data-transform-frame] polygon")]);
   assert.ok(panel.width <= 308 && panel.height <= 70);
   assert.ok(panel.y + panel.height <= ink.y || panel.y >= ink.y + ink.height);

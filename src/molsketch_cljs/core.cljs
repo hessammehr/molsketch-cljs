@@ -2473,7 +2473,7 @@
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
 (defn- artwork-formatting-style [{:keys [view size]} document items width height minimum-height
-                                 & [{:keys [gap avoid ink top-positioned?]}]]
+                                 & [{:keys [gap avoid ink top-positioned? comparison]}]]
   (let [[canvas-width canvas-height] size
         screen (partial screen-ink-box view)
         [left _ right bottom :as target] (screen (arrange/bounds document items))
@@ -2483,7 +2483,8 @@
         preferred {:left (max gap (min (/ (- (+ left right) width) 2) (- canvas-width width gap)))
                    :top (max gap (min (+ bottom (inc gap)) (- canvas-height height gap)))
                    :max-height height}
-        artwork (mapv screen (inline-control-boxes document nil))
+        artwork (into (mapv screen (inline-control-boxes document nil)) (map screen)
+                      (when comparison (inline-control-boxes comparison nil)))
         fit (fn [boxes]
               (let [layout (clear-inline-controls size preferred [width height] target boxes
                                                   {:minimum-height minimum-height :gap gap
@@ -4479,30 +4480,63 @@
                   :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
          "Allow arrow overlap"])]]))
 
-(defn structure-preview-controls [{:keys [app-state svg-element] :as session}
-                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
-                                          atom-labels error hint resize-obstacles allow-overlap?]}]
+(defn- linker-preview-controls [{:keys [app-state] :as session}
+                                {:keys [base selection title apply-label insertion removal preview before?
+                                        resize-obstacles allow-overlap?]}]
+  (let [ends? (nil? (:ring-size (or insertion removal)))
+        buttons (+ 3 (if insertion (count arrange/insertion-elements) 0)
+                   (if ends? (if insertion 2 1) 0) (if resize-obstacles 1 0))
+        width (+ 6 (* 32 buttons))
+        state @app-state
+        height (if (< (first (:size state)) (+ width 12)) 70 38)
+        style (artwork-formatting-style state base selection width height 38
+                                       {:comparison preview :top-positioned? true
+                                        :ink (delay (into (formatting-ink base) (when preview (formatting-ink preview))))})
+        finish! (partial finish-structure-preview! session)]
+    [:form.inline-text-editor {:role "region" :aria-label (str title " preview")
+                               :on-submit #(do (.preventDefault %) (finish! true))
+                               :on-key-down #(when (#{"Enter" "Escape"} (.-key %))
+                                               (.preventDefault %) (.stopPropagation %)
+                                               (finish! (= "Enter" (.-key %))))}
+     [:div.inline-text-tools.linker-preview-tools
+      {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label title}
+       (when insertion
+         (for [element arrange/insertion-elements]
+           ^{:key element}
+           [:button {:type "button" :aria-label (name element) :aria-pressed (= element (:element insertion))
+                     :title (str "Insert " (name element) " · " (name element))
+                     :on-click #(swap! app-state editor/preview-bond-insertion {:element element})}
+            (tool-icons/element-icon element)]))
+       (when ends?
+         [:button {:type "button" :aria-label "Swap fixed end" :title "Swap fixed end · ←"
+                   :on-click #(swap! app-state (if insertion editor/swap-insertion-side editor/swap-removal-side))}
+          (tool-icons/icon :reverse-fusion)])
+       (when (and ends? insertion)
+         [:button {:type "button" :aria-label "Flip bend" :title "Flip bend · →"
+                   :on-click #(swap! app-state editor/flip-insertion-bend)}
+          (tool-icons/icon :flip-bend)])
+       [:button {:type "button" :aria-label "Show original structure" :title "Compare with the original structure"
+                 :aria-pressed (boolean before?) :disabled (nil? preview)
+                 :on-click #(swap! app-state update-in [:structure-preview :before?] not)}
+        (tool-icons/icon :compare)]
+       (when resize-obstacles
+         [:button {:type "button" :aria-label "Allow overlap" :title "Allow overlap"
+                   :aria-pressed (boolean allow-overlap?)
+                   :on-click #(swap! app-state update-in [:structure-preview :allow-overlap?] not)}
+          (tool-icons/icon :overlap)])
+       [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :title (str apply-label " · Enter") :aria-label apply-label
+                 :disabled (or (nil? preview) (and resize-obstacles (not allow-overlap?)))}
+        (tool-icons/icon :apply)]]]]))
+
+(defn structure-preview-controls [{:keys [app-state] :as session}
+                                  {:keys [preview before? inspecting? inspection-aromatic title apply-label
+                                          atom-labels error hint]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
-   (when insertion
-     (let [change! (fn [f & args]
-                     (apply swap! app-state f args)
-                     (some-> @svg-element .focus))]
-       [:div.reaction-actions
-        [:div.reaction-roles {:role "group" :aria-label "Inserted element"}
-         (for [element arrange/insertion-elements]
-           ^{:key element}
-           [:button {:type "button" :aria-pressed (= element (:element insertion)) :title (name element)
-                     :on-click #(change! editor/preview-bond-insertion {:element element})} (name element)])]
-        (when-not (:ring-size insertion)
-          [:<>
-           [:button {:type "button" :title "Left arrow" :on-click #(change! editor/swap-insertion-side)} "Swap fixed end"]
-           [:button {:type "button" :title "Right arrow" :on-click #(change! editor/flip-insertion-bend)} "Flip bend"]])]))
-   (when (and removal (nil? (:ring-size removal)))
-     [:button {:type "button" :title "Left arrow"
-               :on-click #(do (swap! app-state editor/swap-removal-side) (some-> @svg-element .focus))}
-      "Swap fixed end"])
    [:div.reaction-actions
     (when atom-labels
       [:button {:type "button" :aria-label "Fit selected atoms" :title "Fit selected atoms · Shift-F"
@@ -4514,14 +4548,9 @@
     (when (some? inspection-aromatic)
       [:button {:type "button" :aria-pressed (boolean inspecting?)
                 :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
-    (when resize-obstacles
-      [:button {:type "button" :aria-pressed (boolean allow-overlap?)
-                :on-click #(do (swap! app-state update-in [:structure-preview :allow-overlap?] not)
-                               (some-> @svg-element .focus))}
-       "Allow overlap"])
     [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
     [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter"
-              :disabled (or (nil? preview) (and resize-obstacles (not allow-overlap?)))} apply-label]]
+              :disabled (nil? preview)} apply-label]]
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
@@ -4532,7 +4561,10 @@
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
-        {:keys [floating? ring-fill-edit circle-edit]} (:structure-preview state)
+        structure-preview (:structure-preview state)
+        {:keys [ring-fill-edit circle-edit]} structure-preview
+        linker-preview? (editor/linker-preview? structure-preview)
+        floating? (or linker-preview? (:floating? structure-preview))
         curve-start (editor/curve-start-contact state)
         arrow-placement (when-not curve-start (editor/arrow-placement-preview state))
         state (assoc state :ring-preview (when-not floating? (editor/ring-preview state))
@@ -4642,7 +4674,7 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (or floating? floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
+                    :style (when (or (:floating? structure-preview) floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
                                                             :text-edit :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
@@ -4800,7 +4832,8 @@
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when ring-fill-edit [ring-fill-editor session (:structure-preview state)])
-      (when circle-edit [circle-editor session (:structure-preview state)])
+      (when circle-edit [circle-editor session structure-preview])
+      (when linker-preview? [linker-preview-controls session structure-preview])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when-let [draft (:transform-edit state)]
