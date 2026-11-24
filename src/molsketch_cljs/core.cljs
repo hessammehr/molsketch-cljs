@@ -3789,13 +3789,17 @@
     (let [canvas (.-currentTarget event)
           id (.-pointerId event)
           modifiers (modifiers session event)
-          state @app-state]
+          state @app-state
+          footer (some-> (.closest canvas ".molsketch-editor") (.querySelector ":scope > footer"))
+          footer-height (when (and footer (pos? (.-offsetHeight footer))) (.-height (js/getComputedStyle footer)))]
       (.focus canvas)
       (cond
         (touch-event? event)
         (when-let [position (events/svg-point canvas event)]
           (.setPointerCapture canvas id)
-          (let [pressed (swap! app-state touch/press id position modifiers)]
+          (let [pressed (swap! app-state (fn [state]
+                                          (let [next (touch/press state id position modifiers)]
+                                            (cond-> next (:touch next) (assoc-in [:touch :footer-height] footer-height)))))]
             (when (and (not (:touch state)) (= :pending (get-in pressed [:touch :mode])))
               (schedule-touch-menu! session canvas id position))))
         (or (:touch state) (:gesture state)) nil
@@ -3806,7 +3810,8 @@
                 (swap! app-state
                        (fn [state]
                          (let [next (editor/pointer-down state position modifiers)]
-                           (cond-> next (:gesture next) (assoc-in [:gesture :pointer-id] id))))))))))
+                           (cond-> next
+                             (:gesture next) (update :gesture assoc :pointer-id id :footer-height footer-height))))))))))
 
 (defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
   (let [id (.-pointerId event)
@@ -3944,6 +3949,11 @@
                 :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
     [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
     [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter" :disabled (nil? preview)} apply-label]]])
+
+(defn- editor-footer [captured-height & content]
+  ;; Keep the canvas edge in place while controls and live hints change.
+  [:footer (when captured-height {:style {:height captured-height} :data-captured true})
+   (into [:div.editor-footer-content] content)])
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
@@ -4243,7 +4253,7 @@
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when-not (or (:reaction-edit state) (:structure-search state))
-       [:footer
+       [editor-footer (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
         (when-not (or inspector? (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
           (cond alignment [alignment-controls session alignment]
                 branch [branch-controls session branch]

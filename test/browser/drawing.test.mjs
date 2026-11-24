@@ -265,7 +265,13 @@ test("hold a touch on an atom or bond to edit a fused ring in place", async t =>
   await atomMenu.waitFor();
   const menuBounds = await atomMenu.boundingBox();
   assert.ok(menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= 360);
-  await page.touchscreen.tap(...await point([300, 160]));
+  const outsideMenu = await canvas.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const x = bounds.right - 12, y = bounds.bottom - 12;
+    return document.elementFromPoint(x, y) === element ? [x, y] : null;
+  });
+  assert.ok(outsideMenu, "The dismissal tap must be on blank canvas");
+  await page.touchscreen.tap(...outsideMenu);
   await atomMenu.waitFor({ state: "detached" });
   await canvas.evaluate((svg, [clientX, clientY]) => svg.dispatchEvent(new PointerEvent("contextmenu", {
     pointerType: "touch", clientX, clientY, button: 2, bubbles: true, cancelable: true,
@@ -10018,15 +10024,15 @@ test("pan at the canvas edge while dragging a linked intermediate", async t => {
 
 test("reconnect a reaction arrow to a fused product beyond the canvas edge", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, {
-    viewport: { width: 940, height: 850 },
+    viewport: { width: 360, height: 850 },
   });
   await tool("Ring");
-  await click(132, 210);
-  await click(700, 654);
+  await click(58, 210);
+  await click(250, 654);
   await tool("Benzene");
-  await click(391, 210);
+  await click(175, 210);
   await tool("5-ring");
-  await click(700, 210);
+  await click(302, 210);
   await countBonds(23);
   const [a, b] = await Promise.all([lineEnd(canvas, 8, 1), lineEnd(canvas, 8, 2)]);
   await tool("Ring");
@@ -10034,8 +10040,8 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   await countBonds(28);
 
   await tool("Arrow");
-  await drag([132, 210], [391, 210]);
-  await drag([391, 210], [700, 210]);
+  await drag([58, 210], [175, 210]);
+  await drag([175, 210], [302, 210]);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const paths = () => shafts.evaluateAll(arrows => arrows.map(arrow => arrow.getAttribute("d")));
   const shaft = () => shafts.nth(1).evaluate(path => {
@@ -10055,15 +10061,14 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   const destination = await layer.evaluate((element, [x, y]) => {
     const p = new DOMPoint(x, y).matrixTransform(element.getScreenCTM().inverse());
     return [p.x, p.y];
-  }, await point([700, 654]));
+  }, await point([250, 654]));
   const productPoint = () => layer.evaluate((element, [x, y]) => {
     const p = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
     return [p.x, p.y];
   }, destination);
-  await page.setViewportSize({ width: 940, height: 555 });
+  await page.setViewportSize({ width: 360, height: 555 });
   const box = await canvas.boundingBox();
-  const edge = box.y + box.height - 2;
-  assert.ok((await productPoint())[1] > edge + 90);
+  assert.ok((await productPoint())[1] > box.y + box.height + 88);
 
   const panning = page.getByText("Panning at canvas edge", { exact: true });
   const begin = async () => {
@@ -10073,10 +10078,14 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
       const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
       return [p.x, p.y];
     });
+    const bounds = await canvas.boundingBox();
+    const edge = bounds.y + bounds.height - 2;
     await page.mouse.move(...from);
     await page.mouse.down();
     await page.mouse.move((await productPoint())[0], edge, { steps: 5 });
     await panning.waitFor();
+    assert.deepEqual(await canvas.boundingBox(), bounds, "The canvas edge should stay under the pointer");
+    return edge;
   };
 
   await begin();
@@ -10089,14 +10098,21 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   await page.waitForTimeout(220);
   assert.equal(await layer.getAttribute("transform"), cancelled, "Panning must stop after Escape");
 
-  await begin();
+  const edge = await begin();
   await page.waitForFunction(({ destination: [x, y], limit }) => {
     const layer = document.querySelector("[data-canvas-layer]");
     return new DOMPoint(x, y).matrixTransform(layer.getScreenCTM()).y < limit;
   }, { destination, limit: edge - 42 });
   await page.mouse.move(...await productPoint());
   await panning.waitFor({ state: "detached" });
-  await page.getByText("Release to replace the product", { exact: false }).waitFor();
+  const hint = page.getByText("Release to replace the product", { exact: false });
+  await hint.waitFor();
+  assert.ok(await hint.evaluate(status => {
+    const bounds = status.closest(".molsketch-editor").getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(status);
+    return [...text.getClientRects()].every(line => line.top >= bounds.top && line.bottom <= bounds.bottom);
+  }), "Every line of the placement hint should fit inside the editor");
   const product = canvas.locator('[data-arrow-participant="product"]');
   await product.waitFor();
   await page.keyboard.down("Alt");
