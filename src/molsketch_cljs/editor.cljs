@@ -2076,7 +2076,7 @@
                       (seq items) (m/erase-selection (set items))
                       (seq marks) (-> (annotations/remove-marks marks) (->> (reflow-annotations base))))
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
-        (update state :gesture assoc :erased targets :preview document
+        (update state :gesture assoc :erased targets :preview document :reaction-arrow-obstacles (:arrow-artwork reflow)
                 :reaction-spacing-message (reaction-spacing-message reflow))))))
 
 (defn- begin-erase [state point modifiers]
@@ -3361,6 +3361,7 @@
           document (cond-> document connect-to (ring-fills/reconcile base))
           {:keys [document] :as reflow} (construction-layout base document check-bonds)]
       (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
+                                                  :reaction-arrow-obstacles (:arrow-artwork reflow)
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
                                                  :connect-to :replaced-hydrogens :condition-drop :removed-maps?)))
@@ -3378,7 +3379,8 @@
         (-> state
             (update :gesture #(merge (dissoc % :preview :bond-target :bond-collision :chain-collision :ring-collision
                                               :attachment :fusion :shared-atom :connect-to
-                                              :reaction-spacing-message :replaced-hydrogens :condition-drop :removed-maps?) failure))
+                                              :reaction-spacing-message :reaction-arrow-obstacles
+                                              :replaced-hydrogens :condition-drop :removed-maps?) failure))
             (assoc :message (:error failure)))))))
 
 (defn template-drag [state gesture point modifiers]

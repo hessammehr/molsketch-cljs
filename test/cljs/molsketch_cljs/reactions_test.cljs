@@ -670,6 +670,41 @@
     (is (= right (get-in blocked [:document :objects 11])))
     (is (= condition (get-in blocked [:document :objects 12])))))
 
+(deftest refitting-after-a-bond-edit-checks-the-captions-of-parked-shafts
+  (let [incoming {:kind :arrow :from [71.2 100] :to [157.8 100]}
+        outgoing {:kind :arrow :from [217.2 100] :to [304.8 100]}
+        crossing {:kind :arrow :arrow-type :none :from [165 80] :to [165 120]}
+        condition {:kind :text :text "Heat" :pos [205 100] :text-anchor "middle"}
+        drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [50 100]} 2 {:pos [64 100]}
+                                   3 {:pos [180 100]} 4 {:pos [194 100]}
+                                   5 {:pos [312 100]} 6 {:pos [326 100]}
+                                   7 {:pos [165 100]} 8 {:pos [210 100]}}
+                           :objects {20 incoming 21 outgoing 22 condition})
+                    (connected 30 [[1 2] [3 4] [3 7] [4 8] [5 6]]))
+        [document scheme] (reactions/save-scheme drawing nil
+                            [{:reactants [[1 2]] :products [[3 4 7 8]]
+                              :arrows [20] :above [{:object 22}] :follow-participants? true}
+                             {:reactants [[3 4 7 8]] :products [[5 6]]
+                              :arrows [21] :follow-participants? true}])
+        edit #(geometry/reflow-edited-participants % (m/erase-selection % #{[:bonds 32] [:bonds 33]}))
+        clear (edit document)
+        objects #(get-in % [:document :objects])
+        blocked-input (assoc-in document [:objects 23] crossing)
+        blocked (edit blocked-input)
+        reversed (edit (update-in blocked-input [:schemes scheme] (comp vec reverse)))
+        preexisting (edit (update-in blocked-input [:objects 23] m/transform-object #(v/translate % [-50 0])))]
+    (is (nil? (:blocked? clear)))
+    (is (= [172.8 100] (get-in (objects clear) [20 :to])))
+    (is (= [201.2 100] (get-in (objects clear) [21 :from])))
+    (is (not= condition (get (objects clear) 22)))
+    (is (:blocked? blocked))
+    (is (:covered-arrow? blocked))
+    (is (= #{22 23} (:arrow-artwork blocked)))
+    (is (= (:objects blocked-input) (objects blocked) (objects reversed)))
+    (is (= (dissoc (objects preexisting) 23) (objects clear)))
+    (is (= #{1 2 3 4 5 6} (set (keys (get-in blocked [:document :nodes])))))))
+
 (deftest following-a-molecule-avoids-new-crossings-with-stationary-arrows
   (let [shaft {:kind :arrow :from [44 80] :to [143 80]}
         stationary {:kind :arrow :from [82 90] :to [82 137]}

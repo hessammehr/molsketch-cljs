@@ -42425,6 +42425,93 @@ test("split a linked intermediate with the eraser and move each new participant"
   assert.equal(await identity(), reaction + "\nC1CCCCC1");
 });
 
+test("erase branches on a shared intermediate without extending a shaft through a stationary line", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const sites = [[180, 280], [470, 280], [760, 280]];
+  await tool("Benzene");
+  for (const site of sites) await click(...site);
+  await tool("Bond");
+  await drag([434, 280], [398, 280]);
+  await drag([506, 280], [542, 280]);
+  await countBonds(20);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  await tool("Text");
+  for (const [x, value] of [[285, "Heat"], [640, "Workup"]]) {
+    await click(x, 280);
+    const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+    await field.fill(value);
+    await field.press("Enter");
+    await canvas.getByText(value, { exact: true }).waitFor();
+  }
+  await arrowStyle(tools, "Line");
+  await drag([391, 208], [391, 363]);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  await shafts.nth(2).waitFor({ state: "attached" });
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const captions = () => canvas.locator("text").filter({ hasText: /^(Heat|Workup)$/ }).evaluateAll(nodes =>
+    nodes.map(node => [node.textContent, Number(node.getAttribute("x")), Number(node.getAttribute("y"))]));
+  const original = await geometry();
+  const originalCaptions = await captions();
+  const originalBonds = await lineGeometry(canvas);
+  const save = format => saveChainFixture(page, tools, "edit-intermediate-clear-of-line", format);
+  const saveOriginal = () => saveChainFixture(page, tools, "edit-intermediate-before-erasing", "cdx");
+  const originalCdx = (await saveOriginal()).buffer;
+  await tool("Eraser");
+  const sweep = async () => {
+    await page.mouse.move(...await point([415, 280]));
+    await page.mouse.down();
+    for (const at of [[415, 370], [526, 370], [526, 280]]) {
+      await page.mouse.move(...await point(at), { steps: 4 });
+    }
+    await countBonds(18);
+  };
+  await sweep();
+  const preview = await geometry();
+  const previewCaptions = await captions();
+  assert.equal(preview[0], original[0], "The blocked incoming shaft stays in place");
+  assert.notEqual(preview[1], original[1], "The clear outgoing shaft follows the edit");
+  assert.equal(preview[2], original[2]);
+  assert.deepEqual(previewCaptions[0], originalCaptions[0]);
+  assert.notDeepEqual(previewCaptions[1], originalCaptions[1]);
+  await canvas.locator("[data-reaction-arrow-artwork]").waitFor({ state: "attached" });
+  await screenshot(page, "edit-intermediate-clear-of-line-preview.png");
+  await page.keyboard.press("Escape");
+  await countBonds(20);
+  await page.mouse.up();
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.deepEqual((await saveOriginal()).buffer, originalCdx);
+
+  await sweep();
+  await page.mouse.up();
+  await canvas.locator("[data-reaction-arrow-artwork]").waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), preview);
+  assert.deepEqual(await captions(), previewCaptions);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(20);
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(18);
+  assert.deepEqual(await geometry(), preview);
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    const reopened = await geometry();
+    assert.equal(reopened.length, 3);
+    reopened.forEach((d, index) => pathPoints(d).flat().forEach((value, coordinate) =>
+      near(value, pathPoints(preview[index]).flat()[coordinate], 0.008)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1");
+  }
+});
+
 test("edit an intermediate without drawing through its linked arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Benzene");
