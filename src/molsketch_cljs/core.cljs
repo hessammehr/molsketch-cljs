@@ -2596,25 +2596,26 @@
     (artwork-formatting-style state (or preview base) targets toolbar-width panel-height
                           (case panel :settings 126 :strokes 90 :positions 74 toolbar-height))))
 
-(defn- bond-stroke-navigation! [event open!]
+(defn- bond-drawer-navigation! [event open!]
   (let [key (.-key event)
         target (.-target event)]
     (when (#{"ArrowDown" "ArrowUp"} key)
       (when-let [panel (.closest target ".bond-tools")]
-        (when-let [next (case key
-                          "ArrowDown"
-                          (when-let [drawer (.getAttribute target "data-bond-drawer")]
-                            (when (= "false" (.getAttribute target "aria-expanded"))
-                              (flushSync #(do (open! (keyword drawer)) (r/flush))))
-                            (.querySelector panel (str "[data-bond-options=" drawer "] button")))
-                          "ArrowUp"
-                          (when-let [options (.closest target "[data-bond-options]")]
-                            (.querySelector panel (str "[data-bond-drawer=" (.getAttribute options "data-bond-options") "]"))))]
-          (.preventDefault event)
-          (.focus next)
-          true)))))
+        (case key
+          "ArrowDown"
+          (when-let [drawer (.getAttribute target "data-bond-drawer")]
+            (.preventDefault event)
+            (if-let [button (.querySelector panel (str "[data-bond-options=" drawer "] button"))]
+              (.focus button)
+              (open! (keyword drawer) true))
+            true)
+          "ArrowUp"
+          (when-let [options (.closest target "[data-bond-options]")]
+            (.preventDefault event)
+            (some-> (.querySelector panel (str "[data-bond-drawer=" (.getAttribute options "data-bond-options") "]")) .focus)
+            true))))))
 
-(defn- bond-editor-keys! [session change! side? open-strokes! event]
+(defn- bond-editor-keys! [session change! choose-order! side? toggle-drawer! event]
   (let [key (.-key event)
         target (.-target event)
         typing? (#{"INPUT" "SELECT"} (.-tagName target))
@@ -2626,13 +2627,17 @@
       (and (not typing?) (not command?))
       (cond
         (#{"1" "2" "3"} key)
-        (do (.preventDefault event) (change! :order (js/Number key)))
+        (do (.preventDefault event)
+            (choose-order! (js/Number key))
+            (some-> (.-currentTarget event)
+                    (.querySelector (str ".bond-toolbar button[aria-keyshortcuts='" key "']"))
+                    (.focus #js {:preventScroll true})))
 
         (and side? (#{"l" "c" "r"} (str/lower-case key)))
         (do (.preventDefault event)
             (change! :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
 
-        :else (or (bond-stroke-navigation! event open-strokes!)
+        :else (or (bond-drawer-navigation! event toggle-drawer!)
                   (inline-toolbar-navigation! event "[role=toolbar], .bond-strokes"))))))
 
 (defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field]} displays]
@@ -2672,21 +2677,22 @@
            [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
      [bond-dimension-controls session base dimensions error-field]]))
 
-(defn- bond-editor-positions [side initial-side change!]
+(defn- bond-editor-positions [side initial-side change! focus-drawer?]
   [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position" :data-bond-options "positions"}
    (for [[value label shortcut] (cond-> [[nil "Automatic placement" nil] [-1 "Left of bond" "L"]
                                        [0 "Centred on bond" "C"] [1 "Right of bond" "R"]]
                                  (= :mixed initial-side) (conj [:mixed "Restore original positions" nil]))]
      ^{:key (str value)}
      [:button {:type "button" :aria-label label :title (cond-> label shortcut (str " · " shortcut))
-               :aria-pressed (= side value) :on-click #(change! :double-side value)}
+               :aria-pressed (= side value) :auto-focus (and focus-drawer? (nil? value))
+               :on-click #(change! :double-side value)}
       (case value
         nil (tool-icons/icon :reset)
         :mixed (tool-icons/icon :parallel)
         (item-menu/second-stroke-icon 0 value))])])
 
 (defn bond-editor [{:keys [app-state] :as session}
-                   {:keys [ids base preview double-ids initial-side shown-side fields panel error] :as edit}]
+                   {:keys [ids base preview double-ids initial-side shown-side fields panel error focus-drawer?] :as edit}]
   (let [{:keys [order query-order display]} fields
         {:keys [shown-order bold-enabled? bold-state]}
         (if ids (editor/selected-bond-format (or preview base) ids)
@@ -2700,12 +2706,17 @@
                      [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
         change! (if ids #(swap! app-state editor/preview-selected-bonds {%1 %2})
                     #(swap! app-state editor/preview-bond %1 %2))
-        toggle! #(swap! app-state update-in [:bond-edit :panel] (fn [current] (when (not= current %) %)))
+        toggle! (fn [drawer & [focus?]]
+                  (swap! app-state update :bond-edit
+                         #(assoc % :panel (when (or focus? (not= (:panel %) drawer)) drawer) :focus-drawer? focus?)))
+        choose-order! (fn [order]
+                        (change! :order order)
+                        (when (and (= panel :positions) (not= 2 order)) (toggle! :positions)))
         side (if ids shown-side (:double-side fields))]
     [:form.inline-text-editor.bond-editor
      {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
-      :on-key-down #(bond-editor-keys! session change! side? toggle! %)}
+      :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
       {:style (bond-toolbar-style @app-state edit (and side? (not ids)))
        :on-click #(focus-inline-button! app-state :bond-edit %)}
@@ -2715,7 +2726,7 @@
          [:button {:type "button" :aria-label label :title (str label " · " n)
                    :aria-keyshortcuts (str n)
                    :aria-pressed (= n shown-order) :auto-focus (= n (if (#{2 3} shown-order) shown-order 1))
-                   :on-click #(change! :order n)}
+                   :on-click #(choose-order! n)}
           (bond-preview-icon {:order n :display :solid})])
        [:button {:type "button" :aria-label "Bold" :title (if ids "Bold stroke on regular bonds" "Bold stroke")
                  :aria-pressed bold-state :disabled (not bold-enabled?)
@@ -2746,10 +2757,11 @@
          (for [[value label] displays]
            ^{:key value}
            [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
+                     :auto-focus (and focus-drawer? (= value (ffirst displays)))
                      :on-click #(change! :display value)}
             (bond-preview-icon {:order order :display value})])])
       (when (and side? (= panel :positions))
-        [bond-editor-positions side initial-side change!])
+        [bond-editor-positions side initial-side change! focus-drawer?])
       (when (= panel :settings)
         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays]))
       (when error [:p.atom-error {:role "alert"} error])]]))

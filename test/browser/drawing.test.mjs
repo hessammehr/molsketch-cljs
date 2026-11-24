@@ -7113,6 +7113,8 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   assert.ok(expanded.height <= 40 && expanded.x + expanded.width <= area.x + area.width);
   await placement.click();
   const positions = dialog.getByRole("group", { name: "Second stroke position", exact: true });
+  await positions.waitFor();
+  assert.equal(await focused(placement), true);
   const left = positions.getByRole("button", { name: "Left of bond", exact: true });
   const centre = positions.getByRole("button", { name: "Centred on bond", exact: true });
   await left.click();
@@ -7132,6 +7134,24 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   assert.equal(await focused(canvas), true);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await edit();
+  await page.keyboard.press("2");
+  await placement.focus();
+  await page.keyboard.press("ArrowDown");
+  await positions.waitFor();
+  await page.keyboard.press("1");
+  await placement.waitFor({ state: "detached" });
+  assert.equal(await focused(single), true);
+  await page.keyboard.press("2");
+  await placement.waitFor();
+  assert.equal(await focused(double), true);
+  assert.equal(await positions.count(), 0, "changing order closes a drawer that no longer applies");
+  await placement.click();
+  await single.click();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), original);
 
   await edit();
