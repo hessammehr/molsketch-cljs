@@ -6,7 +6,6 @@
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.chair-templates :as chair-templates]
-            [molsketch-cljs.constants :as const]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
@@ -15,27 +14,6 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
-
-;; Rooted fragments for the original grafting functions.
-;; l^2 = 2r^2 (1-cos(theta))
-(defn ring [n]
-  (let [theta (/ (* 2 (.-PI js/Math)) n)
-        b const/bond-length
-        r (/ b (js/Math.sqrt (* 2 (- 1 (js/Math.cos theta)))))
-        nodes (into {} (for [a (range n) :let [t (* a theta)]]
-                         [a {:pos [(- (* r (js/Math.cos t)) r b) ; +b so root points to [1 0]
-                                   (* r (js/Math.sin t))]}]))
-        bonds (into {(dec n) {:nodes #{0 (dec n)}}} ; closing bond
-                    (for [b (range (dec n))]
-                      [b {:nodes #{b (inc b)}}]))]
-    {:nodes nodes :bonds bonds :root {:bonds 0 :nodes 0}}))
-
-(def templates
-  {:methyl {:nodes {0 {:pos [1 0]}} :bonds nil :root {:nodes 0}}
-   :cyclopropyl (ring 3)
-   :cyclobutyl (ring 4)
-   :cyclopentyl (ring 5)
-   :cyclohexyl (ring 6)})
 
 ;; The chair's foreground edges use the document's bold stroke. Lengths
 ;; are relative; each new template is sized from the current bond length.

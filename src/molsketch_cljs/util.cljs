@@ -122,9 +122,6 @@
 (defn invert [v]
   (mapv - v))
 
-(defn distance-node [node point]
-  (distance (:pos node) point))
-
 (defn distance-line-section [[x1 y1] [x2 y2] point]
   (let [l (displacement [x1 y1] [x2 y2])
         l1 (displacement [x1 y1] point)
@@ -142,11 +139,6 @@
             [a b])
       (when (not= a b)
         (some #(< (distance-line-section a b %) radius) (box-corners box)))))
-
-(defn distance-bond [state bond-id point]
-  (let [node-ids (get-in state [:bonds bond-id :nodes])
-        [p1 p2] (map #(get-in state [:nodes % :pos]) node-ids)]
-    (distance-line-section p1 p2 point)))
 
 (defn angle [[x y]]
   (radian-to-degree (Math/atan2 (- y) x)))
@@ -176,12 +168,6 @@
 (defn translate [[x1 y1] [x2 y2]]
   [(+ x1 x2) (+ y1 y2)])
 
-(defn translator-from-to [[x1 y1] [x2 y2]]
-  "Returns a function xform [x y] -> [X Y] that moves the point [x1 y1] to
-  [x2 y2]."
-  (let [[vx vy] [(- x2 x1) (- y2 y1)]]
-    (fn [[x y]] [(+ x vx) (+ y vy)]))) 
-
 (defn rotate-degrees
   [[x y] degrees] ; Note: y axis points down, so rotations are count-clockwise.
   (let [radians (degree-to-radian degrees)
@@ -204,12 +190,3 @@
         a (/ (+ (* x1 x2) (* y1 y2)) factor)
         b (/ (- (* x2 y1) (* x1 y2)) factor)]
     (fn [[x y]] (matrix-transform [x y] a b))))
-
-(defn orient-along [[x1 y1] [x2 y2]]
-  "Returns a function that performs on a given point [x y] the rotation
-  necessary to orient [x1 y1] along [x2 y2] by rotation."
-  (let [[x2 y2] (normalize [x2 y2] (len [x1 y2]))] ; rescale second vector
-    (xform-from-to [x1 y1] [x2 y2])))
-
-;; (defn add-class [node class]
-;;   (update node :class str " " class))
