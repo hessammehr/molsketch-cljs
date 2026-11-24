@@ -476,6 +476,36 @@
                                  [4 5 (ids [:bonds 4]) (ids [:bonds 5])])))
         (is (= [5 3 2] (mapv #(cdx/integer (subvec runs % (+ % 2)) false) [10 20 30])))))))
 
+(deftest implicit-foreground-and-background-survive-colour-edits-and-insertion
+  (let [artwork "<page id='20'><fragment id='15'><n id='1' p='30 40'/><n id='2' p='52 40'/>
+                 <n id='3' p='74 40'/><b id='4' B='1' E='2' color='2'/><b id='5' B='2' E='3' color='3'/>
+                 </fragment><t id='6' p='30 60'><s color='2'>White</s><s color='3'> Black</s></t></page>"
+        xml (str "<CDXML>" artwork "</CDXML>")
+        implicit (cdxml/read xml)
+        no-table-cdx (-> (chemdraw/write implicit) (update :properties dissoc 0x300) cdx/write cdx/read chemdraw/read)
+        explicit (cdxml/read (str "<CDXML><colortable><color r='1' g='0' b='0'/><color r='0' g='0' b='1'/>"
+                                  "</colortable>" artwork "</CDXML>"))
+        round-trips (fn [doc] [(-> doc cdxml/write cdxml/read) (-> doc chemdraw/write-binary cdx/read chemdraw/read)])
+        bond-colours (fn [doc ids] (mapv #(get-in doc [:bonds % :style :color]) ids))
+        caption-colours (fn [doc id] (mapv :color (get-in doc [:objects id :runs])))]
+    (is (= xml (cdxml/write implicit)))
+    (doseq [incoming [implicit no-table-cdx]]
+      (is (= ["#ffffff" "#000000"] (bond-colours incoming [4 5])))
+      (is (= ["#ffffff" "#000000"] (caption-colours incoming 6)))
+      (let [recoloured (assoc-in incoming [:bonds 5 :style :color] "#21773f")]
+        (doseq [restored (round-trips recoloured)]
+          (is (= ["#ffffff" "#21773f"] (bond-colours restored [4 5])))
+          (is (= ["#ffffff" "#000000"] (caption-colours restored 6)))))
+      (doseq [[host fragment host-colours imported-colours]
+              [[explicit incoming ["#ff0000" "#0000ff"] ["#ffffff" "#000000"]]
+               [incoming explicit ["#ffffff" "#000000"] ["#ff0000" "#0000ff"]]]
+              :let [[combined _ ids] (m/append-document host fragment [140 0])]
+              restored (round-trips combined)]
+        (is (= host-colours (bond-colours restored [4 5])))
+        (is (= host-colours (caption-colours restored 6)))
+        (is (= imported-colours (bond-colours restored (map ids [[:bonds 4] [:bonds 5]]))))
+        (is (= imported-colours (caption-colours restored (ids [:objects 6]))))))))
+
 (deftest inserting-a-differently-styled-source-preserves-its-artwork
   (let [fixture (first (filter #(= "combined-document-styles" (:id %)) (visual/cases)))
         [host incoming] (mapv #(cdxml/read (:text %)) (take 2 (:commands fixture)))

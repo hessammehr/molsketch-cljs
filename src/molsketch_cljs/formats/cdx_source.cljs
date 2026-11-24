@@ -161,8 +161,13 @@
           (let [next (clean current (set (map :id (objects current))) (bracket-graphics current))]
             (if (= current next) next (recur next))))))))
 
+(def ^:private default-palette-entries [[255 255 255 255 255 255] [0 0 0 0 0 0]])
+
 (defn- palette-entries [tree]
-  (mapv vec (partition 6 (drop 2 (get-in tree [:properties 0x300])))))
+  (let [entries (mapv vec (partition 6 (drop 2 (get-in tree [:properties 0x300]))))]
+    ;; The table starts at index 2. A missing background or foreground entry
+    ;; still resolves to white or black, including when new colours are appended.
+    (into entries (drop (count entries) default-palette-entries))))
 
 (defn palette [tree]
   (into ["#000000" "#ffffff"]

@@ -1632,6 +1632,66 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
   await screenshot(page, "composed-palette-reopened.png");
 });
 
+test("paste ChemDraw artwork with an implicit palette into a custom palette", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t);
+  const host = `<CDXML BondLength="24">
+    <colortable><color r="0.1294" g="0.2667" b="0.2784"/><color r="0.6118" g="0.3882" b="0.1490"/></colortable>
+    <page id="20"><fragment id="15">
+      <n id="1" p="34 51"/><n id="2" p="58 51" Element="8"/><b id="3" B="1" E="2" color="3"/>
+    </fragment><t id="4" p="34 70"><s color="2">Receiving drawing</s></t></page></CDXML>`;
+  const incoming = `<CDXML BondLength="24"><page id="20">
+    <graphic id="10" BoundingBox="24 26 127 67" Z="1" GraphicType="Rectangle" RectangleType="Filled" color="3"/>
+    <fragment id="15"><n id="1" p="34 42"/><n id="2" p="58 42"/><b id="3" B="1" E="2" Z="2" color="2"/></fragment>
+    <t id="4" p="34 60" Z="3"><s color="2">White ink</s></t>
+    <fragment id="16"><n id="5" p="34 84"/><n id="6" p="58 84" Element="8"/><b id="7" B="5" E="6" color="3"/></fragment>
+    <t id="8" p="34 102"><s color="3">Black ink</s></t>
+    </page></CDXML>`;
+  const xmlFile = (name, text) => ({ name, mimeType: "application/xml", buffer: Buffer.from(text) });
+  async function open(file) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  }
+  const captionColour = text => canvas.locator("text").filter({ hasText: text }).locator("tspan").getAttribute("fill");
+  const strokes = () => canvas.locator("[data-bond] line").evaluateAll(lines =>
+    lines.map(line => line.getAttribute("stroke")).sort());
+  await open(xmlFile("implicit-colours.cdxml", incoming));
+  await countBonds(2);
+  assert.deepEqual(await strokes(), ["#000000", "#ffffff"]);
+  assert.equal(await captionColour("White ink"), "#ffffff");
+
+  await open(xmlFile("receiving-colours.cdxml", host));
+  await countBonds(1);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(text => navigator.clipboard.writeText(text), incoming);
+  await page.mouse.move(...await point([1160, 390]));
+  await canvas.press("ControlOrMeta+v");
+  async function verifyArtwork() {
+    await countBonds(3);
+    assert.deepEqual(await strokes(), ["#000000", "#9c6326", "#ffffff"]);
+    assert.equal(await canvas.locator("[data-shape]").getAttribute("fill"), "#000000");
+    assert.equal(await captionColour("Receiving drawing"), "#214447");
+    assert.equal(await captionColour("Black ink"), "#000000");
+    assert.equal(await captionColour("White ink"), "#ffffff");
+  }
+  await verifyArtwork();
+  await canvas.press("Escape");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await verifyArtwork();
+
+  const save = format => saveChainFixture(page, tools, "implicit-palette-paste", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await open(saved);
+    await verifyArtwork();
+    const smiles = (await save("smiles")).buffer.toString().trim();
+    assert.deepEqual(smiles.split(".").sort(), ["CC", "CO", "CO"]);
+  }
+  await screenshot(page, "implicit-palette-paste.png");
+});
+
 test("a mixed file import keeps the readable files together and reports the skipped names", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
