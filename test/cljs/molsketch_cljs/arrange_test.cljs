@@ -1321,6 +1321,27 @@
     (is (= (get-in document [:objects 1 :pos]) (get-in distributed [:objects 1 :pos])))
     (is (close? (get-in document [:objects 3 :pos 0]) (get-in distributed [:objects 3 :pos 0])))))
 
+(deftest distribution-can-keep-either-edge-or-the-centre-fixed
+  (let [document (assoc m/blank :objects {1 {:kind :text :text "I" :pos [0 22]}
+                                         2 {:kind :text :text "Middle" :pos [50 60]}
+                                         3 {:kind :text :text "Longer label" :pos [160 112]}})
+        selected (m/all-items document)]
+    (doseq [[axis index] [[:x 0] [:y 1]]
+            anchor [:start :center :end]]
+      (let [end (+ index 2)
+            edges (fn [doc] (mapv (fn [id]
+                                   (let [box (selection/object-box doc id)]
+                                     [(nth box index) (nth box end)]))
+                                 [1 2 3]))
+            [[start _] _ [_ finish]] (edges document)
+            [[left a] [b c] [d right]] (edges (arrange/distribute document selected axis 23 anchor))]
+        (is (close? (- b a) 23))
+        (is (close? (- d c) 23))
+        (is (case anchor
+              :start (close? start left)
+              :center (close? (+ start finish) (+ left right))
+              :end (close? finish right)))))))
+
 (deftest wedges-determine-the-painted-edges-of-equal-gaps
   (doseq [[axis index orient] [[:x 0 identity] [:y 1 (comp vec reverse)]]]
     (let [document (-> m/blank

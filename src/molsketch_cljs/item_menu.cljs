@@ -542,6 +542,10 @@
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring circle-face crossings] :as menu}
              options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [document (editor/document @app-state)
+        selection (:selection @app-state)
+        spacing? (and (next selection)
+                      (contains? (m/expand-selection document selection) (or target (when ring [:nodes (first ring)])))
+                      (arrange/spacing-available? document selection))
         kind (if ring :ring (item-kind document target))
         [_ id] target
         chair-bond (when ring (chairs/ring-bond document ring))
@@ -596,6 +600,10 @@
        :math-formula [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                                 :on-click #(choose! session #{target} edit! true)} "Edit formula…"]
        nil)
+     (when spacing?
+       [:button {:type "button" :role "menuitem" :title "Preview equal gaps between selected items"
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-spacing-edit :x)) true)}
+        "Space selection…"])
      (when (pos? (or plus-link-count 0))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}

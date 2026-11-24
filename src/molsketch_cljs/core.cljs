@@ -2455,22 +2455,6 @@
        [:button {:type "button" :title "Esc" :on-click #(finish-transform! session false)} "Cancel"]
        [:button {:type "submit" :disabled (nil? preview)} "Flip"]]]]))
 
-(defn spacing-controls [{:keys [app-state] :as session} {:keys [axis fields preview gap notice error]}]
-  [:form.reaction-panel
-   {:role "dialog" :aria-label (if (= :x axis) "Space horizontally" "Space vertically")
-    :on-submit #(do (.preventDefault %) (finish-transform! session true))
-    :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-transform! session false))}
-   [:div.reaction-row
-    [:label.spacing-gap "Gap (pt)"
-     [:input {:type "number" :step "any" :value (:gap fields) :auto-focus true
-              :aria-invalid (some? error) :title "Clear to use automatic spacing"
-              :placeholder (when gap (.toFixed gap 2))
-              :on-change #(swap! app-state editor/preview-spacing-edit (.-value (.-target %)))}]]
-    [:div.reaction-actions
-     [:button {:type "button" :title "Esc" :on-click #(finish-transform! session false)} "Cancel"]
-     [:button {:type "submit" :title "Enter" :disabled (nil? preview)} "Apply"]]]
-   (when-let [issue (or error notice)] [:p.atom-error {:role "alert"} issue])])
-
 (defn drawing-style-editor [{:keys [app-state id-prefix] :as session} {:keys [fields error error-field]}]
   [:form.atom-editor.drawing-style-editor
    {:role "dialog" :aria-label "Drawing style"
@@ -4332,6 +4316,50 @@
             (tool-icons/icon choice)])])
       (when error [:p.atom-error {:role "alert"} error])]]))
 
+(defn- spacing-editor [{:keys [app-state] :as session}
+                       {:keys [base selection axis anchor anchors-open? fields preview gap notice error]}]
+  (let [state @app-state
+        horizontal? (= :x axis)
+        anchors [[:start :space-start (if horizontal? "Keep left edge" "Keep top edge")]
+                 [:center :space-center "Keep centre"]
+                 [:end :space-end (if horizontal? "Keep right edge" "Keep bottom edge")]]
+        icon-node (fn [icon] [:span {:style {:transform (when-not horizontal? "rotate(90deg)")}} (tool-icons/icon icon)])
+        [_ current label] (some #(when (= anchor (first %)) %) anchors)
+        issue (or error notice)
+        height (+ (if (< (first (:size state)) 286) 70 38) (if anchors-open? 35 0) (if issue 40 0))
+        style (artwork-formatting-style state (or preview base) selection 292 height 38)
+        finish! (partial finish-transform! session)]
+    [:form.inline-text-editor (floating-edit-form (if horizontal? "Space horizontally" "Space vertically") finish!)
+     [:div.inline-text-tools.spacing-tools
+      {:style style :on-click #(focus-inline-button! app-state :transform-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Selection spacing"}
+       (for [[side icon label] [[:x :space-x "Space horizontally"] [:y :space-y "Space vertically"]]]
+         ^{:key side}
+         [:button {:type "button" :title label :aria-label label :aria-pressed (= side axis)
+                   :on-click #(swap! app-state editor/spacing-options {:axis side})}
+          (tool-icons/icon icon)])
+       [:label.spacing-gap "Gap (pt)"
+        [:input {:type "number" :step "any" :input-mode "decimal" :value (:gap fields) :auto-focus true
+                 :aria-invalid (some? error) :title "Clear to use automatic spacing"
+                 :placeholder (when gap (.toFixed gap 2))
+                 :on-change #(swap! app-state editor/preview-spacing-edit (.. % -target -value))}]]
+       [:button {:type "button" :aria-label "Spacing anchor" :title (str "Spacing anchor · " label)
+                 :aria-expanded (boolean anchors-open?)
+                 :on-click #(swap! app-state update-in [:transform-edit :anchors-open?] not)}
+        (icon-node current)]
+       [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
+        (tool-icons/icon :apply)]]
+      (when anchors-open?
+        [:div.caption-controls.floating-formatting-toolbar.spacing-anchors {:role "toolbar" :aria-label "Keep fixed"}
+         (for [[choice icon label] anchors]
+           ^{:key choice}
+           [:button {:type "button" :title label :aria-label label :aria-pressed (= choice anchor)
+                     :on-click #(swap! app-state editor/spacing-options {:anchor choice})}
+            (icon-node icon)])])
+      (when issue [:p.atom-error {:role "alert"} issue])]]))
+
 (defn- transform-editor [{:keys [app-state] :as session}
                          {:keys [base selection fields focus-field preview error error-field obstacles allow-overlap?]}]
   (let [overlap? (or (seq obstacles) allow-overlap?)
@@ -4449,7 +4477,8 @@
         picking-participant? (boolean (:target placement))
         spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
         exact-transform? (= :transform (get-in state [:transform-edit :kind]))
-        inspector? (or (:style-edit state) (and (not exact-transform?) (:transform-edit state)))
+        floating-transform? (or exact-transform? spacing)
+        inspector? (or (:style-edit state) (and (not floating-transform?) (:transform-edit state)))
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
@@ -4464,7 +4493,6 @@
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (:structure-search state) [search-panel/panel session (:structure-search state)]
-       spacing [spacing-controls session spacing]
        (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
        destination-choice [reaction-panel/destination-panel destination-choice (:error reaction)
                            (fn [destination]
@@ -4525,7 +4553,7 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (or floating? exact-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
+                    :style (when (or floating? floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
                                                             :text-edit :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
@@ -4688,7 +4716,7 @@
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when-let [draft (:transform-edit state)]
         (case (:kind draft)
-          :spacing nil
+          :spacing [spacing-editor session draft]
           :reflect [reflection-controls session state draft]
           [transform-editor session draft]))
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
@@ -4803,7 +4831,7 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
-             (when (or (:repeat-edit state) exact-transform?) "Enter applies · Esc cancels")
+             (when (or (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

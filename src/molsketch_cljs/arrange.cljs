@@ -1477,9 +1477,16 @@
 (defn- spacing-units [document selection]
   (include-linked-conditions document (units document selection)))
 
-(defn distribution [document selection axis gap]
+(def spacing-anchors #{:start :center :end})
+
+(defn spacing-available? [document selection]
+  (boolean (next (spacing-units document selection))))
+
+(defn distribution [document selection axis gap & [anchor]]
   (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))
     (throw (ex-info "Enter a nonnegative gap in points" {})))
+  (when-not (or (nil? anchor) (spacing-anchors anchor))
+    (throw (ex-info "Choose the start, centre or end of the selection to keep fixed" {})))
   (let [index (if (= axis :x) 0 1)
         edge (+ index 2)
         parts (->> (spacing-units document selection)
@@ -1494,9 +1501,11 @@
         intervals (dec (count boxes))
         room (/ (- end start total-size) intervals)
         gap (or gap (if (neg? room) (* 0.5 (get-in document [:style :bond-length])) room))
-        _ (when-not (js/Number.isFinite (+ start total-size (* gap intervals)))
+        span (+ total-size (* gap intervals))
+        origin (case anchor :end (- end span) :center (+ (* 0.5 start) (* 0.5 end) (* -0.5 span)) start)
+        _ (when-not (and (js/Number.isFinite origin) (js/Number.isFinite (+ origin span)))
             (throw (ex-info "The gap exceeds the drawing’s coordinate range" {})))
-        starts (reductions (fn [cursor box] (+ cursor (size box) gap)) start boxes)
+        starts (reductions (fn [cursor box] (+ cursor (size box) gap)) origin boxes)
         placements (map (fn [[part box] cursor]
                           [part (assoc [0 0] index (- cursor (nth box index)))]) parts starts)
         moved (translate-parts document placements)
@@ -1508,4 +1517,5 @@
 
 (defn distribute
   ([document selection axis] (distribute document selection axis nil))
-  ([document selection axis gap] (:document (distribution document selection axis gap))))
+  ([document selection axis gap] (distribute document selection axis gap nil))
+  ([document selection axis gap anchor] (:document (distribution document selection axis gap anchor))))

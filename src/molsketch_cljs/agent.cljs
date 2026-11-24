@@ -406,7 +406,7 @@
    "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
-   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to] "distribute" [:items :axis :gap]
+   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to] "distribute" [:items :axis :gap :anchor]
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
    "align-by-atom" [:atom :axis :to]
@@ -1084,7 +1084,8 @@
                                  (reference context :bonds (:to command)))
       "distribute" (update context :document arrange/distribute (targets context command)
                            (choice (:axis command) #{:x :y} "distribution axis")
-                           (when (contains? command :gap) (finite-number (:gap command) "Gap")))
+                           (when (contains? command :gap) (finite-number (:gap command) "Gap"))
+                           (when (contains? command :anchor) (choice (:anchor command) arrange/spacing-anchors "spacing anchor")))
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command))
                   (update-in context [:document :style]

@@ -4012,22 +4012,25 @@
                :tool :select :hover nil)))))
 
 (defn preview-spacing-edit [state value]
-  (let [{:keys [base selection axis] :as draft} (:transform-edit state)
+  (let [{:keys [base selection axis anchor] :as draft} (:transform-edit state)
         draft (-> draft (assoc-in [:fields :gap] value)
                   (dissoc :preview :gap :guides :expanded-selection :error :notice))]
     (try
       (let [gap (when-not (str/blank? value) (js/Number value))
-            {:keys [document guides] :as result} (arrange/distribution base selection axis gap)]
+            {:keys [document guides] :as result} (arrange/distribution base selection axis gap anchor)]
         (assoc state :transform-edit
                (assoc draft :preview document :gap (:gap result) :guides guides
                       :expanded-selection (:selection result) :notice (reaction-spacing-message result))))
       (catch :default error
         (assoc state :transform-edit (assoc draft :error (.-message error) :error-field :gap))))))
 
+(defn spacing-options [state changes]
+  (preview-spacing-edit (update state :transform-edit merge changes) (get-in state [:transform-edit :fields :gap])))
+
 (defn begin-spacing-edit [state axis]
   (let [state (cancel state)]
     (-> state
-        (assoc :transform-edit {:kind :spacing :axis axis :base (document state) :selection (:selection state)}
+        (assoc :transform-edit {:kind :spacing :axis axis :anchor :start :base (document state) :selection (:selection state)}
                :tool :select :hover nil)
         (preview-spacing-edit ""))))
 
@@ -5215,7 +5218,7 @@
 (defn item-edit-key [state]
   (or (when (get-in state [:structure-preview :floating?]) :structure-preview)
       (when (:stereo-edit state) :stereo-edit)
-      (when (#{:reflect :transform} (get-in state [:transform-edit :kind])) :transform-edit)
+      (when (#{:reflect :transform :spacing} (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
 
 (defn dismiss-item-edit [state key]

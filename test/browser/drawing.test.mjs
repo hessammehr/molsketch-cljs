@@ -17743,7 +17743,7 @@ test("snap and distribute by the painted edges of differently weighted bonds", a
 });
 
 test("preview and apply exact spacing between three drawn molecules", async t => {
-  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 370, 220], ["5-ring", 412, 330], ["Ring", 460, 435]]) {
     await tool(name);
     await click(x, y);
@@ -17763,6 +17763,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
     await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption(name);
   };
   const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  const toolbar = dialog.getByRole("toolbar", { name: "Selection spacing", exact: true });
   const gap = dialog.getByRole("spinbutton", { name: "Gap (pt)", exact: true });
   const guides = canvas.locator('[data-spacing-guide="x"] [data-gap-line]');
   const measure = () => guides.evaluateAll(lines => lines.map(line => line.x2.baseVal.value - line.x1.baseVal.value));
@@ -17773,7 +17774,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await choose("space-x");
   await dialog.waitFor();
   await guides.nth(1).waitFor({ state: "attached" });
-  assert.ok((await dialog.boundingBox()).height <= 44, "the spacing preview uses one row");
+  assert.ok((await toolbar.boundingBox()).height <= 44, "the spacing toolbar uses one row");
   for (const value of [...await gaps(), ...await measure()]) near(value, 7.19921875, 0.00003);
   await gap.fill("-2");
   await dialog.getByRole("alert").getByText("Enter a nonnegative gap in points").waitFor();
@@ -17790,7 +17791,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   exact.forEach((line, i) => near(bondLength(line), bondLength(initial[i]), 0.00004));
   await screenshot(page, "spacing-preview.png");
   await page.setViewportSize({ width: 360, height: 650 });
-  assert.ok((await dialog.boundingBox()).height <= 44, "the preview uses one row at 360 px");
+  assert.ok((await toolbar.boundingBox()).height <= 44, "the spacing toolbar uses one row at 360 px");
   await page.setViewportSize({ width: 1280, height: 850 });
   await gap.press("Escape");
   await dialog.waitFor({ state: "detached" });
@@ -17798,7 +17799,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
 
   await choose("space-x");
   await dialog.waitFor();
-  await click(1050, 600);
+  await page.mouse.click(...await point([1050, 600]));
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), initial);
 
@@ -17863,6 +17864,117 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await canvas.press("Control+z");
   await waitForGeometry(reopened);
   assert.deepEqual(await lineGeometry(canvas), reopened);
+});
+
+test("space selected rings around a fixed edge or centre in a narrow drawing", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 590 } });
+  const centres = [[108, 130], [151, 205], [194, 300]];
+  for (const [i, name] of ["Benzene", "5-ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...centres[i]);
+  }
+  await countBonds(17);
+  await tool("Text");
+  await click(38, 385);
+  const text = page.getByRole("textbox", { name: "Caption", exact: true });
+  await text.fill("Control");
+  await text.press("Enter");
+  const caption = canvas.getByText("Control", { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "anchored-spacing-before", "cdxml");
+  await click(...centres[0]);
+  await page.keyboard.down("Shift");
+  await click(...centres[1]);
+  await click(...centres[2]);
+  await page.keyboard.up("Shift");
+
+  const artwork = () => paintedRingBoxes(canvas, [[0, 6], [6, 11], [11, 17]]);
+  const start = await artwork();
+  const initial = await lineGeometry(canvas);
+  const fixedCaption = await caption.boundingBox();
+  const transform = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const view = await transform();
+  const bar = page.getByRole("toolbar", { name: "Selection spacing", exact: true });
+  const dialog = page.getByRole("dialog", { name: /^Space (horizontally|vertically)$/ });
+  const gap = bar.getByRole("spinbutton", { name: "Gap (pt)", exact: true });
+  const anchor = bar.getByRole("button", { name: "Spacing anchor", exact: true });
+  const option = name => dialog.getByRole("button", { name, exact: true });
+  const waitGap = (axis, value) => page.waitForFunction(({ axis, value }) => {
+    const lines = [...document.querySelectorAll(`[data-spacing-guide="${axis}"] [data-gap-line]`)];
+    return lines.length === 2 && lines.every(line => Math.abs(line[`${axis}2`].baseVal.value - line[`${axis}1`].baseVal.value - value) < 0.001);
+  }, { axis, value });
+  const bounds = async () => {
+    const rings = await artwork();
+    return [Math.min(...rings.map(box => box[1])), Math.max(...rings.map(box => box[3]))];
+  };
+  async function open() {
+    await page.mouse.click(...await point(centres[0]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Space selection…", exact: true }).click();
+    await bar.waitFor();
+    assert.equal(await gap.evaluate(node => node === document.activeElement), true);
+  }
+  await open();
+  assert.equal(await transform(), view);
+  assert.ok((await bar.boundingBox()).height <= 34);
+  await gap.fill("6");
+  await waitGap("x", 6);
+  const horizontal = await artwork();
+  for (let i = 0; i < 2; i++) near(horizontal[i + 1][0] - horizontal[i][2], 6, 0.001);
+  await option("Space vertically").click();
+  await waitGap("y", 6);
+  await gap.fill("20");
+  await waitGap("y", 20);
+  await anchor.click();
+  await option("Keep centre").click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Keep centre"]')?.getAttribute("aria-pressed") === "true");
+  const centred = await bounds();
+  near(centred[0] + centred[1], start[0][1] + start[2][3], 0.001);
+  await option("Keep bottom edge").click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Keep bottom edge"]')?.getAttribute("aria-pressed") === "true");
+  near((await bounds())[1], start[2][3], 0.001);
+  const barBox = await dialog.locator(".spacing-tools").boundingBox();
+  const bondBoxes = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.map(bond => bond.getBoundingClientRect().toJSON()));
+  assert.ok(bondBoxes.every(box => box.bottom <= barBox.y || box.top >= barBox.y + barBox.height ||
+    box.right <= barBox.x || box.left >= barBox.x + barBox.width), "the anchor controls leave each ring visible");
+  await screenshot(page, "anchored-spacing-preview.png");
+  await gap.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), initial);
+
+  await open();
+  await option("Space vertically").click();
+  await gap.fill("20");
+  await anchor.click();
+  await option("Keep bottom edge").click();
+  await waitGap("y", 20);
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const final = await lineGeometry(canvas);
+  assert.deepEqual(await caption.boundingBox(), fixedCaption);
+  assert.deepEqual(final.slice(-6), initial.slice(-6));
+  near((await bounds())[1], start[2][3], 0.001);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), final);
+  await click(304, 418);
+  const save = format => saveChainFixture(page, tools, "anchored-spacing", format);
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption.waitFor();
+    const rings = await artwork();
+    for (let i = 0; i < 2; i++) near(rings[i + 1][1] - rings[i][3], 20, 0.002);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C1CCCC1", "C1CCCCC1", "c1ccccc1"]);
+  }
 });
 
 test("draw linear and branched repeat units and reopen both ChemDraw formats", async t => {
