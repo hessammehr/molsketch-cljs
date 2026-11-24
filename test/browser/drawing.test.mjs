@@ -37926,7 +37926,21 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const addCondition = page.getByRole("button", { name: "Add condition…", exact: true });
   await addCondition.click();
   const freshEntry = add.getByRole("textbox", { name: "Reaction condition" });
-  await freshEntry.pressSequentially("NaHCO3");
+  await freshEntry.evaluate(field => {
+    const frames = [];
+    const canvas = field.closest(".molsketch-editor").querySelector("svg.canvas");
+    field.addEventListener("input", () => requestAnimationFrame(() => {
+      frames.push([...canvas.querySelectorAll("text")].map(text => text.textContent));
+      field.dataset.draftFrames = JSON.stringify(frames);
+    }));
+  });
+  const condition = "NaHCO3";
+  await freshEntry.pressSequentially(condition, { delay: 35 });
+  await page.waitForFunction(count =>
+    JSON.parse(document.querySelector(".caption-input")?.dataset.draftFrames ?? "[]").length === count,
+    condition.length);
+  const frames = JSON.parse(await freshEntry.getAttribute("data-draft-frames"));
+  for (const paintedText of frames) assert.deepEqual(paintedText, ["H2O"]);
   const draft = canvas.locator("text").filter({ hasText: /^NaHCO3$/ });
   await placement.waitFor({ state: "attached" });
   assert.deepEqual(await canvas.locator("text").allTextContents(), ["H2O"]);
