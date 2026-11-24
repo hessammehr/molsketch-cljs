@@ -60,6 +60,15 @@
 (defn- shaft-length [axis [from to]]
   (v/inner-product axis (v/displacement from to)))
 
+(defn- shaft-clearance [document arrow]
+  (let [{:keys [margin line-width bold-width head-length]} (arrows/head-style (drawing/style document arrow))
+        unit (get-in document [:style :bond-length])
+        width (if (= :bold (:line-type arrow)) bold-width line-width)
+        heads (count (remove #{:none} [(arrows/head-shape arrow) (arrows/tail-shape arrow)]))
+        heads (if (= :equilibrium (:arrow-type arrow)) (min 1 heads) heads)]
+    {:end-gap (+ margin width)
+     :minimum-length (min unit (+ (* heads head-length) (max (* 3 width) (* 0.22 unit))))}))
+
 (defn- fit-ends [document arrow axis clip]
   (let [unit (get-in document [:style :bond-length])
         gap (* 0.5 unit)]
@@ -67,14 +76,10 @@
       (let [preferred-length (shaft-length axis preferred)]
         (if (>= preferred-length unit)
           preferred
-          (let [{:keys [margin line-width bold-width head-length]} (arrows/head-style (drawing/style document arrow))
-                width (if (= :bold (:line-type arrow)) bold-width line-width)
-                head-count (count (remove #{:none} [(arrows/head-shape arrow) (arrows/tail-shape arrow)]))
-                head-count (if (= :equilibrium (:arrow-type arrow)) (min 1 head-count) head-count)
-                minimum (min unit (+ (* head-count head-length) (max (* 3 width) (* 0.22 unit))))]
-            (when-let [tight (clip (min gap (+ margin width)))]
+          (let [{:keys [end-gap minimum-length]} (shaft-clearance document arrow)]
+            (when-let [tight (clip (min gap end-gap))]
               (let [available (shaft-length axis tight)]
-                (when (>= available minimum)
+                (when (>= available minimum-length)
                   (if (<= available unit) tight
                     (let [fraction (/ (- available unit) (- available preferred-length))]
                       (mapv #(curves/interpolate %1 %2 fraction) tight preferred))))))))))))
@@ -122,11 +127,12 @@
                                        (some #(drawing/ink-contact? part %) ink))) paint)
                       id))) arrows))
 
-(defn- check-arrow-fit [document boxes source product arrow {:keys [carried-objects stationary-arrows]}]
+(defn- check-arrow-fit [document boxes source product arrow
+                        {:keys [carried-objects stationary-arrows molecule-obstructed?]}]
   (cond
     (nil? arrow) {:arrow nil :error (if (and source product) "Leave more space between the molecules"
                                        "Leave more space between the molecule and the free arrow tip")}
-    (arrow-obstructed? document boxes source product arrow)
+    (if molecule-obstructed? (molecule-obstructed? arrow) (arrow-obstructed? document boxes source product arrow))
     {:arrow nil :error (if (curved-path? arrow) "The curved arrow would cross a molecule"
                            "Another molecule is between the arrow ends")}
     :else
@@ -427,15 +433,15 @@
         (when (> gap (* 2 unit))
           (wrapped-condition row row style caption position (min (* 2 unit) (- gap unit)))))))
 
-(defn- molecular-ink-boxes [document atoms]
+(defn- molecular-ink-regions [document atoms]
   (let [bonds (m/bonds-in-selection document (map #(vector :nodes %) atoms))
         queries (drawing/bond-query-layouts document)
         descriptors (drawing/cip-label-layouts document)]
-    (concat (map #(drawing/bounds document [%] []) atoms)
-            (for [id bonds region (drawing/bond-paint-regions document id)] (:box region))
+    (concat (map #(hash-map :box (drawing/bounds document [%] [])) atoms)
+            (mapcat #(drawing/bond-paint-regions document %) bonds)
             (for [id bonds layout [(get queries id) (get descriptors [:bonds id])]
                   :let [[lo hi] (:box layout)] :when (and lo hi)]
-              (into lo hi)))))
+              {:box (into lo hi)}))))
 
 (defn- detailed-condition-row [document row unit]
   ;; Empty corners of a molecule's bounds can provide room for a caption.
@@ -446,7 +452,7 @@
             (fn [obstacles]
               (mapcat (fn [{:keys [atoms box] :as obstacle}]
                         (if (and (seq atoms) (v/boxes-intersect? area box) (not-any? ring-atoms atoms))
-                          (map #(hash-map :box %) (molecular-ink-boxes document atoms))
+                          (molecular-ink-regions document atoms)
                           [obstacle]))
                       obstacles)))))
 
@@ -1560,11 +1566,11 @@
     ;; A label past the end of a ring can extend its bounds without
     ;; entering the corridor occupied by the shaft and its heads.
     (let [edge (fn [atoms endpoint extreme]
-                 (let [positions (keep (fn [box]
+                 (let [positions (keep (fn [{:keys [box]}]
                                          (let [{:keys [along inside side]} (projected-box frame box)]
                                            (when (<= inside (shaft-edge frame side))
                                              (endpoint along))))
-                                       (molecular-ink-boxes document atoms))]
+                                       (molecular-ink-regions document atoms))]
                    (when (seq positions) (reduce extreme positions))))
           [left right] (mapv edge participants [second first] [max min])]
       (when (and left right)
@@ -1583,7 +1589,7 @@
                  (let [start (edge-on-axis from axis a padding second)
                        end (edge-on-axis from axis b padding first)]
                    (when (and start end) [start end]))))
-        previous-ink (when ink-only?
+        previous-ink (when (and ink-only? (not (curved-path? arrow)))
                        (clip-shaft-ink before (arrow-frame before arrow) [old-source old-product]))
         current-ink (when previous-ink (clip-shaft-ink document (arrow-frame document arrow) [source product]))
         width (:line-width (drawing/style document arrow))
@@ -1611,6 +1617,66 @@
             updated (when ends (fit-arrow arrow ends))]
         (check-arrow-fit document boxes source product updated clearance))
       (arrow-between document boxes source product arrow (participant-endpoints boxes arrow [source product]) clearance))))
+
+(defn- curve-molecule-contacts [document boxes arrow]
+  (let [{:keys [margin bold-width]} (drawing/style document arrow)
+        molecules (for [[atoms box] boxes]
+                    [atoms (padded-box box (+ margin bold-width))
+                     (delay (mapv (fn [region]
+                                    (if (:edges region) region (update region :box padded-box margin)))
+                                  (molecular-ink-regions document atoms)))])]
+    (fn [candidate]
+      (let [paint (vec (drawing/arrow-paint-regions document candidate))]
+        (into #{} (for [[atoms box regions] molecules
+                        :when (some #(v/boxes-intersect? (:box %) box) paint)
+                        region @regions
+                        :when (some #(drawing/ink-contact? % region) paint)]
+                    [atoms region]))))))
+
+(defn- inset-curve [document arrow balances fit]
+  (let [{:keys [from to]} arrow
+        chord (v/displacement from to)
+        length (v/len chord)
+        available (- length (:minimum-length (shaft-clearance document arrow)))]
+    (when (and (pos? available) (seq balances))
+      (let [axis (v/scale chord (/ 1 length))
+            attempt (fn [[start finish] inset]
+                      (let [ends [(v/translate from (v/scale axis (* start inset)))
+                                  (v/translate to (v/scale axis (* (- finish) inset)))]
+                            result (fit (fit-arrow arrow ends))]
+                        (when (:arrow result) result)))
+            step (/ available 8)
+            ;; Find the first clear interval, then refine the actual fit at the
+            ;; edited end. A clear interval need not extend to the shortest arrow.
+            [distance balance fitted] (first (for [i (range 1 9), balance balances
+                                                   :let [distance (* i step)
+                                                         result (attempt balance distance)]
+                                                   :when result]
+                                               [distance balance result]))]
+        (when fitted
+          (loop [low (- distance step), high distance, fitted fitted]
+            (if (< (- high low) 0.05) fitted
+              (let [middle (/ (+ low high) 2)]
+                (if-let [closer (attempt balance middle)]
+                  (recur low middle closer)
+                  (recur middle high fitted))))))))))
+
+(defn- refit-stationary-curve [before document previous-boxes boxes {:keys [arrow source product] :as plan} clearance]
+  (let [existing ((curve-molecule-contacts before previous-boxes arrow) arrow)
+        contacts (curve-molecule-contacts document boxes arrow)
+        new-contacts #(set/difference (contacts %) existing)
+        clearance (assoc clearance :molecule-obstructed? (comp seq new-contacts))
+        fit #(check-arrow-fit document boxes source product % clearance)
+        original (fit arrow)]
+    (if (:arrow original) original
+      (let [blocking (into #{} (map first) (new-contacts arrow))
+            balances (cond
+                       (and (blocking source) (blocking product)) [[0.5 0.5] [1 0] [0 1]]
+                       (blocking source) [[1 0]]
+                       (blocking product) [[0 1]])
+            fitted (or (inset-curve document arrow balances fit)
+                       (resized-arrow before document boxes plan clearance))]
+        (if (:arrow fitted) fitted original)))))
 
 (defn reflow-edited-participants [before document & [transferred-atoms]]
   (if (and (seq (:schemes before))
@@ -1647,7 +1713,7 @@
                               a (@boxes source)
                               b (@boxes product)
                               old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]
-                              ink-only? (and a b (not (curved-path? arrow)) same-bonds?
+                              ink-only? (and (or (and a b) (curved-path? arrow)) same-bonds?
                                              (= [source product] [old-source old-product])
                                              (every? stationary? (concat source product)))
                               resizing? (or (not= [a b] old-boxes)
@@ -1669,11 +1735,12 @@
                      :carried (condition-object-ids rows) :captions (carried-captions before document rows)})
           fits (when (seq plans)
                  (following-arrow-fits before document plans
-                   (fn [{:keys [source product resizing? arrow] :as plan} clearance]
-                     (let [fit (if resizing?
-                                 (resized-arrow before document @boxes plan clearance)
-                                 (when-not (arrow-obstructed? document @boxes source product arrow)
-                                   {:arrow arrow}))]
+                   (fn [{:keys [source product resizing? ink-only? arrow] :as plan} clearance]
+                     (let [fit (cond
+                                 (and resizing? ink-only? (curved-path? arrow))
+                                 (refit-stationary-curve before document @previous-boxes @boxes plan clearance)
+                                 resizing? (resized-arrow before document @boxes plan clearance)
+                                 (not (arrow-obstructed? document @boxes source product arrow)) {:arrow arrow})]
                        (if-let [resized (:arrow fit)]
                          (assoc fit :arrow
                                 (reduce (fn [result end]

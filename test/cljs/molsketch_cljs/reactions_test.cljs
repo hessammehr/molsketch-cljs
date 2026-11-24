@@ -460,6 +460,38 @@
     (is (= (:to arrow) (:to fitted)))
     (is (not (:blocked? result)))))
 
+(deftest a-one-ended-curve-keeps-its-loose-tip-when-a-label-grows-away-from-it
+  (let [arrow (arrows/set-handle {:kind :arrow :from [59 80] :to [106 80]} :bend [82.5 99])
+        drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [20 80]} 2 {:pos [48 80]}
+                                   3 {:pos [20 46]} 4 {:pos [48 46]}}
+                           :objects {20 arrow})
+                    (connected 25 [[1 2] [1 3] [3 4]]))
+        [document] (reactions/save-scheme drawing nil
+                     [{:arrows [20] :reactants [[1 2 3 4]] :follow-participants? true}])
+        edited (update-in document [:nodes 4] assoc :label "OC(CF3)2CH2SO2CF3" :label-alignment :left)
+        result (geometry/reflow-edited-participants document edited)]
+    (is (> (nth (drawing/bounds edited [4] []) 2) (first (:to arrow))))
+    (is (not (:blocked? result)))
+    (is (= arrow (get-in result [:document :objects 20])))))
+
+(deftest a-native-resave-restores-the-refitted-curve-and-condition
+  (let [read-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/curved-label-route.cdxml") "utf8"))
+        original (read-xml "transfer")
+        native (read-xml "native")
+        steps #(vec (mapcat val (:schemes %)))
+        roles #(mapv (juxt :reactants :products) (steps %))
+        curved-step (second (steps native))
+        condition (get-in native [:objects (:object (first (:above curved-step)))])
+        arrow #(get-in % [:objects (first (:arrows (second (steps %))))])
+        positions #(concat ((juxt :from :to) %) ((juxt :center :major :minor) (:arc %)))]
+    (is (= [19 19] ((juxt (comp count :nodes) (comp count :bonds)) native)))
+    (is (= (roles original) (roles native)))
+    (is (= 2 (count (filter #(= :arrow (:kind %)) (vals (:objects native))))))
+    (is (= "Heat" (:text condition)))
+    (is (= -137.5 (get-in (arrow original) [:arc :angle]) (get-in (arrow native) [:arc :angle])))
+    (is (every? #(< % 0.007) (map v/distance (positions (arrow original)) (positions (arrow native)))))))
+
 (deftest native-resaves-keep-the-directly-drawn-route
   (async done
     (let [filename "direct-reaction-route"

@@ -43621,6 +43621,118 @@ test("keep linked shafts in place when an off-axis atom label grows", async t =>
   await screenshot(page, "off-axis-label-reopened.png");
 });
 
+test("edit labels beside both sides of a curved linked reaction arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [180, 380, 620]) await click(x, 320);
+  const tip = [434, 320 - 18 * Math.sqrt(3)];
+  await tool("Bond");
+  await drag([398, tip[1]], tip);
+  await countBonds(19);
+  await tool("Arrow");
+  await drag([180, 320], [380, 320]);
+  await drag([380, 320], [620, 320]);
+  await tool("Select");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const curves = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const pointOn = (shaft, fraction) => shaft.evaluate((path, f) => {
+    const p = path.getPointAtLength(path.getTotalLength() * f).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const bend = async delta => {
+    await page.mouse.click(...await pointOn(shafts.nth(1), 0.3));
+    const grip = await canvas.locator('[data-arrow-handle=":bend"]').boundingBox();
+    const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + delta, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await page.getByRole("button", { name: "Follow molecules", exact: true }).getAttribute("aria-pressed"), "true");
+  };
+  const field = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const beginLabel = async value => {
+    await page.mouse.move(...await point(tip));
+    await canvas.press("t");
+    await field.fill(value);
+    await canvas.getByText(value, { exact: true }).waitFor();
+  };
+  const notice = page.getByText("Leave more space between the molecules for the linked arrow", { exact: false });
+
+  const straight = await curves();
+  await bend(39);
+  const lower = await curves();
+  assert.notEqual(lower[1], straight[1]);
+  await beginLabel("[F,Cl,Br,I,At]");
+  await screenshot(page, "curved-label-clear-preview.png");
+  assert.deepEqual(await curves(), lower);
+  assert.equal(await notice.count(), 0);
+  await field.press("Escape");
+  await field.waitFor({ state: "detached" });
+  assert.deepEqual(await curves(), lower);
+
+  await tool("Select");
+  await bend(-78);
+  const upper = await curves();
+  assert.notEqual(upper[1], lower[1]);
+  const sample = () => shafts.nth(1).evaluate(path => Array.from({ length: 121 }, (_, i) => {
+    const point = path.getPointAtLength(path.getTotalLength() * i / 120).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  }));
+  const beforeInk = await sample();
+  await page.mouse.move(...await pointOn(shafts.nth(1), 0.73));
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  const initial = await saveChainFixture(page, tools, "curved-label-route-before", "cdxml");
+
+  const words = "[F,Cl]";
+  await beginLabel(words);
+  await screenshot(page, "curved-label-refit-preview.png");
+  const label = canvas.getByText(words, { exact: true });
+  const { x, y, width, height } = await label.boundingBox();
+  const crossesLabel = ([sx, sy]) => x <= sx && sx <= x + width && y <= sy && sy <= y + height;
+  assert.ok(beforeInk.some(crossesLabel), "The upper curve crosses the same label at its original pose");
+  assert.ok(!(await sample()).some(crossesLabel), "The refitted curve clears the painted label");
+  assert.equal(await notice.count(), 0);
+  const shortened = await curves();
+  assert.equal(shortened[0], upper[0]);
+  assert.notEqual(shortened[1], upper[1]);
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  assert.deepEqual(await curves(), shortened);
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor({ state: "detached" });
+  assert.deepEqual(await curves(), upper);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+  assert.deepEqual(await curves(), shortened);
+
+  const saved = await saveChainFixture(page, tools, "curved-label-route", "cdxml");
+  function parts({ buffer }) {
+    const doc = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return {
+      curve: doc.getElementsByTagName("arrow")[1],
+      atoms: Array.from(doc.getElementsByTagName("n"), node => node.getAttribute("p")),
+      bonds: Array.from(doc.getElementsByTagName("b"), bond => [bond.getAttribute("B"), bond.getAttribute("E")]),
+    };
+  }
+  const original = parts(initial), edited = parts(saved);
+  assert.deepEqual(edited.atoms, original.atoms);
+  assert.deepEqual(edited.bonds, original.bonds);
+  assert.equal(edited.curve.getAttribute("AngularSize"), original.curve.getAttribute("AngularSize"));
+  assert.equal(edited.curve.getAttribute("Head3D"), original.curve.getAttribute("Head3D"));
+  assert.notEqual(edited.curve.getAttribute("Tail3D"), original.curve.getAttribute("Tail3D"));
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(19);
+  await canvas.getByText("Heat", { exact: true }).waitFor();
+  await label.waitFor();
+  await screenshot(page, "curved-label-reopened.png");
+});
+
 test("start and branch a linked route without overlapping the existing product", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const extension = page.getByRole("region", { name: "Extend reaction" });
