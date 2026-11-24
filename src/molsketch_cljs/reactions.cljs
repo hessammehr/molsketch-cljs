@@ -15,6 +15,11 @@
 (defn plus-links [document id]
   (filter #(some #{id} (:pluses %)) (mapcat val (:schemes document))))
 
+(defn condition-caption? [document id]
+  (some (fn [step]
+          (some #(= id (:object %)) (mapcat step m/reaction-condition-roles)))
+        (mapcat val (:schemes document))))
+
 (defn unlink-plus [document id]
   (m/map-scheme-steps document
     (fn [step]

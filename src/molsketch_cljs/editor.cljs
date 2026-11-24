@@ -4057,6 +4057,7 @@
    (let [state (cancel state)
          base (document state)
          condition (or condition (when id (reaction-geometry/editable-condition base id)))
+         condition-caption? (or (some? condition) (and id (reactions/condition-caption? base id)))
          fresh (cond-> {:kind :text :pos position :text ""}
                  condition (assoc :text-anchor "middle"))
          caption (get-in base [:objects id] (with-drawing-colour state fresh))
@@ -4074,7 +4075,7 @@
                               :runs runs :initial-runs runs :anchor anchor :formula? formula?
                               :text-history (h/create {:runs runs :formula? formula? :range range})
                               :range range :restore-range {:range range}
-                              :condition condition
+                              :condition condition :condition-caption? condition-caption?
                               :positioned (if id caption (position-caption base nil caption condition))}))))
 
 (defn begin-selected-condition [state]

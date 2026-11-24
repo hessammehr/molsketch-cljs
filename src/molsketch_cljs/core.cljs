@@ -2106,7 +2106,8 @@
     (when pending [:p {:role "status"} "Checking stereochemistry…"])
     (when error [:p.atom-error {:role "alert"} error])]])
 
-(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition base id preview remove? settings?]}
+(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition condition-caption?
+                                          base id preview remove? settings?]}
                              compact?]
   (let [value (captions/text runs)
         display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
@@ -2153,18 +2154,18 @@
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
-           :omit-caption (when condition id)
-           :editing-caption (when (and (not condition)
+           :omit-caption (when condition-caption? id)
+           :editing-caption (when (and (not condition-caption?)
                                        (or compact?
                                            (and (:clipped? layout)
                                                 (not (or rescaled? rotated-caption (:entry-relocated? layout))))))
                               id)
            :caption-placement (when (and (not remove?) (not (str/blank? value))
-                                         (or condition (and compact? (:caption-outside-entry? layout))))
+                                         (or condition-caption? (and compact? (:caption-outside-entry? layout))))
                                 caption-ink))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
-                      {:keys [runs anchor existing? positioned condition error base id remove?
+                      {:keys [runs anchor existing? positioned condition condition-caption? error base id remove?
                               formula? range restore-range typing-face settings? drag] :as draft}
                       {:keys [entry controls value display-runs run-size style text-zoom fit-wrap?]}]
   (let [atom-size (:font-size (drawing/style base {}))
@@ -2180,7 +2181,7 @@
                   (apply swap! app-state action args)
                   ;; The browser inserts text immediately. Resize and format the
                   ;; condition field before the next paint can clip the draft.
-                  (when condition (flushSync r/flush)))
+                  (when condition-caption? (flushSync r/flush)))
         entry-style #js {:left (:left entry) :top (:top entry) :width (:width entry) :height (:height entry)
                          :lineHeight (:line-height entry) :fontSize (:font-size entry) :paddingTop (:padding-top entry)
                          :fontFamily (:font-family entry) :textAlign (:text-align entry)

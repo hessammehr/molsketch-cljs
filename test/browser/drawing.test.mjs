@@ -40950,6 +40950,60 @@ test("arrange a two-step route with a shared caption and a step-specific conditi
   }
 });
 
+test("show an imported shared condition once while editing at page fit", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const fixture = await readFile(new URL("../fixtures/transfer/shared-route-condition.cdxml", import.meta.url));
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles({
+    name: "shared-route-condition.cdxml", mimeType: "chemical/x-cdxml", buffer: fixture,
+  });
+  await countBonds(17);
+  const shared = canvas.locator("text").filter({ hasText: /^Hydrogen atmosphere$/ });
+  const local = canvas.locator("text").filter({ hasText: /^Workup$/ });
+  await shared.hover();
+  await page.mouse.wheel(0, 1750);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
+  await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
+
+  async function editCondition() {
+    await shared.hover();
+    await canvas.press("t");
+    const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
+    const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
+    await entry.waitFor();
+    assert.equal(await entry.textContent(), "Hydrogen atmosphere");
+    assert.equal(await shared.count(), 0, "The shared condition is visible only in the field");
+    assert.equal(await local.count(), 1);
+    return { dialog, entry };
+  }
+
+  let { dialog, entry } = await editCondition();
+  const changed = canvas.locator("text").filter({ hasText: /^Nitrogen atmosphere$/ });
+  await entry.fill("Nitrogen atmosphere");
+  await canvas.locator("[data-caption-placement-preview]").waitFor({ state: "attached" });
+  assert.equal(await changed.count(), 0);
+  assert.equal(await entry.textContent(), "Nitrogen atmosphere");
+  await screenshot(page, "shared-condition-single-edit.png");
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await shared.waitFor();
+  assert.equal(await changed.count(), 0);
+
+  ({ dialog, entry } = await editCondition());
+  await entry.fill("Nitrogen atmosphere");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await changed.waitFor();
+  assert.equal(await changed.count(), 1);
+  const { buffer } = await saveChainFixture(page, tools, "edited-shared-condition", "cdxml");
+  const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const id = [...xml.getElementsByTagName("t")].find(node => node.textContent === "Nitrogen atmosphere").getAttribute("id");
+  assert.equal(xml.getElementsByTagName("step").length, 2);
+  for (const step of xml.getElementsByTagName("step")) {
+    assert.ok(step.getAttribute("ReactionStepObjectsAboveArrow").split(/\s+/).includes(id));
+  }
+});
+
 test("remove a saved arrow from its own reaction conditions at page fit", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 360, height: 680 } });
   const fixture = await readFile(new URL("../fixtures/transfer/shared-route-condition.cdxml", import.meta.url), "utf8");
