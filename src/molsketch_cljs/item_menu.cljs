@@ -242,9 +242,8 @@
         selected-edit (if atom?
                         (when (and (selection target) (< 1 (count (editor/selected-label-atoms state))))
                           ["Edit selected atoms…" editor/begin-atom-labels])
-                        (let [ids (editor/selected-bond-ids state)]
-                          (when (and (< 1 (count ids)) (contains? ids (second target)))
-                            ["Edit selected bonds…" editor/begin-selected-bond-edit])))
+                        (when (editor/selected-bonds-at? state target)
+                          ["Edit selected bonds…" editor/begin-selected-bond-edit]))
         branch (when-not atom?
                  (let [id (second target)
                        selected (m/selection-nodes document selection)]
@@ -263,7 +262,7 @@
        [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (not multiple?)
                  :on-click #(choose! session nil (fn [] (swap! app-state change)) true)}
         label])
-     [:button {:type "button" :role "menuitem" :title (if abbreviation "T" "Enter")
+     [:button {:type "button" :role "menuitem" :title (cond abbreviation "T" (not selected-edit) "Enter")
                :auto-focus (not (or multiple? selected-edit)) :on-click #(choose edit! true)}
       (cond counted "Edit counted linker…"
             abbreviation "Rename abbreviation…"

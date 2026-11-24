@@ -2655,13 +2655,14 @@ test("drag a single bond locally and double-click to move its whole molecule", a
     await page.mouse.move(x + screenOffset[0], y + screenOffset[1], { steps: 4 });
     await page.mouse.up();
   });
+  const waitForGeometry = expected => page.waitForFunction(lines => {
+    const actual = [...document.querySelectorAll("svg.canvas [data-bond] line")];
+    return actual.length === lines.length && actual.every((line, i) =>
+      ["x1", "y1", "x2", "y2"].every((key, j) => Math.abs(line[key].baseVal.value - lines[i][j]) < 0.00005));
+  }, expected);
   const undo = async expected => {
     await canvas.press("Control+z");
-    await page.waitForFunction(lines => {
-      const actual = [...document.querySelectorAll("svg.canvas [data-bond] line")];
-      return actual.length === lines.length && actual.every((line, i) =>
-        ["x1", "y1", "x2", "y2"].every((key, j) => line[key].baseVal.value === lines[i][j]));
-    }, expected);
+    await waitForGeometry(expected);
   };
   await tool("Bond");
   await drag([220, 240], [256, 240]);
@@ -2675,13 +2676,8 @@ test("drag a single bond locally and double-click to move its whole molecule", a
     const offset = new DOMPoint(dx, dy, 0, 0).matrixTransform(line.getScreenCTM().inverse());
     return [offset.x, offset.y];
   }, screenOffset);
-  const checkShift = async movedCoordinates => {
-    const after = await lineGeometry(canvas);
-    before.forEach((line, index) => line.forEach((value, coordinate) => {
-      const delta = movedCoordinates[index]?.includes(coordinate) ? drawingOffset[coordinate % 2] : 0;
-      near(after[index][coordinate] - value, delta, 0.00005);
-    }));
-  };
+  const checkShift = movedCoordinates => waitForGeometry(before.map((line, index) => line.map((value, coordinate) =>
+    value + (movedCoordinates[index]?.includes(coordinate) ? drawingOffset[coordinate % 2] : 0))));
   const both = [0, 1, 2, 3];
   const firstEnd = [0, 1];
   const secondEnd = [2, 3];
@@ -7452,6 +7448,7 @@ test("keep the floating bond toolbar usable in a shallow pane", async t => {
   };
   await page.setViewportSize({ width: 280, height: 232 });
   const original = await line.evaluate(midpoint);
+  await page.mouse.click(...original);
   const waitForPosition = () => page.waitForFunction(({ part, original }) => {
     // Wait for the viewport observer to compensate for the surrounding chrome resizing.
     const line = document.querySelector(part);
@@ -7579,6 +7576,103 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
     await bonds.nth(1).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
     await bonds.nth(2).locator("polygon").first().waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("format the bonds of a selected fused molecule without leaving the canvas", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const batch = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  const individual = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const bonds = canvas.locator("[data-bond]");
+  const save = (format, selection) => saveChainFixture(page, tools, "selected-fused-reactant", format, selection);
+  const ink = () => bonds.evaluateAll(items => items.map(item => item.innerHTML));
+  const centre = index => bonds.nth(index).locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Ring");
+  await click(285, 225);
+  await countBonds(6);
+  await tool("5-ring");
+  await drag([285, 194], [285, 152]);
+  await countBonds(10);
+  await tool("Ring");
+  await click(550, 225);
+  await click(815, 225);
+  await countBonds(22);
+  await tool("Arrow");
+  await drag([285, 225], [550, 225]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([550, 225], [815, 225]);
+  const identity = (await save("smiles")).buffer.toString();
+  const route = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const steps = Array.from(route.getElementsByTagName("step"));
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  const original = await ink();
+  const first = await centre(0);
+  const intermediate = await centre(12);
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  await tool("Select");
+  await page.mouse.dblclick(...first);
+  await frame.waitFor();
+  await page.mouse.move(...intermediate);
+  await canvas.press("Enter");
+  await individual.waitFor();
+  await page.keyboard.press("Escape");
+  await individual.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), original);
+
+  await page.mouse.dblclick(...first);
+  await frame.waitFor();
+  await canvas.press("Enter");
+  const bold = batch.getByRole("button", { name: "Bold", exact: true });
+  await bold.click();
+  await bonds.nth(9).locator('line[stroke-width="2"]').waitFor();
+  const preview = await ink();
+  assert.ok(preview.slice(0, 10).every((paint, index) => paint !== original[index]));
+  assert.deepEqual(preview.slice(10), original.slice(10));
+  await screenshot(page, "selected-fused-reactant-bold.png");
+  await page.keyboard.press("Escape");
+  await batch.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), original);
+
+  await click(200, 100);
+  await tool("Lasso");
+  const loop = [[225, 115], [348, 115], [348, 274], [225, 274], [225, 115]];
+  await page.mouse.move(...await point(loop[0]));
+  await page.mouse.down();
+  for (const corner of loop.slice(1)) await page.mouse.move(...await point(corner), { steps: 3 });
+  await page.mouse.up();
+  await frame.waitFor();
+  await page.mouse.move(...first);
+  await status.getByText("Enter formats selected bonds", { exact: true }).waitFor();
+  await canvas.press("Enter");
+  await bold.click();
+  await page.keyboard.press("Enter");
+  await batch.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), preview);
+  const xml = new DOMParser().parseFromString((await save("cdxml", true)).buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("b").length, 10);
+  assert.equal(xml.getElementsByTagName("n").length, 9);
+  assert.ok(Array.from(xml.getElementsByTagName("b")).every(bond => bond.getAttribute("Display") === "Bold"));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    assert.equal(await canvas.locator('[data-bond] line[stroke-width="2"]').count(), 10);
+    assert.equal((await save("smiles")).buffer.toString(), identity);
   }
 });
 

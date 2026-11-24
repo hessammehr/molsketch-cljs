@@ -633,8 +633,8 @@
         target (when (= 1 (count items)) (first items))
         hover (:hover state)
         selected (:selection state)
-        bond-batch? (and (< 1 (count selected)) (every? #(= :bonds (first %)) selected)
-                         (or (nil? hover) (contains? selected hover)))
+        bond-batch? (if hover (editor/selected-bonds-at? state hover)
+                        (and (next selected) (every? #(= :bonds (first %)) selected)))
         batch? (and (not (and bond (= 1 (count selected))))
                     (or (nil? hover) (and (= :nodes (first hover)) (contains? selected hover)))
                     (< 1 (count (editor/selected-label-atoms state))))
@@ -654,14 +654,19 @@
 
 (defn- edit-at-pointer! [{:keys [app-state] :as session} circle?]
   (let [state @app-state
-        point (when (and (= :select (:tool state)) (not (:symbol-hover state)))
+        point (when (and (#{:select :lasso} (:tool state)) (not (:symbol-hover state)))
                 (editor/pointer-position state))
         hit (when point (editor/hover-target state point))
-        face (:face (editor/ring-interior-at state point hit))
-        circle (when (and circle? point) (editor/circle-face-at state point hit face))]
+        select? (= :select (:tool state))
+        face (when select? (:face (editor/ring-interior-at state point hit)))
+        circle (when (and select? circle? point) (editor/circle-face-at state point hit face))]
     (cond circle (swap! app-state editor/begin-circle-edit circle)
           face (swap! app-state editor/begin-ring-fill-edit face)
-          :else (edit-item! session))))
+          :else (do
+                  ;; Double-click and Space can change the selection without a pointer move.
+                  (when (and point (not= hit (:hover state)))
+                    (swap! app-state assoc :hover hit))
+                  (edit-item! session)))))
 
 (defn finish-atom-edit! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-atom-edit) (swap! app-state dissoc :atom-edit))
@@ -4115,6 +4120,9 @@
           :annotation "Drag to reposition · Use Select to remove a mark"
           :erase (when-not (:gesture state) (str "Click to erase the " (annotations/mark-name symbol)))
           (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove")))
+      (when (and (#{:select :lasso} (:tool state)) (not (:gesture state))
+                 (editor/selected-bonds-at? state (:hover state)))
+        "Enter formats selected bonds")
       (case (:tool state)
     :select (or (bracket-hint state)
                 (when-let [{:keys [roles following?]} (editor/selected-following-step state)]

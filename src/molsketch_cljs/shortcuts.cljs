@@ -43,7 +43,7 @@
      ["Preview inversion of selected stereocentres" "Shift + I"]
      ["Options for an atom, bond, ring or object" "Right-click / Shift + F10 / Touch and hold"]
      ["Edit item under pointer" "Enter"]
-     ["Edit selected bonds" "Enter / Edit menu"]
+     ["Edit selected bonds" "Enter over a selected bond / Edit menu"]
      ["Place selected double strokes left / right / centre" "L / R / C"]
      ["Find structure" "⌘/Ctrl + F"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]

@@ -2088,6 +2088,11 @@
                                   already-selected? (assoc :toggle-selection? true)
                                   ring (assoc :ring-interior? true)
                                   covered (assoc :click-selection (m/expand-selection doc #{pressed}))
+                                  (and (not covered) (not= selection target-items)
+                                       (= :move mode) (= :bonds (first target))
+                                       (#{:select :lasso} (:tool state))
+                                       (not-any? modifiers [:shift :alt :align]))
+                                  (assoc :click-selection target-items)
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
                                                         :join-anchor (movable-join-anchor doc selection target)
                                                         :atom-drag atom :bond-only? bond-only?)
@@ -5080,6 +5085,11 @@
 
 (defn selected-bond-ids [state]
   (m/bonds-in-selection (document state) (:selection state)))
+
+(defn selected-bonds-at? [state [kind id]]
+  (when (and (= kind :bonds) (next (:selection state)))
+    (let [ids (selected-bond-ids state)]
+      (and (contains? ids id) (< 1 (count ids))))))
 
 (defn- positionable-bonds [document ids]
   (filterv #(m/positionable-double? (get-in document [:bonds %])) ids))
