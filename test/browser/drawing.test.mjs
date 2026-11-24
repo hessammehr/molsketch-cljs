@@ -39129,6 +39129,114 @@ test("start and branch a linked route without overlapping the existing product",
   }
 });
 
+test("bring the suggested reaction extension into view before placing it", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const row = 315;
+  await tool("Benzene");
+  for (const x of [105, 320, 548]) await click(x, row);
+  await tool("5-ring");
+  await drag([548, row - 31.18], [548, row - 87]);
+  await countBonds(22);
+  await tool("Arrow");
+  await drag([105, row], [320, row]);
+  await drag([320, row], [548, row]);
+  await tool("Select");
+  await page.setViewportSize({ width: 620, height: 650 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 620);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const transform = () => layer.getAttribute("transform");
+  const zoom = () => layer.evaluate(group => group.getScreenCTM().a);
+  const previousView = await transform();
+  const drawingScale = await zoom();
+  const geometry = await lineGeometry(canvas);
+  const panel = page.getByRole("region", { name: "Extend reaction", exact: true });
+  const candidate = canvas.locator('[data-reaction-placement="ready"]');
+  const lastShaft = canvas.locator('path[fill="none"][stroke-width]').nth(1);
+  await page.mouse.click(...await lastShaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const start = async () => {
+    await canvas.press("Alt+r");
+    await panel.waitFor();
+    await candidate.waitFor();
+  };
+  const bothInView = () => page.waitForFunction(() => {
+    const svg = document.querySelector("svg.canvas");
+    const viewport = svg.getBoundingClientRect();
+    const anticipated = svg.querySelector('[data-reaction-placement="ready"]');
+    const original = [...svg.querySelectorAll("[data-bond]")].slice(12, 22);
+    const elements = [anticipated, ...original].filter(Boolean);
+    return elements.length === 11 && elements.every(element => {
+      const box = element.getBoundingClientRect();
+      return box.left > viewport.left + 6 && box.right < viewport.right - 6 &&
+        box.top > viewport.top + 6 && box.bottom < viewport.bottom - 6;
+    });
+  });
+  await start();
+  await bothInView();
+  assert.notEqual(await transform(), previousView);
+  near(await zoom(), drawingScale, 0.0001);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, geometry.length), geometry);
+  await canvas.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.equal(await transform(), previousView);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await start();
+  const framed = await transform();
+  await page.mouse.wheel(48, 0);
+  await page.waitForFunction(framed => document.querySelector("[data-canvas-layer]").getAttribute("transform") !== framed, framed);
+  const navigated = await transform();
+  await canvas.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.equal(await transform(), navigated);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await start();
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 320);
+  await bothInView();
+  assert.ok(await zoom() < drawingScale);
+  assert.ok((await panel.boundingBox()).height <= 48);
+  await screenshot(page, "reaction-extension-framed.png");
+  const previewShaft = candidate.locator('path[fill="none"][stroke-width]');
+  const arrow = await previewShaft.getAttribute("d");
+  await canvas.press("Enter");
+  await panel.waitFor({ state: "detached" });
+  await countBonds(32);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, geometry.length), geometry);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(2).waitFor({ state: "attached" });
+  const placed = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  assert.ok((await placed()).includes(arrow));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(32);
+  assert.ok((await placed()).includes(arrow));
+
+  const save = format => saveChainFixture(page, tools, "framed-reaction-extension", format);
+  const mapped = "[cH:1]1[cH:2][cH:3][cH:4][c:5]2[c:6]1[CH2:7][CH2:8][CH2:9]2";
+  const identity = ["c1ccccc1>>c1ccccc1", "c1ccccc1>>c1ccc2c(c1)CCC2", mapped + ">>" + mapped].join("\n");
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const fileMenu = tools.getByText("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const input = await save(format);
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(32);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const doc = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...doc.getElementsByTagName("step")];
+    assert.equal(steps.length, 3);
+    assert.equal(steps[1].getAttribute("ReactionStepProducts"), steps[2].getAttribute("ReactionStepReactants"));
+    assert.equal(steps[2].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 18);
+  }
+});
+
 test("extend a linked reaction through the clear opening in foreground artwork", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

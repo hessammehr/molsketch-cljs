@@ -47,6 +47,17 @@
                    (/ (max 1 (- height 80)) (max 40 (- bottom top))))]
     (centered-view [(/ (+ left right) 2) (/ (+ top bottom) 2)] zoom size)))
 
+(defn- reveal-bounds [{:keys [x y zoom] :as view} [width height :as size] [left top right bottom :as box]]
+  (let [padding (min 18 (/ (min width height) 4))
+        fitting-zoom (min (/ (- width (* 2 padding)) (max 1 (- right left)))
+                          (/ (- height (* 2 padding)) (max 1 (- bottom top))))
+        origin (fn [current low high extent]
+                 (max (- high (/ (- extent padding) zoom))
+                      (min current (- low (/ padding zoom)))))]
+    (if (< fitting-zoom zoom)
+      (centered-view (v/box-center box) fitting-zoom size)
+      (assoc view :x (origin x left right width) :y (origin y top bottom height)))))
+
 (defn view-point [{:keys [x y zoom]} offset]
   (v/translate [x y] (v/scale offset (/ 1 zoom))))
 
@@ -174,6 +185,11 @@
                                       (drawing-start views history) (view-bookmark state)
                                       (count (:past updated)) nil))))))
 
+(defn- view-before-extension [{:keys [view reaction-extension]}]
+  (if (= view (:framed-view reaction-extension))
+    (:previous-view reaction-extension)
+    view))
+
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
@@ -190,7 +206,7 @@
                                            :flip-alkene "Alkene flip cancelled"
                                            :reflect "Branch reflection cancelled"
                                            "Branch rotation cancelled"))
-    (:reaction-extension state) (assoc :message "Step placement cancelled")
+    (:reaction-extension state) (assoc :view (view-before-extension state) :message "Step placement cancelled")
     (= :bond (get-in state [:gesture :mode])) (dissoc :hover)
     (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -457,13 +473,24 @@
     (-> state (assoc :cursor point)
         (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?))))
 
+(defn- frame-extension [{:keys [size reaction-extension] :as state}]
+  (if-let [artwork (get-in reaction-extension [:preview :artwork])]
+    (let [previous (view-before-extension state)
+          bounds (v/points-box (into (v/box-corners (:box reaction-extension))
+                                    (v/box-corners (drawing/bounds artwork))))
+          framed (reveal-bounds previous size bounds)]
+      (-> state (assoc :view framed)
+          (update :reaction-extension assoc :previous-view previous :framed-view framed)))
+    state))
+
 (defn- prepare-extension [state selection side]
   (try
     (let [plan (cond-> (extension/prepare (document state) selection side)
                  (:drawing-colour state) (assoc-in [:style :color] (:drawing-colour state)))]
       (-> state (dissoc :reaction-edit :template :template-point)
-          (assoc :reaction-extension plan :tool :select :hover nil :message nil)
-          (preview-extension nil {})))
+          (assoc :reaction-extension plan :view (view-before-extension state) :tool :select :hover nil :message nil)
+          (preview-extension nil {})
+          frame-extension))
     (catch :default error
       (if (:reaction-extension state)
         (assoc-in state [:reaction-extension :error] (.-message error))
@@ -3470,8 +3497,12 @@
       (-> state pointer-leave (dissoc :cursor :last-insert)))))
 
 (defn change-view [state view size]
-  (let [state (assoc state :view view :size size)]
-    (if (:gesture state) state (repoint state))))
+  (let [placement (:reaction-extension state)
+        reframe? (and (not= size (:size state)) (= view (:view state) (:framed-view placement))
+                      (nil? (:point placement)) (nil? (:gesture state)))]
+    (cond-> (assoc state :view view :size size)
+      reframe? frame-extension
+      (nil? (:gesture state)) repoint)))
 
 (defn cancel-gesture [state]
   (if-let [{:keys [mode before-selection before-symbol]} (:gesture state)]
