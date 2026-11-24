@@ -2818,14 +2818,62 @@
     (set! (.-multiple input) import?)
     (.click input)))
 
-(defn file-menu [{:keys [app-state svg-element] :as session}]
+(defn- file-submenu [label content]
+  [:details.file-submenu
+   {:on-toggle (fn [event]
+                 (let [menu (.-currentTarget event)]
+                   (when (.-open menu)
+                     (doseq [sibling (array-seq (.querySelectorAll (.-parentElement menu) ".file-submenu[open]"))
+                             :when (not= sibling menu)]
+                       (set! (.-open sibling) false)))))
+    :on-key-down (fn [event]
+                   (let [menu (.-currentTarget event)
+                         target (.-target event)]
+                     (when (and (.-open menu)
+                                (or (= "Escape" (.-key event))
+                                    (and (= "ArrowLeft" (.-key event)) (not (editing-text? event))
+                                         (not= "SELECT" (.-tagName target)))))
+                       (.preventDefault event)
+                       (.stopPropagation event)
+                       (close-menu! menu))))}
+   [:summary {:aria-label label
+              :on-key-down (fn [event]
+                             (let [menu (.-parentElement (.-currentTarget event))]
+                               (if (= "ArrowRight" (.-key event))
+                                 (do (.preventDefault event)
+                                     (.stopPropagation event)
+                                     (set! (.-open menu) true)
+                                     (some-> (.querySelector menu "button:not(:disabled)") .focus))
+                                 (open-tool-variants! event menu))))}
+    label]
+   [:div.file-submenu-actions content]])
+
+(defn- save-submenu [{:keys [app-state] :as session}]
   (let [{:keys [selection export-format chemdraw-stereobonds?] :or {export-format :svg}} @app-state
         format-name (if (= export-format :drawio) "draw.io" (str/upper-case (name export-format)))
         pdf? (= :pdf export-format)
         save (fn [selection?]
                (if pdf? (print! session selection?) (save! session export-format selection? chemdraw-stereobonds?)))]
-    [toolbox-menu [tool-icons/icon :file] "file-menu"
-     [:div.toolbox-popover
+    [file-submenu "Save & export"
+     [:<>
+      [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
+      [:div.toolbox-rule]
+      [menu-choice "Export format" (name export-format)
+       [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["drawio" "draw.io"] ["cdx" "CDX"] ["cdxml" "CDXML"]
+        ["mol" "MOL"] ["sdf" "SDF"] ["rxn" "RXN"] ["smiles" "SMILES"]]
+       #(swap! app-state assoc :export-format (keyword %))]
+      (when (and (#{:cdx :cdxml} export-format) (some :tetrahedral-order (vals (:nodes (current session)))))
+        [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes in this export copy"}
+         [:input {:type "checkbox" :checked (boolean chemdraw-stereobonds?)
+                  :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
+         "Add stereobonds for ChemDraw"])
+      [menu-action session (if pdf? "Print / PDF" (str "Save " format-name)) #(save false)]
+      (when (seq selection)
+        [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]]))
+
+(defn file-menu [{:keys [svg-element] :as session}]
+  [toolbox-menu [tool-icons/icon :file] "file-menu"
+     [:div.toolbox-popover.file-popover
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
       [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
@@ -2845,25 +2893,21 @@
                                                        {:pos (insert-position session true) :preview? true}
                                                        "Could not import: "))
                                   (load-file! session (first files))))))}]
-      [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
-      [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
-      [menu-action session "Copy for ChemDraw" #(copy-chemdraw! session) {:title "CDXML text (⌘/Ctrl-Alt-C)"}]
-      [menu-action session "Copy for draw.io" #(copy-drawio! session)]
-      [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]
       [:div.toolbox-rule]
-      [menu-choice "Export format" (name export-format)
-       [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["drawio" "draw.io"] ["cdx" "CDX"] ["cdxml" "CDXML"]
-        ["mol" "MOL"] ["sdf" "SDF"] ["rxn" "RXN"] ["smiles" "SMILES"]]
-       #(swap! app-state assoc :export-format (keyword %))]
-      (when (and (#{:cdx :cdxml} export-format) (some :tetrahedral-order (vals (:nodes (current session)))))
-        [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes in this export copy"}
-         [:input {:type "checkbox" :checked (boolean chemdraw-stereobonds?)
-                  :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
-         "Add stereobonds for ChemDraw"])
-      [menu-action session (if pdf? "Print / PDF" (str "Save " format-name)) #(save false)]
-      (when (seq selection)
-        [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]
-     {:aria-label "File" :title "File"}]))
+      [file-submenu "Copy"
+       [:<>
+        [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
+        [menu-action session "Copy for ChemDraw" #(copy-chemdraw! session) {:title "CDXML text (⌘/Ctrl-Alt-C)"}]
+        [menu-action session "Copy for draw.io" #(copy-drawio! session)]
+        [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]]]
+      [save-submenu session]]
+     {:aria-label "File" :title "File"
+      :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
+     {:on-toggle (fn [event]
+                   (let [menu (.-currentTarget event)]
+                     (when-not (.-open menu)
+                       (doseq [branch (array-seq (.querySelectorAll menu ".file-submenu[open]"))]
+                         (set! (.-open branch) false)))))}])
 
 (defn- edit-actions [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))

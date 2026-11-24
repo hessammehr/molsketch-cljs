@@ -206,7 +206,7 @@ Open **Number atoms** from the chemical symbols drawer and click atoms in order.
 - **⌘/Ctrl-Z** undoes an edit and **⌘/Ctrl-Shift-Z** redoes it. **Escape** cancels a gesture. **Delete** removes the selection, or the item at the pointer when nothing is selected.
 - **⌘/Ctrl-X** or **Edit → Cut selection** copies the selection as editable SVG and then removes it. **⌘/Ctrl-V** pastes it at the pointer. Undo restores a cut in one step.
 
-A completed drawing gesture is one undo step. Edits autosave in browser storage; **File → Save editable drawing** creates a portable .molsketch file. Opening a drawing is undoable.
+A completed drawing gesture is one undo step. Edits autosave in browser storage. **File → Save & export → Save editable drawing** creates a portable .molsketch file. Opening a drawing is undoable.
 
 ## Transfer
 
@@ -218,7 +218,7 @@ Choose **PDF**, then **Print / PDF** for the drawing or **Print selection / PDF*
 
 In VectorCraft, use **Copy vector artwork** and paste for an editable group. In Inkscape for Mac, use **Save SVG**, then **File → Import** and choose **Include SVG image as editable object(s) in the current file**. You can also open the saved SVG as its own document.
 
-For draw.io Desktop, choose **File → Copy for draw.io** and then **Edit → Paste** in draw.io. This places one scalable image of the selection or drawing. You can also choose **draw.io** as the export format and open or import the saved `.drawio` file. **Copy vector artwork** still provides an SVG URL for **Arrange → Insert → Image…**.
+For draw.io Desktop, choose **File → Copy → Copy for draw.io** and then **Edit → Paste** in draw.io. This places one scalable image of the selection or drawing. You can also choose **draw.io** under **Save & export** and open or import the saved `.drawio` file. **Copy vector artwork** provides an SVG URL for **Arrange → Insert → Image…**.
 
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
 
@@ -262,11 +262,11 @@ Drops and pastes finish in the order you send them. An import waits for the curr
 
 Imported shaded and hatched ChemDraw curves are editable shapes. Drag them by the fill and right-click for outline and fill options. CDX and CDXML save the native fill settings. Vector export uses a tint or diagonal hatch and reports the approximation.
 
-Use **File → Copy for ChemDraw** (⌘/Ctrl-Alt-C) to copy editable CDXML. It copies the selection, or the whole drawing when nothing is selected. In ChemDraw 18 choose **Edit → Paste Special → MOL/CDXML Text**. Versions with separate paste commands call it **CDXML Text**. To go back, choose **Edit → Copy As → CDXML Text** in ChemDraw and paste onto the Molsketch canvas. The clipboard copy draws wedges or hashes for stereocentres stored only as bond ordering.
+Use **File → Copy → Copy for ChemDraw** (⌘/Ctrl-Alt-C) to copy editable CDXML. It copies the selection, or the whole drawing when nothing is selected. In ChemDraw 18 choose **Edit → Paste Special → MOL/CDXML Text**. Versions with separate paste commands call it **CDXML Text**. To go back, choose **Edit → Copy As → CDXML Text** in ChemDraw and paste onto the Molsketch canvas. The clipboard copy draws wedges or hashes for stereocentres stored only as bond ordering.
 
 Select a linked arrow to copy its complete step as `reactants>agents>products`, including atom maps. An unselected drawing exports one line per linked step, and any standalone molecules get another line. Paste or open reaction SMILES to recreate editable molecules, arrows, separators, roles and pairs at the drawing’s bond length. For a route, paste the lines into **Insert structure…** (⌘/Ctrl-K), choose **Link matching reaction steps**, then preview or insert. Matching uses structure, stereochemistry and atom maps. Ambiguous matches stay separate. Use CDXML or editable SVG to retain the original layout, captions, shared intermediates and enhanced reaction stereochemistry. [Daylight reaction SMILES](https://www.daylight.com/dayhtml/doc/theory/theory.smiles.html#h3.5)
 
-For a step in a longer route, select its arrow and choose **File → RXN → Save selection as RXN**. RXN exchanges a single step’s reactants, products, molecular reagents, stereochemistry, relative geometry within each participant, and atom maps. Import sets a common bond scale and recreates the arrow and separators. Use CDXML or editable SVG to keep captions, arrow styles, and the entire route layout. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
+For a step in a longer route, select its arrow, open **File → Save & export**, choose **RXN**, and click **Save selection as RXN**. RXN exchanges a single step’s reactants, products, molecular reagents, stereochemistry, relative geometry within each participant, and atom maps. Import sets a common bond scale and recreates the arrow and separators. Use CDXML or editable SVG to keep captions, arrow styles, and the entire route layout. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
 
 MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy SMILES** uses CXSMILES for structures with those groups. The Commands snapshot shows group membership. CDX and CDXML exchange atom-level stereo groups on tetrahedral centres with wedge or hash bonds. A native export reports groups divided by separate fragments or abbreviations. The canvas and vector exports show compact stereo labels beside their atoms. ChemDraw imports respect the source visibility setting.
 
