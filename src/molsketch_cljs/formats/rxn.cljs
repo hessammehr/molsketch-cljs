@@ -154,7 +154,7 @@
                                 (mapcat identity groups)) [""])))))
 
 (defn write [document]
-  (let [[step & more] (smiles/steps document)]
+  (let [[step & more] (smiles/chemical-steps document)]
     (require! step "Link a reaction step before saving RXN")
     (require! (not more) "RXN holds one step. Select a step and use Save selection as RXN.")
     (when-let [error (reactions/step-error document step)] (throw (ex-info error {})))

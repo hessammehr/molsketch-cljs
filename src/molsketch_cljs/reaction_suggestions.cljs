@@ -7,11 +7,8 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
-(defn reaction-span [{:keys [kind from to arrow-type line-type head no-go] :as arrow}]
-  (when (and (= kind :arrow) from to
-             (reactions/participant-arrow-types (or arrow-type :normal))
-             (not= :wavy line-type) (not= :none head)
-             (not= :cross no-go) (> (v/distance from to) 1e-8))
+(defn reaction-span [{:keys [from to] :as arrow}]
+  (when (reactions/reaction-shaft? arrow)
     {:endpoints [from to] :roles (reactions/endpoint-roles arrow)}))
 
 (defn shaft [{:keys [control control2 arc beziers] :as arrow}]

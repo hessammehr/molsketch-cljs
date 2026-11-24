@@ -239,7 +239,7 @@
                       [role (when (and (even? (count ids)) (every? nodes ids)) (mapv vec (partition 2 ids)))])
         model (into {:id (:id step)} (concat (for [[roles reader] readers role roles]
                                                [role (mapv reader (native-ids step role))]) annotations))]
-    (when (and (seq (:arrows model)) (or (seq (:reactants model)) (seq (:products model)))
+    (when (and (seq (:arrows model)) (m/step-assigned? model)
                (every? some? (vals model)) (every? #(every? some? %) (vals (dissoc model :id))))
       model)))
 
@@ -674,7 +674,10 @@
        (empty? (reactions/mapped-pairs step))))
 
 (defn read-schemes [tree document free-arrows]
-  (when-let [schemes (seq (filter #(= 0x800d (:tag %)) (source/objects tree)))]
+  (when-let [schemes (let [objects (source/objects tree)
+                          schemes (filter #(= 0x800d (:tag %)) objects)]
+                      (when (or (seq schemes) (some #(tag-suffix % routes/tag-prefix) objects))
+                        schemes))]
     (let [index (project tree document)
           native-retros (into #{} (keep (fn [{:keys [id children]}]
                                           (when (some #(= "" (tag-suffix % retro-roles-tag)) children)

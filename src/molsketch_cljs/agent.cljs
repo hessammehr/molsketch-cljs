@@ -370,7 +370,7 @@
    "stereochemistry" [:items :show]
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
-   "caption" [:id :pos :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
+   "caption" [:id :pos :arrow :side :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "match-caption-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
@@ -639,8 +639,20 @@
         (-> context (assoc :document document :selection selection)
             (bind-id id :bonds attachment)))
       "caption" (let [object-id (m/next-id document)
-                      caption (caption-properties {:kind :text :pos (point (:pos command))} command)]
-                  (-> context (assoc-in [:document :objects object-id] caption)
+                      arrow (when-let [target (:arrow command)] (reference context :objects target))
+                      condition (when arrow (reaction-geometry/condition-target document arrow))
+                      _ (require! (if arrow (and condition (not (contains? command :pos)))
+                                                 (not (contains? command :side)))
+                                  "Place a caption at pos or above or below a reaction arrow")
+                      side (when condition (choice (:side command "above") #{:above :below} "condition side"))
+                      fresh (if condition {:kind :text :text-anchor "middle" :formula-format? true}
+                                {:kind :text :pos (point (:pos command))})
+                      caption (caption-properties fresh command)
+                      caption (if condition (reaction-geometry/place-condition document arrow side caption nil) caption)
+                      document (assoc-in document [:objects object-id] caption)
+                      document (if condition (reaction-geometry/add-caption-condition document (assoc condition :side side) object-id)
+                                   document)]
+                  (-> context (assoc :document document)
                       (bind-id id :objects object-id)))
       "set-caption" (let [object-id (reference context :objects id)
                           caption (get-in document [:objects object-id])]

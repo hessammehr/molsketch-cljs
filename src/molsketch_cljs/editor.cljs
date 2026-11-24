@@ -3156,7 +3156,7 @@
         linked (or linked new-link)
         preview (cond
                   (or curve-error (:error new-link)) base
-                  new-link (assoc-in base [:objects id] (:arrow new-link))
+                  new-link (:document new-link)
                   :else (or (:document linked)
                             (reaction-geometry/update-arrow (mechanism-arrows/remember-electron-sites base updated)
                                                             id updated follow?)))]
@@ -4046,7 +4046,8 @@
         link (if caption (reaction-geometry/linked-caption doc caption)
                  (reaction-geometry/linked-reagent doc item))]
     (if link
-      (assoc (commit state (reaction-geometry/remove-condition doc link))
+      (assoc (commit state (-> (reaction-geometry/remove-condition doc link)
+                               (m/map-scheme-steps #(when (m/step-assigned? %) %))))
              :message (if caption "Reaction condition unlinked" "Reaction reagent unlinked"))
       state)))
 
@@ -4141,7 +4142,7 @@
                   (not blank?)
                   (cond-> (if definition (alternatives/update-title base definition object)
                               (reactions/replace-caption base id object))
-                    (and condition (not existing?)) (update-in (conj step side) (fnil conj []) {:object id})
+                    (and condition (not existing?)) (reaction-geometry/add-caption-condition condition id)
                     (and original-side (not= side original-side))
                     (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))
                         (update-in (conj step side) (fnil conj []) entry))))]

@@ -81,6 +81,8 @@
 
 (defn steps [document] (mapcat val (sort-by key (:schemes document))))
 
+(defn chemical-steps [document] (filter m/step-participants? (steps document)))
+
 (defn selection-document [document selection]
   (let [selection (m/expand-selection document selection)
         selected (filter (fn [step] (some #(selection [:objects %]) (:arrows step))) (steps document))]
@@ -230,7 +232,7 @@
         (.then #(str/join ">" %)))))
 
 (defn write [document]
-  (if-let [records (seq (steps document))]
+  (if-let [records (seq (chemical-steps document))]
     (let [standalone (set/difference (set (keys (:nodes document))) (set (mapcat m/step-atoms records)))
           lines (cond-> (mapv (fn [step] (.then (js/Promise.resolve step) #(write-step document %))) records)
                   (seq standalone) (conj (.then (js/Promise.resolve (molecule-doc document standalone)) chemistry/export-smiles)))]
@@ -238,7 +240,7 @@
     (chemistry/export-smiles document)))
 
 (defn warnings [document]
-  (let [records (steps document)]
+  (let [records (chemical-steps document)]
     (cond-> (vec (chemistry/smiles-warnings document))
       (seq records) (conj "Reaction SMILES omits drawing geometry, captions and the distinction between manual and automatic pairs.")
       (> (count records) 1) (conj "Reaction SMILES stores separate steps. Use Link matching reaction steps when inserting a route.")

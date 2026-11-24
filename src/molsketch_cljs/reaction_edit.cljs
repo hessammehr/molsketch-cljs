@@ -49,7 +49,7 @@
 (defn blank-step [arrow] (reactions/normalize-step {:arrows [arrow]}))
 
 (defn unassigned? [step]
-  (and (nil? (:id step)) (not-any? (comp seq step) (remove #{:arrows} reactions/roles))))
+  (and (= 1 (count (:arrows step))) (not (m/step-participants? step))))
 
 (defn suggest-roles [{:keys [steps scope active] :as draft}]
   (let [unassigned (filter unassigned? steps)]
@@ -59,7 +59,7 @@
             proposals (suggestions/propose document (or scope (m/all-items document)) steps)
             accepted (mapv (fn [step proposal] (when (unassigned? step) proposal)) steps proposals)
             n (count (filter some? accepted))
-            updated (mapv merge steps accepted)
+            updated (mapv (fn [step roles] (if roles (reactions/assign-step-roles step roles) step)) steps accepted)
             complete? (= n (count unassigned))
             order? (and complete? (= n (count steps)))
             ordered (if order? (suggestions/sequence-order updated) updated)]
@@ -191,10 +191,16 @@
                  :suggestion "New steps join the existing scheme. Enter applies the scheme."))))
     draft))
 
+(defn- annotated-arrow [document id]
+  (when-let [{:keys [steps active] :as link} (reactions/unlinkable-step document id)]
+    (let [step (steps active)]
+      (when (and (= [id] (:arrows step)) (= 1 (count steps)) (not (m/step-participants? step)))
+        (assoc link :step step)))))
+
 (defn linkable-arrow? [document id]
   (let [arrow (get-in document [:objects id])]
     (and (suggestions/reaction-span arrow) (empty? (:anchors arrow))
-         (nil? (reactions/linked-step document id)))))
+         (or (nil? (reactions/linked-step document id)) (some? (annotated-arrow document id))))))
 
 (defn direct-link-context [document]
   (let [boxes (geometry/participant-boxes document)]
@@ -224,16 +230,25 @@
     (= tail head) {:error "Choose a different molecule at each arrow end"}
     :else
     (let [arrow (m/fit-arrow-ends (get-in document [:objects id])
-                                 (mapv #(v/box-center (boxes %)) [tail head]))]
-      (preview-direct-link document context id arrow tail head))))
+                                 (mapv #(v/box-center (boxes %)) [tail head]))
+          {:keys [arrow error] :as link} (preview-direct-link document context id arrow tail head)]
+      (if error
+        link
+        (let [updated (geometry/update-arrow document id arrow true)
+              step (:step (annotated-arrow document id))
+              carried (for [side m/reaction-condition-roles {:keys [object atoms]} (get step side)]
+                        {:kind side :item (or object atoms)
+                         :box (drawing/bounds updated atoms (when object [object]))})]
+          (-> link (assoc :document updated) (update :highlights into carried)))))))
 
-(defn apply-direct-link [document id {:keys [arrow roles]}]
-  (let [document (assoc-in document [:objects id] arrow)
-        step (reactions/normalize-step (assoc roles :arrows [id]))
+(defn apply-direct-link [document id {:keys [arrow roles] positioned :document}]
+  (let [{previous-scheme :scheme previous :step} (annotated-arrow document id)
+        document (or positioned (assoc-in document [:objects id] arrow))
+        step (-> previous (reactions/assign-step-roles roles) (assoc :arrows [id]) reactions/normalize-step)
         step (cond-> step (reactions/single-participant-arrow document step) (assoc :follow-participants? true))
         {:keys [scheme steps attachment-warning]}
         (attach-inferred {:base document :steps [step] :active 0})]
-    {:document (reactions/apply-draft document scheme steps) :attachment-warning attachment-warning}))
+    {:document (reactions/apply-draft document (or scheme previous-scheme) steps) :attachment-warning attachment-warning}))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]
   (assoc draft :steps

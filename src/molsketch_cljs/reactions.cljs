@@ -33,6 +33,12 @@
 
 (defn normalize-step [step] (merge (zipmap roles (repeat [])) step))
 
+(defn assign-step-roles [step roles]
+  (let [assigned (set (mapcat #(get step %) m/reaction-condition-roles))]
+    (reduce (fn [updated side]
+              (assoc updated side (into (get step side []) (remove assigned) (get roles side))))
+            (merge step roles) m/reaction-condition-roles)))
+
 (defn- linked-steps [document arrow]
   (for [[scheme steps] (sort-by key (:schemes document))
         [index step] (map-indexed vector steps)
@@ -68,6 +74,12 @@
                         (into #{} (mapcat step-items) (if (= scope :route) steps [(steps active)])))))
 
 (def participant-arrow-types #{:normal :equilibrium :retrosynthetic})
+
+(defn reaction-shaft? [{:keys [kind from to arrow-type line-type head no-go]}]
+  (and (= kind :arrow) from to
+       (participant-arrow-types (or arrow-type :normal))
+       (not= :wavy line-type) (not= :none head)
+       (not= :cross no-go) (> (v/distance from to) 1e-8)))
 
 (defn retrosynthetic? [arrow] (= :retrosynthetic (:arrow-type arrow)))
 
@@ -127,18 +139,19 @@
 (defn condition-object? [{:keys [kind pos]}]
   (and (#{:text :plus} kind) (some? pos)))
 
-(defn step-error [document step]
+(defn step-error [document step & [allow-conditions?]]
   (let [[left right :as atoms] (atom-roles step)]
     (cond
       (not (and (seq (:arrows step)) (every? #(step-arrow? document %) (:arrows step))))
       "Choose a reaction arrow"
-      (not (or (seq left) (seq right))) "Choose a reactant or product"
+      (not (or (seq left) (seq right) (and allow-conditions? (m/step-assigned? step))))
+      "Choose a reactant or product"
       (seq (set/intersection left right)) "A molecule can only be on one side of a step"
       (not (every? #(valid-pair? atoms %) (mapcat step m/reaction-map-roles)))
       "Map each reactant atom to a product atom")))
 
 (defn authored-step-error [document step]
-  (or (step-error document step)
+  (or (step-error document step true)
       (when (some (set (:arrows step)) (keep :object (mapcat step m/reaction-condition-roles)))
         "A step’s arrow cannot also be its condition")))
 
@@ -320,5 +333,10 @@
                             [index previous] (map-indexed vector steps) :when (= arrows (:arrows previous))]
                         [scheme-id index (:id previous)]))]
     (if-let [[scheme-id index id] linked]
-      (assoc-in document [:schemes scheme-id index] (assoc (merge (get-in document [:schemes scheme-id index]) step) :id id))
+      (update-in document [:schemes scheme-id index]
+                 (fn [previous]
+                   (assoc (if (m/step-participants? previous)
+                            (merge previous step)
+                            (assign-step-roles previous step))
+                          :id id)))
       (first (save-scheme document nil [step])))))

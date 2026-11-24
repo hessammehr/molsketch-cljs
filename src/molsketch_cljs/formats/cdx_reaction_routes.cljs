@@ -69,7 +69,7 @@
                (= (count roles) (count lists))
                (every? vector? lists)
                (seq (:arrows step))
-               (or (seq (:reactants step)) (seq (:products step)))
+               (m/step-assigned? step)
                (every? some? (concat (m/step-atoms step) (m/step-objects step))))
       {:total total :scheme scheme :rank rank :step step})))
 
@@ -227,9 +227,14 @@
         native (filterv #(some known (:arrows %)) native-steps)
         keyed (group-by :arrows native)
         damaged? (not= (frequencies saved) (frequencies (map :arrows native)))
-        duplicated? (some #(next %) (vals keyed))]
+        duplicated? (some #(next %) (vals keyed))
+        ;; ChemDraw drops the entire step table for arrows with only conditions.
+        missing (remove keyed saved)
+        annotated (into #{} (keep (fn [{:keys [step]}]
+                                    (when-not (m/step-participants? step) (:arrows step)))) recorded)
+        annotation-loss? (and (seq missing) (every? annotated missing))]
     ;; Keep native role and atom-map edits whenever the original arrow owners can be matched.
-    (when (and (or (seq models) (seq free-steps)) (seq recorded) (every? some? recorded)
+    (when (and (or annotation-loss? (seq models) (seq free-steps)) (seq recorded) (every? some? recorded)
                (every? #(= (count recorded) (:total %)) recorded)
                (apply distinct? (mapcat identity saved))
                (every? (fn [entries]
@@ -252,13 +257,13 @@
                                                           (restore-reagents models keyed recorded))]
         (cond
           (and intact? (or damaged? (not= saved-routes native-routes))
-               (or (not damaged?) restore-all? (seq collapsed)))
+               (or (not damaged?) restore-all? (seq collapsed) annotation-loss?))
           (let [occupied (into (or substituted #{}) (map :id) native)
                 remaining (into {} (keep (fn [[scheme steps]]
                                            (when-let [steps (not-empty (filterv #(not (occupied (:id %))) steps))]
                                              [scheme steps]))) models)
                 fresh (volatile! (m/next-id (assoc document :schemes models)))
-                recovered (if (and (seq collapsed) (not restore-all?))
+                recovered (if (and (seq collapsed) (not (or restore-all? annotation-loss?)))
                             (filter #(let [arrows (get-in % [:step :arrows])]
                                        (or (keyed arrows) (collapsed arrows))) recorded)
                             recorded)

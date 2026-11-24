@@ -331,11 +331,26 @@
     [[:schemes scheme index] step]))
 
 (defn condition-target [document arrow-id]
-  (let [{:keys [from to]} (get-in document [:objects arrow-id])]
+  (let [{:keys [from to anchors] :as arrow} (get-in document [:objects arrow-id])]
     (when (and from to (> (v/distance from to) 1e-8))
       (let [[[path step] & others] (filter #(some #{arrow-id} (:arrows (second %))) (condition-steps document))]
-        (when (and (nil? others) (= [arrow-id] (:arrows step)))
-          {:arrow arrow-id :step path :side :above})))))
+        (when (and (nil? others)
+                   (if step (= [arrow-id] (:arrows step))
+                       (and (empty? anchors) (reactions/reaction-shaft? arrow))))
+          (cond-> {:arrow arrow-id :side :above} path (assoc :step path)))))))
+
+(defn add-caption-condition [document {:keys [arrow step side]} id]
+  (let [entry {:object id}]
+    (if step
+      (update-in document (conj step side) (fnil conj []) entry)
+      (reactions/apply-draft document nil [{:arrows [arrow] side [entry]}]))))
+
+(defn- condition-shaft [document step]
+  (or (reactions/single-participant-arrow document step)
+      (let [[id & others] (:arrows step)
+            arrow (get-in document [:objects id])]
+        (when (and (nil? others) (empty? (:anchors arrow)) (reactions/reaction-shaft? arrow))
+          id))))
 
 (defn- project-condition [document frame {:keys [object atoms]}]
   (projected-box frame (drawing/bounds document atoms (when object [object]))))
@@ -390,7 +405,7 @@
                        (every? #(or (= :bonds (first %)) (@selected %)) items))))]
     (reduce
      (fn [document [path step]]
-       (let [id (reactions/single-participant-arrow before step)
+       (let [id (condition-shaft before step)
              item [:objects id]
              original (get-in before item)
              arrow (get-in document item)]
@@ -499,7 +514,7 @@
       (let [steps (condition-steps document)
             uses (frequencies (mapcat (comp :arrows second) steps))
             targets (vec (for [[path step] steps
-                               :let [id (reactions/single-participant-arrow document step)]
+                               :let [id (condition-shaft document step)]
                                :when (= 1 (uses id))
                                :let [arrow (get-in document [:objects id])
                                      frame (arrow-frame document arrow)]
@@ -533,7 +548,8 @@
           placed (if object
                    (update-in document [:objects object] #(place-condition document arrow side % object))
                    (place-condition-artwork document arrow side objects (set atoms)))]
-      (update-in placed (conj destination-path side) (fnil into []) (or entries [entry])))))
+      (-> (update-in placed (conj destination-path side) (fnil into []) (or entries [entry]))
+          (m/map-scheme-steps #(when (m/step-assigned? %) %))))))
 
 (defn move-condition [document entry arrow side]
   (let [steps (condition-steps document)

@@ -2780,6 +2780,28 @@
     (is (empty? (:groups result)))
     (is (= [11 12 13] (vec (sort (source/references (first (native-steps tree)))))))))
 
+(deftest restore-a-caption-only-step-after-chemdraw-drops-its-step-table
+  (let [base "test/fixtures/native/arrow-first-condition."
+        tree (cdx/read (js/Uint8Array. (fs/readFileSync (str base "cdx"))))]
+    (is (empty? (native-steps tree)))
+    (doseq [document [(chemdraw/read tree) (cdxml/read (fs/readFileSync (str base "cdxml") "utf8"))]]
+      (let [[step :as steps] (vec (reaction-smiles/steps document))
+            [arrow] (:arrows step)
+            [{caption :object}] (:above step)
+            selection #{[:objects arrow]}
+            shrunk (arrange/scale document selection 0.4 nil)
+            reversed (arrange/rotate document selection 180 nil)]
+        (is (= 1 (count steps)))
+        (is (empty? (reaction-smiles/chemical-steps document)))
+        (is (= :arrow (get-in document [:objects arrow :kind])))
+        (is (= "K2CO3" (get-in document [:objects caption :text])))
+        (is (edit/linkable-arrow? document arrow))
+        (is (< (last (drawing/bounds shrunk [] [caption]))
+               (second (drawing/bounds shrunk [] [arrow]))))
+        (is (= [{:object caption}] (:below (first (reaction-smiles/steps reversed)))))
+        (is (= steps (reaction-smiles/steps (cdxml/read (cdxml/write document)))))
+        (is (empty? (:schemes (m/delete-selection document #{[:objects caption]}))))))))
+
 (deftest reference-schemes-are-editable-with-the-original-native-data-retained
   (when-let [filename (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
     (let [tree (cdx/read (js/Uint8Array. (fs/readFileSync filename)))

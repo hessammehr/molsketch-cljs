@@ -232,6 +232,11 @@
 (def reaction-condition-roles [:above :below])
 (def reaction-map-roles [:atom-map :manual-map :auto-map])
 
+(defn step-participants? [step] (some #(seq (get step %)) reaction-molecule-roles))
+
+(defn step-assigned? [step]
+  (or (step-participants? step) (some #(seq (get step %)) reaction-condition-roles)))
+
 (defn step-atoms [step]
   (concat (mapcat identity (mapcat step reaction-molecule-roles))
           (mapcat :atoms (mapcat step reaction-condition-roles))
@@ -271,7 +276,7 @@
                             (cond-> step (contains? step :pluses) (update :pluses #(filterv (:objects document) %)))
                             reaction-condition-roles)
                     step)]
-         (when (and (step-present? document step)
+         (when (and (step-assigned? step) (step-present? document step)
                     (every? intact? (mapcat step reaction-molecule-roles))
                     (or copy? (every? condition-present? (mapcat step reaction-condition-roles))))
            step))))))
@@ -306,7 +311,7 @@
          (let [step (reduce (fn [step [roles f]] (reduce #(update %1 %2 f) step roles)) previous roles)
                left (set (mapcat identity (:reactants step)))
                right (set (mapcat identity (:products step)))]
-           (when (and (seq (:arrows step))
+           (when (and (seq (:arrows step)) (step-assigned? step)
                       (every? #(or (empty? (get previous %)) (seq (get step %))) reaction-molecule-roles)
                       (empty? (set/intersection left right)))
              step)))))))

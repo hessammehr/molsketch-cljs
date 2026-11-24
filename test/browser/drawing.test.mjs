@@ -34069,6 +34069,135 @@ test("warn about parallel arrows in ChemDraw exports while preserving the two dr
   }
 });
 
+test("add a condition before drawing the molecules and carry it into the linked step", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const save = (format, stage) => saveChainFixture(page, tools, `arrow-first-${stage}`, format);
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const middle = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const caption = canvas.getByText("K2CO3", { exact: true });
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const add = page.getByRole("button", { name: "Add condition…", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const status = page.getByRole("status");
+  const origin = () => caption.evaluate(text => [text.getAttribute("x"), text.getAttribute("y")]);
+  function checkStep(buffer, linked) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const [step, extra] = Array.from(xml.getElementsByTagName("step"));
+    assert.ok(step);
+    assert.equal(extra, undefined);
+    const caption = Array.from(xml.getElementsByTagName("t")).find(node => node.textContent === "K2CO3");
+    assert.ok(caption);
+    assert.equal(step.getAttribute("ReactionStepObjectsAboveArrow"), caption.getAttribute("id"));
+    assert.equal(Boolean(step.getAttribute("ReactionStepReactants")), linked);
+    assert.equal(Boolean(step.getAttribute("ReactionStepProducts")), linked);
+    assert.equal(step.getAttribute("ReactionStepArrows"), xml.getElementsByTagName("arrow")[0].getAttribute("id"));
+  }
+  async function reopen(file) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await caption.waitFor();
+  }
+
+  await tool("Arrow");
+  await click(465, 295);
+  await tool("Select");
+  await page.mouse.click(...await middle());
+  await add.click();
+  await entry.fill("K2CO3");
+  await canvas.locator("[data-caption-placement-preview]").waitFor();
+  assert.equal(await caption.count(), 0);
+  await screenshot(page, "arrow-first-condition-draft.png");
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await caption.count(), 0);
+  await page.mouse.move(...await middle());
+  await canvas.press("t");
+  await entry.fill("K2CO3");
+  await entry.press("Enter");
+  await caption.waitFor();
+  await tool("Select");
+  const originalShaft = await shaft.getAttribute("d");
+  const originalCaption = await origin();
+  const [x, y] = await middle();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 38, y + 35, { steps: 4 });
+  await page.mouse.up();
+  assert.notDeepEqual(await origin(), originalCaption);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), originalShaft);
+  assert.deepEqual(await origin(), originalCaption);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format, "caption");
+    await reopen(saved);
+    checkStep((await save("cdxml", `caption-reopened-${format}`)).buffer, false);
+  }
+
+  const arrow = await middle();
+  const box = await canvas.boundingBox();
+  const aimProduct = [arrow[0] + 205, arrow[1]];
+  const aimReactant = [arrow[0] - 205, arrow[1]];
+  assert.ok(aimReactant[0] > box.x && aimProduct[0] < box.x + box.width);
+  await tool("Ring");
+  await page.mouse.click(...aimReactant);
+  await tool("Benzene");
+  await page.mouse.click(...aimProduct);
+  await countBonds(12);
+  await tool("Select");
+  await page.mouse.click(...await middle());
+  const handle = canvas.locator('[data-arrow-handle=":to"]');
+  const tip = await handle.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.keyboard.down("Control");
+  await page.mouse.move(...tip);
+  await page.mouse.down();
+  await page.mouse.move(...aimProduct, { steps: 6 });
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await canvas.locator('[data-arrow-condition="above"]').waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  checkStep((await save("cdxml", "link-undone")).buffer, false);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal((await save("smiles", "linked")).buffer.toString().trim(), "C1CCCCC1>>c1ccccc1");
+  await screenshot(page, "arrow-first-linked.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format, "linked");
+    await reopen(saved);
+    checkStep((await save("cdxml", `linked-reopened-${format}`)).buffer, true);
+  }
+
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const [id] = snapshot.schemes[0].steps[0].arrows;
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "caption", text: "Heat", arrow: id, side: "below" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  const heat = canvas.getByText("Heat", { exact: true });
+  assert.equal(await heat.count(), 0);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await heat.waitFor();
+  assert.ok((await heat.boundingBox()).y > (await middle())[1]);
+  await canvas.press("ControlOrMeta+z");
+  await heat.waitFor({ state: "detached" });
+});
+
 test("link an existing free arrow by dragging its endpoint", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -38057,7 +38186,7 @@ test("transform just the selected reaction arrow and carry its conditions", asyn
     await selectArrow();
     await tools.getByText("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection").selectOption("flip-y");
-    await page.getByText("Selection arranged", { exact: true }).waitFor();
+    await page.getByText("Selection reflected", { exact: true }).waitFor();
   };
   await flip();
   const reflected = await center(firstCaption);
