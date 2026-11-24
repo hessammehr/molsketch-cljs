@@ -1761,9 +1761,9 @@
     (cond-> rooms (< end floor) (conj [end floor]))))
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork
-                              {:keys [compact-widths minimum-height allow-field-overlap?] :or {minimum-height 76}}]
-  (let [gap 6
-        widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
+                              {:keys [compact-widths minimum-height allow-field-overlap? gap]
+                               :or {minimum-height 76 gap 6}}]
+  (let [widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
         bottom-limit (- canvas-height gap)
         [left top right bottom] field
@@ -2510,20 +2510,36 @@
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
-(defn- inspector-style [{:keys [view size]} base preview items]
+(defn- artwork-formatting-style [{:keys [view size]} document items width height minimum-height & [gap]]
   (let [[canvas-width canvas-height] size
-        {:keys [x y zoom]} view
-        to-screen #(mapv (fn [value origin] (* zoom (- value origin))) % [x y x y])
-        [left top right :as target] (to-screen (arrange/bounds base items))
-        width (min 330 (- canvas-width 12))
-        height (min 320 (- canvas-height 12))
-        left (if (< (+ left right) canvas-width) (- canvas-width width 6) 6)
-        top (max 6 (min top (- canvas-height height 6)))
-        positioned (clear-inline-controls size {:left left :top top :max-height (- canvas-height 12)}
-                     [width height] target (mapv to-screen (inline-control-boxes (or preview base) nil))
-                     {:compact-widths [264 216 164 112] :minimum-height 136})]
-    (if (:max-width positioned) positioned
-      (assoc positioned :max-height (- canvas-height top 6)))))
+        screen (partial screen-ink-box view)
+        [left _ right bottom :as target] (screen (arrange/bounds document items))
+        gap (or gap 6)
+        width (min width (max 0 (- canvas-width (* 2 gap))))
+        height (min height (max 0 (- canvas-height (* 2 gap))))
+        preferred {:left (max gap (min (/ (- (+ left right) width) 2) (- canvas-width width gap)))
+                   :top (max gap (min (+ bottom (inc gap)) (- canvas-height height gap)))
+                   :max-height height}
+        layout (clear-inline-controls size preferred [width height] target
+                                      (mapv screen (inline-control-boxes document nil))
+                                      {:minimum-height minimum-height :gap gap})]
+    (assoc layout :width (:max-width layout width))))
+
+(defn- focus-inline-button! [app-state edit-key event]
+  ;; WebKit can leave focus outside the form after a button click.
+  (when (edit-key @app-state)
+    (when-let [button (.closest (.-target event) "button")]
+      (.focus button #js {:preventScroll true}))))
+
+(defn- inline-toolbar-navigation! [event]
+  (when-let [step ({"ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
+    (let [target (.-target event)]
+      (when-let [toolbar (.closest target "[role=toolbar]")]
+        (let [buttons (vec (array-seq (.querySelectorAll toolbar "button:not([disabled])")))
+              index (first (keep-indexed #(when (identical? %2 target) %1) buttons))]
+          (when (some? index)
+            (.preventDefault event)
+            (.focus (buttons (mod (+ index step) (count buttons))))))))))
 
 (defn- selected-bond-settings [{:keys [app-state id-prefix] :as session}
                                {:keys [ids base fields error-field order double-ids initial-side shown-side]}]
@@ -2555,28 +2571,17 @@
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2])})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [view size]} {:keys [id ids anchor base preview panel error]}]
-  (let [[width height] size
-        screen (partial screen-ink-box view)
-        document (or preview base)
-        targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
-        [left _ right bottom :as target] (screen (arrange/bounds document targets))
-        toolbar-width (min (if (= panel :settings) 318 266) (max 0 (- width 12)))
-        toolbar-height (if (< toolbar-width 264) 72 40)
-        panel-height (min (max 0 (- height 12))
-                          (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0)))
-        preferred {:left (max 6 (min (/ (- (+ left right) toolbar-width) 2) (- width toolbar-width 6)))
-                   :top (max 6 (min (+ bottom 7) (- height panel-height 6)))
-                   :max-height panel-height}
-        layout (clear-inline-controls size preferred [toolbar-width panel-height] target
-                                      (mapv screen (inline-control-boxes document nil))
-                                      {:minimum-height (case panel :settings 126 :strokes 90 :positions 74 toolbar-height)})]
-    (assoc layout :width (:max-width layout toolbar-width))))
+(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]}]
+  (let [targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
+        toolbar-width (if (= panel :settings) 318 266)
+        toolbar-height (if (< (first size) 276) 72 40)
+        panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))]
+    (artwork-formatting-style state (or preview base) targets toolbar-width panel-height
+                          (case panel :settings 126 :strokes 90 :positions 74 toolbar-height))))
 
 (defn- bond-editor-keys! [session change! side? event]
   (let [key (.-key event)
         target (.-target event)
-        form (.-currentTarget event)
         typing? (#{"INPUT" "SELECT"} (.-tagName target))
         command? (or (.-ctrlKey event) (.-metaKey event) (.-altKey event))]
     (.stopPropagation event)
@@ -2592,12 +2597,7 @@
         (do (.preventDefault event)
             (change! :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
 
-        (and (#{"ArrowLeft" "ArrowRight"} key) (.closest target ".bond-toolbar"))
-        (let [buttons (vec (array-seq (.querySelectorAll form ".bond-toolbar button:not([disabled])")))
-              index (first (keep-indexed #(when (identical? %2 target) %1) buttons))]
-          (when (some? index)
-            (.preventDefault event)
-            (.focus (buttons (mod (+ index (if (= key "ArrowLeft") -1 1)) (count buttons))))))))))
+        :else (inline-toolbar-navigation! event)))))
 
 (defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field]} displays]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
@@ -2671,12 +2671,8 @@
       :on-key-down #(bond-editor-keys! session change! side? %)}
      [:div.inline-text-tools.bond-tools
       {:style (bond-toolbar-style @app-state edit)
-       :on-click (fn [event]
-                   ;; WebKit can leave focus outside the form after a button click.
-                   (when (:bond-edit @app-state)
-                     (when-let [button (.closest (.-target event) "button")]
-                       (.focus button #js {:preventScroll true}))))}
-      [:div.caption-controls.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
+       :on-click #(focus-inline-button! app-state :bond-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
          ^{:key n}
          [:button {:type "button" :aria-label label :title (str label " · " n)
@@ -2727,6 +2723,18 @@
    [:retrosynthetic "Retrosynthesis"] [:fishhook "Fishhook"] [:no-go "No reaction"]
    [:none "Line"] [:wavy "Wavy line"]])
 
+(def ^:private arrow-icon-style
+  (assoc m/reference-style :color "currentColor" :line-width 1.3
+         :head-width 4.6 :head-length 8.2 :head-center 7.1))
+
+(def ^:private arrow-shaft-styles [[:solid "Solid"] [:dash "Dashed"] [:bold "Bold"] [:wavy "Wavy"]])
+(def ^:private arrow-head-fills [[:solid "Solid"] [:hollow "Hollow"] [:open "Open"]])
+
+(defn- arrow-appearance-icon [type properties]
+  (let [shape (when (= :fishhook type) :circular)]
+    [:svg.arrow-preview {:viewBox "0 -5 52 28" :aria-hidden true :focusable "false"}
+     (arrows/render (merge (editor/arrow-sample type shape nil) properties) arrow-icon-style)]))
+
 (defn arrow-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
    [:select {:aria-label label :value (name value) :auto-focus (= field :head)
@@ -2738,47 +2746,106 @@
    [:input {:type "number" :step "any" :required true :value value
             :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]])
 
-(defn arrow-editor [{:keys [app-state] :as session} {:keys [id base styled preview fields error type-options]}]
-  (let [arrow-type (get-in (or styled base) [:objects id :arrow-type] :normal)]
-    [:form.atom-editor.arrow-editor.artwork-inspector {:role "dialog" :aria-label "Edit arrow"
-                                    :style (inspector-style @app-state base preview [[:objects id]])
-                                    :on-submit #(do (.preventDefault %) (finish-arrow! session true))
-                                    :on-key-down #(do (.stopPropagation %)
-                                                      (when (= "Escape" (.-key %))
-                                                        (.preventDefault %) (finish-arrow! session false)))}
-     [:div.atom-editor-heading
-      [:strong "Edit arrow"]
-      (when (next type-options)
-        [:select.arrow-type-choice {:aria-label "Arrow style" :title "Arrow style" :value (name arrow-type)
-                                    :on-change #(swap! app-state editor/preview-arrow-type (keyword (.. % -target -value)))}
-         (for [[choice label] arrow-type-labels :when (type-options choice)]
-           ^{:key choice} [:option {:value (name choice)} label])])]
-     [:div.inspector-fields
+(defn- arrow-editor-settings [session arrow-type fields]
+  [:div.atom-label-settings.arrow-settings
+   [:div.atom-properties
+    (when-not (= :retrosynthetic arrow-type)
+      [:<>
+       [arrow-choice session :head "Head" (:head fields) arrowheads]
+       [arrow-choice session :tail "Tail" (:tail fields) arrowheads]
+       [arrow-choice session :head-type "Arrowhead fill" (:head-type fields) arrow-head-fills]])
+    [arrow-choice session :line-type "Shaft" (:line-type fields) arrow-shaft-styles]
+    [arrow-dimension session :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)") (:line-width fields)]
+    [arrow-choice session :no-go "No-reaction mark" (:no-go fields) [[:none "None"] [:cross "Cross"] [:hash "Double slash"]]]
+    (when (:path-kind fields)
+      [arrow-choice session :path-kind "Curve controls" (:path-kind fields)
+       [[:bend "Bend handle"] [:bezier "Bézier handles"]]])
+    (when (:equilibrium-ratio fields) [arrow-dimension session :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
+    (when (:shaft-spacing fields) [arrow-dimension session :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
+   (when (:head-length fields)
+     [:details.arrow-dimensions
+      [:summary "Arrowhead dimensions"]
       [:div.atom-properties
-       (when-not (= :retrosynthetic arrow-type)
-         [:<>
-          [arrow-choice session :head "Head" (:head fields) arrowheads]
-          [arrow-choice session :tail "Tail" (:tail fields) arrowheads]
-          [arrow-choice session :head-type "Arrowhead fill" (:head-type fields) [[:solid "Solid"] [:hollow "Hollow"] [:open "Open"]]]])
-       [arrow-choice session :line-type "Shaft" (:line-type fields) [[:solid "Solid"] [:dash "Dashed"] [:bold "Bold"] [:wavy "Wavy"]]]
-       [arrow-dimension session :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)") (:line-width fields)]
-       [arrow-choice session :no-go "No-reaction mark" (:no-go fields) [[:none "None"] [:cross "Cross"] [:hash "Double slash"]]]
-       (when (:path-kind fields)
-         [arrow-choice session :path-kind "Curve controls" (:path-kind fields)
-          [[:bend "Bend handle"] [:bezier "Bézier handles"]]])
-       (when (:equilibrium-ratio fields) [arrow-dimension session :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
-       (when (:shaft-spacing fields) [arrow-dimension session :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
-      (when (:head-length fields)
-        [:details.arrow-dimensions
-         [:summary "Arrowhead dimensions"]
-         [:div.atom-properties
-          [arrow-dimension session :head-length "Head length (pt)" (:head-length fields)]
-          (when (:head-center fields) [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)])
-          (when (:head-width fields) [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)])]])
-      (when error [:p.atom-error {:role "alert"} error])]
-     [:div.atom-actions
-      [:button {:type "button" :title "Esc" :on-click #(finish-arrow! session false)} "Cancel"]
-      [:button {:type "submit" :title "Enter" :disabled (boolean error)} "Apply"]]]))
+       [arrow-dimension session :head-length "Head length (pt)" (:head-length fields)]
+       (when (:head-center fields) [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)])
+       (when (:head-width fields) [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)])]])])
+
+(defn- arrow-edit-options [name options current preview-icon change!]
+  [:div.caption-controls.arrow-edit-options {:role "group" :aria-label name}
+   (for [[choice label] options]
+     ^{:key choice}
+     [:button {:type "button" :aria-label label :title label :aria-pressed (= current choice)
+               :on-click #(change! choice)}
+      (preview-icon choice)])])
+
+(defn arrow-editor [{:keys [app-state] :as session} {:keys [id base styled preview fields panel error type-options]}]
+  (let [state @app-state
+        short? (< (second (:size state)) 240)
+        document (or preview styled base)
+        arrow-type (get-in document [:objects id :arrow-type] :normal)
+        {:keys [head head-type line-type]} fields
+        barb? (and (not= :retrosynthetic arrow-type) (#{:half-left :half-right} head))
+        toolbar-width (if barb? 234 202)
+        width (case panel
+                :settings 318
+                :types (max toolbar-width (+ 10 (* 36 (count type-options))))
+                :heads 274
+                toolbar-width)
+        height (+ 40 (case panel :settings 260 nil 0 42) (if error 52 0))
+        minimum-height (case panel
+                         :settings (if short? 74 126)
+                         nil 40
+                         69)
+        layout (artwork-formatting-style state document [[:objects id]] width height
+                                         minimum-height (when (and short? panel) 4))
+        toggle! #(swap! app-state update-in [:arrow-edit :panel] (fn [current] (when (not= current %) %)))
+        change! #(swap! app-state editor/preview-arrow %1 %2)
+        shaft-icon #(arrow-appearance-icon :none {:line-type %})
+        head-icon #(arrow-appearance-icon :normal {:head % :head-type head-type})
+        fill-icon #(arrow-appearance-icon :normal {:head-type %})]
+    [:form.inline-text-editor.arrow-editor
+     {:role "dialog" :aria-label "Edit arrow"
+      :on-submit #(do (.preventDefault %) (finish-arrow! session true))
+      :on-key-down (fn [event]
+                     (.stopPropagation event)
+                     (case (.-key event)
+                       "Escape" (do (.preventDefault event) (finish-arrow! session false))
+                       "Enter" (do (.preventDefault event) (finish-arrow! session true))
+                       (inline-toolbar-navigation! event)))}
+     [:div.inline-text-tools.arrow-edit-tools
+      {:style layout :on-click #(focus-inline-button! app-state :arrow-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar.arrow-edit-toolbar {:role "toolbar" :aria-label "Arrow formatting"}
+       [:button {:type "button" :aria-label "Arrow style" :title "Arrow style" :aria-expanded (= panel :types)
+                 :disabled (not (next type-options)) :auto-focus (boolean (next type-options))
+                 :on-click #(toggle! :types)}
+        (arrow-appearance-icon arrow-type {})]
+       [:button {:type "button" :aria-label "Shaft style" :title "Shaft style" :aria-expanded (= panel :shafts)
+                 :auto-focus (not (next type-options)) :on-click #(toggle! :shafts)}
+        (shaft-icon line-type)]
+       [:button {:type "button" :aria-label "Arrowhead options" :title "Arrowhead options" :aria-expanded (= panel :heads)
+                 :disabled (= :retrosynthetic arrow-type) :on-click #(toggle! :heads)}
+        (head-icon head)]
+       (when barb?
+         [:button {:type "button" :aria-label "Flip fishhook barb" :title "Flip fishhook barb"
+                   :on-click #(change! :head (if (= :half-right head) :half-left :half-right))}
+          (tool-icons/icon :flip-barb)])
+       [:button {:type "button" :aria-label "Arrow settings" :title "Arrow settings" :aria-expanded (= panel :settings)
+                 :on-click #(toggle! :settings)}
+        (tool-icons/icon :more)]
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish-arrow! session false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (boolean error)}
+        (tool-icons/icon :apply)]]
+      (case panel
+        :types [arrow-edit-options "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
+                #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %)]
+        :shafts [arrow-edit-options "Shaft styles" arrow-shaft-styles line-type shaft-icon #(change! :line-type %)]
+        :heads [:div.arrow-edit-head-options
+                [arrow-edit-options "Arrowhead shapes" arrowheads head head-icon #(change! :head %)]
+                [arrow-edit-options "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %)]]
+        :settings [arrow-editor-settings session arrow-type fields]
+        nil)
+      (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn selection-colour-items [document selection]
   (let [items (m/expand-selection document selection)
@@ -3216,9 +3283,7 @@
    ["Fishhook arrow, opposite barb" :fishhook :circular :half-right]])
 
 (def arrow-previews
-  (let [icon-style (assoc m/reference-style :color "currentColor" :line-width 1.3
-                         :head-width 4.6 :head-length 8.2 :head-center 7.1)]
-    (into {} (for [[label type shape head] arrow-presets
+  (into {} (for [[label type shape head] arrow-presets
                    :let [arrow (editor/arrow-sample type shape head)
                          [[from control1 control2 to]] (:beziers arrow)]]
                [label [:svg.arrow-preview {:viewBox "0 -5 52 28" :aria-hidden true :focusable "false"}
@@ -3228,7 +3293,7 @@
                           (drawing/line to control2 {:stroke "currentColor" :stroke-dasharray "2 1.5"})
                           (for [[x y] [control1 control2]]
                             ^{:key x} [:rect {:x (- x 1.6) :y (- y 1.6) :width 3.2 :height 3.2}])])
-                       (arrows/render arrow icon-style)]]))))
+                       (arrows/render arrow arrow-icon-style)]])))
 
 (defn icon-drawer-keys! [columns event]
   (let [step ({"ArrowUp" (- columns) "ArrowDown" columns "Home" :first "End" :last

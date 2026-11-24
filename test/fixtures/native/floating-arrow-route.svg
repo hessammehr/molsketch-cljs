@@ -1,0 +1,36 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="290px" height="52px" viewBox="0 0 290 52" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3292.01,2316.18 C 3185.33,2209.94 3062.83,2129.71 2932.08,2075.24 C 2801.32,2020.78 2662.3,1992.12 2522.82,1989.3 C 2383.35,1986.48 2243.46,2009.51 2110.99,2058.34 C 1978.53,2107.17 1853.49,2181.78 1743.45,2282.35 " />
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3364.08,2243.82 C 3247.91,2128.12 3114.09,2040.41 2971.35,1980.96 C 2828.61,1921.5 2676.97,1890.26 2524.89,1887.18 C 2372.8,1884.11 2220.25,1909.21 2075.67,1962.51 C 1931.08,2015.81 1794.47,2097.36 1674.55,2206.95 " />
+<path stroke="#000000" stroke-width="13" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1814.96,2284.69 C 1767.29,2283.13 1719.62,2281.56 1671.95,2280 C 1673.68,2231.3 1675.42,2182.6 1677.15,2133.91 " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1101.25,2520.32 L 1090.78,2538.46 L 941.557,2280 L 962.505,2280 L 1101.25,2520.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1133.8,2473.02 L 1118.09,2482.09 L 1004.03,2284.54 L 1019.74,2275.46 L 1133.8,2473.02 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1378.75,2520.32 L 1389.22,2538.46 L 1090.78,2538.46 L 1101.25,2520.32 L 1378.75,2520.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1517.49,2280 L 1538.44,2280 L 1389.22,2538.46 L 1378.75,2520.32 L 1517.49,2280 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1460.26,2275.46 L 1475.97,2284.54 L 1361.91,2482.09 L 1346.2,2473.02 L 1460.26,2275.46 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1378.75,2039.68 L 1389.22,2021.54 L 1538.44,2280 L 1517.49,2280 L 1378.75,2039.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1101.25,2039.68 L 1090.78,2021.54 L 1389.22,2021.54 L 1378.75,2039.68 L 1101.25,2039.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 1125.94,2091.52 L 1125.94,2073.38 L 1354.06,2073.38 L 1354.06,2091.52 L 1125.94,2091.52 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 962.505,2280 L 941.557,2280 L 1090.78,2021.54 L 1101.25,2039.68 L 962.505,2280 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3621.25,2520.32 L 3610.78,2538.46 L 3461.56,2280 L 3482.51,2280 L 3621.25,2520.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3898.75,2520.32 L 3909.22,2538.46 L 3610.78,2538.46 L 3621.25,2520.32 L 3898.75,2520.32 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 4037.49,2280 L 4058.44,2280 L 3909.22,2538.46 L 3898.75,2520.32 L 4037.49,2280 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3898.75,2039.68 L 3909.22,2021.54 L 4058.44,2280 L 4037.49,2280 L 3898.75,2039.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3621.25,2039.68 L 3610.78,2021.54 L 3909.22,2021.54 L 3898.75,2039.68 L 3621.25,2039.68 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 3482.51,2280 L 3461.56,2280 L 3610.78,2021.54 L 3621.25,2039.68 L 3482.51,2280 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6367.77,2502.31 L 6360.84,2523.63 L 6183.83,2280 L 6206.25,2280 L 6367.77,2502.31 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6629.11,2417.39 L 6647.25,2430.57 L 6360.84,2523.63 L 6367.77,2502.31 L 6629.11,2417.39 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6629.11,2142.61 L 6647.25,2129.43 L 6647.25,2430.57 L 6629.11,2417.39 L 6629.11,2142.61 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6367.77,2057.69 L 6360.84,2036.37 L 6647.25,2129.43 L 6629.11,2142.61 L 6367.77,2057.69 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6206.25,2280 L 6183.83,2280 L 6360.84,2036.37 L 6367.77,2057.69 L 6206.25,2280 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 70.2191 9.80702)" style="font:normal normal normal 200px 'Helvetica'" >
+H</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 77.4408 12.1068)" style="font:normal normal normal 150px 'Helvetica'" >
+2</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 81.6119 9.80702)" style="font:normal normal normal 200px 'Helvetica'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 5962.62,2289 L 4191.95,2289 L 4191.95,2271 L 5962.62,2271 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6051.05,2280 C 6051.05,2280 5948.92,2332.52 5948.92,2332.52 C 5948.92,2332.52 5961.62,2303 5961.62,2280 C 5961.62,2256.57 5948.92,2226.48 5948.92,2226.48 C 5948.92,2226.48 6051.05,2280 6051.05,2280 C 6051.05,2280 6051.05,2280 6051.05,2280 " />
+<path stroke="#000000" stroke-width="1" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -77)" d="M 6051.05,2280 C 6051.05,2280 5948.92,2332.52 5948.92,2332.52 C 5948.92,2332.52 5961.62,2303 5961.62,2280 C 5961.62,2256.57 5948.92,2226.48 5948.92,2226.48 C 5948.92,2226.48 6051.05,2280 6051.05,2280 C 6051.05,2280 6051.05,2280 6051.05,2280 " />
+</svg>

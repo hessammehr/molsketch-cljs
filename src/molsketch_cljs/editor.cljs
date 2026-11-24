@@ -927,21 +927,9 @@
               :type-options (reaction-geometry/arrow-type-options base id)}))
     state))
 
-(defn preview-arrow-type [state type]
-  (let [{:keys [base id] :as draft} (:arrow-edit state)]
-    (try
-      (let [styled (reaction-geometry/set-arrow-type base id type)
-            fields (arrow-fields styled id)]
-        (assoc state :arrow-edit
-               (-> draft (dissoc :error)
-                   (assoc :styled styled :preview styled :fields fields :initial fields))))
-      (catch :default error
-        (assoc-in state [:arrow-edit :error] (.-message error))))))
-
-(defn preview-arrow [state field value]
-  (let [{:keys [id base styled initial fields]} (:arrow-edit state)
+(defn- preview-arrow-fields [state fields]
+  (let [{:keys [id base styled initial]} (:arrow-edit state)
         source (or styled base)
-        fields (assoc fields field value)
         state (assoc-in state [:arrow-edit :fields] fields)
         object (get-in source [:objects id])]
     (try
@@ -956,6 +944,26 @@
         (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
       (catch :default error
         (update state :arrow-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
+
+(defn preview-arrow [state field value]
+  (preview-arrow-fields state (assoc (get-in state [:arrow-edit :fields]) field value)))
+
+(defn preview-arrow-type [state type]
+  (let [{:keys [base id fields initial styled] :as draft} (:arrow-edit state)]
+    (try
+      (if (= type (get-in (or styled base) [:objects id :arrow-type] :normal))
+        (preview-arrow-fields state fields)
+        (let [styled (reaction-geometry/set-arrow-type base id type)
+              defaults (arrow-fields styled id)
+              ;; The new type supplies its heads and arms. Keep the user's shaft finish.
+              shaft-fields (cond-> [:line-width] (not= :wavy type) (conj :line-type))
+              kept (into {} (keep #(when (not= (fields %) (initial %)) [% (fields %)])) shaft-fields)
+              next (assoc state :arrow-edit
+                          (-> draft (dissoc :error)
+                              (assoc :styled styled :preview styled :fields defaults :initial defaults)))]
+          (if (seq kept) (preview-arrow-fields next (merge defaults kept)) next)))
+      (catch :default error
+        (assoc-in state [:arrow-edit :error] (.-message error))))))
 
 (defn apply-arrow [state]
   (let [{:keys [preview error base]} (:arrow-edit state)]

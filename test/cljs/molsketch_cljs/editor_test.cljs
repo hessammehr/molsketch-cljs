@@ -137,6 +137,20 @@
     (is (= 1.4 (get-in after [:bonds 12 :style :line-width])))
     (is (= base (e/document (e/undo committed))))))
 
+(deftest changing-arrow-type-retains-the-draft-shaft-finish
+  (let [initial (assoc m/blank :objects {1 {:kind :arrow :arrow-type :normal :from [0 0] :to [60 20]}})
+        opened (e/begin-arrow-edit (e/create initial) 1)
+        styled (-> opened (e/preview-arrow :line-type :dash) (e/preview-arrow :line-width "1.25"))
+        paired (e/preview-arrow-type styled :equilibrium)
+        restored (e/preview-arrow-type paired :normal)
+        arrow #(get-in % [:arrow-edit :preview :objects 1])]
+    (is (= :equilibrium (:arrow-type (arrow paired))))
+    (is (= :normal (:arrow-type (arrow restored))))
+    (doseq [draft [paired restored]]
+      (is (= :dash (:line-type (arrow draft))))
+      (is (= 1.25 (get-in (arrow draft) [:style :line-width]))))
+    (is (= initial (e/document (e/undo (e/apply-arrow paired)))))))
+
 (deftest arrow-handles-leave-exposed-ink-pickable
   (let [arrow {:kind :arrow :from [0 0] :to [40 0]}
         document (assoc m/blank :objects {1 arrow})
