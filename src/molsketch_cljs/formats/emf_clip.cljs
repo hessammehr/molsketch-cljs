@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.emf-clip
   "Resolve SVG clips and binary masks into vector ink."
-  (:require ["clipper-lib" :as clipper]
+  (:require [clojure.string :as str]
+            ["clipper-lib" :as clipper]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.polygon-clip :refer [combine integer-path intersection point precision]]
             [molsketch-cljs.stroke :as stroke]
@@ -133,6 +134,9 @@
                     (let [[first-point & rest-points] (map point (array-seq polygon))]
                       (concat [[:move first-point]] (map #(vector :line %) rest-points) [[:close]]))))
         (array-seq polygons)))
+
+(defn- polygon-clip-path [polygons]
+  [{:matrix svg/identity-matrix :segments (polygon-segments polygons)}])
 
 (defn- polygon-ink [polygons fill]
   (when (and fill (seq polygons))
@@ -437,7 +441,8 @@
     ;; Tiles don't overlap. Retain each source layer's order and join its opaque ink.
     (into [] (mapcat (fn [item]
                        (join-layer-ink (into [] (mapcat (fn [[local clip]]
-                                                        (clip-items [(transform-item local item)] clip options))) tiles))))
+                                                        (clip-items [(transform-item local item)] clip
+                                                                    (assoc options :pattern-tile? true)))) tiles))))
           (:items pattern))))
 
 (defn- paint-items [polygons matrix colour gradient pattern options]
@@ -489,23 +494,64 @@
     (when (seq effective)
       ;; Readers that honor the EMF clip record need the same outline as the vector paths.
       (let [contours (if (and (= 1 (count paths)) (= :path (:kind (first paths)))) paths
-                       [{:matrix svg/identity-matrix :segments (polygon-segments local)}])]
+                       (polygon-clip-path local))]
         [{:kind :clip :paths contours :items (clip-items items (region effective) options)}]))))
 
-(defn- clip-item [{:keys [kind paths items matrix style text] :as item} clip {:keys [warn! measure-text] :as options}]
+(defn- font-outline [style ^js fonts]
+  (let [{:keys [family bold? italic?]} (svg/font-settings style)
+        group (case (str/lower-case family)
+                ("arial" "helvetica" "sans-serif" "liberation sans") "sans"
+                ("times new roman" "times" "serif" "liberation serif") "serif"
+                nil)
+        face (cond (and bold? italic?) "BoldItalic" bold? "Bold" italic? "Italic" :else "Regular")]
+    (when-let [family (and group (aget fonts group))] (aget family face))))
+
+(defn- outlined-label [{:keys [matrix style]} {:keys [width glyphs]} ^js face clip]
+  (let [{:keys [x y font-size fill text-decoration]} style
+        scale (/ font-size (.-units face))
+        table (.-glyphs face)
+        outlines (mapv #(aget table (str (:character %))) glyphs)]
+    (when (every? some? outlines)
+      (let [glyph-regions (mapcat (fn [{offset :x} path]
+                                    (when (seq path)
+                                      (array-seq (region-paths
+                                        {:matrix (svg/multiply matrix [scale 0 0 (- scale) (+ x offset) y])
+                                         :segments (svg/path-segments path)})))) glyphs outlines)
+            [position thickness] (array-seq (.-underline face))
+            top (- y (* scale (+ position (/ thickness 2))))
+            underline (when (= text-decoration "underline")
+                        (integer-path (map #(svg/project matrix %)
+                                           (v/box-corners [x top (+ x width) (+ top (* scale thickness))]))))
+            ink (combine (.. clipper -ClipType -ctUnion)
+                         (into-array (cond-> (vec glyph-regions) underline (conj underline))) nil nil)]
+        (into [] (keep identity) [(polygon-ink (clipped-region ink clip) fill)])))))
+
+(defn- text-ink [{:keys [matrix style text] :as item} clip
+                 {:keys [measure-text outline-fonts need-outlines! warn! pattern-tile?]}]
+  (let [{ink :box :as measurement} (measure-text style text)]
+    (when ink
+      (let [{:keys [x y]} style
+            bounds (v/points-box (map #(svg/project matrix (v/translate [x y] %))
+                                      (v/box-corners (into (vec (first ink)) (second ink)))))]
+        (cond
+          (or (nil? clip) (covers? clip bounds)) [item]
+          (v/boxes-intersect? (:bounds clip) bounds)
+          (or (when-let [face (and outline-fonts (font-outline style outline-fonts))]
+                (outlined-label item measurement face clip))
+              (do
+                (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
+                  (warn! "clipped SVG text in fonts or scripts without vector outlines"))
+                ;; A text fallback needs the native clip even in a pattern tile.
+                (if pattern-tile? [{:kind :clip :paths (polygon-clip-path (:paths clip)) :items [item]}]
+                  [item]))))))))
+
+(defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
     :clip (clip-group items (clip-region paths) paths clip options)
     :mask (clip-group items (mask-region item) nil clip options)
     :path (path-items item clip options)
     :image [(assoc item :clip clip)]
-    :text (let [ink (:box (measure-text style text))]
-            (when ink
-              (let [{:keys [x y]} style
-                    bounds (v/points-box (map #(svg/project matrix (v/translate [x y] %))
-                                              (v/box-corners (into (vec (first ink)) (second ink)))))]
-                (cond
-                  (or (nil? clip) (covers? clip bounds)) [item]
-                  (v/boxes-intersect? (:bounds clip) bounds) (warn! "SVG text intersecting a clip")))))))
+    :text (text-ink item clip options)))
 
 (defn- clip-items [items clip {:keys [warn!] :as options}]
   (into [] (mapcat (fn [item]
@@ -515,8 +561,8 @@
                         (warn! (ex-message error))))))
         items))
 
-(defn prepare [items warn! measure-text]
-  (clip-items items nil {:warn! warn! :measure-text measure-text :pattern-budget (volatile! pattern-tile-limit)}))
+(defn prepare [items warn! measure-text & [options]]
+  (clip-items items nil (assoc options :warn! warn! :measure-text measure-text :pattern-budget (volatile! pattern-tile-limit))))
 
 (declare painted-region)
 

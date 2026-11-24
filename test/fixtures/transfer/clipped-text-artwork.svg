@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="140" viewBox="0 0 260 140">
+  <defs>
+    <clipPath id="plot">
+      <path d="M41 15H215V94H41Z M102 15H121V94H102Z" clip-rule="evenodd"/>
+    </clipPath>
+    <clipPath id="window">
+      <rect x="30" y="20" width="170" height="58" rx="7"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#plot)">
+    <path d="M22 91H234" stroke="#78959A" fill="none"/>
+    <text x="15" y="50" font-family="Arial" font-size="26" fill="#305D67">ABSORBANCE</text>
+    <g clip-path="url(#window)">
+      <text x="30" y="83" transform="rotate(-6 30 83)" font-family="Arial" font-size="19" fill="#96532C">rotated observation</text>
+    </g>
+    <text x="226" y="90" font-family="Arial" font-size="16" fill="#812334">Outside</text>
+  </g>
+  <text x="41" y="119" font-family="Arial" font-size="16" fill="#47345D">Wavelength (nm)</text>
+</svg>

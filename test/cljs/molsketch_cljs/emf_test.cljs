@@ -35,6 +35,43 @@
     (apply str (for [i (range count)]
                  (js/String.fromCharCode (.getUint16 view (+ offset (* i 2)) true))))))
 
+(deftest clipped-labels-become-vector-ink-with-their-enclosing-regions
+  (let [fixture (fs/readFileSync "test/fixtures/transfer/clipped-text-artwork.svg" "utf8")
+        {:keys [bytes warnings]} (emf/export (svg/read fixture))
+        {:keys [clips labels brushes]}
+        (reduce (fn [state [tag record]]
+                  (case tag
+                    33 (update state :clips conj false)
+                    34 (update state :clips pop)
+                    39 (update state :brushes conj [(count (filter true? (:clips state))) (.getUint32 record 16 true)])
+                    67 (assoc-in state [:clips (dec (count (:clips state)))] true)
+                    84 (update state :labels conj [(count (filter true? (:clips state))) (record-text record)])
+                    state))
+                {:clips [] :labels [] :brushes []} (records bytes))]
+    (is (empty? warnings))
+    (is (empty? clips))
+    (is (= [[1 "Wavelength (nm)"]] labels))
+    (is (= [[2 0x9a9578] [2 0x675d30] [3 0x2c5396]] brushes))))
+
+(deftest a-pattern-text-layer-outlines-the-paint-at-tile-boundaries
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='20'>"
+                    "<defs><pattern id='lettering' patternUnits='userSpaceOnUse' width='20' height='20'>"
+                    "<text x='-8' y='14' font-family='Arial' font-size='14'>WIDE</text>"
+                    "</pattern></defs><rect width='40' height='20' fill='url(#lettering)'/></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        packets (records bytes)]
+    (is (empty? warnings))
+    (is (= 1 (count (filter #(= 62 (first %)) packets))))
+    (is (not-any? #{84 81 114} (map first packets)))))
+
+(deftest clipped-unsupported-fonts-retain-native-text-and-report-the-limit
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30'>"
+                    "<defs><clipPath id='crop'><rect x='6' width='20' height='30'/></clipPath></defs>"
+                    "<text x='0' y='20' font-family='Georgia' font-size='16' clip-path='url(#crop)'>Three</text></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))]
+    (is (some #(str/includes? % "without vector outlines") warnings))
+    (is (= ["Three"] (into [] (keep (fn [[tag view]] (when (= 84 tag) (record-text view)))) (records bytes))))))
+
 (deftest svg-marker-vertices-follow-real-seams-and-path-tangents
   (let [segments (emf-svg/path-segments "M0 20 a20 20 0 1 1 40 0 L60 20 M80 20 h10 v10 z" true)
         vertices (markers/vertices segments)]

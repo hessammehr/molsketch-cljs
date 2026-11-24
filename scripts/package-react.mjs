@@ -20,7 +20,7 @@ await writeFile(new URL('RDKit_minimal.mjs', destination), [
   'export default initRDKitModule;',
   '',
 ].join('\n'));
-await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit, configureFormulas, configurePdfWorker} from './editor.js';
+await writeFile(new URL('index.js', destination), `import {MolsketchEditor, importKet, renderSvg, configureToolkit, configureFormulas, configurePdfWorker, configureEmfOutlines} from './editor.js';
 import initRDKitModule from './RDKit_minimal.mjs';
 
 configureToolkit(() => initRDKitModule({
@@ -28,6 +28,7 @@ configureToolkit(() => initRDKitModule({
 }));
 configureFormulas(() => import('./formula-renderer.js').then(module => module.default));
 configurePdfWorker(new URL('./pdf/worker.mjs', import.meta.url).href);
+configureEmfOutlines(new URL('./emf-outlines.json', import.meta.url).href);
 
 export {MolsketchEditor, importKet, renderSvg, configurePdfWorker};
 `);
@@ -71,6 +72,10 @@ await Promise.all([
     new URL('colord-LICENSE.txt', destination)),
   copyFile(new URL('resources/public/third-party/clipper-lib-LICENSE.txt', root),
     new URL('clipper-lib-LICENSE.txt', destination)),
+  copyFile(new URL('resources/public/third-party/emf-outlines.json', root),
+    new URL('emf-outlines.json', destination)),
+  copyFile(new URL('resources/public/third-party/liberation-fonts-LICENSE.txt', root),
+    new URL('liberation-fonts-LICENSE.txt', destination)),
   copyFile(new URL('docs/react.md', root), new URL('README.md', destination)),
   prepareFormulas(destination),
   preparePdf(new URL('pdf/', destination)),

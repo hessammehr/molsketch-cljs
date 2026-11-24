@@ -981,7 +981,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
-async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours, minimumColours = 0 }) {
+async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours, minimumColours = 0, textRuns }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   await tool("Benzene");
@@ -1016,6 +1016,12 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   assert.ok(fillColours.every(colour => colours.includes(colour)), "Cropped fills remain vector brushes");
   assert.ok(new Set(colours).size >= minimumColours);
   assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
+  if (textRuns) {
+    assert.deepEqual(emf.filter(record => record.kind === 84).map(({ bytes }) => {
+      const start = bytes.readUInt32LE(48);
+      return bytes.toString("utf16le", start, start + 2 * bytes.readUInt32LE(44));
+    }), textRuns);
+  }
   const buffer = await save("svg");
   await file.click();
   await tool("New drawing");
@@ -1034,6 +1040,12 @@ test("export object-relative clipping as vectors beside editable chemistry", t =
 test("export reused and nested clipping outlines as vectors beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "reused-clip.svg", filename: "Benzene with a reused vector clip",
   sourceSelector: "clipPath[clip-path] use[clip-path]", clipCount: 2, fillColours: [0x887d40],
+}));
+
+test("export partly clipped SVG labels as vector text beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "clipped-text-artwork.svg", filename: "Benzene with clipped chart labels",
+  sourceSelector: "g[clip-path] text[transform]", clipCount: 3, fillColours: [0x9a9578, 0x675d30, 0x2c5396],
+  textRuns: ["Wavelength (nm)"],
 }));
 
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {

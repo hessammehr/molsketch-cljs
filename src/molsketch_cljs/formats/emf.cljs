@@ -6,6 +6,29 @@
             [molsketch-cljs.formats.emf-svg :as embedded-svg]
             [molsketch-cljs.raster-artwork :as raster]))
 
+(goog-define BROWSER_ONLY false)
+
+(defonce ^:private outline-url (atom "third-party/emf-outlines.json"))
+(defonce ^:private outline-request (atom nil))
+
+(defn configure-outlines! [url]
+  (reset! outline-url url)
+  (reset! outline-request nil))
+
+(defn- local-outlines []
+  (when-not BROWSER_ONLY (js/require "../resources/public/third-party/emf-outlines.json")))
+
+(defn- load-outlines []
+  (or @outline-request
+      (reset! outline-request
+              (-> (if (or BROWSER_ONLY (exists? js/document))
+                    (-> (js/fetch @outline-url)
+                        (.then (fn [^js response]
+                                 (if (.-ok response) (.json response)
+                                   (throw (js/Error. "EMF font outlines are unavailable"))))))
+                    (js/Promise.resolve (local-outlines)))
+                  (.catch (fn [error] (reset! outline-request nil) (throw error)))))))
+
 ;; The reference device is 10 inches square at 3600 dpi. Logical positions
 ;; therefore have a resolution of 1/50 pt, independent of the output device.
 (defn units [points] (js/Math.round (* 50 points)))
@@ -202,7 +225,8 @@
                     [(record :restore-dc [-1])]))))
 
 (defn- svg-records [{:keys [warn!] :as frame} node]
-  (let [items (clipping/prepare (embedded-svg/scene node warn! embedded-svg/measure-text) warn! embedded-svg/measure-text)
+  (let [items (clipping/prepare (embedded-svg/scene node warn! embedded-svg/measure-text) warn! embedded-svg/measure-text
+                                (select-keys frame [:outline-fonts :need-outlines!]))
         local-frame (assoc frame :page-project (:project frame) :project #(mapv units %) :transformed? true)]
     (when (seq items)
       (concat [(record :save-dc [])]
@@ -233,11 +257,13 @@
         (throw (ex-info "Unsupported artwork in the EMF export" {:element tag}))))
     (mapcat #(artwork-records frame %) node)))
 
-(defn- encode [document structure images]
+(defn- encode [document structure images outlines]
   (let [{:keys [left top width height]} (drawing/export-frame document)
         bounds [0 0 (units width) (units height)]
         omitted (volatile! #{})
+        needs-outlines (volatile! false)
         frame {:bounds bounds :origin (embedded-svg/translation (- left) (- top)) :images images
+               :outline-fonts outlines :need-outlines! #(vreset! needs-outlines true)
                :project (fn [[x y]] [(units (- x left)) (units (- y top))])
                :warn! (fn [description] (vswap! omitted conj description) nil)}
         physical (fn [pt] (js/Math.round (* pt (/ 2540 72))))
@@ -250,21 +276,28 @@
                                                4 0 0 0 36000 36000 254 254 0 0 0 254000 254000]))
         file (js/Uint8Array. size)]
     (reduce (fn [offset bytes] (.set file bytes offset) (+ offset (.-length bytes))) 0 (cons header records))
-    {:bytes file
-     :warnings (if (seq @omitted)
-                 [(str "EMF could not fully preserve " (str/join ", " (sort @omitted))
-                       ". Save SVG for the complete artwork.")]
-                 [])}))
+    (cond-> {:bytes file
+             :warnings (if (seq @omitted)
+                         [(str "EMF could not fully preserve " (str/join ", " (sort @omitted))
+                               ". Save SVG for the complete artwork.")]
+                         [])}
+      @needs-outlines (assoc :needs-outlines? true))))
 
 (defn export
   "Encode vector artwork synchronously. Use export-drawing to also decode embedded bitmaps."
   [document]
-  (encode document (drawing/structure document) {}))
+  (encode document (drawing/structure document) {} (or (local-outlines) #js {})))
 
 (defn export-drawing [document]
   (let [structure (drawing/structure document)
         sources (raster/image-urls structure)]
     (-> (js/Promise.all (into-array (map (fn [source] (.then (bitmap/load-image source) #(vector source %))) sources)))
-        (.then #(encode document structure (into {} (array-seq %)))))))
+        (.then (fn [images]
+                 (let [images (into {} (array-seq images))
+                       result (encode document structure images nil)]
+                   (if (:needs-outlines? result)
+                     (.then (load-outlines) #(encode document structure images %)
+                            (fn [_] (encode document structure images #js {})))
+                     result)))))))
 
 (defn write [document] (:bytes (export document)))
