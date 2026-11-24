@@ -7,7 +7,6 @@
             [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
-            [molsketch-cljs.events :as events]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
@@ -34,31 +33,12 @@
                  [(/ (+ left right) 2) (/ (+ top bottom) 2)]))
     nil))
 
-(defn- position-style [canvas [client-x client-y] & [preview-y]]
-  (let [box (.getBoundingClientRect canvas)
-        width (.-width box) height (.-height box)
-        x (- client-x (.-left box))
-        local-y #(min height (max 0 (- % (.-top box))))
-        [top bottom] (map local-y (or preview-y [client-y client-y]))
-        [top bottom] (if (< (max top (- height bottom)) 70)
-                       (repeat 2 (local-y client-y)) [top bottom])
-        above? (> top (- height bottom))]
-    {(if above? :bottom :top) (+ 5 (if above? (- height top) bottom))
-     :left (max 6 (min (+ x 5) (- width 250)))
-     :max-height (max 48 (- (if above? top (- height bottom)) 11))}))
-
-(defn- client-position [canvas [x y]]
-  (let [p (.matrixTransform (js/DOMPoint. x y) (.getScreenCTM (events/canvas-layer canvas)))]
-    [(.-x p) (.-y p)]))
-
-(defn- branch-preview-y [document target canvas]
+(defn- branch-preview-box [document target]
   (when (and (= :nodes (first target)) (not (get-in document (into target [:abbreviation :ports]))))
     (try
       (let [{:keys [document bonds]} (editor/build-branches document (second target) {:allow-overlap? true})
-            bounds (map #(drawing/bond-ink-box (drawing/bond document %)) bonds)
-            screen-y (mapcat (fn [[l t r b]]
-                               (map #(second (client-position canvas %)) [[l t] [r b]])) bounds)]
-        (when (seq screen-y) [(apply min screen-y) (apply max screen-y)]))
+            ink (keep #(drawing/bond-ink-box (drawing/bond document %)) bonds)]
+        (when (seq ink) (v/points-box (mapcat v/box-corners ink))))
       (catch :default _ nil))))
 
 (defn- nearby-crossings [document targets point view]
@@ -69,8 +49,8 @@
                    (and (bonds over) (bonds under) (<= (v/distance at point) radius)))
                  (drawing/bond-crossings document))))))
 
-(defn open! [state canvas targets client-point & [point]]
-  (when (and canvas (not (#{:bridge :template} (:tool @state)))
+(defn open! [state targets point]
+  (when (and (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :structure-preview :alternative-edit :sdf-edit]))
@@ -83,26 +63,24 @@
           target (when-not ring pointed)
           circle-face (editor/circle-face-at snapshot point pointed ring)]
       (when (or target ring)
-        (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
+        (when-let [anchor (or point (target-position document target))]
           (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring :circle-face circle-face
                                         :crossings (when target (nearby-crossings document targets point (:view snapshot)))
-                                        :style (position-style canvas position (branch-preview-y document target canvas))})
+                                        :anchor anchor :branch-preview-box (branch-preview-box document target)})
           true)))))
 
-(defn open-keyboard! [state canvas]
-  (when canvas
-    (let [snapshot @state
-          target (keyboard-target snapshot)
-          point (editor/pointer-position snapshot)]
-      (if (and point (or (nil? target) (= target (:hover snapshot))))
-        (open! state canvas (editor/targets-at snapshot point) (client-position canvas point) point)
-        (when target (open! state canvas [target] nil))))))
+(defn open-keyboard! [state]
+  (let [snapshot @state
+        target (keyboard-target snapshot)
+        point (editor/pointer-position snapshot)]
+    (if (and point (or (nil? target) (= target (:hover snapshot))))
+      (open! state (editor/targets-at snapshot point) point)
+      (when target (open! state [target] nil)))))
 
-(defn open-reaction-caption! [state canvas point client-point]
-  (when (and canvas (not-any? @state [:gesture :text-edit]))
+(defn open-reaction-caption! [state point]
+  (when-not (some @state [:gesture :text-edit])
     (when-let [id (editor/reaction-caption-at @state point)]
-      (swap! state assoc :item-menu {:reaction-caption id :point point
-                                    :style (position-style canvas (or client-point (client-position canvas point)))})
+      (swap! state assoc :item-menu {:reaction-caption id :point point :anchor point})
       true)))
 
 (defn- close! [{:keys [app-state svg-element]}]

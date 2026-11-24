@@ -13133,11 +13133,35 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
     return el === document.activeElement && menu.scrollTop === 0 && box.top >= clip.top && box.bottom <= clip.bottom &&
       el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   });
+  const menuLeavesDrawingClear = el => {
+    const menu = el.getBoundingClientRect();
+    const surface = el.closest(".canvas-wrap");
+    const pane = surface.getBoundingClientRect();
+    const ink = surface.querySelectorAll("svg.canvas [data-bond] line, svg.canvas path[fill='none'][stroke-width]");
+    return menu.top >= pane.top && menu.bottom <= pane.bottom && menu.left >= pane.left && menu.right <= pane.right &&
+      [...ink].every(stroke => {
+        const rect = stroke.getBoundingClientRect();
+        return menu.right <= rect.left - 1 || menu.left >= rect.right + 1 ||
+          menu.bottom <= rect.top - 1 || menu.top >= rect.bottom + 1;
+      });
+  };
   const reachable = [];
   for (const [kind, at, edit] of targets) {
     await page.mouse.click(...at, { button: "right" });
     const menu = page.getByRole("menu", { name: `${kind} options`, exact: true });
     reachable.push(await directlyReachable(entry(menu, edit)));
+    if (kind === "Arrow") {
+      assert.ok(await menu.evaluate(menuLeavesDrawingClear), "The context menu should leave both molecules and the shaft visible");
+      const activeMenu = await menu.elementHandle();
+      await page.setViewportSize({ width: 280, height: 320 });
+      await page.waitForFunction(menuLeavesDrawingClear, activeMenu);
+      assert.ok(await directlyReachable(entry(menu, edit)), "The active action must remain in view after resizing");
+      await page.setViewportSize({ width: 320, height: 280 });
+      await page.waitForFunction(menuLeavesDrawingClear, activeMenu);
+      await page.keyboard.press("ArrowDown");
+      const step = menu.getByRole("menuitem", { name: "Select reaction step", exact: true });
+      assert.ok(await step.evaluate(el => el === document.activeElement));
+    }
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
   }

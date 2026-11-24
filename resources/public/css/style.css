@@ -181,7 +181,7 @@
 :where(.molsketch-editor) .bend-value { min-width: 4ch; font-variant-numeric: tabular-nums; }
 :where(.molsketch-editor) .arrow-handle { pointer-events: all; cursor: grab; }
 :where(.molsketch-editor) .canvas-wrap { position: relative; flex: 1; min-height: 0; background: white; }
-:where(.molsketch-editor) .item-menu { position: absolute; z-index: 3; display: grid; gap: 3px; width: min(238px, calc(100% - 12px)); padding: 6px; overflow-y: auto; background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
+:where(.molsketch-editor) .item-menu { position: absolute; z-index: 3; display: grid; gap: 3px; width: min(238px, calc(100% - 12px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
 :where(.molsketch-editor) .item-menu button { border-color: transparent; text-align: left; }
 :where(.molsketch-editor) .item-menu button[aria-current=true] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .item-targets { display: grid; gap: 2px; padding-bottom: 5px; border-bottom: 1px solid #e1e7e2; }

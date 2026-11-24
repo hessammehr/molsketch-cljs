@@ -844,7 +844,7 @@
             (when-not (.-repeat event) (swap! app-state editor/begin-reaction-caption))
             true)))
       (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
-      (item-menu/open-reaction-caption! app-state @(:svg-element session) (editor/pointer-position state) nil)
+      (item-menu/open-reaction-caption! app-state (editor/pointer-position state))
       (= lower "m") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change
                                 (if (.-shiftKey event) reaction-edit/suggest-all-maps reaction-edit/suggest-maps))) true)
@@ -991,7 +991,7 @@
             (and (= key "?") (not command))
             (open-shortcuts! session)
             (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
-            (item-menu/open-keyboard! app-state @(:svg-element session))
+            (item-menu/open-keyboard! app-state)
             nudge?
             (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
@@ -1958,6 +1958,18 @@
               boxes))]
     (into molecules cat (vals (dissoc objects edited)))))
 
+(defonce ^:private formatting-ink-cache (js/WeakMap.))
+
+(defn- formatting-ink [document]
+  (or (.get formatting-ink-cache document)
+      (let [strokes (keep #(drawing/bond-ink-box (drawing/bond document %)) (keys (:bonds document)))
+            labels (map #(drawing/bounds document [%] []) (keys (:nodes document)))
+            objects (mapcat #(drawing/object-ink-boxes document %)
+                            (remove #(m/background-artwork? document %) (keys (:objects document))))
+            boxes (into [] cat [strokes labels objects])]
+        (.set formatting-ink-cache document boxes)
+        boxes)))
+
 (defn- condensation-input-layout [state {:keys [base preview placement label error]}]
   (let [{[x y] :pos :keys [box anchor style runs]} placement
         [[_ top] [_ bottom]] box
@@ -2497,6 +2509,36 @@
                        (or (when avoid (fit (conj boxes avoid))) (fit boxes))))
                    preferred)]
     (assoc layout :width (:max-width layout width))))
+
+(defn- item-menu-style [{:keys [view size]} document {:keys [anchor targets branch-preview-box reaction-caption]}]
+  (let [[canvas-width canvas-height] size
+        gap 4
+        width (max 0 (min 238 (- canvas-width (* 2 gap))))
+        height (max 0 (min (if reaction-caption 45 240) (- canvas-height (* 2 gap))))
+        screen (partial screen-ink-box view)
+        [x y] (mapv (fn [value dimension] (max gap (min (- dimension gap) value)))
+                    (screen (into anchor anchor)) size)
+        point [x y]
+        [_ top _ bottom :as target] (if branch-preview-box
+                                     (v/points-box (conj (v/box-corners (screen branch-preview-box)) point))
+                                     (into point point))
+        above (- top (* 2 gap))
+        below (- canvas-height bottom (* 2 gap))
+        [top bottom] (if (< (max above below) 45) [y y] [top bottom])
+        above? (> top (- canvas-height bottom))
+        edge (if above? (- canvas-height top) bottom)
+        room (max 0 (- canvas-height edge (* 2 gap)))
+        preferred {:left (max gap (min (+ x gap) (- canvas-width width gap)))
+                   (if above? :bottom :top) (+ edge gap)
+                   :max-height height}
+        fit (fn [boxes]
+              (let [layout (clear-inline-controls size preferred [width height] target (mapv screen boxes)
+                                                  {:gap gap :minimum-height (if (next targets) 105 45)})]
+                (when (:max-width layout) layout)))
+        layout (or (fit (inline-control-boxes document nil))
+                   (fit (formatting-ink document))
+                   (assoc preferred :max-height (min height room 140)))]
+    (assoc layout :width width)))
 
 (defn- focus-inline-button! [app-state edit-key event]
   ;; WebKit can leave focus outside the form after a button click.
@@ -3637,18 +3679,6 @@
                  (when (and hover (<= rank valence) (not (some #{hover} ports))) (str " · next rank " rank))
                  (when (alternatives/ready? valence counts) " · Enter to define")))))
 
-(defonce ^:private formatting-ink-cache (js/WeakMap.))
-
-(defn- formatting-ink [document]
-  (or (.get formatting-ink-cache document)
-      (let [strokes (keep #(drawing/bond-ink-box (drawing/bond document %)) (keys (:bonds document)))
-            labels (map #(drawing/bounds document [%] []) (keys (:nodes document)))
-            objects (mapcat #(drawing/object-ink-boxes document %)
-                            (remove #(m/background-artwork? document %) (keys (:objects document))))
-            boxes (into [] cat [strokes labels objects])]
-        (.set formatting-ink-cache document boxes)
-        boxes)))
-
 (def ^:private artwork-alignment-modes
   [[:left :align-left "Left edges"] [:center :align-center "Horizontal centres"] [:right :align-right "Right edges"]
    [:top :align-left "Top edges"] [:middle :align-center "Vertical centres"] [:bottom :align-right "Bottom edges"]])
@@ -4238,23 +4268,21 @@
         (.stopPropagation event)))
     (when (:nudge @app-state) (swap! app-state editor/finish-nudge))))
 
-(defn- open-item-menu! [app-state canvas point client-point]
+(defn- open-item-menu! [app-state point]
   (when (some @app-state [:molecular-properties :sdf-edit])
     (swap! app-state dissoc :molecular-properties :sdf-edit))
   (if (:reaction-edit @app-state)
-    (item-menu/open-reaction-caption! app-state canvas point client-point)
-    (item-menu/open! app-state canvas (editor/targets-at @app-state point) client-point point)))
+    (item-menu/open-reaction-caption! app-state point)
+    (item-menu/open! app-state (editor/targets-at @app-state point) point)))
 
-(defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id [x y :as start]]
+(defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id start]
   (js/setTimeout
    (fn []
      (when (and (identical? canvas @svg-element) (not (:structure-search @app-state))
                 (not (get-in @app-state [:reaction-edit :destination-choice])))
        (when-let [point (touch/held-point @app-state id start)]
-         (when-let [matrix (.getScreenCTM canvas)]
-           (let [client (.matrixTransform (js/DOMPoint. x y) matrix)]
-             (when (open-item-menu! app-state canvas point [(.-x client) (.-y client)])
-               (swap! app-state assoc-in [:touch :mode] :menu)))))))
+         (when (open-item-menu! app-state point)
+           (swap! app-state assoc-in [:touch :mode] :menu)))))
    500))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
@@ -4314,7 +4342,7 @@
     (when-not (or (:touch @app-state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents)
                   (get-in @app-state [:reaction-edit :destination-choice]))
       (when-let [at (point session event)]
-        (open-item-menu! app-state (.-currentTarget event) at [(.-clientX event) (.-clientY event)])))))
+        (open-item-menu! app-state at)))))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
@@ -4894,12 +4922,13 @@
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
           [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
-        (if (:reaction-caption menu)
-          [item-menu/reaction-caption-panel session menu]
-          [item-menu/panel session menu brush-options brush-previews
-           #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
-           #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-           #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)]))
+        (let [menu (assoc menu :style (item-menu-style state document menu))]
+          (if (:reaction-caption menu)
+            [item-menu/reaction-caption-panel session menu]
+            [item-menu/panel session menu brush-options brush-previews
+             #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
+             #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
+             #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])
