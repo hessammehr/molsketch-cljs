@@ -20257,7 +20257,7 @@ test("a selected ChemDraw query carries its R-group definition through copy and 
   };
   const save = async (stem, format, selection = false) => {
     await file.click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click()]);
     const name = `${stem}.${format}`;
@@ -20469,7 +20469,7 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
   async function save(format, selection = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click(),
@@ -37577,7 +37577,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await drag(bendPoint, [grip[0], grip[1] - 42]);
   await page.waitForFunction(y => {
     const handle = document.querySelector('[data-arrow-handle=":bend"]');
-    return handle?.getBoundingClientRect().bottom < y;
+    return handle?.getBoundingClientRect().bottom < y && !handle.closest(".canvas.reshaping-arrow");
   }, box.y + 351);
   assert.equal(await bend.getAttribute("data-arrow-id"), arrowId);
   assert.deepEqual(await ends(), [...anchors].reverse());
@@ -37611,7 +37611,11 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await scheme.getByText("Review suggested roles", { exact: false }).waitFor();
   const chooser = scheme.getByLabel("Reaction step", { exact: true });
   assert.equal(await chooser.locator("option").count(), 2);
-  assert.ok((await scheme.boundingBox()).height < 92);
+  const applyScheme = scheme.getByRole("button", { name: "Apply scheme", exact: true });
+  const [panelBox, applyBox] = await Promise.all([scheme.boundingBox(), applyScheme.boundingBox()]);
+  assert.ok(panelBox.height < 92);
+  assert.ok(applyBox.x + applyBox.width <= panelBox.x + panelBox.width,
+    "the desktop panel keeps the entire Apply button visible");
   await chooser.selectOption("1");
   await products.waitFor();
   await scheme.getByRole("button", { name: "Products", exact: true }).click();
@@ -37621,7 +37625,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await click(809, 255);
   await products.waitFor();
   await screenshot(page, "standalone-reaction-roles.png");
-  await scheme.getByRole("button", { name: "Apply scheme" }).click();
+  await applyScheme.click();
   await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
   await click(950, 440);
   await screenshot(page, "standalone-two-step-route.png");
@@ -39814,7 +39818,7 @@ test("copy a reaction selection with its chosen captions and both editable steps
   if (folder) await writeFile(resolve(folder, "copied-reaction-subset.cdxml"), payload);
   async function save(format, selection = false, prefix = "copied-reaction-subset") {
     await file.click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const label = "Save " + (selection ? "selection as " : "") + format.toUpperCase();
     const [download] = await Promise.all([page.waitForEvent("download"), tool(label)]);
     const name = prefix + "." + format;
@@ -42840,7 +42844,7 @@ test("place a condition directly on each step of a drawn route", async t => {
 
   async function save(format, artifact = false, selection = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click(),
@@ -42881,8 +42885,16 @@ test("place a condition directly on each step of a drawn route", async t => {
 
   const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const caption = edit.getByRole("textbox", { name: "Caption", exact: true });
+  const pointAtCondition = async () => {
+    const centre = await first.evaluate(text => {
+      const { x, y, width, height } = text.getBBox();
+      const point = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await page.mouse.move(...centre);
+  };
   const clearCondition = async () => {
-    await first.hover();
+    await pointAtCondition();
     await canvas.press("t");
     await caption.fill("");
     await edit.getByRole("button", { name: "Remove", exact: true }).waitFor();
@@ -42912,13 +42924,13 @@ test("place a condition directly on each step of a drawn route", async t => {
     name: "native-condition.cdxml", mimeType: "application/xml", buffer: Buffer.from(new XMLSerializer().serializeToString(imported)),
   });
   await countBonds(21);
-  await first.hover();
+  await pointAtCondition();
   await canvas.press("t");
   await caption.fill("H2O");
   const preview = canvas.locator("text").filter({ hasText: /^H2O$/ });
   await preview.waitFor({ state: "detached" });
   await edit.getByRole("button", { name: "Format chemical formulas", exact: true }).click();
-  await caption.press("Home");
+  await caption.press("ControlOrMeta+ArrowLeft");
   await caption.press("ArrowRight");
   await caption.press("Shift+ArrowRight");
   await edit.getByRole("button", { name: "Subscript", exact: true }).click();
