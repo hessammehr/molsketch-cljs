@@ -5174,16 +5174,37 @@
                (and (#{1 1.5 2} order) (#{:solid :bold} display))))
            ids))
 
+(defn- fillable-wedges [document ids]
+  (select-keys (:bonds document)
+    (filter (fn [id]
+              (let [{:keys [display query-order] :as bond} (get-in document [:bonds id])]
+                (and (nil? query-order) (#{:wedge :wedge-end :hollow :hollow-end} display)
+                     (m/wedged-atom bond))))
+            ids)))
+
+(defn- set-wedge-outlines [document ids outline?]
+  (reduce-kv (fn [drawing id bond]
+               (let [style (if outline? :hollow :wedge)
+                     display (if (m/reversed-wedge? bond) (m/opposite-wedge-end style) style)]
+                 (if (= display (:display bond)) drawing
+                   (construction/change-bond drawing id {:display display}))))
+             document (fillable-wedges document ids)))
+
+(defn- shared-pressed-state [active total]
+  (cond (zero? active) false (= active total) true :else "mixed"))
+
 (defn selected-bond-format [document ids]
   (let [bonds (:bonds document)
         orders (distinct (map #(or (:query-order %) (:order % 1)) (map bonds ids)))
         eligible (bold-stroke-ids document ids)
-        bold-count (count (filter #(= :bold (:display (bonds %))) eligible))]
+        bold-count (count (filter #(= :bold (:display (bonds %))) eligible))
+        wedges (vals (fillable-wedges document ids))
+        hollow-count (count (filter #(#{:hollow :hollow-end} (:display %)) wedges))]
     {:shown-order (when-not (next orders) (first orders))
      :bold-enabled? (boolean (seq eligible))
-     :bold-state (cond (zero? bold-count) false
-                       (= bold-count (count eligible)) true
-                       :else "mixed")}))
+     :bold-state (shared-pressed-state bold-count (count eligible))
+     :outline-enabled? (boolean (seq wedges))
+     :outline-state (shared-pressed-state hollow-count (count wedges))}))
 
 (defn begin-selected-bond-edit [state]
   (let [base (document state)
@@ -5205,7 +5226,7 @@
   (let [draft (-> (:bond-edit state) (merge (dissoc fields :dimensions))
                   (update :changes merge dimensions) (update :fields merge dimensions)
                   (dissoc :preview :error :error-field :reaction-spacing-message))
-        {:keys [ids base changes order double-side bold?]} draft]
+        {:keys [ids base changes order double-side bold? wedge-outline?]} draft]
     (try
       (let [styled (set-bond-dimensions base ids changes)
             shaped (if (some? order)
@@ -5216,9 +5237,10 @@
                        (construction/change-bonds shaped (bold-stroke-ids shaped ids)
                                                   {:display (if bold? :bold :solid)})
                        shaped)
-            {:keys [double-ids initial-side] :as strokes} (selected-bond-strokes weighted ids)
+            outlined (if (some? wedge-outline?) (set-wedge-outlines weighted ids wedge-outline?) weighted)
+            {:keys [double-ids initial-side] :as strokes} (selected-bond-strokes outlined ids)
             chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
-            changed (cond-> weighted
+            changed (cond-> outlined
                       (not= initial-side chosen-side)
                       (construction/change-bonds double-ids {:double-side chosen-side}))
             {:keys [document spacing]} (prepare-edit base changed)]

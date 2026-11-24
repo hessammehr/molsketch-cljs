@@ -301,27 +301,44 @@
         (is (= expected (count matches) (count (distinct (map :path matches)))))
         (is (every? #(< (:error %) tolerance) matches) (str "Bond " id " " matches))))))
 
+(defn- perimeter-error [a b]
+  (let [distances (fn [points contour]
+                    (let [edges (partition 2 1 (conj contour (first contour)))]
+                      (for [p points]
+                        (apply min (map (fn [[a b]] (if (= a b) (v/distance a p) (v/distance-line-section a b p))) edges)))))]
+    (apply max (concat (distances a b) (distances b a)))))
+
 (deftest hollow-wedge-contours-match-the-native-perimeters
   (let [read-control #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/hollow-wedge-controls.cdxml") "utf8"))
         native (vec (native-polygons "test/fixtures/native/hollow-wedge-controls.svg"
                                      #(= "#e34437" (.getAttribute % "stroke"))))
-        ids (range 30 211 20)
-        distances (fn [points contour]
-                    (let [edges (partition 2 1 (conj contour (first contour)))]
-                      (for [p points]
-                        (apply min (map (fn [[a b]] (if (= a b) (v/distance a p) (v/distance-line-section a b p))) edges)))))]
+        ids (range 30 211 20)]
     (is (= 10 (count native)))
     (doseq [document [(read-control "transfer") (read-control "native")]
             [id expected] (map vector ids native)]
       (let [[actual :as polygons] (rendered-polygons document id)
             [[tag {:keys [fill stroke-width]}]] (drawing/bond-primitives (drawing/bond document id))
-            error (apply max (concat (distances actual expected) (distances expected actual)))
+            error (perimeter-error actual expected)
             tolerance (if (#{110 130 150} id) 0.055 0.005)]
         (is (= (if (= 50 id) :hollow-end :hollow) (get-in document [:bonds id :display])))
         (is (= 1 (count polygons)))
         (is (= [:polygon "none"] [tag fill]))
         (when (= id 210) (is (< (abs (- 1.2 stroke-width)) 1e-5)))
         (is (< error tolerance) (str "Bond " id " perimeter error " error " pt"))))))
+
+(deftest hollow-wedges-match-the-native-ecdysteroid
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/ecdysteroid-hollow-wedges.cdxml" "utf8"))
+        native (vec (native-polygons "test/fixtures/native/ecdysteroid-hollow-wedges.svg"
+                                     #(and (= "transparent" (.getAttribute % "fill"))
+                                           (.hasAttribute % "stroke-width"))))
+        matches (for [[id bond] (:bonds document) :when (#{:hollow :hollow-end} (:display bond))
+                      :let [[actual] (rendered-polygons document id)
+                            error (partial perimeter-error actual)
+                            expected (apply min-key error native)]]
+                  [id expected (error expected)])]
+    (is (= 8 (count matches) (count native) (count (set (map second matches)))))
+    (doseq [[id _ error] matches]
+      (is (< error 0.05) (str "Bond " id " perimeter error " error " pt")))))
 
 (deftest hollow-wedge-stroke-leaves-its-interior-and-crossing-clear
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.3984375 0]}

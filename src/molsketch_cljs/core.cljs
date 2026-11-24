@@ -2586,9 +2586,9 @@
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2] :style {:color "currentColor"})})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]} separate-position?]
+(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]} wide-toolbar?]
   (let [targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
-        collapsed-width (if separate-position? 298 266)
+        collapsed-width (if wide-toolbar? 298 266)
         toolbar-width (if (= panel :settings) 318 collapsed-width)
         toolbar-height (if (< (first size) (+ collapsed-width 12)) 72 40)
         panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))]
@@ -2693,7 +2693,7 @@
 (defn bond-editor [{:keys [app-state] :as session}
                    {:keys [ids base preview double-ids initial-side shown-side fields panel error focus-drawer?] :as edit}]
   (let [{:keys [order query-order display]} fields
-        {:keys [shown-order bold-enabled? bold-state]}
+        {:keys [shown-order bold-enabled? bold-state outline-enabled? outline-state]}
         (if ids (editor/selected-bond-format (or preview base) ids)
           {:shown-order (or query-order order) :bold-enabled? true :bold-state (= display :bold)})
         side? (if ids (seq double-ids) (m/positionable-double? fields))
@@ -2717,7 +2717,7 @@
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
       :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
-      {:style (bond-toolbar-style @app-state edit (and side? (not ids)))
+      {:style (bond-toolbar-style @app-state edit (and side? (or (not ids) outline-enabled?)))
        :on-click #(focus-inline-button! app-state :bond-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
@@ -2733,7 +2733,12 @@
                               (change! :bold? (not (true? bold-state)))
                               (change! :display (if (= display :bold) :solid :bold)))}
         (bond-preview-icon {:order 1 :display :bold})]
-       (when-not ids
+       (if ids
+         (when outline-enabled?
+           [:button {:type "button" :aria-label "Hollow wedges"
+                     :title (if (true? outline-state) "Fill the selected wedges" "Outline the selected filled wedges")
+                     :aria-pressed outline-state :on-click #(change! :wedge-outline? (not (true? outline-state)))}
+            (bond-preview-icon {:order 1 :display :hollow})])
          [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles"
                    :data-bond-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
           (tool-icons/icon :wedge)])

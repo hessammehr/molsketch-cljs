@@ -7121,6 +7121,97 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   }
 });
 
+test("change the wedge outlines of a selected ecdysteroid in one edit", async t => {
+  const { page, canvas, tools, countBonds, click } = await drawing(t, { viewport: { width: 360, height: 520 } });
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const edit = tools.getByLabel("Tools", { exact: true });
+  const dialog = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  const toolbar = dialog.getByRole("toolbar", { name: "Bond formatting" });
+  const hollow = toolbar.getByRole("button", { name: "Hollow wedges", exact: true });
+  const outlined = toolbar.getByRole("button", { name: "Hollow wedges", exact: true, pressed: true });
+  const filled = toolbar.getByRole("button", { name: "Hollow wedges", exact: true, pressed: false });
+  const bonds = canvas.locator("[data-bond]");
+  const save = format => saveChainFixture(page, tools, "ecdysteroid-hollow-wedges", format);
+  const doc = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const ink = () => bonds.evaluateAll(elements => elements.map(bond => bond.innerHTML));
+  const nativeDrawing = buffer => {
+    const xml = doc(buffer);
+    return {
+      atoms: [...xml.getElementsByTagName("n")].map(node => node.getAttribute("p")),
+      bonds: [...xml.getElementsByTagName("b")].map(bond => ["B", "E", "Order", "Display"].map(attr => bond.getAttribute(attr))),
+    };
+  };
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(37);
+  }
+  await open({
+    name: "standalone-ecdysteroid.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url)),
+  });
+  const originalCDX = (await save("cdx")).buffer;
+  const originalNative = nativeDrawing((await save("cdxml")).buffer);
+  const smiles = (await save("smiles")).buffer.toString();
+  const original = await ink();
+  assert.equal(original.length, 37);
+  assert.equal(originalNative.bonds.filter(bond => /^Wedge(?:Begin|End)$/.test(bond[3])).length, 8);
+  assert.equal(originalNative.bonds.filter(bond => /^WedgedHash(?:Begin|End)$/.test(bond[3])).length, 3);
+
+  async function begin() {
+    await canvas.press("ControlOrMeta+a");
+    await edit.click();
+    await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+    await hollow.waitFor({ timeout: 1700 });
+    const box = await toolbar.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 360);
+    assert.ok(box.height <= 35);
+  }
+  await begin();
+  assert.equal(await hollow.getAttribute("aria-pressed"), "false");
+  await hollow.click();
+  await outlined.waitFor();
+  const preview = await ink();
+  assert.equal(preview.filter((style, index) => style !== original[index]).length, 8);
+  await screenshot(page, "ecdysteroid-hollow-wedges-preview.png");
+  await hollow.click();
+  await filled.waitFor();
+  assert.deepEqual(await ink(), original);
+  await hollow.click();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), original);
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+
+  await begin();
+  await hollow.focus();
+  await page.keyboard.press("Space");
+  await outlined.waitFor();
+  assert.deepEqual(await ink(), preview);
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), preview);
+
+  await click(315, 370);
+  const expected = { ...originalNative,
+    bonds: originalNative.bonds.map(([a, b, order, display]) =>
+      [a, b, order, ({ WedgeBegin: "HollowWedgeBegin", WedgeEnd: "HollowWedgeEnd" })[display] ?? display]),
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    assert.equal((await save("smiles")).buffer.toString(), smiles);
+    assert.deepEqual(nativeDrawing((await save("cdxml")).buffer), expected);
+  }
+});
+
 test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
   const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
