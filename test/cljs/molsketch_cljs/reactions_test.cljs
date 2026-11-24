@@ -441,6 +441,38 @@
     (is (= [99 70] (get-in inner [:objects 11 :from])))
     (is (= [130 70] (get-in inner [:objects 11 :to])))))
 
+(deftest a-separator-uses-the-painted-gap-even-when-its-neighbours-bounds-overlap
+  (let [sign (m/plus-mark m/blank [88 80])
+        arrow {:kind :arrow :from [134 80] :to [205 80]}
+        drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [18 80]} 2 {:pos [65 80]} 3 {:pos [18 49]}
+                                   4 {:pos [58 49]} 5 {:pos [18 111]} 6 {:pos [112 80]}
+                                   7 {:pos [126 80]} 8 {:pos [213 80]} 9 {:pos [228 80]}}
+                           :objects {20 sign 21 arrow})
+                    (connected 30 [[1 2] [1 3] [3 4] [1 5] [6 7] [8 9]]))
+        [document] (reactions/save-scheme drawing nil
+                     [{:reactants [[1 2 3 4 5] [6 7]] :products [[8 9]]
+                       :arrows [21] :pluses [20] :follow-participants? true}])
+        label (fn [doc id elements]
+                (update-in doc [:nodes id] assoc :elem :* :label-alignment :left
+                           :element-list {:elements elements :exclude? false}))
+        high (label document 4 [:F :Cl :Br :I :At :Ts :Sb])
+        edge (label high 2 [:N :O :S])
+        first-edit (geometry/reflow-edited-participants document high)
+        second-edit (geometry/reflow-edited-participants high edge)
+        panel (assoc (shapes/from-corners :rectangle [94 75] [112 85]) :filled? true)
+        blocked (geometry/reflow-edited-participants (assoc-in high [:objects 40] panel)
+                                                    (assoc-in edge [:objects 40] panel))]
+    (is (>= (nth (drawing/bounds high [4] []) 2) 112))
+    (is (= (geometry/participant-boxes high) (geometry/participant-boxes edge)))
+    (is (= sign (get-in first-edit [:document :objects 20])))
+    (is (not (:separator-blocked? first-edit)))
+    (is (< 88 (get-in second-edit [:document :objects 20 :pos 0]) 112))
+    (is (= 80 (get-in second-edit [:document :objects 20 :pos 1])))
+    (is (= arrow (get-in second-edit [:document :objects 21])))
+    (is (= sign (get-in blocked [:document :objects 20])))
+    (is (= #{40} (:separator-artwork blocked)))))
+
 (deftest an-inward-label-refits-the-arrow-even-inside-its-molecules-old-bounds
   (let [arrow {:kind :arrow :from [43 60] :to [107 60]}
         drawing (-> m/blank

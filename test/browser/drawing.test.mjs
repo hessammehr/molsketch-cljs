@@ -38556,6 +38556,92 @@ test("move a co-reactant without hiding its linked plus sign behind artwork", as
   }
 });
 
+test("keep a linked plus clear as labels grow above and across its row", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [120, 340, 610, 880]) await click(x, 310);
+  const upperTip = [174, 310 - 18 * Math.sqrt(3)];
+  const inlineTip = [192, 310];
+  await tool("Bond");
+  await drag([138, upperTip[1]], upperTip);
+  await drag([156, 310], inlineTip);
+  await countBonds(26);
+  await tool("Arrow");
+  await drag([340, 310], [610, 310]);
+  await drag([610, 310], [880, 310]);
+  const plusTool = page.getByRole("button", { name: "Plus sign", exact: true });
+  await plusTool.click();
+  await click(250, 310);
+  const status = page.getByRole("status");
+  await status.getByText("Reactant and plus sign linked", { exact: true }).waitFor();
+  const sign = canvas.locator('[data-canvas-layer] > g[shape-rendering="geometricPrecision"] line:not([data-bond] line)').first();
+  const centre = () => sign.evaluate(line => {
+    const { x, y, width, height } = line.parentElement.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  });
+  const shafts = () => canvas.locator('path[fill="none"][stroke-width]').evaluateAll(paths =>
+    paths.map(path => path.getAttribute("d")));
+  const initial = await centre();
+  const originalArrows = await shafts();
+  const field = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const label = text => canvas.getByText(text, { exact: true });
+  const startEdit = async (tip, value) => {
+    await page.mouse.move(...await point(tip));
+    await canvas.press("t");
+    await field.fill(value);
+    await label(value).waitFor();
+  };
+  const blocked = page.getByText("Leave more space between the molecules for the linked plus sign", { exact: false });
+  const above = "[F,Cl,Br,I,At]";
+  await startEdit(upperTip, above);
+  await screenshot(page, "separator-above-label-preview.png");
+  assert.deepEqual(await centre(), initial);
+  assert.equal(await blocked.count(), 0);
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  assert.deepEqual(await centre(), initial);
+
+  const tooWide = "[N,O,S,P,Se]";
+  await startEdit(inlineTip, tooWide);
+  await blocked.waitFor();
+  assert.deepEqual(await centre(), initial);
+  await field.press("Escape");
+  await label(tooWide).waitFor({ state: "detached" });
+
+  const across = "[N,O,S]";
+  await startEdit(inlineTip, across);
+  await screenshot(page, "separator-inline-label-preview.png");
+  const moved = await centre();
+  assert.ok(moved[0] > initial[0] + 5);
+  near(moved[1], initial[1], 0.01);
+  assert.equal(await blocked.count(), 0);
+  assert.deepEqual(await shafts(), originalArrows);
+  await field.press("Escape");
+  await label(across).waitFor({ state: "detached" });
+  assert.deepEqual(await centre(), initial);
+
+  await startEdit(inlineTip, across);
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  assert.deepEqual(await centre(), moved);
+  await canvas.press("ControlOrMeta+z");
+  await label(across).waitFor({ state: "detached" });
+  await label(above).waitFor();
+  assert.deepEqual(await centre(), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label(across).waitFor();
+  assert.deepEqual(await centre(), moved);
+  const saved = await saveChainFixture(page, tools, "separator-label-route", "cdxml");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(26);
+  await label(above).waitFor();
+  await label(across).waitFor();
+  await label("+").waitFor();
+  await screenshot(page, "separator-label-route-reopened.png");
+});
+
 test("place and drag plus signs on the two sides of a curved reaction route", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   for (const [name, x] of [["5-ring", 95], ["Ring", 260], ["Benzene", 515], ["5-ring", 785], ["Ring", 955]]) {

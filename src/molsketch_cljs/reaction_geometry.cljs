@@ -443,6 +443,31 @@
                   :let [[lo hi] (:box layout)] :when (and lo hi)]
               {:box (into lo hi)}))))
 
+(defn- molecular-contacts [document boxes {:keys [margin bold-width]}]
+  (let [molecules (for [[atoms box] boxes]
+                    [atoms (padded-box box (+ margin bold-width))
+                     (delay (mapv (fn [region]
+                                    (if (:edges region) region (update region :box padded-box margin)))
+                                  (molecular-ink-regions document atoms)))])]
+    (fn [paint]
+      (into #{} (for [[atoms box regions] molecules
+                      :when (some #(v/boxes-intersect? (:box %) box) paint)
+                      region @regions
+                      :when (some #(drawing/ink-contact? % region) paint)]
+                  [atoms region])))))
+
+(defn- lane-ink-edges [document frame participants]
+  (when (and frame (every? seq participants))
+    (let [edge (fn [atoms endpoint extreme]
+                 (let [positions (keep (fn [{:keys [box]}]
+                                         (let [{:keys [along inside side]} (projected-box frame box)]
+                                           (when (<= inside (shaft-edge frame side))
+                                             (endpoint along))))
+                                       (molecular-ink-regions document atoms))]
+                   (when (seq positions) (reduce extreme positions))))
+          [left right :as edges] (mapv edge participants [second first] [max min])]
+      (when (and left right) edges))))
+
 (defn- detailed-condition-row [document row unit]
   ;; Empty corners of a molecule's bounds can provide room for a caption.
   ;; Keep the full footprint for coloured and delocalised rings.
@@ -1026,11 +1051,19 @@
 (defn- distance-to-box [[x y :as point] [l t r b]]
   (v/distance-squared point [(max l (min x r)) (max t (min y b))]))
 
-(defn- nearest-molecule [boxes molecules point]
-  (first (sort-by (juxt #(distance-to-box point (boxes %)) #(apply min %)) (filter boxes molecules))))
+(defn- nearest-molecule [boxes molecules point & [document]]
+  (let [candidates (filter boxes molecules)
+        distance (if document
+                   #(reduce min js/Infinity
+                            (map (fn [{:keys [box]}] (distance-to-box point box))
+                                 (molecular-ink-regions document %)))
+                   #(distance-to-box point (boxes %)))]
+    (if (next candidates)
+      (first (sort-by (juxt distance #(apply min %)) candidates))
+      (first candidates))))
 
-(defn end-molecules [boxes step arrow]
-  (mapv (partial nearest-molecule boxes) (lane-molecules step arrow) [(:from arrow) (:to arrow)]))
+(defn end-molecules [boxes step arrow & [document]]
+  (mapv #(nearest-molecule boxes %1 %2 document) (lane-molecules step arrow) [(:from arrow) (:to arrow)]))
 
 (defn- gap-point [a b offset]
   (when (and a b)
@@ -1044,7 +1077,7 @@
 (defn gap-center [a b]
   (gap-point a b 0))
 
-(defn- separator-pair [boxes step arrow position]
+(defn- separator-pair [boxes step arrow position & [estimate-gap?]]
   (let [axis (v/displacement (:from arrow) (:to arrow))
         along #(v/inner-product axis (v/displacement (:from arrow) %))
         here (along position)
@@ -1052,7 +1085,10 @@
         matches (for [lane (lane-molecules step arrow)
                       [a b] (partition 2 1 (sort-by center (filter boxes lane)))
                       :when (< (center a) here (center b))
-                      :let [gap (gap-center (boxes a) (boxes b))]
+                      :let [gap (or (gap-center (boxes a) (boxes b))
+                                    (when estimate-gap?
+                                      (curves/interpolate (v/box-center (boxes a))
+                                                          (v/box-center (boxes b)) 0.5)))]
                       :when gap]
                   [(v/distance-squared position gap) [a b] gap])]
     (rest (first (sort-by first matches)))))
@@ -1065,21 +1101,67 @@
     (drawing/plus-paint-regions document mark)
     [{:box box}]))
 
-(defn- separator-shift [document object box boxes deltas]
+(defn- separator-shift [document object box deltas obstructed? & [mark-contacts]]
   (let [placements (for [delta (distinct deltas)
-                         :let [placed (translate-box box delta)]
-                         :when (not-any? #(v/boxes-intersect? placed %) (vals boxes))
-                         :let [shifted (m/transform-object object #(v/translate % delta))
-                               artwork (drawing/foreground-artwork-contact
-                                        document (separator-paint-regions document shifted placed)
-                                        #(not (identical? object %)))]]
+                         :let [placed (translate-box box delta)
+                               shifted (m/transform-object object #(v/translate % delta))
+                               ink (delay (vec (separator-paint-regions document shifted placed)))]
+                         :when (not (obstructed? placed ink))
+                         :let [artwork (into (drawing/foreground-artwork-contact
+                                              document @ink #(not (identical? object %)))
+                                            (when mark-contacts (mark-contacts @ink)))]]
                      {:object shifted :artwork artwork})]
     (or (first (remove (comp seq :artwork) placements))
         {:artwork (into #{} (mapcat :artwork) placements)})))
 
-(defn- follow-separators [before result step arrow old-boxes boxes current excluded]
+(defn- separator-mark-contacts [document id]
+  (let [marks (for [[other {:keys [kind] :as object}] (:objects document)
+                    :when (and (not= id other) (#{:arrow :plus} kind))]
+                [other (delay (if (= :arrow kind)
+                                (drawing/arrow-paint-regions document object)
+                                (drawing/plus-paint-regions document object)))])]
+    (fn [ink]
+      (into #{} (for [[other paint] marks
+                      :when (some (fn [part] (some #(drawing/ink-contact? part %) @paint)) ink)]
+                  other)))))
+
+(defn- ink-separator-shift [before document id old-boxes boxes pair pair-boxes]
+  (let [object (get-in document [:objects id])
+        box (drawing/bounds document [] [id])
+        style (drawing/style document object)
+        paint (vec (separator-paint-regions document object box))
+        collisions (molecular-contacts document boxes style)
+        existing ((molecular-contacts before old-boxes (drawing/style before object))
+                  (vec (separator-paint-regions before object (drawing/bounds before [] [id]))))]
+    (if (every? existing (collisions paint))
+      {:object object}
+      (let [[a b] (map (comp v/box-center pair-boxes) pair)
+            axis (v/normalize (v/displacement a b) 1)
+            normal (arrows/normal axis)
+            margin (:margin style)
+            half (+ (box-radius box normal) margin)
+            frame {:origin (v/box-center box) :axis axis :normal normal :extent [(- half) half]}
+            [left right] (lane-ink-edges document frame pair)
+            end (+ (box-radius box axis) margin)
+            deltas (when (and left right)
+                     (let [low (+ left end), high (- right end)]
+                       (when (<= low high)
+                         (map #(v/scale axis (+ low (* % (- high low))))
+                              [0.5 0.375 0.625 0.25 0.75 0 1]))))]
+        (separator-shift document object box deltas
+                         (fn [_ ink] (seq (collisions @ink)))
+                         (separator-mark-contacts document id))))))
+
+(defn- follow-separators [before result step arrow old-boxes boxes current excluded & [ink-edit?]]
   (let [document (:document result)
         uses (frequencies (mapcat :pluses (mapcat val (:schemes before))))
+        ;; The same two molecules still bound the gap after a long label
+        ;; extends beyond either molecule's old rectangle.
+        pair-boxes (if ink-edit?
+                     (into {} (map (fn [atoms]
+                                     [atoms (v/points-box (map #(get-in before [:nodes % :pos]) atoms))]))
+                           (keys old-boxes))
+                     old-boxes)
         shifts (for [id (:pluses step)
                      :let [item [:objects id]
                            object (get-in before item)]
@@ -1088,16 +1170,19 @@
                                 (= #{item} (m/expand-selection before #{item})))
                      :let [box (drawing/bounds before [] [id])
                            position (v/box-center box)
-                           [pair old-center] (separator-pair old-boxes step arrow position)
+                           [pair old-center] (separator-pair pair-boxes step arrow position ink-edit?)
                            updated (mapv #(boxes (current % position)) pair)]
-                     :when (and pair (not= (mapv old-boxes pair) updated))
+                     :when (and pair (or ink-edit? (not= (mapv old-boxes pair) updated)))
                      :let [[a b] updated
                            center (gap-center a b)
                            deltas (when center
                                     (into [(v/displacement old-center center) (v/displacement position center)]
                                           (map #(v/displacement position (gap-point a b %)))
                                           [-0.125 0.125 -0.25 0.25]))]]
-                 [id (separator-shift document object box boxes deltas)])]
+                 [id (if ink-edit?
+                       (ink-separator-shift before document id old-boxes boxes pair pair-boxes)
+                       (separator-shift document object box deltas
+                                        (fn [placed _] (some #(v/boxes-intersect? placed %) (vals boxes)))))])]
     (reduce (fn [result [id {:keys [object artwork]}]]
               (if object
                 (assoc-in result [:document :objects id] object)
@@ -1562,20 +1647,9 @@
   (:document (reflow-participants before document selection)))
 
 (defn- clip-shaft-ink [document {:keys [origin axis] :as frame} participants]
-  (when (and frame (every? seq participants))
-    ;; A label past the end of a ring can extend its bounds without
-    ;; entering the corridor occupied by the shaft and its heads.
-    (let [edge (fn [atoms endpoint extreme]
-                 (let [positions (keep (fn [{:keys [box]}]
-                                         (let [{:keys [along inside side]} (projected-box frame box)]
-                                           (when (<= inside (shaft-edge frame side))
-                                             (endpoint along))))
-                                       (molecular-ink-regions document atoms))]
-                   (when (seq positions) (reduce extreme positions))))
-          [left right] (mapv edge participants [second first] [max min])]
-      (when (and left right)
-        (fn [gap]
-          (mapv #(v/translate origin (v/scale axis %)) [(+ left gap) (- right gap)]))))))
+  (when-let [[left right] (lane-ink-edges document frame participants)]
+    (fn [gap]
+      (mapv #(v/translate origin (v/scale axis %)) [(+ left gap) (- right gap)]))))
 
 (defn- resized-arrow [before document boxes
                       {:keys [source product old-source old-product old-boxes arrow ink-only?]} clearance]
@@ -1618,20 +1692,14 @@
         (check-arrow-fit document boxes source product updated clearance))
       (arrow-between document boxes source product arrow (participant-endpoints boxes arrow [source product]) clearance))))
 
-(defn- curve-molecule-contacts [document boxes arrow]
-  (let [{:keys [margin bold-width]} (drawing/style document arrow)
-        molecules (for [[atoms box] boxes]
-                    [atoms (padded-box box (+ margin bold-width))
-                     (delay (mapv (fn [region]
-                                    (if (:edges region) region (update region :box padded-box margin)))
-                                  (molecular-ink-regions document atoms)))])]
-    (fn [candidate]
-      (let [paint (vec (drawing/arrow-paint-regions document candidate))]
-        (into #{} (for [[atoms box regions] molecules
-                        :when (some #(v/boxes-intersect? (:box %) box) paint)
-                        region @regions
-                        :when (some #(drawing/ink-contact? % region) paint)]
-                    [atoms region]))))))
+(defn- arrow-molecule-contacts [document boxes arrow]
+  (let [contacts (molecular-contacts document boxes (drawing/style document arrow))]
+    #(contacts (vec (drawing/arrow-paint-regions document %)))))
+
+(defn- arrow-gained-contact? [before document old-boxes boxes arrow]
+  (let [existing ((arrow-molecule-contacts before old-boxes arrow) arrow)
+        contacts ((arrow-molecule-contacts document boxes arrow) arrow)]
+    (some (complement existing) contacts)))
 
 (defn- inset-curve [document arrow balances fit]
   (let [{:keys [from to]} arrow
@@ -1662,8 +1730,8 @@
                   (recur middle high fitted))))))))))
 
 (defn- refit-stationary-curve [before document previous-boxes boxes {:keys [arrow source product] :as plan} clearance]
-  (let [existing ((curve-molecule-contacts before previous-boxes arrow) arrow)
-        contacts (curve-molecule-contacts document boxes arrow)
+  (let [existing ((arrow-molecule-contacts before previous-boxes arrow) arrow)
+        contacts (arrow-molecule-contacts document boxes arrow)
         new-contacts #(set/difference (contacts %) existing)
         clearance (assoc clearance :molecule-obstructed? (comp seq new-contacts))
         fit #(check-arrow-fit document boxes source product % clearance)
@@ -1703,9 +1771,14 @@
                                    (= arrow (get-in document [:objects id])))
                         :let [old-lanes (lane-molecules old arrow)
                               old-molecules (mapcat identity old-lanes)
+                              old-atoms (mapcat identity old-molecules)
+                              stationary-ink? (and same-bonds? (or restyled? (some @edited old-atoms))
+                                                   (every? stationary? old-atoms))
+                              separator-ink? (and stationary-ink? (seq (:pluses old)))
                               lanes (mapv (partial components-in pieces) (lane-molecules step arrow))
                               current (fn [atoms point] (nearest-molecule @boxes (old-pieces atoms) point))
-                              [old-source old-product] (end-molecules @previous-boxes old arrow)
+                              [old-source old-product] (end-molecules @previous-boxes old arrow
+                                                                    (when stationary-ink? before))
                               source (or (current old-source (:from arrow))
                                          (nearest-molecule @boxes (first lanes) (:from arrow)))
                               product (or (current old-product (:to arrow))
@@ -1722,7 +1795,7 @@
                         :when (and (or a b) (not= source product)
                                    (= (mapv some? [old-source old-product]) (mapv some? [a b]))
                                    (= lanes (mapv (partial components-in old-pieces) old-lanes))
-                                   (or resizing?
+                                   (or resizing? separator-ink?
                                        (some (fn [molecule]
                                                (let [parts (old-pieces molecule)]
                                                  (or (not= 1 (count parts))
@@ -1731,16 +1804,19 @@
                         :let [rows (existing-condition-rows document (condition-rows before #{id} #{}))]]
                     {:id id :step old :arrow arrow :current current :rows rows
                      :source source :product product :old-source old-source :old-product old-product
-                     :old-boxes old-boxes :resizing? resizing? :ink-only? ink-only?
+                     :old-boxes old-boxes :resizing? resizing? :ink-only? ink-only? :separator-ink? separator-ink?
                      :carried (condition-object-ids rows) :captions (carried-captions before document rows)})
           fits (when (seq plans)
                  (following-arrow-fits before document plans
-                   (fn [{:keys [source product resizing? ink-only? arrow] :as plan} clearance]
+                   (fn [{:keys [source product resizing? ink-only? separator-ink? arrow] :as plan} clearance]
                      (let [fit (cond
                                  (and resizing? ink-only? (curved-path? arrow))
                                  (refit-stationary-curve before document @previous-boxes @boxes plan clearance)
                                  resizing? (resized-arrow before document @boxes plan clearance)
-                                 (not (arrow-obstructed? document @boxes source product arrow)) {:arrow arrow})]
+                                 (or (not (arrow-obstructed? document @boxes source product arrow))
+                                     (and separator-ink?
+                                          (not (arrow-gained-contact? before document @previous-boxes @boxes arrow))))
+                                 {:arrow arrow})]
                        (if-let [resized (:arrow fit)]
                          (assoc fit :arrow
                                 (reduce (fn [result end]
@@ -1749,9 +1825,9 @@
                                         resized [:from :to]))
                          fit)))))
           placed (place-following-arrows before document plans fits)]
-      (reduce (fn [result {:keys [step arrow current]}]
+      (reduce (fn [result {:keys [step arrow current separator-ink?]}]
                 (if (seq (:pluses step))
-                  (follow-separators before result step arrow @previous-boxes @boxes current #{})
+                  (follow-separators before result step arrow @previous-boxes @boxes current #{} separator-ink?)
                   result))
               placed plans))
     {:document document}))
