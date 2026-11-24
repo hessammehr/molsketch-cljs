@@ -28895,11 +28895,12 @@ test("keep the label clear when a mechanism arrow has one attached end", async t
   await drag(donor, [donor[0], donor[1] - 44]);
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
   await pair.waitFor();
-  const source = await pair.evaluate(mark => {
+  const pairCentre = () => pair.evaluate(mark => {
     const box = mark.getBBox();
     const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
     return [p.x, p.y];
   });
+  const source = await pairCentre();
   const freeTip = await point(aimed);
   await arrowStyle(tools, "Curved arrow");
   await page.mouse.move(...source);
@@ -28958,7 +28959,34 @@ test("keep the label clear when a mechanism arrow has one attached end", async t
   await awaitPath(initial);
   await canvas.press("ControlOrMeta+Shift+z");
   await awaitPath(reshaped);
+  const arrowTip = () => canvas.locator('path[fill]:not([fill="none"])[stroke-width]').evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const movePair = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...await point([donor[0], donor[1] + 18]), { steps: 7 });
+    await page.waitForFunction(d =>
+      document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== d, reshaped);
+    assert.ok((await pairCentre())[1] > (await point(donor))[1]);
+    await expectLabelState(false);
+    (await arrowTip()).forEach((coordinate, i) => near(coordinate, fixedTip[i], 0.12));
+  };
+  await movePair();
+  const refitted = await path();
   await screenshot(page, "single-attached-label-clearance.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await awaitPath(reshaped);
+  assert.deepEqual(await pairCentre(), source);
+  await movePair();
+  await page.mouse.up();
+  await awaitPath(refitted);
+  await canvas.press("ControlOrMeta+z");
+  await awaitPath(reshaped);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await awaitPath(refitted);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
     await tools.getByText("File", { exact: true }).click();

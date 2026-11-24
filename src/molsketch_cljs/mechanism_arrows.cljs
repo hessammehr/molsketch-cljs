@@ -580,6 +580,45 @@
                   (and mark (previous end) (not= (:point (previous end)) point))))
         current))
 
+(defn- alternate-mark-curves [{:keys [from to arc] :as arrow}]
+  (let [geometry (select-keys arrow [:arc :beziers :control :control2 :outer-controls])
+        reflected (m/transform-object geometry (v/reflection-through from to))
+        length (v/distance from to)]
+    (cond-> [arrow (merge arrow reflected)]
+      arc (into (for [fraction [0.5 -0.5 0.6 -0.6]]
+                  (arrows/set-handle arrow :bend (arrows/bend-point arrow (* fraction length))))))))
+
+(defn- refit-moved-marks [before after id original arrow contacts moved]
+  (let [direct (remove (comp electron-anchor? :anchor) (vals contacts))
+        moved-atoms (into #{} (keep (comp contact-atom :anchor)) (vals moved))
+        margin (:margin (drawing/style after arrow))
+        labels (into {} (keep (fn [atom]
+                                (when-let [[l t r b] (atom-label-box after atom)]
+                                  [atom {:box (v/segment-box [[l t] [r b]] margin)}])))
+                     moved-atoms)
+        existing (delay (into #{}
+                              (remove (fn [[kind atom]]
+                                        (and (#{:nodes :charges} kind) (moved-atoms atom))))
+                              (obstructions before original)))
+        collisions (fn [candidate]
+                     (let [hits (obstructions after candidate)]
+                       (into (if (seq hits) (set/difference hits @existing) #{})
+                             (for [{:keys [anchor] :as contact} direct
+                                   :when (new-label-overlap? after original candidate [contact])]
+                               [:nodes (contact-atom anchor)]))))
+        roomy? (fn [candidate]
+                 (let [paint (drawing/arrow-paint-regions after candidate)]
+                   (not-any? (fn [[_ box]] (some #(drawing/ink-contact? % box) paint)) labels)))
+        blocked (collisions arrow)]
+    (if (or (seq blocked) (not (roomy? arrow)))
+      (let [adjusted (keep #(fit-ends after % moved) (distinct (alternate-mark-curves arrow)))
+            clear (filter #(empty? (collisions %)) (cond->> adjusted (empty? blocked) (cons arrow)))]
+        (or (first (filter roomy? clear))
+            (first clear)
+            (throw (ex-info (str "The arrow would cross " (obstruction-description blocked))
+                            {:feature :mechanism-clearance :arrow id :obstacles blocked}))))
+      arrow)))
+
 (defn- covered-bond-ends [document previous current]
   (into (array-map)
         (keep (fn [[end {:keys [anchor]}]]
@@ -618,7 +657,10 @@
                              covered)
                adjusted (refit-edited-heads before after reclipped style previous current)
                fitted (when (seq exposed) (fit-ends after adjusted exposed))
-               adjusted (or fitted adjusted)]
+               adjusted (or fitted adjusted)
+               adjusted (if (seq moved-marks)
+                          (refit-moved-marks before after id arrow adjusted current moved-marks)
+                          adjusted)]
            (when (and require-bond-clearance? (seq covered) (or (not= (count covered) (count exposed)) (nil? fitted)))
              (throw (clearance-error id "Leave some visible bond for the attached mechanism arrow")))
            (if (= adjusted arrow) result (assoc-in result [:objects id] adjusted)))

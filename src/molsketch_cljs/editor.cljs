@@ -3449,10 +3449,11 @@
 
 (defn- preview-mark-move [state edit]
   (try
-    (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil)
+    (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil :curve-obstacles nil)
     (catch :default error
       (if (= :mechanism-clearance (:feature (ex-data error)))
-        (update state :gesture assoc :preview nil :clearance-error (.-message error) :drag-hint (.-message error))
+        (update state :gesture assoc :preview nil :clearance-error (.-message error) :drag-hint (.-message error)
+                :curve-obstacles (:obstacles (ex-data error)))
         (throw error)))))
 
 (defn begin-drag-pan [{:keys [gesture pointer-offset touch view] :as state}]
