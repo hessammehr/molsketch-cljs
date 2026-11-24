@@ -1309,7 +1309,7 @@
                (constantly graph)))
     (js/Promise.resolve graph)))
 
-(defn prepare-ctfile-graphs [graphs]
+(defn- prepare-ctfile-graphs [graphs]
   (-> (js/Promise.all (into-array (map preserve-absolute-ctfile-stereo graphs)))
       (.then (fn [prepared]
                (-> (js/Promise.all
@@ -1350,21 +1350,34 @@
         resolve-relative-isotopes)
     (js/Promise.resolve graph)))
 
-(defn- encode-ctfile [records format warnings]
+(defn- v3000-records? [records]
+  ;; V3000 avoids conflicting V2000 atom-list readers. Legacy aliases
+  ;; can only be written in V2000.
+  (or (some :requires-v3000? records)
+      (and (some :atom-lists? records) (not-any? :atom-aliases? records))))
+
+(defn- prepare-ctfile-encoding [records]
   (-> (js/Promise.all (into-array (map compatible-ctfile-graph records)))
       (.then #(prepare-ctfile-graphs (vec (array-seq %))))
-      (.then (fn [prepared]
-               (let [mols (map (fn [{:keys [v3000?]} graph]
-                                 ((if v3000? molfile/write-v3000 molfile/write) graph))
-                               records prepared)]
-                 {:text (if (= format :sdf) (apply str (map molfile/sdf-record prepared mols)) (first mols))
-                  :warnings (cond-> warnings
-                              (some :lists-expanded? records)
-                              (conj "Generic atom queries were saved as equivalent element lists. Use CDX, CDXML or editable SVG to keep the class names.")
-                              (some :exclusions-expanded? records)
-                              (conj "Atom exclusions were saved as equivalent lists of allowed elements. Use CDX, CDXML or editable SVG to keep NOT labels.")
-                              (some :legacy-aliases? records)
-                              (conj "Saved V2000 to retain atom aliases. ChemDraw 18 may display its atom lists as L. Editable SVG retains both."))})))))
+      (.then (fn [graphs]
+               {:graphs graphs
+                :warnings (cond-> []
+                            (some :lists-expanded? records)
+                            (conj "Generic atom queries were saved as equivalent element lists. Use CDX, CDXML or editable SVG to keep the class names.")
+                            (some (every-pred :v3000? :exclusions?) records)
+                            (conj "Atom exclusions were saved as equivalent lists of allowed elements. Use CDX, CDXML or editable SVG to keep NOT labels.")
+                            (some #(and (:atom-lists? %) (not (:v3000? %))) records)
+                            (conj "Saved V2000 to retain atom aliases. ChemDraw 18 may display its atom lists as L. Editable SVG retains both."))}))))
+
+(defn- encode-ctfile [records format base-warnings]
+  (let [records (mapv #(assoc % :v3000? (v3000-records? [%])) records)]
+    (-> (prepare-ctfile-encoding records)
+        (.then (fn [{:keys [graphs warnings]}]
+                 (let [mols (map (fn [{:keys [v3000?]} graph]
+                                   ((if v3000? molfile/write-v3000 molfile/write) graph))
+                                 records graphs)]
+                   {:text (if (= format :sdf) (apply str (map molfile/sdf-record graphs mols)) (first mols))
+                    :warnings (into base-warnings warnings)}))))))
 
 (defn- prepare-ctfile-record [format graph]
   (-> (expand-ctfile-queries graph)
@@ -1372,30 +1385,37 @@
                (-> (retain-legacy-stereo expanded format)
                    (.then (fn [retained]
                             (let [lists-expanded? (not= expanded graph)
-                                  nodes (vals (:nodes retained))
-                                  listed? (some (comp seq :elements :element-list) nodes)
-                                  ;; V3000 avoids conflicting V2000 atom-list readers.
-                                  ;; Legacy aliases can only be written in V2000.
-                                  v3000? (or lists-expanded? (molfile/v3000-required? retained)
-                                             (and listed? (not-any? :mol-alias nodes)))]
+                                  nodes (vals (:nodes retained))]
                               {:graph retained
-                               :v3000? v3000?
+                               :requires-v3000? (or lists-expanded? (molfile/v3000-required? retained))
+                               :atom-lists? (some (comp seq :elements :element-list) nodes)
+                               :atom-aliases? (some :mol-alias nodes)
                                :lists-expanded? lists-expanded?
-                               :exclusions-expanded? (and v3000? (some #(and (not (atoms/generic-atom-list? %))
-                                                                            (get-in % [:element-list :exclude?]))
-                                                                       (vals (:nodes graph))))
-                               :legacy-aliases? (and listed? (not v3000?))
+                               :exclusions? (some #(and (not (atoms/generic-atom-list? %))
+                                                        (get-in % [:element-list :exclude?])) (vals (:nodes graph)))
                                :stereo-promoted? (not= retained expanded)}))))))))
+
+(defn- prepare-ctfile-records [format graphs]
+  (-> (js/Promise.all (into-array (map (partial prepare-ctfile-record format) graphs)))
+      (.then #(vec (array-seq %)))))
+
+(defn prepare-rxn-ctfiles
+  "Prepare participant tables for the single version shared by an RXN file."
+  [graphs force-v3000?]
+  (-> (prepare-ctfile-records :rxn graphs)
+      (.then (fn [records]
+               (let [v3000? (or force-v3000? (v3000-records? records))]
+                 (-> (prepare-ctfile-encoding (mapv #(assoc % :v3000? v3000?) records))
+                     (.then #(assoc % :v3000? v3000?))))))))
 
 (defn export-ctfile [document format]
   (if-let [text (when (= :mol format) (untouched-mol-with-unsupported-groups document))]
     (js/Promise.resolve {:text text :warnings ["Saved the original MOL, including its unsupported Sgroup annotations."]})
     (let [graph (mol-graph document)
           graphs (if (= format :sdf) (sdf-documents graph) [graph])]
-      (-> (js/Promise.all (into-array (map (partial prepare-ctfile-record format) graphs)))
-          (.then (fn [result]
-                   (let [records (array-seq result)
-                         promoted? (some :stereo-promoted? records)
+      (-> (prepare-ctfile-records format graphs)
+          (.then (fn [records]
+                   (let [promoted? (some :stereo-promoted? records)
                          warnings (mol-warnings document format promoted?)]
                      (if-let [original (when (and (= format :mol) (not promoted?))
                                          (if (original-mol? document)

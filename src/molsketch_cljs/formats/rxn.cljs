@@ -163,20 +163,17 @@
           covered (set (mapcat #(keys (:nodes %)) parts))
           sizes (mapv count groups)
           graphs (mapv chemistry/mol-graph parts)
-          warnings (into ["RXN retains molecular coordinates and atom maps. Arrows, separators and condition text are regenerated or omitted."]
-                         (distinct (mapcat #(chemistry/mol-warnings % :mol) parts)))]
+          base-warnings (into ["RXN retains molecular coordinates and atom maps. Arrows, separators and condition text are regenerated or omitted."]
+                              (distinct (mapcat #(chemistry/mol-warnings % :mol) parts)))]
       (require! (every? (fn [group]
                          (some #(set/subset? group (set (keys (:nodes %)))) parts))
                        (m/correlated-stereo-groups document))
                 "RXN cannot retain enhanced stereo groups that span participants. Use CDXML.")
-      (-> (js/Promise.all (into-array (map #(chemistry/retain-legacy-stereo % :mol) graphs)))
-          (.then #(chemistry/prepare-ctfile-graphs (vec %)))
-          (.then (fn [prepared]
-                   (let [v3000? (or (= :v3000 (:rxn-version step)) (some #(> % 999) sizes)
-                                   (some molfile/v3000-required? prepared))
-                         [left rest] (split-at (first sizes) prepared)
-                         [right agents] (split-at (second sizes) rest)]
+      (-> (chemistry/prepare-rxn-ctfiles graphs (or (= :v3000 (:rxn-version step)) (some #(> % 999) sizes)))
+          (.then (fn [{:keys [graphs warnings v3000?]}]
+                   (let [[left remaining] (split-at (first sizes) graphs)
+                         [right agents] (split-at (second sizes) remaining)]
                      {:text (encode [left right agents] (:rxn-header step) v3000?)
-                      :warnings (cond-> warnings
+                      :warnings (cond-> (into base-warnings warnings)
                                   (not= covered (set (keys (:nodes document))))
                                   (conj "Unassigned molecules were omitted from the RXN step."))})))))))

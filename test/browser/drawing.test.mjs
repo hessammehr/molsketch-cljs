@@ -32412,6 +32412,98 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   await countBonds(0);
 });
 
+test("save a mapped reaction with atom lists through File and reopen the RXN", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const label = value => canvas.getByText(value, { exact: true });
+  const field = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const file = tools.getByLabel("File", { exact: true });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const arrowMidpoint = () => canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const editLabel = async (x, y, value) => {
+    await page.mouse.move(...await point([x, y]));
+    await canvas.press("t");
+    await field.fill(value);
+    await field.press("Enter");
+    await field.waitFor({ state: "detached" });
+    await label(value).waitFor();
+  };
+
+  await tool("Bond");
+  await drag([230, 350], [266, 350]);
+  await drag([850, 350], [886, 350]);
+  await countBonds(2);
+  await tool("Double bond");
+  await click(868, 350);
+  await editLabel(266, 350, "[O,X]");
+  await editLabel(886, 350, "NOT [N,O]");
+  await tool("Select");
+  await click(535, 175);
+  await canvas.press("n");
+  await label("N").waitFor();
+  await editLabel(535, 175, "[M]");
+  await tool("Arrow");
+  await drag([250, 350], [870, 350]);
+  await tool("Select");
+  await page.mouse.click(...await arrowMidpoint());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await scheme.getByRole("button", { name: "Above arrow", exact: true }).click();
+  await click(535, 175);
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await click(230, 350);
+  await click(850, 350);
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await screenshot(page, "mapped-query-rxn-before.png");
+
+  await page.mouse.click(...await arrowMidpoint());
+  await file.click();
+  await tools.getByLabel("Save selection", { exact: true }).hover();
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save selection as RXN", exact: true }).click()]);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, "mapped-query-step.rxn"));
+  const buffer = await readFile(await download.path());
+  const rxn = buffer.toString().replace(/-\r?\nM  V30 /g, "");
+  const queries = Array.from(rxn.matchAll(/^M  V30 2 (\[[^\]]+\]) /gm), matches => matches[1]);
+  assert.match(rxn, /^\$RXN V3000\n/);
+  assert.match(rxn, /^M  V30 COUNTS 1 1 1$/m);
+  assert.match(rxn, /^M  V30 1 M .+ 0 0$/m);
+  assert.deepEqual([...rxn.matchAll(/^M  V30 1 C .+ 0 (\d+)$/gm)].map(matches => matches[1]), ["1", "1"]);
+  assert.equal(queries[0], "[O,F,Cl,Br,I,At]");
+  const allowed = new Set(queries[1].slice(1, -1).split(","));
+  assert.equal(allowed.size, 116);
+  assert.equal(allowed.has("N") || allowed.has("O"), false);
+  const status = page.getByRole("status");
+  await status.getByText(/Generic atom queries were saved/).waitFor();
+  await status.getByText(/Atom exclusions were saved/).waitFor();
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles({
+    name: "mapped-query-step.rxn", mimeType: "chemical/x-mdl-rxnfile", buffer,
+  });
+  await countBonds(2);
+  for (const value of [queries[0], "NOT [N,O]", "[M]"]) await label(value).waitFor();
+  assert.ok((await label("NOT [N,O]").boundingBox()).height >= 15, "The reopened labels are readable at fit scale");
+  await page.mouse.click(...await arrowMidpoint());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await canvas.locator('[data-atom-map="existing"]').first().waitFor();
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await label("NOT [N,O]").hover();
+  await canvas.press("t");
+  assert.equal(await field.inputValue(), "NOT [N,O]");
+  await field.press("Escape");
+  await field.waitFor({ state: "detached" });
+  await screenshot(page, "mapped-query-rxn-reopened.png");
+});
+
 test("correct the element of a mapped reaction intermediate in both steps", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const centres = [155, 530, 905];
@@ -44888,26 +44980,25 @@ test("edit atom lists from their visible labels and reopen the query exports", a
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder) await download.saveAs(resolve(folder, name));
     const buffer = await readFile(await download.path());
-    let expected = "NOT [F,Cl,Br]";
     if (format === "mol" || format === "sdf") {
       await page.getByRole("status").getByText(/saved as equivalent lists of allowed elements/).waitFor();
       const record = buffer.toString().replace(/-\r?\nM  V30 /g, "");
-      expected = record.match(/^M  V30 7 (\[[^\]]+\]) /m)[1];
-      const elements = new Set(expected.slice(1, -1).split(","));
+      const explicit = record.match(/^M  V30 7 \[([^\]]+)\] /m)[1];
+      const elements = new Set(explicit.split(","));
       assert.equal(elements.size, 115);
       for (const excluded of ["F", "Cl", "Br"]) assert.equal(elements.has(excluded), false);
       assert.match(record, /^M  V30 8 \[N,O,S\] /m);
     }
     if (format === "cdxml") assert.match(buffer.toString(), /ElementList="NOT 9 17 35"/);
-    files.push([{ name, mimeType: "application/octet-stream", buffer }, expected]);
+    files.push({ name, mimeType: "application/octet-stream", buffer });
   }
-  for (const [drawingFile, expected] of files) {
+  for (const drawingFile of files) {
     await file.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await open(drawingFile);
     await label("[N,O,S]").waitFor();
-    await label(expected).waitFor();
+    await label("NOT [F,Cl,Br]").waitFor();
   }
 
   await label("NOT [F,Cl,Br]").hover();
@@ -44971,10 +45062,11 @@ test("edit a mixed ChemDraw atom list and reopen every format that retains its g
     if (explicit) {
       await page.getByRole("status").getByText(/saved as equivalent element lists/).waitFor();
       const record = drawingFile.buffer.toString().replace(/-\r?\nM  V30 /g, "");
-      expected = record.match(/^M  V30 \d+ (\[[^\]]+\]) /m)[1];
-      const elements = new Set(expected.slice(1, -1).split(","));
+      const list = record.match(/^M  V30 \d+ \[([^\]]+)\] /m)[1];
+      const elements = new Set(list.split(","));
       assert.equal(elements.size, 113);
       for (const element of ["F", "Cl", "Br", "I", "At"]) assert.equal(elements.has(element), false);
+      expected = "NOT [F,Cl,Br,I,At]";
     }
     files.push([drawingFile, expected]);
   }

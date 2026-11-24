@@ -1,6 +1,7 @@
 (ns molsketch-cljs.rxn-test
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -127,5 +128,72 @@
                    (is (str/includes? (:text a) "  1  2  1  0  0  0  9"))
                    (is (str/includes? (:text b) "RXCTR=9"))
                    (is (every? #(= expected (marked (rxn/read (:text %) nil))) [a b]))))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
+
+(defn- side-queries [document]
+  (let [[step] (smiles/steps document)]
+    (mapv #(some (comp :element-list (:nodes document)) (first (% step))) [:reactants :products])))
+
+(deftest chemdraw-keeps-mapped-reaction-queries-and-the-reagent
+  (let [document (cdxml/read (fixture "native/mapped-query-rxn.cdxml"))
+        [step & more] (smiles/steps document)
+        [[from to]] (:atom-map step)
+        [metal] (:atoms (first (:above step)))]
+    (is (empty? more))
+    (is (= [2 2] (mapv #(count (first (% step))) [:reactants :products])))
+    (is (= [1 2] (sort (map :order (vals (:bonds document))))))
+    (is (= [:C :C] (mapv #(get-in document [:nodes % :elem] :C) [from to])))
+    (is (= "M" (atoms/ctfile-generic-atom (get-in document [:nodes metal :element-list]))))
+    (is (= [(atoms/element-list [:O :F :Cl :Br :I :At] false)
+            (atoms/element-list (remove #{:N :O} (rest atoms/elements)) false)]
+           (side-queries document)))))
+
+(deftest rxn-prepares-mixed-queries-and-legacy-isotopes-before-writing-v3000
+  (async done
+    (let [source (rxn/read (fixture "transfer/mapped-query-rxn-input.rxn") nil)
+          [[from]] (:atom-map (first (smiles/steps source)))
+          edited (-> source
+                     (assoc-in [:nodes from :mass-difference] 1)
+                     (m/map-scheme-steps #(assoc % :rxn-version :v2000)))
+          expected [(atoms/element-list [:O :F :Cl :Br :I :At] false)
+                    (atoms/element-list (remove #{:N :O} (rest atoms/elements)) false)]]
+      (-> (rxn/write edited)
+          (.then (fn [{:keys [text warnings]}]
+                   (let [reopened (rxn/read text nil)
+                         [[from to]] (:atom-map (first (smiles/steps reopened)))]
+                     (is (str/starts-with? text "$RXN V3000\n"))
+                     (is (= expected (side-queries reopened)))
+                     (is (= [13 13] (mapv #(get-in reopened [:nodes % :atom-map]) [from to])))
+                     (is (= 13 (get-in reopened [:nodes from :isotope])))
+                     (is (= 2 (count (:bonds reopened))))
+                     (is (some #(str/includes? % "Generic atom queries were saved") warnings))
+                     (is (some #(str/includes? % "Atom exclusions were saved") warnings))
+                     (-> (chemistry/ready!)
+                         (.then (fn [^js toolkit]
+                                  (let [^js reaction (.get_rxn toolkit text)]
+                                    (is (some? reaction) "RDKit reads the export")
+                                    (when reaction (.delete reaction)))))))))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
+
+(deftest rxn-legacy-alias-on-one-side-governs-the-file-version
+  (async done
+    (let [source (rxn/read (fixture "transfer/mapped-query-rxn-input.rxn") nil)
+          [step] (smiles/steps source)
+          [query-id] (filter #(get-in source [:nodes % :element-list]) (first (:reactants step)))
+          [[_ product-id]] (:atom-map step)
+          edited (-> source
+                     (assoc-in [:nodes query-id :element-list] (atoms/element-list [:O :S] false))
+                     (assoc-in [:nodes product-id :mol-alias] "site B")
+                     (m/map-scheme-steps #(assoc % :rxn-version :v2000)))]
+      (-> (rxn/write edited)
+          (.then (fn [{:keys [text warnings]}]
+                   (let [reopened (rxn/read text nil)
+                         [[_ id]] (:atom-map (first (smiles/steps reopened)))]
+                     (is (str/starts-with? text "$RXN\n"))
+                     (is (= (side-queries edited) (side-queries reopened)))
+                     (is (= "site B" (get-in reopened [:nodes id :mol-alias])))
+                     (is (some #(str/includes? % "ChemDraw 18 may display") warnings)))))
           (.catch (fn [error] (is false (str error))))
           (.finally done)))))

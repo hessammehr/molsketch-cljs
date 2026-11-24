@@ -47,6 +47,14 @@
       (when (and style (every? #{style} more))
         (mapv #(merge style (update % :face bit-or (:face style 0))) (formula-runs text))))))
 
+(defn with-literal-query-labels [document]
+  (vary-meta document assoc ::literal-query-labels true))
+
+(defn- label-element-list [document node]
+  (cond-> (:element-list node)
+    (and (not (::literal-query-labels (meta document))) (empty? (:label-runs node)))
+    atoms/display-element-list))
+
 (defn- compute-atom-runs [document id]
   (let [{:keys [elem label mol-alias label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
@@ -57,7 +65,7 @@
       (m/attachment-point? node) []
       mol-alias [{:text mol-alias :face label-face}]
       (seq label-runs) (or (when facing (formula-in-style label-runs facing)) label-runs)
-      (and (nil? label) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
+      (and (nil? label) (nil? element-list) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
            (seq (m/neighbours document id))) []
       :else (let [h (if (or (:ring-bond-count node) (:unsaturation node) (:substitution-count node) (:hydrogen-query node))
                       (:hydrogen-count node 0)
@@ -65,7 +73,7 @@
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
                     (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
                             (cond (and (:nickname? element-list) (seq label)) [{:text label}]
-                                  element-list [{:text (atoms/element-list-text element-list)}]
+                                  element-list [{:text (atoms/element-list-text (label-element-list document node))}]
                                   label (formula-runs (or facing label))
                                   :else [{:text (or hydrogen-isotope (name elem))}])
                             (when (and (not label) (not element-list) (not hide-hydrogens?) (pos? h))
@@ -229,6 +237,7 @@
 
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
+        query (label-element-list document node)
         centered? (and (nil? (:label-pos node))
                        (or (= :center (:label-alignment node))
                            (seq (get-in node [:abbreviation :ports]))
@@ -260,7 +269,7 @@
         edge (cond
                (and (get-in node [:element-list :nickname?]) (seq (:label node)))
                ((if right? last first) (:label node))
-               (:element-list node) (if right? "]" (if (get-in node [:element-list :exclude?]) "N" "["))
+               query (if right? "]" (if (:exclude? query) "N" "["))
                (:mol-alias node) ((if right? last first) (str/trim (:mol-alias node)))
                (:abbreviation node) (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]
                                       ((if right? last first) letters)))

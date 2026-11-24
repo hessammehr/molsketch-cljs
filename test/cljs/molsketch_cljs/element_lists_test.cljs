@@ -4,6 +4,7 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-text :as cdx-text]
             [molsketch-cljs.formats.cdxml-schema :as schema]
@@ -19,6 +20,25 @@
 
 (defn lists [document]
   (into #{} (keep :element-list) (vals (:nodes document))))
+
+(deftest wide-element-lists-display-a-short-complement-without-changing-the-query
+  (let [query (atoms/element-list (remove #{:N :O} (rest atoms/elements)) false)
+        document (-> (assoc m/blank :nodes {1 {:elem :C :pos [0 0]}
+                                            2 {:elem :C :pos [14.4 0] :element-list query}})
+                     (m/connect 1 2))
+        state (-> (editor/create document)
+                  (assoc :hover [:nodes 2])
+                  (editor/begin-atom-edit [14.4 0]))
+        same (editor/change-atom-field state :label "NOT [N,O]")
+        changed (editor/change-atom-field state :label "NOT [N,S]")
+        native (cdxml/write document)]
+    (is (= "NOT [N,O]" (:text (first (drawing/atom-runs document 2)))))
+    (is (= "NOT [N,O]" (get-in state [:atom-edit :fields :label])))
+    (is (= query (get-in same [:atom-edit :preview :nodes 2 :element-list])))
+    (is (= (atoms/element-list [:N :S] true) (get-in changed [:atom-edit :preview :nodes 2 :element-list])))
+    (is (= query (get-in (molfile/read (molfile/write-v3000 document)) [:nodes 2 :element-list])))
+    (is (str/includes? native (atoms/element-list-text query)))
+    (is (= #{query} (lists (cdxml/read native))))))
 
 (deftest atom-unsaturation-round-trips-without-weakening-the-query
   (let [document (assoc m/blank :nodes {1 {:pos [30 65] :elem :C :unsaturation :unsaturated}})

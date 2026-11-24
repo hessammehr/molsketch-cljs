@@ -31,6 +31,17 @@
 (defn element-list-text [{:keys [elements generic-names exclude?]}]
   (str (when exclude? "NOT ") "[" (str/join "," (concat (map name elements) generic-names)) "]"))
 
+(defn display-element-list [{:keys [generic-names exclude? nickname?] :as query}]
+  (if (and (> (count (:elements query)) (/ (count element-set) 2))
+           (not (or exclude? nickname? (seq generic-names))))
+    ;; CTfiles often spell out nearly the entire periodic table. The canvas
+    ;; and text field can show the short complement without changing the query.
+    (let [excluded (remove (set (:elements query)) (rest elements))
+          compact (element-list excluded true)]
+      (if (and compact (< (count (element-list-text compact)) (count (element-list-text query))))
+        compact query))
+    query))
+
 (defn generic-atom-list? [node]
   (boolean (seq (get-in node [:element-list :generic-names]))))
 
@@ -201,7 +212,7 @@
 
 (defn fields [node]
   (cond-> {:label (if-let [query (:element-list node)]
-            (editable-list-text query)
+            (editable-list-text (display-element-list query))
             (if (simple-label? node) (name (:elem node :C)) (:label node)))
    :charge (str (:charge node 0)) :isotope (str (:isotope node ""))
    :radical (str (:radical node 0)) :hydrogens (str (:hydrogen-count node ""))

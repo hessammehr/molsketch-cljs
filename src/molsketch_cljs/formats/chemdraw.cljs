@@ -2071,7 +2071,9 @@
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document & [projected-arrows binary?]]
-  (let [document (m/retain-tetrahedral-orders document)
+  ;; ChemDraw can re-interpret the written label on open. Its spelling must
+  ;; agree with the element-list property, including the inclusion/exclusion flag.
+  (let [document (-> document drawing/with-literal-query-labels m/retain-tetrahedral-orders)
         single-source? (empty? (:cdx-imports document))
         document (cond-> document
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
@@ -2257,7 +2259,7 @@
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document & [binary?]]
-  (let [document (decorations/project-electrons document)
+  (let [document (-> document drawing/with-literal-query-labels decorations/project-electrons)
         curves (transferable-arrow-curves document)
         tree (-> (write document (set (keys curves)) binary?)
                  (decorations/write-triplets document)
@@ -2347,7 +2349,7 @@
   "Keep new/selected artwork inside the native page; retain imported page layouts."
   [document]
   (if (and (get-in document [:cdx-source :tree]) (not (get-in document [:cdx-source :partial?]))) document
-      (let [[left top] (drawing/bounds document)
+      (let [[left top] (drawing/bounds (drawing/with-literal-query-labels document))
             delta [(max 0 (- 36 left)) (max 0 (- 36 top))]]
         (if (= [0 0] delta) document
             (m/transform-selection document (m/all-items document) #(v/translate % delta))))))

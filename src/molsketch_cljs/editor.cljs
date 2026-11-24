@@ -4844,7 +4844,10 @@
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]
-  (let [parsed (cond-> (atoms/properties fields)
+  (let [original-query (get-in base [:nodes id :element-list])
+        parsed (cond-> (atoms/properties fields)
+                 (and original-query (= (:label fields) (:label initial)))
+                 (assoc :element-list original-query)
                  (contains? fields :mol-alias)
                  (assoc :mol-alias (atoms/mol-alias (when-not (str/blank? (:mol-alias fields)) (:mol-alias fields)))))
         changed (into (set/intersection edited-fields #{:label :hydrogens})
