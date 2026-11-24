@@ -703,7 +703,7 @@
                                    {:kind :arrow :from (point (:from command)) :to (point (:to command))}
                                    [:control :control2])
                     _ (require! (> (v/distance (:from object) (:to object)) 1e-6) "Arrow endpoints must be distinct")
-                    type (choice (:arrow-type command "normal") #{:normal :both :equilibrium :retrosynthetic :fishhook :none :wavy :no-go} "arrow type")
+                    type (choice (:arrow-type command "normal") arrows/arrow-types "arrow type")
                     profile (when (contains? command :head-profile)
                               (choice (:head-profile command) #{:chemdraw} "arrowhead profile"))
                     _ (when profile
@@ -723,16 +723,24 @@
                     object (if (seq settings)
                              (arrows/shaft-settings object (drawing/style document object) settings) object)]
                 (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
-      "set-arrow" (let [_ (known-keys! properties arrows/appearance-fields)
+      "set-arrow" (let [_ (known-keys! properties (cons :arrow-type arrows/appearance-fields))
                         id (reference context :objects id)
+                        document (if (contains? properties :arrow-type)
+                                   (reaction-geometry/set-arrow-type
+                                    document id (choice (:arrow-type properties) arrows/arrow-types "arrow type"))
+                                   document)
                         object (get-in document [:objects id])
+                        _ (require! (= :arrow (:kind object)) "Select an arrow to edit its appearance")
                         settings (into {} (map (fn [[key value]]
                                                 [key (if-let [choices (arrows/appearance-options key)]
-                                                       (choice value choices (str "arrow " (name key))) value)])) properties)]
+                                                       (choice value choices (str "arrow " (name key))) value)]))
+                                       (dissoc properties :arrow-type))]
                     (assoc context :document
-                           (reaction-geometry/update-arrow
-                            document id (mechanism-arrows/refit-appearance
-                                         document id (arrows/edit-appearance object (drawing/style document object) settings)) true)))
+                           (if (seq settings)
+                             (reaction-geometry/update-arrow
+                              document id (mechanism-arrows/refit-appearance
+                                           document id (arrows/edit-appearance object (drawing/style document object) settings)) true)
+                             document)))
       "set-equilibrium" (let [id (reference context :objects id)
                               object (get-in document [:objects id])
                               settings (select-keys command [:equilibrium-ratio :shaft-spacing])]

@@ -831,34 +831,50 @@
     (= kind :bezier) (arrows/editable-bezier object false)
     :else (arrows/set-handle object :bend (curves/point (arrows/path object) 0.5))))
 
+(defn- arrow-fields [document id]
+  (let [object (get-in document [:objects id])
+        style (drawing/style document object)
+        equilibrium? (= :equilibrium (:arrow-type object))
+        retro? (= :retrosynthetic (:arrow-type object))
+        dimensions (cond retro? [:line-width :head-length]
+                         (and (:outer-controls object) (not equilibrium?)) [:line-width]
+                         :else (conj arrows/head-dimensions :line-width))]
+    (merge {:head (arrows/head-shape object) :tail (arrows/tail-shape object)
+            :head-type (:head-type object :solid) :line-type (:line-type object :solid)
+            :no-go (:no-go object :none)}
+           (update-vals (select-keys (arrows/head-style style) dimensions) str)
+           (when equilibrium? {:path-kind (arrow-path-kind object)
+                               :equilibrium-ratio (str (:equilibrium-ratio object 1))})
+           (when (or retro? equilibrium?)
+             {:shaft-spacing (str (arrows/shaft-spacing object style))}))))
+
 (defn begin-arrow-edit [state & [id]]
   (if-let [id (or id (selected-arrow state))]
     (let [state (cancel state)
           base (document state)
-          object (get-in base [:objects id])
-          style (drawing/style base object)
-          equilibrium? (= :equilibrium (:arrow-type object))
-          retro? (= :retrosynthetic (:arrow-type object))
-          dimensions (cond retro? [:line-width :head-length]
-                           (and (:outer-controls object) (not equilibrium?)) [:line-width]
-                           :else (conj arrows/head-dimensions :line-width))
-          fields (merge {:head (arrows/head-shape object) :tail (arrows/tail-shape object)
-                         :head-type (:head-type object :solid) :line-type (:line-type object :solid)
-                         :no-go (:no-go object :none)}
-                        (update-vals (select-keys (arrows/head-style style) dimensions) str)
-                        (when equilibrium? {:path-kind (arrow-path-kind object)
-                                            :equilibrium-ratio (str (:equilibrium-ratio object 1))})
-                        (when (or retro? equilibrium?)
-                          {:shaft-spacing (str (arrows/shaft-spacing object style))}))]
+          fields (arrow-fields base id)]
       (assoc state :arrow-edit
-             {:id id :base base :fields fields :initial fields}))
+             {:id id :base base :fields fields :initial fields
+              :type-options (reaction-geometry/arrow-type-options base id)}))
     state))
 
+(defn preview-arrow-type [state type]
+  (let [{:keys [base id] :as draft} (:arrow-edit state)]
+    (try
+      (let [styled (reaction-geometry/set-arrow-type base id type)
+            fields (arrow-fields styled id)]
+        (assoc state :arrow-edit
+               (-> draft (dissoc :error)
+                   (assoc :styled styled :preview styled :fields fields :initial fields))))
+      (catch :default error
+        (assoc-in state [:arrow-edit :error] (.-message error))))))
+
 (defn preview-arrow [state field value]
-  (let [{:keys [id base initial fields]} (:arrow-edit state)
+  (let [{:keys [id base styled initial fields]} (:arrow-edit state)
+        source (or styled base)
         fields (assoc fields field value)
         state (assoc-in state [:arrow-edit :fields] fields)
-        object (get-in base [:objects id])]
+        object (get-in source [:objects id])]
     (try
       (let [settings (into {} (keep (fn [[key value]]
                                       (when (not= value (initial key))
@@ -866,8 +882,8 @@
                            (dissoc fields :path-kind))
             shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)
             updated (mechanism-arrows/refit-appearance
-                     base id (arrows/edit-appearance shape (drawing/style base shape) settings))
-            preview (reaction-geometry/update-arrow base id updated true)]
+                     source id (arrows/edit-appearance shape (drawing/style source shape) settings))
+            preview (reaction-geometry/update-arrow source id updated true)]
         (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
       (catch :default error
         (update state :arrow-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
@@ -2885,13 +2901,7 @@
       (arrows/set-handle arrow :bend (v/translate midpoint offset)))))
 
 (defn arrow-draft [type from to]
-  (merge {:kind :arrow :from from :to to :arrow-type type}
-         (case type
-           :equilibrium {:head :half-left :tail :half-left}
-           :retrosynthetic {:head :full :tail :none :head-type :open}
-           :fishhook {:head :half-left}
-           :wavy {:head :none :line-type :wavy}
-           :no-go {:head :full :no-go :cross} {})))
+  (arrows/with-type {:kind :arrow :from from :to to} type))
 
 (defn arrow-sample [type shape head]
   (let [arrow (cond-> (arrow-draft type [3 7] [49 7]) head (assoc :head head))]

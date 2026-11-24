@@ -19,12 +19,37 @@
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
 (defn near? [a b] (< (abs (- a b)) 0.001))
 (defn near-point? [a b] (< (v/distance a b) 0.001))
+
+(deftest arrow-presets-keep-chemical-direction-when-changing-to-retrosynthesis
+  (let [arrow (assoc (editor/arrow-draft :normal [72 80] [170 80])
+                     :control [96 65] :control2 [145 63] :line-type :dash :style {:color "#1F8688"})
+        step {:id 6 :reactants [[1]] :products [[2]] :arrows [3]
+              :above [{:object 4}] :atom-map [[1 2]] :manual-map [[1 2]]}
+        document (assoc m/blank :nodes {1 {:pos [52 80] :elem :O} 2 {:pos [191 80] :elem :O}}
+                        :objects {3 arrow 4 {:kind :text :pos [104 48] :text "EtOH"}}
+                        :schemes {5 [step]})
+        retro (reaction-geometry/set-arrow-type document 3 :retrosynthetic)
+        equilibrium (reaction-geometry/set-arrow-type retro 3 :equilibrium)
+        changed (get-in retro [:objects 3])
+        paired (get-in equilibrium [:objects 3])]
+    (is (= (:schemes document) (:schemes retro) (:schemes equilibrium)))
+    (is (= (curves/reverse-path (arrows/path arrow)) (arrows/path changed)))
+    (is (= (arrows/path arrow) (arrows/path paired)))
+    (is (= (:style arrow) (:style changed) (:style paired)))
+    (is (= :dash (:line-type changed) (:line-type paired)))
+    (is (= [:half-left :half-left] ((juxt arrows/head-shape arrows/tail-shape) paired)))
+    (is (thrown-with-msg? js/Error #"style is unavailable" (reaction-geometry/set-arrow-type document 3 :fishhook)))
+    (let [free (dissoc document :schemes)
+          anchored (assoc-in free [:objects 3 :anchors :from] {:item [:nodes 1]})]
+      (is (= (arrows/path arrow) (arrows/path (get-in (reaction-geometry/set-arrow-type free 3 :retrosynthetic) [:objects 3]))))
+      (is (thrown-with-msg? js/Error #"style is unavailable" (reaction-geometry/set-arrow-type anchored 3 :equilibrium))))))
 
 (deftest arrow-paint-uses-the-current-document-line-width
   (let [arrow {:kind :arrow :from [0 0] :to [40 0] :head :none}

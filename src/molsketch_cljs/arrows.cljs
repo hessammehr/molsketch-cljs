@@ -19,6 +19,24 @@
 (defn tail-shape [object]
   (or (:tail object) (case (:arrow-type object) :both :full :equilibrium :half-left :none)))
 
+(def arrow-types #{:normal :equilibrium :both :retrosynthetic :none :wavy :no-go :fishhook})
+
+(defn with-type [object type]
+  (if (= type (:arrow-type object))
+    object
+    (cond-> (-> object
+                (dissoc :head :tail :head-type :no-go :no-go-size :shaft-spacing :equilibrium-ratio)
+                (assoc :arrow-type type)
+                (merge (case type
+                         :equilibrium {:head :half-left :tail :half-left}
+                         :retrosynthetic {:head :full :tail :none :head-type :open}
+                         :fishhook {:head :half-left}
+                         :wavy {:head :none :line-type :wavy}
+                         :no-go {:head :full :no-go :cross}
+                         {})))
+      (and (= :wavy (:arrow-type object)) (not= :wavy type)) (dissoc :line-type)
+      (not (#{:normal :both :fishhook} type)) (dissoc :outer-controls))))
+
 (defn path [{:keys [from to control control2 arc beziers]}]
   (cond
     (seq beziers) beziers

@@ -266,6 +266,8 @@
 :where(.molsketch-editor) :is(.repeat-unit-editor .atom-actions, .transform-editor .atom-actions, .bond-dimensions, .arrow-dimensions) { margin-top: 14px; }
 :where(.molsketch-editor) .artwork-inspector { display: flex; flex-direction: column; width: min(330px, calc(100% - 12px)); padding: 0; overflow: hidden; background: #fff; }
 :where(.molsketch-editor) .artwork-inspector .atom-editor-heading { margin: 0; padding: 7px 8px; border-bottom: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .arrow-editor .atom-editor-heading { align-items: center; }
+:where(.molsketch-editor) .arrow-editor .arrow-type-choice { width: auto; max-width: 60%; padding: 4px 6px; }
 :where(.molsketch-editor) .artwork-inspector .inspector-fields { min-height: 0; overflow: auto; padding: 8px; }
 :where(.molsketch-editor) .artwork-inspector .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr)); gap: 8px; }
 :where(.molsketch-editor) .artwork-inspector .atom-actions { margin: 0; padding: 5px 7px; border-top: 1px solid #e1e8e5; }

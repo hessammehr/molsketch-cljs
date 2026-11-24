@@ -29745,6 +29745,120 @@ test("move a short selected arrow by the visible shaft beside its handle", async
   }
 });
 
+test("change the style of a curved linked reaction arrow in place", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 205], ["Ring", 520], ["5-ring", 855]]) {
+    await tool(name);
+    await click(x, 335);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([205, 335], [520, 335]);
+  await drag([520, 335], [855, 335]);
+  const shafts = canvas.locator('g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]');
+  const pointOn = (shaft, fraction = 0.5) => shaft.evaluate((path, f) => {
+    const point = path.getPointAtLength(path.getTotalLength() * f).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  }, fraction);
+  await page.mouse.move(...await pointOn(shafts.first()));
+  await canvas.press("t");
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await caption.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...await pointOn(shafts.first(), 0.3));
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const grip = await bend.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y - 37, { steps: 5 });
+  await page.mouse.up();
+
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  async function readDrawing() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    await commands.waitFor({ state: "detached" });
+    return snapshot;
+  }
+  const before = await readDrawing();
+  const steps = before.schemes[0].steps;
+  assert.equal(steps.length, 2);
+  const [firstId, secondId] = steps.map(step => step.arrows[0]);
+  const first = before.objects.find(object => object.id === firstId);
+  const second = before.objects.find(object => object.id === secondId);
+  assert.ok(first.arc.angle);
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const preset = inspector.getByRole("combobox", { name: "Arrow style", exact: true });
+  const apply = inspector.getByRole("button", { name: "Apply", exact: true });
+  async function edit() {
+    await page.mouse.move(...await pointOn(shafts.first(), 0.25));
+    await canvas.press("Enter");
+    await preset.waitFor();
+  }
+  await edit();
+  assert.equal(await preset.inputValue(), "normal");
+  await preset.selectOption("equilibrium");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  await inspector.getByLabel("Forward to reverse ratio").fill("0.7");
+  await screenshot(page, "restyle-equilibrium-preview.png");
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await shafts.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual((await readDrawing()).objects, before.objects);
+
+  await edit();
+  await preset.selectOption("equilibrium");
+  await inspector.getByLabel("Forward to reverse ratio").fill("0.7");
+  await apply.click();
+  await inspector.waitFor({ state: "detached" });
+  const equilibrium = await readDrawing();
+  const paired = equilibrium.objects.find(object => object.id === firstId);
+  assert.equal(paired["arrow-type"], "equilibrium");
+  assert.equal(paired["equilibrium-ratio"], 0.7);
+  assert.deepEqual([paired.from, paired.to, paired.arc], [first.from, first.to, first.arc]);
+  assert.deepEqual(equilibrium.schemes, before.schemes);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual((await readDrawing()).objects, before.objects);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  assert.deepEqual((await readDrawing()).objects, equilibrium.objects);
+
+  await edit();
+  await preset.selectOption("retrosynthetic");
+  await inspector.getByLabel("Shaft gap (pt)").waitFor();
+  await apply.click();
+  await inspector.waitFor({ state: "detached" });
+  const retro = await readDrawing();
+  const changed = retro.objects.find(object => object.id === firstId);
+  assert.equal(changed["arrow-type"], "retrosynthetic");
+  assert.deepEqual([changed.from, changed.to], [first.to, first.from]);
+  assert.equal(changed.arc.angle, -first.arc.angle);
+  assert.deepEqual(retro.schemes, before.schemes);
+  assert.deepEqual(retro.objects.find(object => object.id === secondId), second);
+  assert.deepEqual(retro.bonds, before.bonds);
+  await screenshot(page, "restyled-retrosynthesis-reaction.png");
+
+  const save = format => saveChainFixture(page, tools, "restyled-reaction-arrow", format);
+  const expected = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const reopened = await readDrawing();
+    const route = reopened.schemes[0].steps;
+    const arrow = reopened.objects.find(object => object.id === route[0].arrows[0]);
+    assert.equal(arrow["arrow-type"], "retrosynthetic");
+    assert.ok(arrow.from[0] > arrow.to[0]);
+    assert.equal(reopened.objects.find(object => object.id === route[0].above[0].object).text, "H2O");
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
 test("draw and edit a curved equilibrium arrow with two editable shafts", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

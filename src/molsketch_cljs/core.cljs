@@ -2558,6 +2558,11 @@
 
 (def arrowheads [[:none "None"] [:full "Full"] [:half-left "Half left"] [:half-right "Half right"]])
 
+(def arrow-type-labels
+  [[:normal "Reaction arrow"] [:equilibrium "Equilibrium"] [:both "Resonance"]
+   [:retrosynthetic "Retrosynthesis"] [:fishhook "Fishhook"] [:no-go "No reaction"]
+   [:none "Line"] [:wavy "Wavy line"]])
+
 (defn arrow-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
    [:select {:aria-label label :value (name value) :auto-focus (= field :head)
@@ -2569,15 +2574,21 @@
    [:input {:type "number" :step "any" :required true :value value
             :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]])
 
-(defn arrow-editor [{:keys [app-state] :as session} {:keys [id base preview fields error]}]
-  (let [arrow-type (get-in base [:objects id :arrow-type])]
+(defn arrow-editor [{:keys [app-state] :as session} {:keys [id base styled preview fields error type-options]}]
+  (let [arrow-type (get-in (or styled base) [:objects id :arrow-type] :normal)]
     [:form.atom-editor.arrow-editor.artwork-inspector {:role "dialog" :aria-label "Edit arrow"
                                     :style (inspector-style @app-state base preview [[:objects id]])
                                     :on-submit #(do (.preventDefault %) (finish-arrow! session true))
                                     :on-key-down #(do (.stopPropagation %)
                                                       (when (= "Escape" (.-key %))
                                                         (.preventDefault %) (finish-arrow! session false)))}
-     [:div.atom-editor-heading [:strong "Edit arrow"]]
+     [:div.atom-editor-heading
+      [:strong "Edit arrow"]
+      (when (next type-options)
+        [:select.arrow-type-choice {:aria-label "Arrow style" :title "Arrow style" :value (name arrow-type)
+                                    :on-change #(swap! app-state editor/preview-arrow-type (keyword (.. % -target -value)))}
+         (for [[choice label] arrow-type-labels :when (type-options choice)]
+           ^{:key choice} [:option {:value (name choice)} label])])]
      [:div.inspector-fields
       [:div.atom-properties
        (when-not (= :retrosynthetic arrow-type)

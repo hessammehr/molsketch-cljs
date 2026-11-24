@@ -1228,6 +1228,35 @@
         rows (when (and follow? (not= arrow updated)) (condition-rows document #{id} #{}))]
     (follow-participants document (follow-step-arrow document document id updated rows) selection)))
 
+(defn arrow-type-options [document id]
+  (let [arrow (get-in document [:objects id])
+        linked (reactions/linked-step document id)
+        shared-shaft? (some #(and (some #{id} (:arrows %)) (next (:arrows %)))
+                            (mapcat val (:schemes document)))
+        allowed (cond-> (if linked reactions/participant-arrow-types arrows/arrow-types)
+                  shared-shaft? (disj :retrosynthetic)
+                  (seq (:anchors arrow)) (disj :equilibrium :retrosynthetic))]
+    (conj (if (and shared-shaft? (reactions/retrosynthetic? arrow)) #{} allowed) (:arrow-type arrow :normal))))
+
+(defn set-arrow-type [document id type]
+  (let [arrow (get-in document [:objects id])]
+    (when-not (and (= :arrow (:kind arrow)) ((arrow-type-options document id) type))
+      (throw (ex-info "This arrow style is unavailable for the current attachments or reaction step" {:arrow id})))
+    (if (= type (:arrow-type arrow :normal))
+      document
+      (let [updated (arrows/with-type arrow type)
+            reverse? (and (not= (reactions/retrosynthetic? arrow) (reactions/retrosynthetic? updated))
+                          (reactions/linked-step document id))
+            basis (if reverse? (assoc-in document [:objects id] (arrows/reverse-direction arrow)) document)
+            updated (if reverse? (arrows/reverse-direction updated) updated)
+            fitted (mechanism-arrows/refit-appearance basis id updated)]
+        (when-let [blocked? (bend-clearance document id)]
+          (when-let [obstacles (blocked? fitted true)]
+            (throw (ex-info (str "This arrow style would cross " (mechanism-arrows/obstruction-description obstacles))
+                            {:arrow id :obstacles obstacles}))))
+        ;; Keep the reactant and product roles, and measure condition clearance from the same physical path.
+        (update-arrow basis id fitted true)))))
+
 (defn set-arrow-handle [document id handle point follow?]
   (let [arrow (get-in document [:objects id])
         updated (arrows/set-handle arrow handle point)
