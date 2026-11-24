@@ -2586,10 +2586,11 @@
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2] :style {:color "currentColor"})})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]}]
+(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]} separate-position?]
   (let [targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
-        toolbar-width (if (= panel :settings) 318 266)
-        toolbar-height (if (< (first size) 276) 72 40)
+        collapsed-width (if separate-position? 298 266)
+        toolbar-width (if (= panel :settings) 318 collapsed-width)
+        toolbar-height (if (< (first size) (+ collapsed-width 12)) 72 40)
         panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))]
     (artwork-formatting-style state (or preview base) targets toolbar-width panel-height
                           (case panel :settings 126 :strokes 90 :positions 74 toolbar-height))))
@@ -2599,16 +2600,18 @@
         target (.-target event)]
     (when (#{"ArrowDown" "ArrowUp"} key)
       (when-let [panel (.closest target ".bond-tools")]
-        (let [trigger (.querySelector panel "[data-bond-strokes]")]
-          (when-let [next (case key
-                            "ArrowDown" (when (identical? target trigger)
-                                          (when (= "false" (.getAttribute trigger "aria-expanded"))
-                                            (flushSync #(do (open!) (r/flush))))
-                                          (.querySelector panel ".bond-strokes button"))
-                            "ArrowUp" (when (.closest target ".bond-strokes") trigger))]
-            (.preventDefault event)
-            (.focus next)
-            true))))))
+        (when-let [next (case key
+                          "ArrowDown"
+                          (when-let [drawer (.getAttribute target "data-bond-drawer")]
+                            (when (= "false" (.getAttribute target "aria-expanded"))
+                              (flushSync #(do (open! (keyword drawer)) (r/flush))))
+                            (.querySelector panel (str "[data-bond-options=" drawer "] button")))
+                          "ArrowUp"
+                          (when-let [options (.closest target "[data-bond-options]")]
+                            (.querySelector panel (str "[data-bond-drawer=" (.getAttribute options "data-bond-options") "]"))))]
+          (.preventDefault event)
+          (.focus next)
+          true)))))
 
 (defn- bond-editor-keys! [session change! side? open-strokes! event]
   (let [key (.-key event)
@@ -2669,7 +2672,7 @@
      [bond-dimension-controls session base dimensions error-field]]))
 
 (defn- bond-editor-positions [side initial-side change!]
-  [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position"}
+  [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position" :data-bond-options "positions"}
    (for [[value label shortcut] (cond-> [[nil "Automatic placement" nil] [-1 "Left of bond" "L"]
                                        [0 "Centred on bond" "C"] [1 "Right of bond" "R"]]
                                  (= :mixed initial-side) (conj [:mixed "Restore original positions" nil]))]
@@ -2697,13 +2700,13 @@
         change! (if ids #(swap! app-state editor/preview-selected-bonds {%1 %2})
                     #(swap! app-state editor/preview-bond %1 %2))
         toggle! #(swap! app-state update-in [:bond-edit :panel] (fn [current] (when (not= current %) %)))
-        stroke-panel (if ids :positions :strokes)]
+        side (if ids shown-side (:double-side fields))]
     [:form.inline-text-editor.bond-editor
      {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
-      :on-key-down #(bond-editor-keys! session change! side? (fn [] (toggle! stroke-panel)) %)}
+      :on-key-down #(bond-editor-keys! session change! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
-      {:style (bond-toolbar-style @app-state edit)
+      {:style (bond-toolbar-style @app-state edit (and side? (not ids)))
        :on-click #(focus-inline-button! app-state :bond-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
@@ -2719,15 +2722,17 @@
                               (change! :bold? (not (true? bold-state)))
                               (change! :display (if (= display :bold) :solid :bold)))}
         (bond-preview-icon {:order 1 :display :bold})]
-       (if ids
-         [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
-                   :data-bond-strokes true
-                   :disabled (not side?) :aria-expanded (= panel stroke-panel) :on-click #(toggle! stroke-panel)}
-          (tool-icons/icon :double)]
-         [:button {:type "button" :aria-label "Stroke styles" :title (if side? "Stroke styles and placement" "Stroke styles")
-                   :data-bond-strokes true :aria-expanded (= panel stroke-panel)
-                   :on-click #(toggle! stroke-panel)}
+       (when-not ids
+         [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles"
+                   :data-bond-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
           (tool-icons/icon :wedge)])
+       (when side?
+         [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
+                   :data-bond-drawer "positions" :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
+          (case side
+            nil (tool-icons/icon :double)
+            :mixed (tool-icons/icon :parallel)
+            (item-menu/second-stroke-icon 0 side))])
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]
@@ -2736,14 +2741,14 @@
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (or (boolean error) (and ids (nil? preview)))}
         (tool-icons/icon :apply)]]
       (when (= panel :strokes)
-        [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles"}
+        [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles" :data-bond-options "strokes"}
          (for [[value label] displays]
            ^{:key value}
            [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
                      :on-click #(change! :display value)}
             (bond-preview-icon {:order order :display value})])])
-      (when (and side? (= panel stroke-panel))
-        [bond-editor-positions (if ids shown-side (:double-side fields)) initial-side change!])
+      (when (and side? (= panel :positions))
+        [bond-editor-positions side initial-side change!])
       (when (= panel :settings)
         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays]))
       (when error [:p.atom-error {:role "alert"} error])]]))
