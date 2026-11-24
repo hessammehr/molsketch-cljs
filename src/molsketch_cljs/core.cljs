@@ -2586,14 +2586,18 @@
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2] :style {:color "currentColor"})})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]} wide-toolbar?]
+(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]} button-count]
   (let [targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
-        collapsed-width (if wide-toolbar? 298 266)
-        toolbar-width (if (= panel :settings) 318 collapsed-width)
-        toolbar-height (if (< (first size) (+ collapsed-width 12)) 72 40)
+        ;; Match the caption buttons: 27 px, with a 2 px gap and 8 px of outer padding and border.
+        button-pitch 29
+        toolbar-width (if (= panel :settings) 318 (+ 6 (* button-pitch button-count)))
+        available-width (min toolbar-width (- (first size) 12))
+        buttons-per-row (max 1 (quot (- available-width 6) button-pitch))
+        toolbar-height (+ 8 (* button-pitch (js/Math.ceil (/ button-count buttons-per-row))))
         panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))]
     (artwork-formatting-style state (or preview base) targets toolbar-width panel-height
-                          (case panel :settings 126 :strokes 90 :positions 74 toolbar-height))))
+                              (case panel :settings 126 :strokes (+ toolbar-height 40)
+                                    :positions (+ toolbar-height 40) toolbar-height))))
 
 (defn- bond-drawer-navigation! [event open!]
   (let [key (.-key event)
@@ -2604,8 +2608,10 @@
           "ArrowDown"
           (when-let [drawer (.getAttribute target "data-bond-drawer")]
             (.preventDefault event)
-            (if-let [button (.querySelector panel (str "[data-bond-options=" drawer "] button"))]
-              (.focus button)
+            (if-let [options (.querySelector panel (str "[data-bond-options=" drawer "]"))]
+              (some-> (or (.querySelector options "button[aria-pressed=true]")
+                          (.querySelector options "button"))
+                      .focus)
               (open! (keyword drawer) true))
             true)
           "ArrowUp"
@@ -2683,7 +2689,8 @@
                                  (= :mixed initial-side) (conj [:mixed "Restore original positions" nil]))]
      ^{:key (str value)}
      [:button {:type "button" :aria-label label :title (cond-> label shortcut (str " · " shortcut))
-               :aria-pressed (= side value) :auto-focus (and focus-drawer? (nil? value))
+               :aria-keyshortcuts shortcut :aria-pressed (= side value)
+               :auto-focus (and focus-drawer? (= side value))
                :on-click #(change! :double-side value)}
       (case value
         nil (tool-icons/icon :reset)
@@ -2697,6 +2704,8 @@
         (if ids (editor/selected-bond-format (or preview base) ids)
           {:shown-order (or query-order order) :bold-enabled? true :bold-state (= display :bold)})
         side? (if ids (seq double-ids) (m/positionable-double? fields))
+        stroke-control? (or (not ids) outline-enabled?)
+        button-count (+ 7 (if stroke-control? 1 0) (if side? 1 0))
         displays (cond query-order (filter (comp m/query-bond-displays first) bond-display-options)
                        (= 1 order) bond-display-options
                        :else
@@ -2717,7 +2726,7 @@
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
       :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
-      {:style (bond-toolbar-style @app-state edit (and side? (or (not ids) outline-enabled?)))
+      {:style (bond-toolbar-style @app-state edit button-count)
        :on-click #(focus-inline-button! app-state :bond-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
@@ -2741,7 +2750,8 @@
             (bond-preview-icon {:order 1 :display :hollow})])
          [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles"
                    :data-bond-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
-          (tool-icons/icon :wedge)])
+          (if (#{:solid :bold} display) (tool-icons/icon :wedge)
+            (bond-preview-icon {:order order :display display}))])
        (when side?
          [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
                    :data-bond-drawer "positions" :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
@@ -2761,7 +2771,7 @@
          (for [[value label] displays]
            ^{:key value}
            [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
-                     :auto-focus (and focus-drawer? (= value (ffirst displays)))
+                     :auto-focus (and focus-drawer? (= value display))
                      :on-click #(change! :display value)}
             (bond-preview-icon {:order order :display value})])])
       (when (and side? (= panel :positions))

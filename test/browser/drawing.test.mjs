@@ -7294,7 +7294,7 @@ test("replay floating bond formatting from a live command plan", async t => {
 });
 
 test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
-  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 280, height: 410 } });
   const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
   const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
   const single = bar.getByRole("button", { name: "Single bond", exact: true });
@@ -7338,7 +7338,8 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await edge.locator("line").nth(1).waitFor();
   const placement = bar.getByRole("button", { name: "Second stroke position", exact: true });
   const expanded = await panel.boundingBox();
-  assert.ok(expanded.height <= 40 && expanded.x + expanded.width <= area.x + area.width);
+  assert.ok(expanded.height <= 40 && expanded.x + expanded.width <= area.x + area.width,
+    "a double bond's placement button and Apply stay on the same row at 280px");
   await placement.click();
   const positions = dialog.getByRole("group", { name: "Second stroke position", exact: true });
   await positions.waitFor();
@@ -7350,7 +7351,7 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await page.keyboard.press("ArrowUp");
   assert.equal(await focused(placement), true);
   await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(positions.getByRole("button", { name: "Automatic placement", exact: true })), true);
+  assert.equal(await focused(left), true);
   await page.keyboard.press("c");
   await centre.and(positions.locator('[aria-pressed="true"]')).waitFor();
   await screenshot(page, "floating-double-bond-placement.png");
@@ -7393,8 +7394,11 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   assert.equal(await focused(styles.getByRole("button", { name: "Dashed", exact: true })), true);
   await page.keyboard.press("Space");
   await edge.locator("[stroke-dasharray]").first().waitFor();
+  await strokePicker.locator("svg [stroke-dasharray]").waitFor({ state: "attached" });
   await page.keyboard.press("ArrowUp");
   assert.equal(await focused(strokePicker), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focused(styles.getByRole("button", { name: "Dashed", exact: true })), true);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), original);
@@ -7416,7 +7420,7 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await dialog.getByText("Dimensions", { exact: true }).click();
   await dialog.getByRole("textbox", { name: "Bold width (pt)", exact: true }).fill("2.6");
   await edge.locator('line[stroke-width="2.6"]').waitFor();
-  await page.mouse.click(...await point([318, 296]));
+  await page.mouse.click(...await point([275, area.height - 8]));
   await dialog.waitFor({ state: "detached" });
   await edge.locator('line[stroke-width="2.6"]').waitFor();
   const file = await saveChainFixture(page, tools, "floating-bond-toolbar", "cdxml");
@@ -18336,6 +18340,8 @@ test("place the second strokes of several selected bonds in one edit", async t =
   await page.keyboard.press("ArrowDown");
   await placement.waitFor();
   assert.equal(await restore.getAttribute("aria-pressed"), "true");
+  assert.ok(await restore.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("ArrowRight");
   const automatic = placement.getByRole("button", { name: "Automatic placement", exact: true });
   assert.ok(await automatic.evaluate(button => button === document.activeElement));
   await page.keyboard.press("Space");
