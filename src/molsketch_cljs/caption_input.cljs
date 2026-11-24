@@ -65,7 +65,22 @@
     (set! (.-textContent span) (:text (captions/chemical-charge-glyph run)))
     span))
 
-(defn- paint! [input runs style zoom range]
+(defn- append-runs! [document parent runs append! protect-temperatures?]
+  (let [temperatures (when protect-temperatures? (captions/temperature-ranges (captions/text runs)))]
+    (loop [runs runs offset 0 ranges (seq temperatures)]
+      (if-let [[start end] (first ranges)]
+        (let [[prefix rest] (captions/split-runs runs (- start offset))
+              [quantity remaining] (captions/split-runs rest (- end start))
+              group (.createElement document "span")]
+          ;; Keep the original spaces in the caret and clipboard text.
+          (set! (.. group -style -whiteSpace) "pre")
+          (run! #(append! parent %) prefix)
+          (run! #(append! group %) quantity)
+          (.appendChild parent group)
+          (recur remaining end (next ranges)))
+        (run! #(append! parent %) runs)))))
+
+(defn- paint! [input runs style zoom range protect-temperatures?]
   (let [document (.-ownerDocument input)
         content (.createDocumentFragment document)
         variable? (= :variable (:line-spacing style))]
@@ -73,21 +88,23 @@
       (let [{:keys [baselines line-height]} (typography/layout style runs)
             ;; Keep native editable text and its line breaks. Move each row's ink
             ;; and caret together by the difference from its uniform CSS baseline.
-            append! (fn [run line]
+            append! (fn [line parent run]
                       (let [node (span document style zoom run)
                             offset (* zoom (- (baselines line) (* line line-height)))]
                         (when-not (zero? offset)
                           (set! (.. node -style -position) "relative")
                           (set! (.. node -style -top) (str offset "px")))
-                        (.appendChild content node)))]
-        (reduce (fn [line run]
-                  (if (typography/line-break? run)
-                    (do (.appendChild content (.createTextNode document (:text run))) (inc line))
-                    (do (append! run line) line)))
-                0 (typography/split-lines runs))
+                        (.appendChild parent node)))]
+        (reduce (fn [line group]
+                  (if (typography/line-break? (first group))
+                    (do (run! #(.appendChild content (.createTextNode document (:text %))) group)
+                        (+ line (count group)))
+                    (do (append-runs! document content group (partial append! line) protect-temperatures?)
+                        line)))
+                0 (partition-by typography/line-break? (typography/split-lines runs)))
         (when (.endsWith (captions/text runs) "\n")
-          (append! {:text empty-line} (dec (count baselines)))))
-      (doseq [run runs] (.appendChild content (span document style zoom run))))
+          (append! (dec (count baselines)) content {:text empty-line})))
+      (append-runs! document content runs #(.appendChild %1 (span document style zoom %2)) protect-temperatures?))
     ;; A caret at the start of a trailing blank line needs an in-flow glyph.
     (when (and (not variable?) (.endsWith (captions/text runs) "\n"))
       (.appendChild content (.createTextNode document empty-line)))
@@ -106,6 +123,7 @@
         on-selection (.-onSelection props)
         on-navigate (.-onNavigate props)
         restore-range (.-restoreRange props)
+        protect-temperatures? (.-protectTemperatures props)
         restored (react/useRef nil)
         before (react/useRef nil)
         pending (react/useRef nil)
@@ -135,7 +153,7 @@
                         text (clipboard/plain-text text)
                         caret (+ start (count text))
                         value (str (subs value 0 start) text (subs value end))]
-                    (paint! input [{:text value}] style zoom [caret caret])
+                    (paint! input [{:text value}] style zoom [caret caret] protect-temperatures?)
                     (set! (.-current painted) nil)
                     (set! (.-current pending) [caret caret])
                     (on-change value {:before range :after [caret caret]})))]
@@ -150,16 +168,16 @@
     (react/useLayoutEffect
      (fn []
        (when-let [input @element]
-         (let [signature [runs style zoom]
+         (let [signature [runs style zoom protect-temperatures?]
                restore (when-not (identical? restore-range (.-current restored)) (:range restore-range))]
            (when (and (not (.-current composing)) (or restore (not= signature (.-current painted))))
              (let [range (or restore (.-current pending) (selection input))]
                (set! (.-current pending) nil)
                (set! (.-current restored) restore-range)
                (set! (.-current painted) signature)
-               (paint! input runs style zoom range)))))
+               (paint! input runs style zoom range protect-temperatures?)))))
        js/undefined)
-     #js [runs style zoom element restore-range])
+     #js [runs style zoom element restore-range protect-temperatures?])
     (react/createElement
      "div"
      #js {:className "inline-entry caption-input" :ref ref! :role "textbox" :aria-multiline true

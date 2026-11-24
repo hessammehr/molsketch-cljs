@@ -321,6 +321,19 @@
           (is (= "Cool down." (:text changed-value)))
           (is (nil? (:auto-wrap? changed-value))))))))
 
+(deftest an-automatic-condition-does-not-break-a-single-temperature-across-lines
+  (let [panel (fn [from to] (assoc (shapes/from-corners :rectangle from to) :filled? true))
+        document (assoc m/blank :objects {1 {:kind :arrow :from [0 0] :to [31 0]}
+                                          2 (panel [-48 4] [4 54])
+                                          3 (panel [27 4] [80 54])})
+        caption {:kind :text :text "20 °C" :text-anchor "middle"}
+        placed (geometry/place-condition document 1 :below caption nil)
+        authored (geometry/place-condition document 1 :below (assoc caption :wrap-width 22) nil)]
+    (is (= "20 °C" (:text placed)))
+    (is (nil? (:wrap-width placed)))
+    (is (= [0] (:line-starts (typography/layout (drawing/style document placed) [{:text "20 °C"}] placed))))
+    (is (= 22 (:wrap-width authored)))))
+
 (deftest a-condition-can-use-the-clear-corner-of-a-molecule
   (let [arrow {:kind :arrow :from [0 0] :to [36 0]}
         document (-> m/blank

@@ -13,6 +13,13 @@
 (defn text [runs]
   (apply str (map :text runs)))
 
+(defn temperature-ranges [value]
+  (let [number "[+−–-]?\\d+(?:[.,]\\d+)?"
+        pattern (js/RegExp. (str number "(?:[ \\t]*[–-][ \\t]*" number ")?"
+                                  "[ \\t]+(?:°[ \\t]*[CF]|K)\\b") "g")]
+    (mapv (fn [match] [(.-index match) (+ (.-index match) (count (aget match 0)))])
+          (js/Array.from (.matchAll value pattern)))))
+
 (def min-fixed-spacing 0.1)
 (def max-fixed-spacing 1638.35)
 (def max-wrap-width 32767)

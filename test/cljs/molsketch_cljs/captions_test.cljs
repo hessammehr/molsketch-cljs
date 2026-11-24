@@ -12,6 +12,11 @@
             [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.model :as m]))
 
+(deftest temperature-ranges-cover-the-value-and-unit-without-consuming-punctuation
+  (let [value "Cool to −78.5 °C, then 20–25 °C or 77 °F; 298.15 K. H2O at 4\n°C."]
+    (is (= ["−78.5 °C" "20–25 °C" "77 °F" "298.15 K"]
+           (mapv (fn [[start end]] (subs value start end)) (captions/temperature-ranges value))))))
+
 (deftest changing-a-caption-preserves-untouched-ranges
   (let [initial [{:text "H" :face 1} {:text "2" :face 32} {:text "O\r" :font "Arial"} {:text "\nHeat 🧪"}]
         editable (captions/editing-runs {:runs initial})

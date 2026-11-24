@@ -2254,6 +2254,7 @@
       :on-key-down #(caption-key! session %)}
      (r/create-element caption-input/field
                        #js {:element caption-element :runs display-runs :textStyle style :zoom text-zoom
+                            :protectTemperatures (boolean (or fit-wrap? (:auto-wrap? positioned)))
                             :entryStyle entry-style :label label :restoreRange restore-range
                             :submitOnEnter #(caption-enter-applies? (:text-edit @app-state))
                             :onChange #(change! editor/change-caption-text %1 %2)

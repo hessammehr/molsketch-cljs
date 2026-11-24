@@ -384,10 +384,14 @@
     (when (and (captions/wrap-width? width)
                (not (or (:wrap-width caption) (:wrap-breaks caption) (re-find #"[\r\n]" (:text caption "")))))
       (let [runs (captions/runs caption)
+            temperatures (captions/temperature-ranges (captions/text runs))
+            ;; The native drawing recomputes line breaks from the saved width.
             options (for [width (distinct (map #(max 1 (js/Math.floor (* width %))) [1 0.9 0.8 0.7 0.6]))
                           :let [wrapped (assoc (captions/with-wrap-width caption width) :auto-wrap? true)
-                                {:keys [line-starts line-widths]} (typography/layout style runs wrapped)]
-                          :when (= 2 (count line-starts))]
+                                {:keys [line-starts line-widths]} (typography/layout style runs wrapped)
+                                start (second line-starts)]
+                          :when (and (= 2 (count line-starts))
+                                     (not-any? (fn [[from to]] (< from start to)) temperatures))]
                       [(apply max (vals line-widths)) line-starts wrapped])
             balanced (sort-by first (map first (partition-by second options)))]
         (some (fn [[_ _ wrapped]]

@@ -38688,6 +38688,108 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   }
 });
 
+test("keep a temperature together when a reaction condition cannot fit the nearby gap", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "unbroken-temperature", format);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])').first();
+  const midpoint = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Arrow");
+  await click(360, 285);
+  for (const [left, right] of [[-150, -28], [28, 150]]) {
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+    await tool("Rectangle");
+    const [x, y] = await midpoint();
+    const pane = await canvas.boundingBox();
+    await drag([x + left - pane.x, y + 8 - pane.y], [x + right - pane.x, y + 120 - pane.y]);
+    await tool("Select");
+    const corner = await canvas.locator("[data-shape]").last().evaluate(shape => {
+      const p = shape.getPointAtLength(0).matrixTransform(shape.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...corner, { button: "right" });
+    await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  }
+  await page.mouse.click(...await midpoint());
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await textSettings(dialog);
+  await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  const value = "20 °C";
+  const label = canvas.locator("text").filter({ hasText: /^20\s+°C$/ });
+  await entry.fill(value);
+  assert.equal(await label.count(), 0);
+  assert.equal(await entry.textContent(), value);
+  await entry.press("Enter");
+  await label.waitFor();
+  const lines = () => label.evaluate(text =>
+    new Set([...text.querySelectorAll("tspan")].map(run => run.getAttribute("y"))).size);
+  assert.equal(await lines(), 1, "The number and unit share a baseline");
+  const original = await label.boundingBox();
+  await screenshot(page, "temperature-clearance.png");
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+  assert.deepEqual(await label.boundingBox(), original);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    assert.equal(await lines(), 1);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const id = xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsBelowArrow");
+    const linked = [...xml.getElementsByTagName("t")].find(node => node.getAttribute("id") === id);
+    assert.equal(linked.textContent, value, "The native caption keeps its original space");
+    assert.equal(linked.hasAttribute("WordWrapWidth"), false);
+  }
+});
+
+test("keep a temperature together in a viewport-wrapped caption field", async t => {
+  const { page, tool, click } = await drawing(t);
+  await tool("Text");
+  await click(165, 180);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const text = "Stir under nitrogen while the bath cools to 20 °C";
+  await field.fill(text);
+  const measure = () => field.evaluate(node => {
+    const value = node.textContent;
+    const point = offset => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let run = walker.nextNode(); run; run = walker.nextNode()) {
+        if (offset <= run.length) return [run, offset];
+        offset -= run.length;
+      }
+    };
+    const box = (start, end) => {
+      const range = document.createRange();
+      range.setStart(...point(start));
+      range.setEnd(...point(end));
+      const { left, top, right } = range.getBoundingClientRect();
+      return { left, top, right };
+    };
+    const number = value.indexOf("20");
+    const unit = value.indexOf("°C");
+    return { text: box(0, 1), number: box(number, number + 2), unit: box(unit, unit + 2) };
+  });
+  const wide = await measure();
+  await page.setViewportSize({ width: Math.ceil(wide.number.right - wide.text.left + 28), height: 675 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".caption-input")).whiteSpace === "pre-wrap");
+  const narrow = await measure();
+  near(narrow.number.top, narrow.unit.top, 0.1);
+  assert.ok(narrow.number.top > narrow.text.top + 10);
+  assert.equal(await field.textContent(), text);
+  await field.press("End");
+  await page.keyboard.insertText(".");
+  assert.equal(await field.textContent(), text + ".");
+  await screenshot(page, "temperature-inline-kept-together.png");
+});
+
 test("reflow an automatic condition wrap when moving to a clear side", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const shaft = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])').first();
