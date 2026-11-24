@@ -41,6 +41,10 @@
 (def ctfile-generic-atoms ["A" "M" "Q" "X"])
 (def ^:private ctfile-generic-atom-set (set ctfile-generic-atoms))
 
+(defn ctfile-generic-atom [{:keys [elements generic-names exclude?]}]
+  (when (and (not exclude?) (empty? elements) (= 1 (count generic-names)))
+    (ctfile-generic-atom-set (first generic-names))))
+
 (defn- split-list-symbols [symbols]
   (let [{elements true generics false} (group-by #(contains? element-set (keyword %)) symbols)]
     [(mapv keyword elements) generics]))

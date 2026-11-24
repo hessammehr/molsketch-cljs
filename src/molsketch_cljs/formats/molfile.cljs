@@ -379,7 +379,8 @@
       (+ (m/bond-order document id) hydrogen-count) valence)))
 
 (defn- check-atom-query-export [document]
-  (when (some atoms/generic-atom-list? (vals (:nodes document)))
+  (when (some #(and (atoms/generic-atom-list? %) (not (atoms/ctfile-generic-atom (:element-list %))))
+              (vals (:nodes document)))
     (fail "Use CDX, CDXML or editable SVG to retain generic groups in atom lists."
           {:kind :generic-atom-list}))
   (when (some #(= :saturated (:unsaturation %)) (vals (:nodes document)))
@@ -411,7 +412,9 @@
                       (for [[id {:keys [pos elem mass-difference mol-parity atom-map element-list hydrogen-query]}] nodes
                             :let [valence (export-valence document id)]]
                         (str (coordinate (first pos)) (coordinate (- (second pos))) (coordinate 0) " "
-                             (.padEnd (name (if element-list :L (or elem :C))) 3 " ") (pad (or mass-difference 0) 2) "  0"
+                             (.padEnd (or (atoms/ctfile-generic-atom element-list)
+                                          (name (if element-list :L (or elem :C)))) 3 " ")
+                             (pad (or mass-difference 0) 2) "  0"
                              (pad (or mol-parity 0) 3) (pad (if (some? hydrogen-query) (inc hydrogen-query) 0) 3)
                              "  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
                              "  0  0  0" (pad (or atom-map 0) 3) "  0  0"))
@@ -467,10 +470,11 @@
                                                             :hydrogen-query (if (= 0 (:hydrogen-query node)) -1 (:hydrogen-query node))
                                                             :ring-bond-count (get-in atom-query/ring-bond-counts
                                                                                     [(:ring-bond-count node) :mdl]))
-                                          atom-type (if element-list
-                                                      (let [label (atoms/element-list-text element-list)]
-                                                        (if (:exclude? element-list) (str "\"" label "\"") label))
-                                                      (name (or elem :C)))]]
+                                          atom-type (or (atoms/ctfile-generic-atom element-list)
+                                                        (if element-list
+                                                          (let [label (atoms/element-list-text element-list)]
+                                                            (if (:exclude? element-list) (str "\"" label "\"") label))
+                                                          (name (or elem :C))))]]
                                 (str (mapping id) " " atom-type " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
                                      " 0 " (or atom-map 0)
                                      (apply str (for [[key code] [[:charge "CHG"] [:isotope "MASS"] [:radical "RAD"]
@@ -516,7 +520,10 @@
   (or (seq (m/stereo-groups document)) (> (count (:nodes document)) 999) (> (count (:bonds document)) 999)
       (some m/dative-bond? (vals (:bonds document)))
       (some #(> (:atom-map % 0) 999) (vals (:nodes document)))
-      (some #(> (count (get-in % [:element-list :elements])) 16) (vals (:nodes document)))
+      (some #(and (:element-list %)
+                  (or (> (count (get-in % [:element-list :elements])) 16)
+                      (some? (:charge %)) (some? (:isotope %))))
+            (vals (:nodes document)))
       (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %)) (sgroups/v3000-vectors? %)) (:mol-sgroups document))))
 
 (defn write [document]
@@ -546,9 +553,10 @@
               (assoc document :records [(m/drawing-record document)]))))
         (remove str/blank? (str/split (str/replace text "\r\n" "\n") #"(?m)^\$\$\$\$[^\S\n]*\n?"))))
 
+(defn sdf-record [document mol]
+  (str mol (when-not (str/ends-with? mol "\n") "\n")
+       (apply str (for [[name value] (sort-by key (:properties document))]
+                    (str ">  <" name ">\n" value "\n\n"))) "$$$$\n"))
+
 (defn write-sdf [documents]
-  (apply str (for [document documents]
-               (let [mol (write document)]
-                 (str mol (when-not (str/ends-with? mol "\n") "\n")
-                      (apply str (for [[name value] (sort-by key (:properties document))]
-                                   (str ">  <" name ">\n" value "\n\n"))) "$$$$\n")))))
+  (apply str (map #(sdf-record % (write %)) documents)))

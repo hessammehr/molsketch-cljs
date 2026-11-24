@@ -93,7 +93,9 @@
   (async done
     (-> (chemistry/read-smiles "[2H]C.CF.CCl.CBr.CI.CO.CN.CC.C[O-].[Na+].[Zn+2].[Ge].[At].[He]")
         (.then (fn [document]
-                 (let [cases [["[O,X]" {} #{[:O 0] [:O -1] [:F 0] [:Cl 0] [:Br 0] [:I 0] [:At 0]}]
+                 (let [halogens-and-oxygen #{[:O 0] [:O -1] [:F 0] [:Cl 0] [:Br 0] [:I 0] [:At 0]}
+                       cases [["[O,X]" {} halogens-and-oxygen]
+                              ["[O,F,Cl,Br,I,At]" {} halogens-and-oxygen]
                               ["NOT [O,X]" {} #{[:H 0] [:C 0] [:N 0] [:Na 1] [:Zn 2] [:Ge 0] [:He 0]}]
                               ["[M]" {} #{[:Na 1] [:Zn 2] [:Ge 0]}]
                               ["[M]" {:charge 2} #{[:Zn 2]}]

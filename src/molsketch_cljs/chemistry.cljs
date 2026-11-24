@@ -285,6 +285,39 @@
 (defn molecule-atoms [^js molecule]
   (get-in (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true) [:molecules 0 :atoms]))
 
+(def ^:private generic-atom-probe
+  (delay (molfile/write-v2000
+          (assoc m/blank :nodes (into {} (map-indexed (fn [index label]
+                                                        [(inc index) {:elem (keyword label) :pos [0 0]}])
+                                                      atoms/ctfile-generic-atoms))))))
+
+(defn- query-elements [{:keys [descr negated val children]}]
+  (let [listed (case descr
+                 "AtomAtomicNum" (if-let [element (get atoms/elements val)] #{element} #{})
+                 "AtomOr" (into #{} (mapcat query-elements) children)
+                 (throw (ex-info "Could not read the toolkit's generic atom definition" {:predicate descr})))]
+    (if negated (set/difference atoms/element-set listed) listed)))
+
+(defn generic-atom-classes [toolkit]
+  (rdkit/use-molecule toolkit @generic-atom-probe
+    (fn [^js query]
+      (let [extensions (get-in (js->clj (js/JSON.parse (.get_json query)) :keywordize-keys true)
+                               [:molecules 0 :extensions])
+            predicates (:atomQueries (first (filter #(= "rdkitQueries" (:name %)) extensions)))]
+        (zipmap atoms/ctfile-generic-atoms (map query-elements predicates))))))
+
+(defn expand-generic-atom-list [classes unsupported-prefix {:keys [elements generic-names exclude?]}]
+  (when-let [unsupported (seq (remove classes generic-names))]
+    (throw (ex-info (str unsupported-prefix (str/join ", " unsupported)
+                         ". Use A, M, Q or X, or list the elements explicitly.")
+                    {:kind :generic-atom-list :names (vec unsupported)})))
+  (let [listed (into (set elements) (mapcat classes) generic-names)
+        complement (set/difference atoms/element-set listed)
+        ;; Keep the smaller side of the same set, but CTfiles need at least one element.
+        invert? (and (seq complement) (< (count complement) (count listed)))
+        selected (if invert? complement listed)]
+    (atoms/element-list (filterv selected atoms/elements) (if invert? (not exclude?) exclude?))))
+
 (defn- check-ordered-stereo [graph molecule]
   (when (some :tetrahedral-order (vals (:nodes graph)))
     (let [atoms (molecule-atoms molecule)]
@@ -1285,20 +1318,72 @@
                                   (with-chemical-graph graph (constantly true)))))
                    (.then #(vec prepared)))))))
 
+(defn- mixed-generic-list? [node]
+  (and (atoms/generic-atom-list? node) (not (atoms/ctfile-generic-atom (:element-list node)))))
+
+(defn- expand-ctfile-queries [graph]
+  (let [nodes (filter (comp mixed-generic-list? val) (:nodes graph))]
+    (if (seq nodes)
+      (-> (ready!)
+          (.then (fn [toolkit]
+                   (let [classes (generic-atom-classes toolkit)
+                         expand-list (partial expand-generic-atom-list classes "CTfile export cannot encode these generic groups: ")]
+                     (reduce (fn [result [id node]]
+                               (let [query (expand-list (:element-list node))]
+                                 (when (and (:exclude? query) (= atoms/element-set (set (:elements query))))
+                                   (throw (ex-info "This atom list excludes every element. Save CDX, CDXML or editable SVG to retain it."
+                                                   {:atom id :kind :empty-atom-list})))
+                                 (assoc-in result [:nodes id :element-list] query)))
+                             graph nodes)))))
+      (js/Promise.resolve graph))))
+
+(defn- compatible-ctfile-graph [source graph v3000?]
+  (if v3000?
+    ;; ChemDraw and RDKit disagree on V3000 NOT quoting. A positive list
+    ;; of the same real elements is readable by both.
+    (-> (reduce-kv (fn [result id node]
+                    (let [{:keys [elements exclude?]} (get-in result [:nodes id :element-list])]
+                      (if (and (mixed-generic-list? node) exclude?)
+                        (let [members (set/difference atoms/element-set (set elements))]
+                          (assoc-in result [:nodes id :element-list] (atoms/element-list (filterv members atoms/elements) false)))
+                        result))) graph (:nodes source))
+        resolve-relative-isotopes)
+    (js/Promise.resolve graph)))
+
+(defn- encode-ctfile [source graphs format warnings]
+  ;; V3000 writes mixed queries without the conflicting V2000 legacy list
+  ;; rules used by ChemDraw 18 and RDKit.
+  (let [mixed? (mapv #(some mixed-generic-list? (vals (:nodes %))) source)
+        v3000? (mapv #(or %1 (molfile/v3000-required? %2)) mixed? graphs)]
+    (-> (js/Promise.all (into-array (map compatible-ctfile-graph source graphs v3000?)))
+        (.then #(prepare-ctfile-graphs (vec (array-seq %))))
+        (.then (fn [prepared]
+                 (let [mols (map #((if %1 molfile/write-v3000 molfile/write) %2) mixed? prepared)]
+                   {:text (if (= format :sdf) (apply str (map molfile/sdf-record prepared mols)) (first mols))
+                    :warnings warnings}))))))
+
+(defn- prepare-ctfile-record [format graph]
+  (-> (expand-ctfile-queries graph)
+      (.then (fn [expanded]
+               (-> (retain-legacy-stereo expanded format)
+                   (.then (fn [retained]
+                            {:graph retained
+                             :lists-expanded? (not= expanded graph)
+                             :stereo-promoted? (not= retained expanded)})))))))
+
 (defn export-ctfile [document format]
   (if-let [text (when (= :mol format) (untouched-mol-with-unsupported-groups document))]
     (js/Promise.resolve {:text text :warnings ["Saved the original MOL, including its unsupported Sgroup annotations."]})
     (let [graph (mol-graph document)
           graphs (if (= format :sdf) (sdf-documents graph) [graph])]
-      (-> (js/Promise.all (into-array (map #(retain-legacy-stereo % format) graphs)))
+      (-> (js/Promise.all (into-array (map (partial prepare-ctfile-record format) graphs)))
           (.then (fn [result]
-                   (let [result (vec (array-seq result))
-                         promoted? (not= graphs result)
+                   (let [records (array-seq result)
+                         promoted? (some :stereo-promoted? records)
                          warnings (mol-warnings document format promoted?)]
                      (if (and (= format :mol) (not promoted?) (original-mol? document))
                        {:text (get-in document [:mol-source :text]) :warnings warnings}
-                       (-> (prepare-ctfile-graphs result)
-                           (.then (fn [prepared]
-                                    {:text (if (= format :sdf) (molfile/write-sdf prepared)
-                                               (molfile/write (first prepared)))
-                                     :warnings warnings})))))))))))
+                       (encode-ctfile graphs (map :graph records) format
+                                      (cond-> warnings
+                                        (some :lists-expanded? records)
+                                        (conj "Generic atom queries were saved as equivalent element lists. Use CDX, CDXML or editable SVG to keep the class names.")))))))))))

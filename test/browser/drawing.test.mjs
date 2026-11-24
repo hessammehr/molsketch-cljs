@@ -44948,27 +44948,37 @@ test("edit a mixed ChemDraw atom list and reopen every format that retains its g
   await search.waitFor({ state: "detached" });
   await click(840, 470);
 
-  await file.click();
-  await openFileSubmenu(tools, "Save");
-  await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
-  await page.getByText("Use CDX, CDXML or editable SVG to retain generic groups in atom lists.", { exact: false }).waitFor();
-  await page.waitForFunction(() => !document.querySelector(".file-menu").open);
   await screenshot(page, "mixed-generic-atom-list.png");
   const files = [];
-  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
-  assert.match(files[1].buffer.toString(), /ElementList="NOT 9 17"/);
-  assert.match(files[1].buffer.toString(), /GenericList="NOT X"/);
-  for (const drawingFile of files) {
+  for (const format of ["cdx", "cdxml", "svg", "mol", "sdf"]) {
+    const drawingFile = await save(format);
+    if (format === "cdxml") {
+      assert.match(drawingFile.buffer.toString(), /ElementList="NOT 9 17"/);
+      assert.match(drawingFile.buffer.toString(), /GenericList="NOT X"/);
+    }
+    const explicit = format === "mol" || format === "sdf";
+    let expected = "NOT [F,Cl,X]";
+    if (explicit) {
+      await page.getByRole("status").getByText(/saved as equivalent element lists/).waitFor();
+      const record = drawingFile.buffer.toString().replace(/-\r?\nM  V30 /g, "");
+      expected = record.match(/^M  V30 \d+ (\[[^\]]+\]) /m)[1];
+      const elements = new Set(expected.slice(1, -1).split(","));
+      assert.equal(elements.size, 113);
+      for (const element of ["F", "Cl", "Br", "I", "At"]) assert.equal(elements.has(element), false);
+    }
+    files.push([drawingFile, expected]);
+  }
+  for (const [drawingFile, expected] of files) {
     await file.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(drawingFile);
     await countBonds(7);
-    await label("NOT [F,Cl,X]").waitFor();
-    await label("NOT [F,Cl,X]").hover();
+    await label(expected).waitFor();
+    await label(expected).hover();
     await canvas.press("t");
-    assert.equal(await input.inputValue(), "NOT [F,Cl,X]");
+    assert.equal(await input.inputValue(), expected);
     await input.press("Escape");
   }
 });

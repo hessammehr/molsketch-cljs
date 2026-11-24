@@ -311,3 +311,59 @@
       ;; This ChemDraw export omitted the generic metal condition and left a bare L.
       (is (= #{[:nodes 6]} (:items (first (:warnings doc)))))
       (is (nil? (query 6))))))
+
+(deftest standalone-ctfile-classes-reopen-as-native-nicknames
+  (let [doc (cdxml/read (fs/readFileSync "test/fixtures/native/generic-singletons-from-mol.cdxml" "utf8"))
+        names (fn [document]
+                (into #{} (keep (comp atoms/ctfile-generic-atom :element-list)) (vals (:nodes document))))
+        shifted (m/transform-selection doc #{} #(mapv + % [8 3]))
+        native-xml (cdxml/write shifted)
+        binary (-> shifted chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (is (= #{"A" "M" "Q" "X"} (names doc) (names (cdxml/read native-xml)) (names binary)))
+    (is (= [96 117] (sort (keep #(when (> (count (:elements %)) 1) (count (:elements %))) (lists doc)))))
+    (is (str/includes? native-xml "GenericNickname=\"M\""))
+    (is (not-any? #(= :unsupported-chemistry (:kind %)) (:warnings doc)))))
+
+(deftest chemdraw-retains-the-element-set-of-a-mixed-query-sdf
+  (let [doc (cdxml/read (fs/readFileSync "test/fixtures/native/mixed-generic-list-from-sdf.cdxml" "utf8"))
+        queries (lists doc)
+        query (first queries)]
+    (is (= 7 (count (:nodes doc)) (count (:bonds doc))))
+    (is (= 1 (count queries)))
+    (is (false? (:exclude? query)))
+    (is (= (disj atoms/element-set :F :Cl :Br :I :At) (set (:elements query))))))
+
+(deftest mol-and-sdf-export-single-and-mixed-generic-classes
+  (async done
+    (let [document (fn [label properties]
+                     (-> (assoc m/blank :nodes {1 {:elem :C :pos [30 50]}
+                                                 2 (merge (atoms/parse-label label) {:pos [44.4 50]} properties)})
+                         (m/connect 1 2)))
+          variants (for [format [:mol :sdf]
+                         [label properties] [["[M]" {}] ["[O,X]" {}] ["NOT [O,X]" {:charge 1 :isotope 13}]]
+                         :let [doc (document label properties)]]
+                     (-> (chemistry/export-ctfile doc format)
+                         (.then (fn [{:keys [text warnings]}]
+                                  (let [parsed (if (= :mol format) (molfile/read text) (first (molfile/sdf-records text)))
+                                        {:keys [element-list charge isotope]} (get-in parsed [:nodes 2])
+                                        selected (set (:elements element-list))]
+                                    (case label
+                                      "[M]" (do (is (= "M" (atoms/ctfile-generic-atom element-list)))
+                                                (is (empty? warnings)))
+                                      "[O,X]" (is (= #{:O :F :Cl :Br :I :At} selected))
+                                      (do (is (= (disj atoms/element-set :O :F :Cl :Br :I :At) selected))
+                                          (is (false? (:exclude? element-list)))
+                                          (is (= [1 13] [charge isotope]))))
+                                    (when-not (= "[M]" label)
+                                      (is (some #(str/includes? % "equivalent element lists") warnings)))
+                                    (is (= 1 (count (:bonds parsed))))
+                                    (chemistry/with-molecule (molfile/write parsed)
+                                      (fn [^js molecule]
+                                        (is (str/includes? (.get_smarts molecule) (if (= "[M]" label) "!#6" "#"))))))))))
+          rejects (for [[label kind] [["[C,R]" :generic-atom-list] ["NOT [A,H]" :empty-atom-list]]]
+                    (-> (chemistry/export-ctfile (document label {}) :mol)
+                        (.then #(is false (str "An unrepresentable list was exported: " (:text %)))
+                               #(is (= kind (:kind (ex-data %)))))))]
+      (-> (js/Promise.all (into-array (concat variants rejects)))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))

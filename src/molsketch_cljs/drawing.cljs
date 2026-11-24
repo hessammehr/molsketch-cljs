@@ -64,7 +64,8 @@
                       (m/hydrogens document id))]
               (mapv #(update % :face (fn [face] (bit-or label-face (or face 0))))
                     (concat (when (and isotope (not hydrogen-isotope)) [{:text (str isotope) :face 64}])
-                            (cond element-list [{:text (atoms/element-list-text element-list)}]
+                            (cond (and (:nickname? element-list) (seq label)) [{:text label}]
+                                  element-list [{:text (atoms/element-list-text element-list)}]
                                   label (formula-runs (or facing label))
                                   :else [{:text (or hydrogen-isotope (name elem))}])
                             (when (and (not label) (not element-list) (not hide-hydrogens?) (pos? h))

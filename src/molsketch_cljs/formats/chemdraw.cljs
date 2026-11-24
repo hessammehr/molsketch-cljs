@@ -248,6 +248,14 @@
        (= r-nickname-bytes (prop object 0x433))
        (not-any? #(prop object %) [0x403 0x404 0x432 0x434 0x435 0x436 0x438 0x43d 0x43e 0x441])))
 
+(def ^:private generic-atom-labels
+  (into {} (map (fn [label] [(into [0 0] (text/utf8 label)) label])) atoms/ctfile-generic-atoms))
+
+(defn- native-generic-atom [object]
+  (when (and (= 7 (number-prop object 0x400 0))
+             (not-any? #(prop object %) [0x403 0x404 0x432 0x434 0x441]))
+    (generic-atom-labels (prop object 0x433))))
+
 (defn- native-element-list [object]
   (let [type (number-prop object 0x400 0)]
     (when (#{2 3} type)
@@ -264,13 +272,16 @@
             (cond-> query (= type 3) (assoc :nickname? true))))))))
 
 (defn atom-chemistry [object]
-  (let [query (native-element-list object)
+  (let [generic (native-generic-atom object)
+        query (or (native-element-list object)
+                  (when generic (assoc (atoms/element-list [] [generic] false) :nickname? true)))
         ring-bond-count (atom-query/cdx-count (signed-prop object 0x425 -1))
         unsaturation (atom-query/cdx-unsaturation (signed-prop object 0x426 0))
         substitution (cond-> {} (= 1 (count (prop object 0x435))) (assoc :maximum (number-prop object 0x435 0))
                                (= 1 (count (prop object 0x436))) (assoc :exact (number-prop object 0x436 0)))]
     (cond-> {:elem (get elements (number-prop object 0x402 6) :C)}
       query (assoc :elem :* :element-list query)
+      generic (assoc :label generic)
       ring-bond-count (assoc :ring-bond-count ring-bond-count)
       unsaturation (assoc :unsaturation unsaturation)
       (seq substitution) (assoc :substitution-count substitution)
@@ -632,7 +643,7 @@
                (case (:tag object)
                  0x8004 (cond-> []
                           (and (not (#{0 1} (number-prop object 0x400 0))) (not (native-r-group? object))
-                               (not (native-element-list object))
+                               (not (or (native-element-list object) (native-generic-atom object)))
                                (not (supported-atom-types (:id object))))
                           (conj [:atom-type "a query or unexpanded fragment node"])
                           (or (and (some #(prop object %) [0x403 0x441]) (not (native-element-list object)))
@@ -1003,6 +1014,8 @@
 
 (defn node-properties [document resources id node]
   (let [{:keys [elements generic-names exclude? nickname?] :as query} (:element-list node)
+        generic (when nickname? (atoms/ctfile-generic-atom query))
+        bare-generic? (and generic (= generic (:label node)))
         {:keys [exact maximum as-drawn]} (:substitution-count node)
         exact (if as-drawn (atom-query/heavy-degree document id) exact)
         ring-code (get-in atom-query/ring-bond-counts [(:ring-bond-count node) :cdx])
@@ -1012,10 +1025,12 @@
                       {:kind :substitution-count :atom id})))
     (cond-> {0x200 (cdx/point (:pos node))
              0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
-                 query (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes (if nickname? 3 2) 2)))
+                 query (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes (cond bare-generic? 7 nickname? 3 :else 2) 2)))
                  (seq elements) (assoc 0x403 (cdx/element-list {:numbers (mapv atoms/atomic-numbers elements)
                                                                :exclude? exclude?}))
-                 (seq generic-names) (assoc 0x441 (text/generic-list {:names generic-names :exclude? exclude?}))
+                 (and (seq generic-names) (not bare-generic?))
+                 (assoc 0x441 (text/generic-list {:names generic-names :exclude? exclude?}))
+                 bare-generic? (assoc 0x433 (into [0 0] (text/utf8 generic)))
                  (abbreviations/r-group? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 7 2) 0x433 r-nickname-bytes))
                  (m/attachment-point? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 12 2)))
                  (and (m/attachment-point? node) (pos? (:attachment-point node)))
@@ -1645,7 +1660,7 @@
         numbering-changed? (not= (select-keys before [:atom-number :atom-number-hidden?])
                                  (select-keys after [:atom-number :atom-number-hidden?]))
         generated (if numbering-changed? generated (update generated :properties dissoc 0x439 0x43c))
-        list-unchanged? (and (some #(prop original %) [0x403 0x441])
+        list-unchanged? (and (or (some #(prop original %) [0x403 0x441]) (native-generic-atom original))
                              (= (:element-list before) (:element-list after))
                              (:element-list before))
         ring-unchanged? (and (= (:ring-bond-count before) (:ring-bond-count after)) (prop original 0x425))
@@ -1659,7 +1674,7 @@
                              (not= (select-keys before [:ring-bond-count :unsaturation])
                                    (select-keys after [:ring-bond-count :unsaturation])))
         generated (cond-> generated
-                    list-unchanged? (update :properties dissoc 0x400 0x403 0x441)
+                    list-unchanged? (update :properties dissoc 0x400 0x403 0x433 0x441)
                     ring-unchanged? (update :properties dissoc 0x425)
                     unsaturation-unchanged? (update :properties dissoc 0x426)
                     (and substitution-native? (not substitution-changed?)) (update :properties dissoc 0x435 0x436)
