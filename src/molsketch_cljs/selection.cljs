@@ -197,15 +197,12 @@
                                  :let [kind (:kind object)
                                        style (drawing/style document object)
                                        outlines (case kind
-                                                  :text (when-not (zero? (:rotation object 0))
-                                                          (let [corners (drawing/caption-corners document object)]
-                                                            [(conj corners (first corners))]))
                                                   :bracket (let [{:keys [polyline curves]} (brackets/geometry object)]
                                                              [(or polyline (curves/samples curves))])
                                                   (:svg-artwork :raster-artwork :math-formula)
                                                   (let [corners (shapes/corners object)] [(conj corners (first corners))])
                                                   nil)]
-                                 :when (or outlines (#{:arrow :shape} kind))
+                                 :when (or outlines (#{:arrow :shape :text} kind))
                                  :let [labels (when (= :bracket kind)
                                                 (keep :box [(drawing/bracket-label document id object style)
                                                             (drawing/bracket-annotation document object)]))]]
@@ -213,6 +210,8 @@
                                    ink (case kind
                                          :arrow (delay (painted-ink (drawing/arrow-paint-regions document object)))
                                          :shape (delay (painted-ink (drawing/shape-paint-regions document object)))
+                                         :text (delay (painted-ink (map #(assoc (outline %) :contours [%])
+                                                                         (drawing/caption-line-corners document object))))
                                          nil)]
                                [id {:paths paths :ink ink
                                     :label-boxes (mapv (fn [[a b]] (into a b)) labels)}])))]
@@ -241,9 +240,6 @@
 
 (defn- object-distance [document point limit [id object]]
   (case (:kind object)
-    :text (if (zero? (:rotation object 0))
-            (box-distance (object-box document id) point)
-            (path-distance (get-in (object-picking document) [id :paths]) point limit 0 true))
     :plus (box-distance (object-box document id) point)
     (:svg-artwork :raster-artwork :math-formula)
     (path-distance (get-in (object-picking document) [id :paths]) point limit 0 true)
@@ -251,7 +247,7 @@
                    width (:line-width (drawing/style document object))
                    stroke (path-distance paths point limit (/ width 2) false)]
                (reduce min stroke (map #(box-distance % point) label-boxes)))
-    (:arrow :shape) (painted-distance (get-in (object-picking document) [id :ink]) point limit)
+    (:arrow :shape :text) (painted-distance (get-in (object-picking document) [id :ink]) point limit)
     nil))
 
 (defonce ^:private front-objects-cache (js/WeakMap.))
@@ -329,14 +325,14 @@
   (let [style (drawing/style document object)
         frame #(outline (or (:points (first paths)) (v/box-corners (object-box document id))))]
     (case kind
-      (:arrow :shape) (:polygons @ink)
+      (:arrow :shape :text) (:polygons @ink)
       :bracket (let [stroke {:stroke (:color style) :stroke-width (:line-width style)}]
                  (concat (map (comp outline v/box-corners) label-boxes)
                          (mapcat #(path-sweep-outlines % stroke) paths)))
       (:svg-artwork :math-formula) (if-let [painted (svg-artwork/painted-outline object)]
                                     (when (:box painted) [painted])
                                     [(frame)])
-      (:text :plus :raster-artwork) [(frame)]
+      (:plus :raster-artwork) [(frame)]
       nil)))
 
 (defn- sweep-artwork [document]

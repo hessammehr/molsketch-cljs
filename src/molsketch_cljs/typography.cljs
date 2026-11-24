@@ -300,10 +300,11 @@
                    (strip-exit (mapv #(update % 2 + margin) planes) (+ forward margin) (/ width 2))))
                (glyph-ink style entity runs pos))))
 
-(defn placed-bounds [layout anchor [x y]]
-  (reduce union-box nil
-          (for [{:keys [box line]} (:runs layout)]
-            (translate-box box [(+ x (anchor-offset layout anchor line)) y]))))
+(defn- placed-run-box [layout anchor [x y] {:keys [box line]}]
+  (translate-box box [(+ x (anchor-offset layout anchor line)) y]))
+
+(defn placed-bounds [layout anchor pos]
+  (reduce union-box nil (map (partial placed-run-box layout anchor pos) (:runs layout))))
 
 (defn bounds [style entity runs pos]
   (placed-bounds (layout style runs entity) (:text-anchor entity "start") pos))
@@ -316,6 +317,15 @@
 (defn caption-corners [style entity runs pos]
   (when-let [[a b] (bounds style entity runs pos)]
     (mapv (partial caption-point pos (:rotation entity 0)) (v/box-corners (into a b)))))
+
+(defn caption-line-corners [style entity runs pos]
+  (let [layout (layout style runs entity)
+        box (partial placed-run-box layout (:text-anchor entity "start") pos)
+        rotate (partial caption-point pos (:rotation entity 0))]
+    (into [] (keep (fn [runs]
+                    (when-let [[a b] (reduce union-box nil (map box runs))]
+                      (mapv rotate (v/box-corners (into a b))))))
+          (partition-by :line (:runs layout)))))
 
 (defn caption-transform [[x y] rotation]
   (when-not (zero? rotation) (str "rotate(" rotation " " x " " y ")")))

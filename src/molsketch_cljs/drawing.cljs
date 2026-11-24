@@ -410,6 +410,9 @@
   (let [pos (:pos caption)]
     (or (typography/caption-corners (style document caption) caption (captions/runs caption) pos) [pos])))
 
+(defn caption-line-corners [document caption]
+  (typography/caption-line-corners (style document caption) caption (captions/runs caption) (:pos caption)))
+
 (defn atom-label [document id]
   (when (seq (atom-runs document id))
     (let [{:keys [runs pos anchor style]} (label-layout document id)]

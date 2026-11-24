@@ -727,6 +727,20 @@
     (is (empty? (selection/lasso document (trace -1))))
     (is (= #{[:objects 1]} (selection/lasso document (trace -3))))))
 
+(deftest multiline-caption-picking-follows-the-written-lines-at-either-angle
+  (let [origin [10 20]
+        caption {:kind :text :pos origin :text "Isolation note\n\nrt" :style {:line-spacing 20}}
+        trace [[-2 4] [107 4] [107 34] [28 34] [28 65] [-2 65]]]
+    (doseq [angle [0 23]
+            :let [rotate #(v/transform-with-origin (fn [p] (v/rotate-degrees p (- angle))) % origin)
+                  arrow {:kind :arrow :head :none :from (rotate [5 56]) :to (rotate [102 56])}
+                  document (assoc m/blank :objects {1 arrow 2 (assoc caption :rotation angle)})
+                  gap (rotate [35 56])
+                  text-only (update document :objects dissoc 1)]]
+      (is (= 1 (second (selection/object-ink-hit document gap 0.1))))
+      (is (= #{[:objects 2]} (selection/lasso document (mapv rotate trace))))
+      (is ((selection/sweep-visibility text-only gap gap) [:bonds 3] [0 1])))))
+
 (deftest region-selection-follows-svg-paint-and-transparent-holes
   (let [[artwork] (svg-artwork/from-source
                    (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='100pt' viewBox='0 0 100 100'>"

@@ -7587,6 +7587,111 @@ test("edit bonds and shafts without covering neighbouring reactions", async t =>
   }
 });
 
+test("pick a reaction shaft through a multiline caption and lasso its written lines", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const y = 345;
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const line = "Isolate by column chromatography";
+  const save = (format, selection = false) => saveChainFixture(page, tools, "caption-line-selection", format, selection);
+  for (const [name, x] of [["5-ring", 170], ["Benzene", 535], ["Ring", 905]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const [x, end] of [[170, 535], [535, 905]]) {
+    await drag([x, y], [end, y]);
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  const bonds = await lineGeometry(canvas);
+  const arrowPaths = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  await tool("Text");
+  await click(290, y - 54);
+  const place = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await place.getByRole("textbox", { name: "Caption", exact: true }).fill(`${line}\n\nrt`);
+  await place.getByRole("button", { name: "Place", exact: true }).click();
+  const wide = canvas.getByText(line, { exact: true });
+  const short = canvas.getByText("rt", { exact: true });
+  await wide.waitFor();
+  await short.waitFor();
+  const ends = await Promise.all([wide.boundingBox(), short.boundingBox()]);
+  const [top, bottom] = ends;
+  const [sx, sy] = await shafts.first().evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() * 0.68).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  assert.ok(sx > bottom.x + bottom.width + 15 && sx < top.x + top.width);
+  assert.ok(sy > top.y + top.height && sy < bottom.y + bottom.height);
+  await tool("Select");
+  await page.mouse.move(sx, sy);
+  await canvas.press("Enter");
+  const arrow = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await arrow.waitFor();
+  await page.keyboard.press("Escape");
+  await arrow.waitFor({ state: "detached" });
+
+  const gap = (top.y + top.height + bottom.y) / 2;
+  const left = Math.min(top.x, bottom.x) - 9;
+  const upperRight = top.x + top.width + 9;
+  const lowerRight = bottom.x + bottom.width + 9;
+  const trace = [[left, top.y - 9], [upperRight, top.y - 9], [upperRight, gap],
+    [lowerRight, gap], [lowerRight, bottom.y + bottom.height + 9], [left, bottom.y + bottom.height + 9], [left, top.y - 9]];
+  await tool("Lasso");
+  await page.mouse.move(...trace[0]);
+  await page.mouse.down();
+  for (const point of trace.slice(1)) await page.mouse.move(...point);
+  await page.mouse.up();
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const selection = new DOMParser().parseFromString((await save("cdxml", true)).buffer.toString(), "application/xml");
+  assert.equal(selection.getElementsByTagName("t").length, 1);
+  assert.equal(selection.getElementsByTagName("step").length, 0);
+  await screenshot(page, "caption-line-lasso.png");
+
+  const at = async () => wide.evaluate(el => ["x", "y"].map(key => Number(el.getAttribute(key))));
+  const waitAt = point => page.waitForFunction(({ line, point }) => {
+    const span = [...document.querySelectorAll("svg.canvas tspan")].find(el => el.textContent === line);
+    return span && ["x", "y"].every((key, i) => Math.abs(Number(span.getAttribute(key)) - point[i]) <= 0.001);
+  }, { line, point });
+  const origin = await at();
+  const [zoom] = await canvasMatrix(canvas);
+  const moved = [origin[0] + 70 / zoom, origin[1] - 32 / zoom];
+  const x = top.x + top.width / 2, cy = top.y + top.height / 2;
+  await page.mouse.move(x, cy);
+  await page.mouse.down();
+  await page.mouse.move(x + 70, cy - 32, { steps: 6 });
+  await waitAt(moved);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await waitAt(origin);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await waitAt(moved);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), arrowPaths);
+  const shaftStart = () => shafts.first().evaluate(path => {
+    const { x, y } = path.getPointAtLength(0);
+    return [x, y];
+  });
+  const anchor = await shaftStart();
+  const offset = moved.map((coordinate, i) => coordinate - anchor[i]);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await wide.waitFor();
+    await short.waitFor();
+    await countBonds(17);
+    const reopened = await shaftStart();
+    (await at()).forEach((coordinate, i) => near(coordinate - reopened[i], offset[i], 0.013));
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+  }
+});
+
 test("edit a standalone caption beside linked reactions without covering their artwork", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
