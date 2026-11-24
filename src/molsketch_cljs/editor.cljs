@@ -2508,6 +2508,7 @@
     (update state :gesture assoc :branch-preview nil :on-pivot? false :guides (:guides guided) :spacing (:spacing guided) :join-preview join
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
+            :reaction-arrow-obstacles (:arrow-artwork motion)
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
             :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-obstacles obstacles
             :curve-obstacles arrow-obstacles

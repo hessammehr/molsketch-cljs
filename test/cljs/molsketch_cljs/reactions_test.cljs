@@ -445,6 +445,32 @@
     (is (= [150 150] (get-in moved [:nodes 3 :pos])))
     (is (= barrier (get-in moved [:objects 8])))))
 
+(deftest only-stationary-foreground-captions-block-a-following-arrow
+  (let [arrow {:kind :arrow :from [49 80] :to [127 80]}
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [27 80]} 2 {:pos [41 80]}
+                                3 {:pos [135 80]} 4 {:pos [149 80]}}
+                        :objects {7 arrow})
+                 (connected 5 [[1 2] [3 4]]))
+        step {:reactants [[1 2]] :products [[3 4]] :arrows [7] :follow-participants? true}
+        [unobstructed] (reactions/save-scheme base nil [step])
+        move #(arrange/translation % #{[:nodes 3] [:nodes 4]} [0 65])
+        intended (get-in (move unobstructed) [:document :objects 7])
+        midpoint (mapv #(/ (+ %1 %2) 2) (:from intended) (:to intended))
+        text {:kind :text :text "Heat" :pos (v/translate midpoint [0 3]) :text-anchor "middle"}
+        [linked] (reactions/save-scheme (assoc-in base [:objects 8] text) nil [(assoc step :above [{:object 8}])])
+        carried (move linked)
+        blocked (move (assoc-in linked [:objects 20] text))
+        background (move (assoc-in linked [:objects 20] (assoc text :layer -1)))]
+    (is (not= arrow intended))
+    (is (= intended (get-in carried [:document :objects 7])))
+    (is (not= text (get-in carried [:document :objects 8])))
+    (is (:covered-arrow? blocked))
+    (is (= #{20} (:arrow-artwork blocked)))
+    (is (= arrow (get-in blocked [:document :objects 7])))
+    (is (= text (get-in blocked [:document :objects 20])))
+    (is (= intended (get-in background [:document :objects 7])))))
+
 (deftest native-resaves-preserve-live-reaction-linkage
   (async done
     (let [file "test/fixtures/native/follow-reaction-molecules"

@@ -4265,6 +4265,8 @@
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
+                   (when-let [obstacles (get-in state [:gesture :reaction-arrow-obstacles])]
+                     (obstruction-overlay document {:objects obstacles} nil :data-reaction-arrow-artwork zoom))
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]

@@ -231,9 +231,10 @@
 
 (defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head & [{:keys [previous snap-angle?]}]]
   (let [partial? (not (and tail head))
+        carried (when previous (geometry/carried-condition-objects document id))
         link (if partial?
-               (geometry/fit-open-reaction-arrow document boxes arrow tail head snap-angle?)
-               (geometry/arrow-between document boxes tail head arrow))
+               (geometry/fit-open-reaction-arrow document boxes arrow tail head snap-angle? carried)
+               (geometry/arrow-between document boxes tail head arrow [(:from arrow) (:to arrow)] carried))
         reading @reading
         roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head previous)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
