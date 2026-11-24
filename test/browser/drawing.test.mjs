@@ -49464,6 +49464,58 @@ test("recover saved reaction steps when a native application rewrites the scheme
   }
 });
 
+test("recover an untouched annotation step while keeping a separate native scheme edit", async t => {
+  const { page, tools, canvas, tool, countBonds } = await drawing(t, { viewport: { width: 560, height: 660 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const name = "independent-edited-schemes.cdxml";
+  const save = format => saveChainFixture(page, tools, "independent-recovered-schemes", format);
+  const load = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(38);
+  };
+  const validate = async caption => {
+    const { buffer } = await save("cdxml");
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const schemes = [...xml.getElementsByTagName("scheme")];
+    const steps = schemes.flatMap(scheme => [...scheme.getElementsByTagName("step")]);
+    const step = id => steps.find(node => node.getAttribute("ReactionStepArrows") === id);
+    const field = (id, role) => step(id).getAttribute(`ReactionStep${role}`);
+    assert.deepEqual(schemes.map(scheme => scheme.getElementsByTagName("step").length).sort(), [1, 2]);
+    assert.equal(field("32", "ObjectsAboveArrow"), "33");
+    assert.equal(field("32", "Reactants") || "", "");
+    assert.equal(field("32", "Products") || "", "");
+    assert.equal(field("83", "Products"), field("84", "Reactants"));
+    assert.equal(field("84", "AtomMapManual"), "46 52");
+    const atom = [...xml.getElementsByTagName("n")].find(node => node.getAttribute("id") === "52");
+    const [x, y] = atom.getAttribute("p").split(/\s+/).map(Number);
+    near(x, 294.075821, 0.009);
+    near(y, 296, 0.009);
+    const condition = [...xml.getElementsByTagName("t")].find(node => node.getAttribute("id") === "33");
+    assert.equal(condition.textContent.trim(), caption);
+  };
+  await load({ name, mimeType: "chemical/x-cdxml", buffer: await readFile(resolve(import.meta.dirname, "../fixtures/transfer", name)) });
+  await validate("Heat");
+  await canvas.press("f");
+  await tool("Text");
+  await canvas.getByText("Heat", { exact: true }).first().click();
+  const text = page.getByRole("textbox", { name: "Caption", exact: true });
+  await text.fill("Warm gently");
+  await text.press("Enter");
+  await canvas.getByText("Warm gently", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await validate("Heat");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("Warm gently", { exact: true }).waitFor();
+  await screenshot(page, "independent-recovered-schemes.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await load(await save(format));
+    await validate("Warm gently");
+  }
+});
+
 test("invert two pointer-selected centres while leaving the pointed centre alone", async t => {
   const { page, tools, canvas, tool, countBonds } = await drawing(t);
   const structure = "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F";

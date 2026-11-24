@@ -1,0 +1,190 @@
+<?xml version='1.0' encoding='utf-8'?>
+<CDXML BoldWidth="2" BondLength="14.3984375" BondSpacing="18" CaptionFace="0" CaptionFont="3" CaptionSize="10" HashSpacing="1.92755126953125" LabelFace="96" LabelFont="3" LabelSize="10" LineWidth="0.907073974609375" MarginWidth="1.6015625">
+  <fonttable>
+    <font charset="utf-8" id="3" name="Helvetica" />
+  </fonttable>
+  <colortable>
+    <color b="1" g="1" r="1" />
+    <color b="0" g="0" r="0" />
+  </colortable>
+  <page id="36">
+    <fragment id="37">
+      <n Element="6" id="1" p="44.77410888671875 66.49293518066406">
+        <objecttag Name="/molsketch/reaction-unassigned/9/3600/3600/6522/7240" Persistent="yes" TagType="String" />
+      </n>
+      <n Element="6" id="2" p="54.9990234375 72.39628601074219" />
+      <n Element="6" id="3" p="65.22393798828125 66.49293518066406" />
+      <n Element="6" id="4" p="65.22393798828125 54.68621826171875" />
+      <n Element="6" id="5" p="54.9990234375 48.78285217285156" />
+      <n Element="6" id="6" p="44.77410888671875 54.68621826171875" />
+      <n Element="6" id="13" p="36 46.785980224609375" />
+      <n Element="6" id="14" p="40.80223083496094 36" />
+      <n Element="6" id="15" p="52.54426574707031 37.234130859375" />
+      <b B="1" BondSpacing="22" Display="Solid" E="2" Order="2" id="7" />
+      <b B="2" Display="Solid" E="3" Order="1" id="8" />
+      <b B="3" BondSpacing="22" Display="Solid" E="4" Order="2" id="9" />
+      <b B="4" Display="Solid" E="5" Order="1" id="10" />
+      <b B="5" BondSpacing="22" Display="Solid" E="6" Order="2" id="11" />
+      <b B="6" Display="Solid" E="1" Order="1" id="12" />
+      <b B="6" Display="Solid" E="13" Order="1" id="16" />
+      <b B="13" Display="Solid" E="14" Order="1" id="17" />
+      <b B="14" Display="Solid" E="15" Order="1" id="18" />
+      <b B="15" Display="Solid" E="5" Order="1" id="19" />
+    </fragment>
+    <fragment id="38">
+      <n Element="6" id="20" p="86.613525390625 76.07659912109375">
+        <objecttag Name="/molsketch/reaction-unassigned/6/8661/6361/11541/8855" Persistent="yes" TagType="String" />
+      </n>
+      <n Element="6" id="21" p="93.812744140625 88.5460205078125" />
+      <n Element="6" id="22" p="108.211181640625 88.5460205078125" />
+      <n Element="6" id="23" p="115.410400390625 76.07659912109375" />
+      <n Element="6" id="24" p="108.211181640625 63.60719299316406" />
+      <n Element="6" id="25" p="93.812744140625 63.60719299316406" />
+      <b B="20" Display="Solid" E="21" Order="1" id="26" />
+      <b B="21" Display="Solid" E="22" Order="1" id="27" />
+      <b B="22" Display="Solid" E="23" Order="1" id="28" />
+      <b B="23" Display="Solid" E="24" Order="1" id="29" />
+      <b B="24" Display="Solid" E="25" Order="1" id="30" />
+      <b B="25" Display="Solid" E="20" Order="1" id="31" />
+    </fragment>
+    <arrow ArrowheadCenterSize="493" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" ArrowheadWidth="284" Head3D="109.81196594238281 108.87660217285156 0" HeadSize="563" LineType="Solid" LineWidth="0.907073974609375" Tail3D="67.41197204589844 108.87660217285156 0" id="32">
+      <objecttag Name="/molsketch/reaction-participant/35/a/0/0/6741/10888/10981/10888" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-condition/35/a/6741/10888/10981/10888" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[0,32,[67412,108877,109812,108877],[]]" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[1,3,34,0,[[],[],[32],[],[33],[],[],[],[]]]" Persistent="yes" TagType="String" />
+    </arrow>
+    <t BoundingBox="78.56069946289062 94.09403991699219 98.66323852539062 101.45243835449219" InterpretChemically="no" Justification="Center" id="33" p="88.33609008789062 101.26689147949219">
+      <s color="0" face="0" font="3" size="10">Heat</s>
+      <objecttag Name="/molsketch/reaction-condition/35/u/0/8834/10127" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[0,33,[88336,101267],[]]" Persistent="yes" TagType="String" />
+    </t>
+    <fragment BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="92">
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="40" p="100.07582092285156 278">
+        <objecttag Name="/molsketch/reaction-participant/88/r/0" Persistent="yes" TagType="String" />
+        <objecttag Name="/molsketch/reaction-route/1/[0,40,[100076,278000],[41,45]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="41" p="107.27503967285156 290.4694061279297">
+        <objecttag Name="/molsketch/reaction-route/1/[0,41,[107275,290469],[40,42]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="42" p="121.67347717285156 290.4694061279297">
+        <objecttag Name="/molsketch/reaction-route/1/[0,42,[121673,290469],[41,43]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="43" p="128.87269592285156 278">
+        <objecttag Name="/molsketch/reaction-route/1/[0,43,[128873,278000],[42,44]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="44" p="121.67347717285156 265.5305938720703">
+        <objecttag Name="/molsketch/reaction-route/1/[0,44,[121673,265531],[43,45]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="45" p="107.27503967285156 265.5305938720703">
+        <objecttag Name="/molsketch/reaction-route/1/[0,45,[107275,265531],[40,44]]" Persistent="yes" TagType="String" />
+      </n>
+      <b B="40" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="41" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="61" />
+      <b B="41" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="42" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="62" />
+      <b B="42" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="43" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="63" />
+      <b B="43" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="44" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="64" />
+      <b B="44" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="45" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="65" />
+      <b B="45" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="40" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="66" />
+    </fragment>
+    <fragment BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="93">
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="58" p="182.82568359375 251.83685302734375">
+        <objecttag Name="/molsketch/reaction-route/1/[0,58,[182826,251837],[51,59]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="46" p="180.07582092285156 278">
+        <objecttag Name="/molsketch/reaction-participant/88/p/0" Persistent="yes" TagType="String" />
+        <objecttag Name="/molsketch/reaction-participant/89/r/0" Persistent="yes" TagType="String" />
+        <objecttag Name="/molsketch/reaction-route/1/[0,46,[180076,278000],[47,51]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="59" p="194.47425842285156 243.37367248535156">
+        <objecttag Name="/molsketch/reaction-route/1/[0,59,[194474,243374],[58,60]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="47" p="187.27503967285156 290.4694061279297">
+        <objecttag Name="/molsketch/reaction-route/1/[0,47,[187275,290469],[46,48]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="60" p="206.12283325195312 251.83685302734375">
+        <objecttag Name="/molsketch/reaction-route/1/[0,60,[206123,251837],[50,59]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="48" p="201.67347717285156 290.4694061279297">
+        <objecttag Name="/molsketch/reaction-route/1/[0,48,[201673,290469],[47,49]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="49" p="208.87269592285156 278">
+        <objecttag Name="/molsketch/reaction-route/1/[0,49,[208873,278000],[48,50]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="50" p="201.67347717285156 265.5305938720703">
+        <objecttag Name="/molsketch/reaction-route/1/[0,50,[201673,265531],[49,51,60]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="51" p="187.27503967285156 265.5305938720703">
+        <objecttag Name="/molsketch/reaction-route/1/[0,51,[187275,265531],[46,50,58]]" Persistent="yes" TagType="String" />
+      </n>
+      <b B="46" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="47" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="67" />
+      <b B="47" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="48" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="68" />
+      <b B="48" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="49" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="69" />
+      <b B="49" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="50" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="70" />
+      <b B="50" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="51" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="71" />
+      <b B="51" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="46" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="72" />
+      <b B="51" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="58" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="79" />
+      <b B="58" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="59" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="80" />
+      <b B="59" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="60" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="81" />
+      <b B="60" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="50" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="82" />
+    </fragment>
+    <fragment BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="94">
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="52" p="294.075821 296.000000">
+        <objecttag Name="/molsketch/reaction-participant/89/p/0" Persistent="yes" TagType="String" />
+        <objecttag Name="/molsketch/reaction-route/1/[0,52,[288076,278000],[53,57]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="53" p="301.275040 308.469406">
+        <objecttag Name="/molsketch/reaction-route/1/[0,53,[295275,290469],[52,54]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="54" p="315.673477 308.469406">
+        <objecttag Name="/molsketch/reaction-route/1/[0,54,[309673,290469],[53,55]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="55" p="322.872696 296.000000">
+        <objecttag Name="/molsketch/reaction-route/1/[0,55,[316873,278000],[54,56]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="56" p="315.673477 283.530594">
+        <objecttag Name="/molsketch/reaction-route/1/[0,56,[309673,265531],[55,57]]" Persistent="yes" TagType="String" />
+      </n>
+      <n BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Element="6" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" id="57" p="301.275040 283.530594">
+        <objecttag Name="/molsketch/reaction-route/1/[0,57,[295275,265531],[52,56]]" Persistent="yes" TagType="String" />
+      </n>
+      <b B="52" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="53" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="73" />
+      <b B="53" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="54" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="74" />
+      <b B="54" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="55" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="75" />
+      <b B="55" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="56" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="76" />
+      <b B="56" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="57" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="2" id="77" />
+      <b B="57" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" Display="Solid" E="52" HashSpacing="1.92755126953125" LineWidth="0.907073974609375" MarginWidth="1.6015625" Order="1" id="78" />
+    </fragment>
+    <arrow ArrowheadCenterSize="493" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" ArrowheadWidth="284" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" Head3D="172.87660217285156 278 0" HeadSize="563" LineType="Solid" LineWidth="0.907073974609375" MarginWidth="1.6015625" Tail3D="136.07191467285156 278 0" id="83">
+      <objecttag Name="/molsketch/reaction-step-order/87/0" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-follow-participants" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-participant/88/a/1/1/13607/27800/17288/27800" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-condition/88/a/13607/27800/17288/27800" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[0,83,[136072,278000,172877,278000],[]]" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[1,3,87,0,[[[40,41,42,43,44,45]],[[46,47,48,49,50,51,58,59,60]],[83],[],[85],[],[],[],[]]]" Persistent="yes" TagType="String" />
+    </arrow>
+    <arrow ArrowheadCenterSize="493" ArrowheadHead="Full" ArrowheadTail="None" ArrowheadType="Solid" ArrowheadWidth="284" BoldWidth="2" BondLength="14.3984375" BondSpacing="18" HashSpacing="1.92755126953125" Head3D="280.87660217285156 278 0" HeadSize="563" LineType="Solid" LineWidth="0.907073974609375" MarginWidth="1.6015625" Tail3D="216.07191467285156 278 0" id="84">
+      <objecttag Name="/molsketch/reaction-step-order/87/1" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-follow-participants" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-participant/89/a/1/1/21607/27800/28088/27800" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-condition/89/a/21607/27800/28088/27800" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[0,84,[216072,278000,280877,278000],[]]" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[1,3,87,1,[[[46,47,48,49,50,51,58,59,60]],[[52,53,54,55,56,57]],[84],[],[86],[],[],[],[]]]" Persistent="yes" TagType="String" />
+    </arrow>
+    <t BoundingBox="36 226.19015502929688 272.9485168457031 235.70187377929688" InterpretChemically="no" Justification="Center" id="85" p="154.44998168945312 233.55831909179688">
+      <s color="0" face="0" font="3" size="10">Stir slowly until the mixture cools to room temperature</s>
+      <objecttag Name="/molsketch/reaction-condition/88/u/0/15445/23356" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[0,85,[154450,233558],[]]" Persistent="yes" TagType="String" />
+    </t>
+    <t BoundingBox="238.42298889160156 240.0214080810547 258.52552795410156 247.3798065185547" InterpretChemically="no" Justification="Center" id="86" p="248.19837951660156 247.1942596435547">
+      <s color="0" face="0" font="3" size="10">Heat</s>
+      <objecttag Name="/molsketch/reaction-condition/89/u/0/24820/24719" Persistent="yes" TagType="String" />
+      <objecttag Name="/molsketch/reaction-route/1/[0,86,[248198,247194],[]]" Persistent="yes" TagType="String" />
+    </t>
+    <scheme id="34">
+      <step ReactionStepArrows="32" ReactionStepObjectsAboveArrow="33 38" id="35" ReactionStepReactants="37" />
+    </scheme>
+    <scheme id="87">
+      <step ReactionStepArrows="83" ReactionStepObjectsAboveArrow="85" ReactionStepProducts="93" ReactionStepReactants="92" id="88" />
+      <step ReactionStepArrows="84" ReactionStepObjectsAboveArrow="86" ReactionStepProducts="94" ReactionStepReactants="93" id="89" ReactionStepAtomMap="46 52" ReactionStepAtomMapManual="46 52" />
+    </scheme>
+  </page>
+</CDXML>

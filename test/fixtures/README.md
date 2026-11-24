@@ -6,6 +6,8 @@ Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge
 
 The condition-only fixture comes from the narrow exact transform walkthrough. Both ChemDraw 18 re-saves assign the separate indane as a reactant and cyclohexane as a reagent. The imported drawing recovers the step with only its Heat caption and retains all 15 atoms, all 16 bonds, and the native arrow artwork. Focused controls preserve on-axis assignments, moved molecules, and atom maps.
 
+The independent-edited-schemes control combines that drawing with the fused-intermediate-caption route. It replays the inferred roles from ChemDraw 18's condition-only CDXML save, translates the second route's product by 6 pt right and 18 pt down, and adds one manual atom pair. The authoring tags predate the translation and map. The regression also joins both schemes in the native table to check that recovery treats the now-related drawings together.
+
 The touchscreen ring insertion comes from a 360 px standalone walkthrough. A held touch opens the bond menu and inserts oxygen into a fused ring. The ChemDraw 18 re-saves retain all 10 atoms, 11 bonds and the shared edge. The binary positions are identical and the XML coordinates agree within 0.005 pt.
 
 The carbene sheet pairs a singlet colon with two separately positioned dots on carbon-13. Both ChemDraw 18 re-saves retain the isotope and both attachments, while recording a singlet for each atom. Molsketch recovers the authored triplet and keeps the two dot centres within 0.008 pt. Negative tests remove a dot, change the isotope, and remove the saved marker.

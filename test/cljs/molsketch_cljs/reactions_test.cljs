@@ -2523,6 +2523,42 @@
         (is (some #(= :restored-reaction-roles (:kind %)) (:warnings document)))
         (is (str/includes? (cdxml/write-for-transfer document) route-witness/tag-prefix))))))
 
+(deftest an-independent-chem-draw-edit-leaves-an-untouched-reaction-recoverable
+  (let [xml (fs/readFileSync "test/fixtures/transfer/independent-edited-schemes.cdxml" "utf8")
+        document (cdxml/read xml)
+        tree (get-in document [:cdx-source :tree])
+        raw (some #(when (= [32] (native-reactions/native-ids % :arrows)) %) (native-steps tree))
+        schemes (into {} (map (juxt :id identity)) (filter #(= 0x800d (:tag %)) (source/objects tree)))
+        steps-by-arrow (fn [doc] (into {} (map (juxt (comp first :arrows) identity)) (reaction-smiles/steps doc)))
+        moved-position (get-in document [:nodes 52 :pos])
+        read-tree #(chemdraw/read (cdx/read (cdx/write %)))
+        joined-tree (letfn [(visit [{:keys [id children] :as object}]
+                               (cond
+                                 (= 87 id) nil
+                                 (= 34 id) (update object :children into (:children (schemes 87)))
+                                 (seq children) (assoc object :children (into [] (keep visit) children))
+                                 :else object))]
+                      (visit tree))]
+    (is (= [37] (native-reactions/native-ids raw :reactants)))
+    (is (= [33 38] (native-reactions/native-ids raw :above)))
+    (is (< (v/distance [294.075821 296] moved-position) 0.001))
+    (doseq [reopened [document (read-tree tree)
+                      (cdxml/read (cdxml/write-for-transfer document))
+                      (svg/read (svg/write document))]]
+      (let [{annotation 32 upstream 83 downstream 84} (steps-by-arrow reopened)]
+        (is (= 2 (count (:schemes reopened))))
+        (is (= {:above [{:object 33}] :below [] :reactants [] :products []}
+               (select-keys annotation [:above :below :reactants :products])))
+        (is (= (:products upstream) (:reactants downstream)))
+        (is (= [[46 52]] (:manual-map downstream)))
+        (is (< (v/distance moved-position (get-in reopened [:nodes 52 :pos])) 0.001))))
+    (let [native (read-tree joined-tree)
+          {annotation 32 downstream 84} (steps-by-arrow native)]
+      (is (= 1 (count (:schemes native))))
+      (is (= [[[1 2 3 4 5 6 13 14 15]] [{:object 33} {:atoms [20 21 22 23 24 25]}]]
+             ((juxt :reactants :above) annotation)))
+      (is (= [[46 52]] (:manual-map downstream))))))
+
 (deftest chem-draw-resave-preserves-automatic-maps-through-an-intermediate
   (let [fixture "test/fixtures/native/mapped-intermediate-resaved"
         binary (chemdraw/read (cdx/read (fs/readFileSync (str fixture ".cdx"))))

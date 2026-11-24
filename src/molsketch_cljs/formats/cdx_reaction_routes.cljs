@@ -19,13 +19,16 @@
 (defn- print-tag [entry]
   (str tag-prefix (js/JSON.stringify (clj->js entry))))
 
+(defn- step-items [step]
+  (concat (m/step-atoms step) (m/step-objects step)))
+
 (defn tags
   "Record item positions and neighbours, then save each step's route, rank and ordered role lists."
   [document]
   (let [schemes (:schemes (m/retain-schemes document))
         steps (mapcat val schemes)
         arrows (mapcat :arrows steps)
-        items (into (sorted-set) (mapcat #(concat (m/step-atoms %) (m/step-objects %))) steps)
+        items (into (sorted-set) (mapcat step-items) steps)
         positions (mapv #(coordinates document %) items)]
     (when (and (seq steps) (every? seq positions) (apply distinct? arrows) (every? (comp seq :arrows) steps))
       (concat (map (fn [id position]
@@ -70,24 +73,60 @@
                (every? vector? lists)
                (seq (:arrows step))
                (m/step-assigned? step)
-               (every? some? (concat (m/step-atoms step) (m/step-objects step))))
+               (every? some? (step-items step)))
       {:total total :scheme scheme :rank rank :step step})))
 
 (defn- resolve-items [document marks]
   (let [records (group-by (comp first second) (distinct marks))
-        items (for [[recorded [[current [_ position neighbours]] & others]] records
-                    :let [shift (when-not (seq others) (offset position (coordinates document current)))]
-                    :when shift]
-                [recorded current shift neighbours])
-        reference (get (first items) 2)
-        ids (into {} (map (fn [[old current]] [old current])) items)]
-    (when (and (= (count records) (count ids)) (apply distinct? (vals ids))
-               (every? (fn [[_ current shift neighbours]]
-                         (and (every? #(<= (abs %) 0.015) (map - shift reference))
-                              (or (not (get-in document [:nodes current]))
-                                  (= (set (map ids neighbours)) (m/neighbours document current)))))
-                       items))
-      ids)))
+        items (mapv first (vals records))
+        ids (into {} (map (fn [[current [old]]] [old current])) items)]
+    (when (and (every? #(= 1 (count %)) (vals records)) (apply distinct? (vals ids)))
+      {:ids ids
+       :shifts (into {}
+                     (keep (fn [[current [_ position neighbours]]]
+                             (when (and (vector? position)
+                                        (or (not (get-in document [:nodes current]))
+                                            (and (vector? neighbours)
+                                                 (= (set (map ids neighbours)) (m/neighbours document current)))))
+                               (when-let [shift (offset position (coordinates document current))]
+                                 [current shift]))))
+                     items)})))
+
+(defn- merge-scope [scopes items]
+  (let [{joined true separate false} (group-by #(boolean (some items %)) scopes)]
+    (conj (vec separate) (into items cat joined))))
+
+(defn- intact-witnesses [document models marks]
+  (let [marks (group-by (comp first second) marks)
+        {:keys [ids shifts]} (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
+        recorded (when ids
+                   (try
+                     (mapv (fn [[owner data]]
+                             (when-let [entry (recorded-step ids (subvec data 1))]
+                               (when (= owner (first (get-in entry [:step :arrows]))) entry)))
+                           (distinct (marks 1)))
+                     (catch :default _ nil)))
+        groups (group-by :scheme recorded)]
+    (when (and (seq recorded) (every? some? recorded)
+               (every? #(= (count recorded) (:total %)) recorded)
+               (apply distinct? (mapcat (comp :arrows :step) recorded))
+               (every? (fn [entries] (= (range (count entries)) (sort (map :rank entries)))) (vals groups)))
+      ;; An edit invalidates related routes, including routes linked by a new native step.
+      ;; Independent schemes can still use their own evidence from the original drawing.
+      (let [route-items #(into #{} (mapcat step-items) %)
+            saved (map #(route-items (map :step %)) (vals groups))
+            scopes (reduce merge-scope [] (concat saved (map route-items (vals models))))
+            owners (into {} (for [[scope items] (map-indexed vector scopes) id items] [id scope]))
+            by-scope (group-by #(owners (first (get-in % [:step :arrows]))) recorded)]
+        (into [] cat (for [entries (vals by-scope)
+                           :let [items (route-items (map :step entries))
+                                 reference (shifts (first items))]
+                           :when (and reference
+                                      (every? (fn [id]
+                                                (when-let [shift (shifts id)]
+                                                  (every? #(<= (abs %) 0.015) (map - shift reference))))
+                                              items))]
+                       entries))))))
 
 (defn- matches-participants? [component-of step]
   (let [molecules (concat (mapcat step m/reaction-molecule-roles)
@@ -288,15 +327,7 @@
                [(:id native) (merge native conditions (select-keys saved m/reaction-molecule-roles))]))))
 
 (defn restore [document models marks unassigned free-steps & [following]]
-  (let [marks (group-by (comp first second) marks)
-        ids (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
-        recorded (when ids
-                   (try
-                     (mapv (fn [[owner data]]
-                             (when-let [entry (recorded-step ids (subvec data 1))]
-                               (when (= owner (first (get-in entry [:step :arrows]))) entry)))
-                           (distinct (marks 1)))
-                     (catch :default _ nil)))
+  (let [recorded (intact-witnesses document models marks)
         groups (group-by :scheme recorded)
         saved (mapv (comp :arrows :step) recorded)
         known (set (mapcat identity saved))
@@ -311,11 +342,7 @@
                                     (when-not (m/step-participants? step) (:arrows step)))) recorded)
         annotation-loss? (and (seq missing) (every? annotated missing))]
     ;; Keep native role and atom-map edits whenever the original arrow owners can be matched.
-    (when (and (or annotation-loss? (seq models) (seq free-steps)) (seq recorded) (every? some? recorded)
-               (every? #(= (count recorded) (:total %)) recorded)
-               (apply distinct? (mapcat identity saved))
-               (every? (fn [entries]
-                         (= (range (count entries)) (sort (map :rank entries)))) (vals groups))
+    (when (and (or annotation-loss? (seq models) (seq free-steps)) (seq recorded)
                (every? #(every? known (:arrows %)) native))
       (let [substituted (when damaged?
                           (substituted-shafts document recorded (concat native-steps free-steps) known keyed))
