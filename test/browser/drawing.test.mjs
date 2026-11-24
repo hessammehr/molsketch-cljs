@@ -20199,6 +20199,93 @@ test("repeat the same template attachment at two sites with Shift", async t => {
   }
 });
 
+test("browse template search results by arrow key and attach a heterocycle", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 620, height: 540 } });
+  const library = page.getByRole("dialog", { name: "Drawing templates", exact: true });
+  const search = library.getByRole("searchbox", { name: "Search templates", exact: true });
+  const tile = name => library.getByRole("button", { name, exact: true });
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+  await tool("Benzene");
+  await click(89, 174);
+  await countBonds(6);
+  const ringAxes = () => canvas.locator("[data-bond] line:first-child").evaluateAll(lines =>
+    lines.slice(0, 6).map(line => ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+  const original = await ringAxes();
+  await canvas.press("Shift+t");
+  await search.waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await focused(tile("Cyclohexane chair")));
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await focused(tile("7-Oxanorbornane")));
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await focused(search));
+
+  await page.setViewportSize({ width: 320, height: 540 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".template-grid")).gridTemplateColumns.split(" ").length === 2);
+  const results = library.locator(".template-library-results");
+  const panel = await results.boundingBox();
+  await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height - 18);
+  await page.mouse.wheel(0, 430);
+  await page.waitForFunction(el => el.scrollTop > 0, await results.elementHandle());
+  assert.ok(await search.evaluate(input => {
+    const box = input.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input;
+  }), "Search remains clickable after scrolling the catalogue");
+  await page.keyboard.press("ArrowDown");
+  const first = tile("Cyclohexane chair");
+  assert.ok(await focused(first));
+  await page.waitForFunction(tile => tile.getBoundingClientRect().top >=
+    tile.closest(".template-library-dialog").querySelector(".template-library-tools").getBoundingClientRect().bottom,
+  await first.elementHandle());
+  await page.keyboard.press("ArrowUp");
+
+  await search.evaluate(input => {
+    input.value = "pyr";
+    input.dispatchEvent(new InputEvent("input", { inputType: "insertText", bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  assert.ok(await focused(tile("Pyrrole")));
+  await tile("α-L-Rhamnopyranose").waitFor();
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await focused(tile("Pyridine")));
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await focused(tile("Pyrimidine")));
+  await screenshot(page, "keyboard-template-results.png");
+  await page.keyboard.press("Enter");
+  await library.waitFor({ state: "detached" });
+  assert.ok(await focused(canvas));
+
+  const status = page.getByRole("status");
+  const site = await canvas.locator("[data-bond] line:first-child").evaluateAll(lines =>
+    lines.flatMap(line => [1, 2].map(end => new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+      .matrixTransform(line.getScreenCTM()))).sort((a, b) => b.x - a.x).map(({ x, y }) => [x, y])[0]);
+  await page.mouse.move(...site);
+  await status.getByText(/Click or press Enter to attach/).waitFor();
+  await page.keyboard.press("Enter");
+  await status.getByText(/Click or press Enter to attach/).waitFor({ state: "detached" });
+  await countBonds(13);
+  const placed = await lineGeometry(canvas);
+  assert.deepEqual(await ringAxes(), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(13);
+  assert.deepEqual(await lineGeometry(canvas), placed);
+  const save = format => saveChainFixture(page, tools, "keyboard-template-attachment", format);
+  const smiles = (await save("smiles")).buffer.toString().trim();
+  assert.equal(smiles, "c1ccc(-c2ncccn2)cc1");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+    assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+  }
+});
+
 test("find heterocycle templates and join quinoline through a written amine", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const library = page.getByRole("dialog", { name: "Drawing templates" });
