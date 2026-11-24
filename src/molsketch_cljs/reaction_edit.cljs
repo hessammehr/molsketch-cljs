@@ -161,6 +161,9 @@
 (defn- participants [step]
   (into (reactions/molecule-sets step :reactants) (reactions/molecule-sets step :products)))
 
+(defn- route-molecules [steps]
+  (into #{} (mapcat participants) steps))
+
 (defn- connected-to? [molecules steps]
   (loop [reached molecules pending (mapv participants steps)]
     (let [{near true distant false} (group-by #(boolean (some reached %)) pending)]
@@ -171,9 +174,9 @@
 
 (defn attach-inferred [{:keys [base scheme steps] :as draft}]
   (if (and (nil? scheme) (seq steps) (every? mappable? steps))
-    (let [combined (into #{} (mapcat participants) steps)
+    (let [combined (route-molecules steps)
           routes (for [[id existing] (:schemes base)
-                       :let [molecules (into #{} (mapcat participants) existing)]
+                       :let [molecules (route-molecules existing)]
                        :when (some combined molecules)]
                    [id existing molecules])
           [id existing molecules] (first routes)]
@@ -269,16 +272,27 @@
                 (assoc :document updated :partial? (not (mappable? (merge step (:roles link)))))
                 (update :highlights into carried))))))))
 
-(defn apply-direct-link [document id {:keys [arrow roles] positioned :document}]
+(defn apply-direct-link [document id {:keys [arrow roles] positioned :document} & [destination]]
   (let [{previous-scheme :scheme previous :step original-steps :steps active :active} (open-arrow-step document id)
         document (or positioned (assoc-in document [:objects id] arrow))
         step (-> previous (reactions/assign-step-roles roles) (assoc :arrows [id]) reactions/normalize-step)
         step (cond-> step (reactions/participant-arrow document step) (assoc :follow-participants? true))
-        {:keys [scheme steps attachment-warning]}
-        (if (next original-steps)
+        {:keys [scheme steps attachment-warning error] :as draft}
+        (cond
+          (and destination (not= destination previous-scheme))
+          (let [existing (get-in document [:schemes destination])]
+            (cond
+              (next original-steps) {:error "The arrow already belongs to another multi-step scheme"}
+              (not (some (participants step) (route-molecules existing)))
+              {:error "The step must share a drawn molecule with the chosen scheme"}
+              :else {:scheme destination :steps (suggestions/sequence-order (conj existing step))}))
+
+          (or destination (next original-steps))
           {:scheme previous-scheme :steps (assoc original-steps active step)}
-          (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}))]
-    {:document (reactions/apply-draft document (or scheme previous-scheme) steps) :attachment-warning attachment-warning}))
+
+          :else (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}))]
+    (if error draft
+      {:document (reactions/apply-draft document (or scheme previous-scheme) steps) :attachment-warning attachment-warning})))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]
   (assoc draft :steps

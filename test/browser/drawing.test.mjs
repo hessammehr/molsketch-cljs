@@ -32889,6 +32889,139 @@ test("draw a reaction directly from either molecule before drawing the shared in
   }
 });
 
+test("finish a pointer-drawn arrow in the chosen scheme using drawing commands", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = name => panel.getByRole("textbox", { name, exact: true }).inputValue().then(JSON.parse);
+  const save = (stage, format) => saveChainFixture(page, tools, `explicit-route-${stage}`, format);
+  const notice = panel.getByText(/shares molecules with multiple schemes and was saved separately/);
+  async function openCommands() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    return snapshot("Drawing snapshot");
+  }
+  async function preview(base, commands) {
+    await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({ version: 1, base, commands }));
+    await panel.getByRole("button", { name: "Preview commands" }).click();
+    await panel.getByRole("img", { name: "After commands" }).waitFor();
+    await panel.getByText("Preview snapshot", { exact: true }).click();
+    return snapshot("Preview snapshot");
+  }
+  async function apply(commands) {
+    await panel.getByRole("button", { name: "Apply commands" }).click();
+    await status.getByText(`Applied ${commands} commands · one undo step`, { exact: true }).waitFor();
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  }
+  const stations = [[170, 215], [445, 215], [445, 445], [820, 215]];
+  for (const [index, ring] of ["Benzene", "5-ring", "Ring"].entries()) {
+    await tool(ring);
+    await click(...stations[index]);
+  }
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "4-membered ring", exact: true }).click();
+  await click(...stations[3]);
+  await countBonds(21);
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([234, 215], [388, 215]);
+  await drag([445, 382], [445, 272]);
+  await page.keyboard.up("Alt");
+
+  const authored = await openCommands();
+  const coords = await canvas.evaluate((svg, stations) => {
+    const box = svg.getBoundingClientRect();
+    const inverse = svg.querySelector("[data-canvas-layer]").getScreenCTM().inverse();
+    return stations.map(([x, y]) => {
+      const p = new DOMPoint(x + box.x, y + box.y).matrixTransform(inverse);
+      return [p.x, p.y];
+    });
+  }, stations);
+  const seeds = coords.map(([x,y]) => authored.nodes.reduce((nearest, node) => {
+    const distance = Math.hypot(node.pos[0] - x, node.pos[1] - y);
+    return distance < nearest.distance ? { distance, id: node.id } : nearest;
+  }, { distance: Infinity }).id);
+  const [left, lower] = authored.objects.filter(object => object.kind === "arrow");
+  const incoming = (id, reactant) => ({ op: "reaction", steps: [{
+    arrows: [id], reactants: [reactant], products: [seeds[1]], "follow-participants": true,
+  }] });
+  await preview(authored.revision, [incoming(left.id, seeds[0]), incoming(lower.id, seeds[2])]);
+  await apply(2);
+
+  await tool("Arrow");
+  await drag(stations[1], [655, 215]);
+  await status.getByText(/Reactant linked · Drag the free tip/).waitFor();
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').last();
+  const middle = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...middle);
+  await canvas.press("t");
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("H2O");
+  await field.press("Enter");
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+  const draftFile = await save("before", "cdx");
+  await save("before", "cdxml");
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(draftFile);
+  await status.getByText(`Opened ${draftFile.name}`, { exact: false }).waitFor();
+  await countBonds(21);
+  await tool("Select");
+  await canvas.getByText("H2O", { exact: true }).click();
+  const before = await openCommands();
+  assert.ok(before.selection.length > 0);
+  const origin = before.schemes.find(scheme => scheme.steps[0].arrows[0] === left.id);
+  const destination = before.schemes.find(scheme => scheme.steps[0].arrows[0] === lower.id);
+  const draft = before.schemes.find(scheme => ![origin.id, destination.id].includes(scheme.id));
+  const [step] = draft.steps;
+  assert.equal(step.products.length, 0);
+  assert.equal(step.above.length, 1);
+  const link = { op: "link-arrow", arrow: step.arrows[0], product: seeds[3] };
+  const separate = await preview(before.revision, [link]);
+  await notice.waitFor();
+  assert.equal(separate.schemes.length, 3);
+  assert.equal(separate.schemes.find(({ id }) => id === draft.id).steps[0].products.length, 1);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  assert.deepEqual((await openCommands()).schemes, before.schemes);
+  const joined = await preview(before.revision, [{ ...link, scheme: destination.id }]);
+  assert.equal(await notice.count(), 0);
+  assert.deepEqual(joined.selection, before.selection);
+  assert.deepEqual(joined.nodes, before.nodes);
+  assert.deepEqual(joined.bonds, before.bonds);
+  assert.equal(joined.schemes.length, 2);
+  assert.deepEqual(joined.schemes.find(({ id }) => id === origin.id), origin);
+  const route = joined.schemes.find(({ id }) => id === destination.id);
+  assert.deepEqual(route.steps[0], destination.steps[0]);
+  const completed = route.steps[1];
+  assert.equal(completed.id, step.id);
+  assert.deepEqual(completed.reactants, step.reactants);
+  assert.ok(completed.products[0].includes(seeds[3]));
+  assert.deepEqual(completed.above, step.above);
+  assert.equal(completed["follow-participants?"], true);
+  await screenshot(page, "explicit-reaction-scheme-preview.png");
+  await apply(1);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await openCommands()).schemes, before.schemes);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save("complete", format));
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    const reopened = await openCommands();
+    assert.deepEqual(reopened.schemes, joined.schemes);
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  }
+});
+
 test("draw a two-step curved reaction by dragging between ring interiors", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

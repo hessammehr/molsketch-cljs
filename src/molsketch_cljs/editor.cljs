@@ -3625,7 +3625,7 @@
     (assoc (commit state document)
            :message (cond
                       (:partial? link) (str (if (seq (get-in link [:roles :reactants])) "Reactant" "Product")
-                                            " linked · Drag the free end with ⌘/Ctrl to complete the step")
+                                            " linked · Drag the free tip onto a molecule to complete the step")
                       attachment-warning "Reaction step linked in a separate scheme"
                       :else "Reaction step linked"))))
 

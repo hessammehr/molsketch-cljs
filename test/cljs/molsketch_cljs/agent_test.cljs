@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
@@ -742,6 +743,48 @@
     (is (= (get-in arrow [:arc :angle]) (get-in complete [:objects 3 :arc :angle])))
     (is (:follow-participants? step))
     (is (= (:schemes draft) (:schemes (cdxml/read (cdxml/write draft)))))))
+
+(deftest link-a-draft-arrow-into-the-chosen-scheme
+  (let [base (assoc m/blank
+                    :nodes {1 {:pos [20 60]} 2 {:pos [120 60]} 3 {:pos [120 150]}
+                            4 {:pos [260 60]} 5 {:pos [280 210]} 6 {:pos [390 210]}}
+                    :objects {11 {:kind :arrow :from [45 60] :to [95 60]}
+                              12 {:kind :arrow :from [120 130] :to [120 80]}
+                              13 {:kind :arrow :from [146 60] :to [200 60]}
+                              14 {:kind :arrow :from [305 210] :to [366 210]}}
+                    :schemes {21 [{:id 22 :arrows [11] :reactants [[1]] :products [[2]]}]
+                              23 [{:id 24 :arrows [12] :reactants [[3]] :products [[2]]}]
+                              25 [{:id 26 :arrows [14] :reactants [[5]] :products [[6]]}]})
+        selected #{[:nodes 3] [:objects 13]}
+        context {:document base :selection selected :ids {"lower" [:schemes 23]}}
+        captioned (agent/execute context {:op "caption" :id "condition" :arrow 13 :text "Heat"})
+        first-end {:op "link-arrow" :arrow 13 :reactant 2}
+        draft (agent/execute captioned first-end)
+        draft-link (reactions/linked-step (:document draft) 13)
+        draft-step (get (:steps draft-link) (:active draft-link))
+        finish {:op "link-arrow" :arrow 13 :product 4}
+        separate (agent/execute draft finish)
+        explicit (agent/execute draft (assoc finish :scheme "lower"))
+        updated (:document explicit)
+        joined (get-in updated [:schemes 23])
+        started-in-route (agent/execute captioned (assoc first-end :scheme "lower"))]
+    (is (= 4 (count (get-in separate [:document :schemes]))))
+    (is (re-find #"saved separately" (first (:notices separate))))
+    (is (= 3 (count (:schemes updated))))
+    (is (empty? (:notices explicit)))
+    (is (= [[12] [13]] (mapv :arrows joined)))
+    (is (= (:id draft-step) (:id (peek joined))))
+    (is (= (:above draft-step) (:above (peek joined))))
+    (is (= [[2]] (:reactants (peek joined))))
+    (is (= [[4]] (:products (peek joined))))
+    (is (:follow-participants? (peek joined)))
+    (is (= (:nodes base) (:nodes updated)))
+    (is (= selected (:selection explicit)))
+    (is (= (select-keys (:schemes base) [21 25]) (select-keys (:schemes updated) [21 25])))
+    (is (= updated (:document (agent/execute started-in-route finish))))
+    (is (thrown-with-msg? js/Error #"share a drawn molecule" (agent/execute draft (assoc finish :scheme 25))))
+    (is (thrown-with-msg? js/Error #"already belongs to another multi-step scheme"
+                          (agent/execute started-in-route (assoc finish :scheme 21))))))
 
 (deftest retargeting-a-reactant-keeps-other-maps-and-refits-its-separator
   (let [document (assoc m/blank
