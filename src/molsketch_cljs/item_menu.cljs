@@ -75,17 +75,20 @@
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :structure-preview :alternative-edit :sdf-edit]))
-    (let [document (editor/document @state)
+    (let [snapshot @state
+          document (editor/document snapshot)
           targets (filterv #(get-in document %) targets)
-          target (first targets)
+          pointed (first targets)
+          ring (when point
+                 (:face (editor/ring-interior-at snapshot point pointed)))
+          target (when-not ring pointed)
           circle-context? (and (seq (:aromatic document)) (#{:nodes :bonds} (first target)))
-          face (when (and point (or (nil? target) circle-context?)) (ring-fills/at document point))
-          ring (when-not target face)
+          face (or ring (when (and point circle-context?) (ring-fills/at document point)))
           circle-face (when (and face (circle-style/site document face)) face)]
       (when (or target ring)
         (when-let [position (or client-point (some->> (target-position document target) (client-position canvas)))]
-          (swap! state assoc :item-menu {:target target :targets targets :ring ring :circle-face circle-face
-                                        :crossings (nearby-crossings document targets point (:view @state))
+          (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring :circle-face circle-face
+                                        :crossings (when target (nearby-crossings document targets point (:view snapshot)))
                                         :style (position-style canvas position (branch-preview-y document target canvas))})
           true)))))
 
@@ -233,6 +236,26 @@
                           (choose (fn [] (swap! app-state editor/add-branches atom (.-altKey event))) false))}
      "Add branches"]))
 
+(defn- molecule-actions [{:keys [app-state] :as session} document target clean! properties! & [autofocus?]]
+  (let [choose #(choose! session #{target} %1 %2)]
+    [:<>
+     [:button {:type "button" :role "menuitem" :class "item-inspector" :auto-focus autofocus?
+               :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
+      "Select molecule"]
+     [:button {:type "button" :role "menuitem"
+               :on-click #(choose! session nil (fn [] (properties! #{target})) true)}
+      "Molecular properties…"]
+     [:button {:type "button" :role "menuitem"
+               :on-click #(choose (fn [] (swap! app-state editor/begin-sdf-edit target)) true)}
+      "SDF data…"]
+     (when (reaction-geometry/linked-reagent document target)
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}
+        "Unlink reaction reagent"])
+     (when (or (= :bonds (first target)) (seq (m/incident-bonds document (second target))))
+       [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
+        "Clean up molecule…"])]))
+
 (defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions options previews edit! clean! branch-preview! stereo! cip! properties! chair!]
   (let [state @app-state
         document (editor/document state)
@@ -339,22 +362,7 @@
           [:button {:type "button" :role "menuitem"
                     :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}
            "Replace group…"])])
-     [:button {:type "button" :role "menuitem" :class "item-inspector"
-               :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
-      "Select molecule"]
-     [:button {:type "button" :role "menuitem"
-               :on-click #(choose! session nil (fn [] (properties! #{target})) true)}
-      "Molecular properties…"]
-     [:button {:type "button" :role "menuitem"
-               :on-click #(choose (fn [] (swap! app-state editor/begin-sdf-edit target)) true)}
-      "SDF data…"]
-     (when (reaction-geometry/linked-reagent document target)
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}
-        "Unlink reaction reagent"])
-     (when (or (not atom?) (seq (m/incident-bonds document (second target))))
-       [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
-        "Clean up molecule…"])
+     [molecule-actions session document target clean! properties!]
      (when (and (not atom?) (chairs/site document (second target)))
        [:button {:type "button" :role "menuitem" :on-click #(choose! session nil (fn [] (chair! (second target))) false)}
         "Draw as chair…"])
@@ -516,12 +524,23 @@
              :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
     "Edit condition…"]])
 
+(defn- saturated-carbon? [document id]
+  (let [{:keys [elem charge radical valence hydrogen-count] :or {elem :C charge 0 radical 0}
+         :as atom} (get-in document [:nodes id])
+        bonds (m/incident-bonds document id)
+        degree (count bonds)]
+    (and (= :C elem) (atoms/simple-label? atom)
+         (zero? charge) (zero? radical) (nil? valence)
+         (<= degree 4) (or (nil? hydrogen-count) (= 4 (+ degree hydrogen-count)))
+         (every? #(and (= 1 (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))))
+
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring circle-face crossings] :as menu}
              options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [document (editor/document @app-state)
         kind (if ring :ring (item-kind document target))
         [_ id] target
         chair-bond (when ring (chairs/ring-bond document ring))
+        aromatic-option? (and ring (or circle-face (not-any? (partial saturated-carbon? document) ring)))
         repeat? (seq (:bracket-members (get-in document target)))
         multiple? (boolean (next targets))
         basic? (#{:atom :bond :arrow :ring :bracket} kind)
@@ -540,13 +559,18 @@
        (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
                       options previews edit! clean! branch-preview! stereo! cip! properties! chair!]
        :arrow [arrow-actions session target (not multiple?) edit!]
-       :ring (if chair-bond
-               [:button {:type "button" :role "menuitem" :auto-focus true
-                         :on-click #(choose! session nil (fn [] (chair! chair-bond)) false)}
-                "Draw as chair…"]
-               [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
-                         :on-click #(do (close! session) (aromatic! ring))}
-                "Switch aromatic depiction"])
+       :ring [:<>
+              (cond
+                chair-bond
+                [:button {:type "button" :role "menuitem" :auto-focus true
+                          :on-click #(choose! session nil (fn [] (chair! chair-bond)) false)}
+                 "Draw as chair…"]
+                aromatic-option?
+                [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
+                          :on-click #(do (close! session) (aromatic! ring))}
+                 "Switch aromatic depiction"])
+              [molecule-actions session document [:nodes (first ring)] clean! properties!
+               (not (or chair-bond aromatic-option?))]]
        :bracket [bracket-actions session target repeat? (not multiple?)]
        :shape [shape-actions session target (get-in document target) (not multiple?)]
        :text [:<>

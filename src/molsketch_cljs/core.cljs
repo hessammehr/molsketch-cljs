@@ -488,15 +488,22 @@
                    (message! session "The drawing or selection changed. Apply aromatic depiction again."))))
         (.catch #(message! session (str "Could not change aromatic depiction: " (.-message %)))))))
 
-(defn- pointed-ring [state]
-  (when-let [point (editor/pointer-position state)]
-    (let [document (editor/document state)
-          [kind id :as item] (editor/target state point)]
-      (or (ring-fills/at document point)
-          (case kind
-            :nodes [id]
-            :bonds (m/ends (get-in document item))
-            nil)))))
+(defn- toggle-aromatic! [session state]
+  (if (seq (:selection state))
+    (depict-aromatic! session :toggle)
+    (let [point (editor/pointer-position state)
+          [kind id :as item] (when point (editor/target state point true))
+          ring (:face (editor/ring-interior-at state point item))
+          document (editor/document state)]
+      (cond
+        ring (depict-aromatic! session :toggle ring)
+        (= kind :objects) (message! session "No aromatic ring at the pointer")
+        :else (depict-aromatic! session :toggle
+                (or (when point (ring-fills/at document point))
+                    (case kind
+                      :nodes [id]
+                      :bonds (m/ends (get-in document item))
+                      nil)))))))
 
 (defn close-stereo! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :stereo-edit)
@@ -1095,7 +1102,7 @@
             (do (when-not (.-repeat event) (swap! app-state editor/begin-reaction-layout)) true)
             (= lower "l") (do (clean! session) true)
             (= lower "m") (do (when-not (.-repeat event)
-                                (depict-aromatic! session :toggle (when (empty? (:selection state)) (pointed-ring state))))
+                                (toggle-aromatic! session state))
                               true)
             (and (.-altKey event) (or (= lower "r") (= "KeyR" (.-code event))))
             (do (swap! app-state editor/begin-extension) true)

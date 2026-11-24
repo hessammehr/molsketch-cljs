@@ -13183,6 +13183,101 @@ test("keep ring colours while drawing and removing an internal link", async t =>
   }
 });
 
+test("open molecule actions from a ring through the transparent part of foreground artwork", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const benzene = [400, 350], pentagon = [400, 293], blank = [1000, 500];
+  const menu = page.getByRole("menu", { name: "Ring options", exact: true });
+  const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  const rightClick = at => page.mouse.click(...at, { button: "right" });
+  const save = (format, selection = false) => saveChainFixture(page, tools, "ring-interior-menu", format, selection);
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await tool("Benzene");
+  await click(700, 350);
+  await countBonds(16);
+  await tool("Ring fill");
+  await click(...benzene);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="60pt" viewBox="0 0 100 60">' +
+    '<rect x="56" y="24" width="20" height="12" fill="#9EB9B2"/></svg>';
+  await canvas.evaluate((element, { svg, at: [clientX, clientY] }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([svg], "ring-window.svg", { type: "image/svg+xml" }));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+  }, { svg, at: await point(benzene) });
+  const graphic = canvas.locator("[data-svg-artwork]");
+  const patch = graphic.locator("rect[fill]");
+  await patch.waitFor();
+  const patchBox = await patch.boundingBox();
+  const painted = [patchBox.x + 4, patchBox.y + patchBox.height / 2];
+  const bare = await point(benzene);
+  await tool("Select");
+  await click(...blank);
+  const status = page.getByRole("status");
+
+  await page.mouse.move(...painted);
+  await canvas.press("m");
+  await status.getByText("No aromatic ring at the pointer", { exact: true }).waitFor();
+  assert.equal(await circles.count(), 0);
+  await rightClick(painted);
+  const graphicMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
+  await graphicMenu.getByRole("menuitem", { name: "Send to back", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+
+  await rightClick(bare);
+  await menu.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
+  await properties.getByText("C₉H₁₀", { exact: true }).waitFor();
+  await properties.getByRole("button", { name: "Close molecular properties" }).click();
+  await page.mouse.move(...bare);
+  await canvas.press("m");
+  await circles.waitFor({ state: "attached" });
+  assert.ok((await circles.boundingBox()).x < bare[0]);
+
+  await rightClick(await point(pentagon));
+  const selectMolecule = menu.getByRole("menuitem", { name: "Select molecule", exact: true });
+  await selectMolecule.waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: "Switch aromatic depiction", exact: true }).count(), 0);
+  assert.equal(await selectMolecule.evaluate(button => button.ownerDocument.activeElement === button), true);
+  await screenshot(page, "fused-ring-molecule-menu.png");
+  await page.keyboard.press("Enter");
+  await canvas.locator("[data-transform-frame]").waitFor();
+  assert.equal((await save("smiles", true)).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  const before = await lineGeometry(canvas);
+  const fillBefore = await fill.getAttribute("points");
+  const panelBefore = await graphic.getAttribute("transform");
+  await page.mouse.move(...await point(pentagon));
+  await canvas.locator("[data-ring-interior-hover]").waitFor();
+  await drag(pentagon, [526, 440]);
+  const moved = await lineGeometry(canvas);
+  assert.notDeepEqual(moved.slice(0, -9), before.slice(0, -9));
+  assert.deepEqual(moved.slice(-9), before.slice(-9));
+  assert.equal(await graphic.getAttribute("transform"), panelBefore);
+  const fillAfter = await fill.getAttribute("points");
+  assert.notEqual(fillAfter, fillBefore);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.equal(await fill.getAttribute("points"), fillBefore);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), moved);
+  const identity = ["c1ccccc1", "c1ccc2c(c1)CCC2"].sort();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    await circles.waitFor({ state: "attached" });
+    await fill.waitFor();
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), identity);
+  }
+});
+
 test("select and move a fused molecule from an unfilled ring interior", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350], pentagon = [400, 293], blank = [950, 510];

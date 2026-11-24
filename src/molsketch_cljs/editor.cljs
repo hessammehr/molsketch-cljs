@@ -1124,14 +1124,14 @@
           (or (covering-object (document state) point bracket) bracket))
         (target state point) bracket)))
 
-(defn ring-interior-at [{:keys [view] :as state} point [kind id :as item]]
+(defn ring-interior-at [{:keys [view] :as state} point [kind :as item]]
   (when (and point (not= :nodes kind))
     (let [doc (document state)]
       (when-let [{:keys [face colour] :as shape} (or (ring-fills/painted-shape-at doc point)
                                                     (ring-fills/shape-at doc point))]
         (let [layer (if colour (drawing/ring-fill-item doc face) [:nodes (first face)])]
           (when (or (nil? item)
-                    (and (= :objects kind) (not (drawing/object-above? doc id layer)))
+                    (and (= :objects kind) (not (covering-object doc point layer)))
                     ;; Keep small faces grabbable at fit scale while giving
                     ;; visible bond ink and its immediate edge priority.
                     (and (= :bonds kind)
@@ -4036,10 +4036,7 @@
             state (dissoc state :space :space-panned?)]
         (if select?
           (let [pointed (when-let [point (pointer-position state)]
-                          (let [item (target state point)]
-                            (if-let [[atom] (:face (ring-interior-at state point item))]
-                              [:nodes atom]
-                              item)))
+                          (artwork-with-ring-interior state point (target state point)))
                 [single & more] (:selection state)
                 item (or pointed (when-not (seq more) single))]
             (or (case (first item)
