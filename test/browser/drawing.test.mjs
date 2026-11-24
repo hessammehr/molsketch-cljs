@@ -12537,6 +12537,121 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   assert.deepEqual((await readFile(await smiles.path(), "utf8")).trim().split(/[.\r\n]+/), ["CC", "CC"]);
 });
 
+test("reach reaction drawing tools and selection exports inside a short embedded pane", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const editor = page.locator(".molsketch-editor");
+  const sizePane = async (width, height) => {
+    await editor.evaluate((root, [w, h]) => {
+      Object.assign(root.parentElement.style, { width: w + "px", height: h + "px", overflow: "hidden" });
+    }, [width, height]);
+    await page.waitForFunction(([w, h]) => {
+      const root = document.querySelector(".molsketch-editor");
+      return root.clientWidth === w && root.clientHeight === h;
+    }, [width, height]);
+  };
+  const inside = async popup => {
+    await page.waitForFunction(menu => {
+      const root = menu.closest(".molsketch-editor");
+      if (!root) return false;
+      const pane = root.getBoundingClientRect();
+      const view = root.querySelector(".canvas-wrap").getBoundingClientRect();
+      const box = menu.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.left >= pane.left && box.right <= pane.right && box.bottom <= view.bottom;
+    }, await popup.elementHandle());
+  };
+  const file = tools.getByLabel("File", { exact: true });
+  const saveSelection = tools.getByLabel("Save selection", { exact: true });
+  const panel = tools.locator(".file-popover");
+  const formats = tools.locator(".file-submenu[open] .file-submenu-actions");
+
+  await sizePane(320, 280);
+  await tool("Benzene");
+  await click(68, 82);
+  await click(259, 82);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([68, 82], [259, 82]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  await page.mouse.dblclick(...await point([104, 82]));
+  await file.click();
+  await saveSelection.hover();
+  await formats.waitFor();
+  await inside(panel);
+  const lastFormat = formats.getByRole("button", { name: "Save selection as SMILES", exact: true });
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(() => {
+    const menu = document.querySelector(".file-popover");
+    return menu.scrollTop + menu.clientHeight >= menu.scrollHeight - 1;
+  });
+  await inside(lastFormat);
+  const [active, visibleMenu] = await Promise.all([saveSelection.boundingBox(), panel.boundingBox()]);
+  assert.ok(active.y >= visibleMenu.y && active.y + active.height <= visibleMenu.y + visibleMenu.height);
+  const svg = formats.getByRole("button", { name: "Save selection as SVG", exact: true });
+  await svg.scrollIntoViewIfNeeded();
+  await inside(svg);
+  assert.ok(await panel.evaluate(menu => menu.scrollTop > 0), "The scroll stays in File");
+  assert.equal(await editor.evaluate(root => root.parentElement.scrollTop), 0);
+  await screenshot(page, "short-embedded-selection-save.png");
+  const [download] = await Promise.all([page.waitForEvent("download"), svg.click()]);
+  assert.equal((await readFile(await download.path(), "utf8")).match(/data-bond=/g)?.length, 6);
+
+  await sizePane(605, 420);
+  await file.click();
+  await saveSelection.hover();
+  await formats.waitFor();
+  await page.waitForFunction(() => {
+    const menu = document.querySelector(".file-popover").getBoundingClientRect();
+    const branch = document.querySelector(".file-submenu[open] .file-submenu-actions").getBoundingClientRect();
+    return branch.x >= menu.right - 3;
+  });
+  await inside(formats);
+  await sizePane(605, 280);
+  await page.waitForFunction(() => {
+    const menu = document.querySelector(".file-popover").getBoundingClientRect();
+    const branch = document.querySelector(".file-submenu[open] .file-submenu-actions").getBoundingClientRect();
+    return branch.x >= menu.x && branch.right <= menu.right;
+  });
+  await inside(panel);
+  await saveSelection.press("ArrowRight");
+  assert.equal(await formats.getByRole("button").first().evaluate(el => el === document.activeElement), true);
+  await formats.getByRole("button").first().press("Escape");
+  assert.equal(await saveSelection.evaluate(el => el === document.activeElement), true);
+  await saveSelection.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+
+  for (const width of [576, 605, 635]) {
+    await sizePane(width, 280);
+    await tools.getByRole("button", { name: "Ring", exact: true }).press("ArrowDown");
+    const ring = tools.locator(".ring-picker");
+    await ring.waitFor();
+    await inside(ring);
+    await page.keyboard.press("Escape");
+    await ring.waitFor({ state: "hidden" });
+  }
+  const guide = tools.locator(".shortcuts-list");
+  const search = guide.getByRole("searchbox", { name: "Find a shortcut" });
+  await canvas.press("?");
+  await search.fill("wedge");
+  const guideBeforeResize = await guide.elementHandle();
+  await sizePane(320, 280);
+  await search.waitFor();
+  await inside(guide);
+  assert.ok((await guide.boundingBox()).width >= 300);
+  assert.equal(await guide.evaluate((menu, original) => menu === original, guideBeforeResize), true);
+  assert.equal(await search.inputValue(), "wedge");
+  assert.equal(await search.evaluate(input => input === document.activeElement), true);
+  assert.deepEqual(await editor.evaluate(root => [root.parentElement.scrollLeft, root.parentElement.scrollTop]), [0, 0]);
+  await page.keyboard.press("Escape");
+  await guide.waitFor({ state: "hidden" });
+  assert.equal(await canvas.evaluate(el => el === document.activeElement), true);
+  await canvas.press("?");
+  await search.waitFor();
+  await inside(guide);
+  assert.equal(await search.inputValue(), "");
+  await page.keyboard.press("Escape");
+});
+
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const checkToolbar = async (width, height) => {

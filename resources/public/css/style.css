@@ -21,7 +21,7 @@
 :where(.molsketch-editor) .toolbox-menu > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; }
 :where(.molsketch-editor) .toolbox-menu > summary::-webkit-details-marker { display: none; }
 :where(.molsketch-editor) .toolbox-menu > summary::after { content: '▾'; font-size: 10px; }
-:where(.molsketch-editor) .toolbox-popover { position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; display: grid; gap: 2px; width: 238px; max-height: min(68dvh, 530px); overflow-y: auto; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
+:where(.molsketch-editor) .toolbox-popover { position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; display: grid; gap: 2px; width: 238px; max-height: min(68dvh, 530px, var(--toolbox-room, 530px)); overflow-y: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
 :where(.molsketch-editor) .edit-menu .toolbox-popover { left: auto; right: 0; }
 :where(.molsketch-editor) .tools-menu { position: static; }
 :where(.molsketch-editor) .tools-menu .toolbox-popover { left: 8px; right: auto; width: min(436px, calc(100% - 16px)); }
@@ -46,15 +46,15 @@
 :where(.molsketch-editor) .file-submenu > summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; border-radius: 5px; cursor: pointer; list-style: none; }
 :where(.molsketch-editor) .file-submenu > summary::-webkit-details-marker { display: none; }
 :where(.molsketch-editor) .file-submenu > summary::after { content: ''; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
-:where(.molsketch-editor) .file-submenu[open] > summary { background: #e6ede8; }
-:where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; }
+:where(.molsketch-editor) .file-submenu[open] > summary { position: sticky; top: 0; z-index: 1; background: #e6ede8; }
+:where(.molsketch-editor) .file-submenu[open] > summary::after { transform: rotate(135deg); }
+:where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; margin: 3px 0 4px 10px; padding-inline-start: 6px; border-inline-start: 1px solid #cdd6d2; }
+:where(.molsketch-editor) .file-submenu-actions button { scroll-margin-top: 32px; }
 @container (width > 575px) {
-  :where(.molsketch-editor) .file-popover { overflow: visible; }
-  :where(.molsketch-editor) .file-submenu-actions { position: absolute; top: 0; left: calc(100% - 1px); width: 238px; max-height: min(68dvh, 530px); overflow-y: auto; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
-}
-@container (max-width: 575px) {
-  :where(.molsketch-editor) .file-submenu[open] > summary::after { transform: rotate(135deg); }
-  :where(.molsketch-editor) .file-submenu-actions { margin: 3px 0 4px 10px; padding-inline-start: 6px; border-inline-start: 1px solid #cdd6d2; }
+  :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-popover { overflow: visible; }
+  :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu[open] > summary { position: static; }
+  :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu[open] > summary::after { transform: rotate(45deg); }
+  :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu-actions { position: absolute; top: 0; left: calc(100% - 1px); width: 238px; max-height: min(68dvh, 530px, var(--toolbox-room, 530px)); margin: 0; overflow-y: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
 }
 :where(.molsketch-editor) .bond-picker { width: 249px; }
 :where(.molsketch-editor) .bond-picker button { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -118,6 +118,10 @@
   :where(.molsketch-editor) .toolbox-split:has(.icon-drawer) { position: static; }
   :where(.molsketch-editor) .icon-drawer { left: 50%; right: auto; translate: -50% 0; }
 }
+@container (575px < width <= 640px) {
+  :where(.molsketch-editor) .toolbox-split:has(.ring-picker) { position: static; }
+  :where(.molsketch-editor) .ring-picker { left: auto; right: 6px; }
+}
 @container (max-width: 575px) {
   :where(.molsketch-editor) .toolbox { padding-inline: 4px; }
   :where(.molsketch-editor) .toolbox-more { margin-inline-start: 0; }
@@ -149,6 +153,8 @@
   :where(.molsketch-editor) .file-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 1px; }
   :where(.molsketch-editor) .toolbox-row .tool-variants > summary { min-width: 16px; padding-inline: 2px; }
   :where(.molsketch-editor) :is(.edit-menu, .shortcuts-menu > summary) { display: none; }
+  :where(.molsketch-editor) .shortcuts-menu { position: absolute; inset: 0; pointer-events: none; }
+  :where(.molsketch-editor) .shortcuts-list { pointer-events: auto; }
   :where(.molsketch-editor) .compact-edit-actions { grid-row: span 2; }
 }
 @container (max-width: 383px) {

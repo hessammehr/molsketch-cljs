@@ -3321,16 +3321,17 @@
            [:div.shortcuts-empty {:role "status"} "No matching shortcuts"])]]
        {:aria-label "Shortcuts" :title "Keyboard shortcuts (?)"
         :on-click (fn [event]
-                    (let [summary (.-currentTarget event)]
-                      (when-not (.-open (.-parentElement summary))
-                        (vreset! origin (if (pos? (.-detail event)) summary (.. summary -ownerDocument -activeElement))))))}
+                    (let [summary (.-currentTarget event)
+                          menu (.-parentElement summary)]
+                      (when-not (.-open menu)
+                        (vreset! origin (if (pos? (.-detail event)) summary (.. summary -ownerDocument -activeElement)))
+                        (set! (.-value (.querySelector menu "input")) "")
+                        (reset! query ""))))}
        {:on-toggle (fn [event]
-                     (let [menu (.-currentTarget event)
-                           field (.querySelector menu "input")]
-                       (if (.-open menu)
-                         (do (dismiss-menus! (.closest menu ".molsketch-editor") menu)
-                             (.focus field))
-                         (do (set! (.-value field) "") (reset! query "")))))
+                     (let [menu (.-currentTarget event)]
+                       (when (.-open menu)
+                         (dismiss-menus! (.closest menu ".molsketch-editor") menu)
+                         (.focus (.querySelector menu "input")))))
         :on-key-down (fn [event]
                        (let [menu (.-currentTarget event)]
                          (case (.-key event)
@@ -3340,8 +3341,12 @@
                            "Enter" (when (editing-text? event) (.preventDefault event))
                            nil)))}])))
 
-(defn toolbox [{:keys [app-state] :as session} state document inert?]
-  [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")}
+(defn toolbox [{:keys [app-state] :as session} {:keys [size selection] :as state} document inert?]
+  [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")
+                 ;; Use the measured canvas instead of the surrounding web page.
+                 :style {"--toolbox-room" (str (max 0 (- (second size) 10)) "px")}
+                 ;; Side menus need room for all the File entries.
+                 :class (when (< (second size) (if (seq selection) 270 204)) "toolbox-inline-file")}
    [:div.toolbox-row
     [file-menu session]
     [:div.toolbox-group {:role "group" :aria-label "Selection"}
@@ -3374,12 +3379,12 @@
      [arrow-tool session state]
      [shape-tool session state]
      [text-tool session state]]
-    (let [compact? (<= (first (:size state)) 400)]
+    (let [compact? (<= (first size) 400)]
       [:div.toolbox-group.toolbox-more
-       (when-not compact? [edit-menu session state document])
-       [selection-colour-menu session state document]
-       [tools-menu session state document compact?]
-       [shortcuts-menu]])]])
+       (when-not compact? ^{:key "edit"} [edit-menu session state document])
+       ^{:key "colour"} [selection-colour-menu session state document]
+       ^{:key "tools"} [tools-menu session state document compact?]
+       ^{:key "shortcuts"} [shortcuts-menu]])]])
 
 (defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview includes-labels?]}]
   [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
