@@ -1266,9 +1266,13 @@
   [:g {:pointer-events "none"}
    (atom-label-obstruction-overlay document nodes label-attr zoom)
    (for [id mechanism-arrows] ^{:key id} (mechanism-obstruction document id))
-   (for [id objects]
+   (for [id objects :let [object (get-in document [:objects id])]]
      ^{:key id} [:g {artwork-attr id :stroke "#A86B00" :stroke-width (/ 1.4 zoom)}
-                 (text-highlight (picking/object-box document id) zoom id "#A86B00")])])
+                 (if (= :arrow (:kind object))
+                   [:g {:fill "#A86B00" :stroke-linejoin "round"}
+                    (for [[index contour] (map-indexed vector (mapcat :contours (drawing/arrow-paint-regions document object)))]
+                      ^{:key index} [:polygon {:points (drawing/points contour)}])]
+                   (text-highlight (picking/object-box document id) zoom id "#A86B00"))])])
 
 (defn bridge-overlay [document state zoom]
   (let [{:keys [start end]} (:bridge state)

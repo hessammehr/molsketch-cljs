@@ -11422,6 +11422,155 @@ test("follow a dragged intermediate around a stationary caption", async t => {
   }
 });
 
+test("avoid a new crossing when dragging opposite ends of two reactions together", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const reactant = [185, 170], movedProduct = [835, 170];
+  const movedReactant = [125, 360], product = [990, 360];
+  for (const [ring, at] of [["Benzene", reactant], ["5-ring", movedProduct],
+                           ["Ring", movedReactant], ["Benzene", product]]) {
+    await tool(ring);
+    await click(...at);
+  }
+  await countBonds(23);
+  await tool("Arrow");
+  await drag(reactant, movedProduct);
+  await drag(movedReactant, product);
+  await tool("Text");
+  for (const [y, value] of [[170, "Heat"], [360, "Workup"]]) {
+    await click(510, y);
+    const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+    await field.fill(value);
+    await field.press("Enter");
+    await canvas.getByText(value, { exact: true }).waitFor();
+  }
+  const arrows = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const paths = () => arrows.evaluateAll(shafts => shafts.map(shaft => shaft.getAttribute("d")));
+  const waitForPaths = value => page.waitForFunction(paths => {
+    const visible = [...document.querySelectorAll('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]')];
+    return visible.length === paths.length && visible.every((shaft, index) => shaft.getAttribute("d") === paths[index]);
+  }, value);
+  const captions = () => canvas.locator("text").filter({ hasText: /^(Heat|Workup)$/ }).evaluateAll(nodes =>
+    nodes.map(node => [node.textContent, node.getAttribute("x"), node.getAttribute("y")]));
+  const blocker = canvas.locator("[data-reaction-arrow-artwork]");
+  await arrows.nth(1).waitFor({ state: "attached" });
+  const original = await paths();
+  const originalCaptions = await captions();
+  const before = await lineGeometry(canvas);
+  const save = format => saveChainFixture(page, tools, "drag-opposite-reaction-ends", format);
+  const initial = (await saveChainFixture(page, tools, "before-dragging-opposite-ends", "cdx")).buffer;
+  await tool("Select");
+  const selectEnds = async () => {
+    await click(...movedProduct);
+    await canvas.click({ position: { x: movedReactant[0], y: movedReactant[1] }, modifiers: ["Shift"] });
+  };
+  await selectEnds();
+  const move = async (offset) => {
+    await page.mouse.move(...await point(movedProduct));
+    await page.mouse.down();
+    await page.mouse.move(...await point([movedProduct[0], movedProduct[1] + offset]), { steps: 8 });
+  };
+  const angle = path => {
+    const [from, , , to] = pathPoints(path);
+    return Math.atan2(to[1] - from[1], to[0] - from[0]) * 180 / Math.PI;
+  };
+  await move(325);
+  await status.getByText(/Reaction arrows snap to 15°/).waitFor();
+  const clear = await paths();
+  assert.ok(clear.every((path, index) => path !== original[index]), "Both arrows find a clear snapped lane");
+  near(angle(clear[0]), 30, 0.02);
+  near(angle(clear[1]), -15, 0.02);
+  const [[a, , , b], [c, , , d]] = clear.map(pathPoints);
+  const side = ([x, y], [u, v], [s, t]) => (u - x) * (t - y) - (v - y) * (s - x);
+  assert.ok(side(a, b, c) * side(a, b, d) > 0 || side(c, d, a) * side(c, d, b) > 0,
+    "The two fitted shafts clear one another");
+  await screenshot(page, "simultaneous-following-clear.png");
+  await page.mouse.up();
+  await status.getByText(/Reaction arrows snap to 15°/).waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), clear);
+  await saveChainFixture(page, tools, "clear-dragged-reaction-shafts", "cdxml");
+  await canvas.press("ControlOrMeta+z");
+  await waitForPaths(original);
+
+  await selectEnds();
+  await move(370);
+  await status.getByText(/A linked arrow stays in place to avoid a crossing/).waitFor();
+  const routed = await paths();
+  const moved = await lineGeometry(canvas);
+  const routedCaptions = await captions();
+  assert.equal(routed[0], original[0], "The upper arrow keeps its old pose when the proposed arrow paths would cross");
+  assert.notEqual(routed[1], original[1], "The lower arrow can still follow its reactant");
+  near(angle(routed[1]), -30, 0.02);
+  assert.notDeepEqual(moved, before);
+  assert.deepEqual(routedCaptions[0], originalCaptions[0]);
+  assert.notDeepEqual(routedCaptions[1], originalCaptions[1]);
+  await blocker.locator("polygon").first().waitFor({ state: "attached" });
+  await screenshot(page, "simultaneous-following-preview.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await blocker.waitFor({ state: "detached" });
+  await waitForPaths(original);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual((await save("cdx")).buffer, initial);
+
+  await move(370);
+  await blocker.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await blocker.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), routed);
+  assert.deepEqual(await captions(), routedCaptions);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPaths(original);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPaths(routed);
+  assert.deepEqual(await lineGeometry(canvas), moved);
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const native = new DOMParser().parseFromString(files[2].buffer.toString(), "application/xml");
+  const texts = new Map([...native.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent]));
+  assert.deepEqual([...native.getElementsByTagName("step")].map(step =>
+    step.getAttribute("ReactionStepObjectsAboveArrow").split(/\s+/).map(id => texts.get(id))), [["Heat"], ["Workup"]]);
+
+  await canvas.press("ControlOrMeta+z");
+  await waitForPaths(original);
+  await selectEnds();
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const { revision } = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: revision, commands: [{ op: "translate", delta: [0, 148], "snap-angle": true }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await waitForPaths(routed);
+  assert.deepEqual(await captions(), routedCaptions);
+  assert.deepEqual((await save("cdx")).buffer, files[1].buffer);
+
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    const reopened = await paths();
+    assert.equal(reopened.length, 2);
+    const [dx, dy] = pathPoints(reopened[0])[0].map((value, axis) => value - pathPoints(routed[0])[0][axis]);
+    for (const [i, path] of reopened.entries()) {
+      pathPoints(path).forEach(([x, y], point) => {
+        const [left, top] = pathPoints(routed[i])[point];
+        near(x - dx, left, 0.008);
+        near(y - dy, top, 0.008);
+      });
+    }
+    assert.deepEqual((await captions()).map(([text]) => text), ["Heat", "Workup"]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCC1\nC1CCCCC1>>c1ccccc1");
+  }
+});
+
 test("keep following arrows clear of a stationary shaft while dragging an intermediate", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

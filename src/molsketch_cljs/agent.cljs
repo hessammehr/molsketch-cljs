@@ -1157,6 +1157,7 @@
                                           (-> (js/Promise.resolve nil) (.then #(execute context command))
                                               (.then (fn [result]
                                                        (let [previous (:document context)
+                                                             reaction-base (if (= "translate" (:op command)) (:document result) previous)
                                                              document (reactions/retain-compatible-atom-maps (:document result) previous)
                                                              bonds-changed? (not (identical? (:bonds previous) (:bonds document)))
                                                              document (cond-> document bonds-changed?
@@ -1166,7 +1167,7 @@
                                                              document (mechanism-arrows/reflow-edited-ink
                                                                        previous document
                                                                        {:require-bond-clearance? (#{"set-atom" "set-atom-labels" "replace-group"} (:op command))})
-                                                             document (reaction-geometry/follow-edited-participants previous document)]
+                                                             document (reaction-geometry/follow-edited-participants reaction-base document)]
                                                          (cond-> (assoc result :document document)
                                                            bonds-changed?
                                                            (update :selection #(m/expand-selection document %))))))
@@ -1183,4 +1184,5 @@
             "Finish or cancel the current edit before applying commands")
   (require! (= base (revision (get-in state [:history :present]) (:selection state)))
             "The drawing or selection changed after preview. Read a fresh snapshot and revise the plan.")
-  (-> state (editor/commit (:document result)) (assoc :selection (:selection result) :hover nil)))
+  (let [document (:document result)]
+    (-> state (editor/commit document document) (assoc :selection (:selection result) :hover nil))))

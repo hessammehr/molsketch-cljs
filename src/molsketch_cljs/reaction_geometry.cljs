@@ -99,14 +99,19 @@
 
 (defonce ^:private arrow-obstacle-cache (js/WeakMap.))
 
+(defn- arrow-obstacle [document arrow]
+  (let [ink (vec (drawing/arrow-paint-regions document arrow))]
+    (when (seq ink)
+      {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))})))
+
 (defn- arrow-obstacles [document]
   (or (.get arrow-obstacle-cache document)
       (let [obstacles (into {}
                             (for [[id arrow] (:objects document)
                                   :when (= :arrow (:kind arrow))
-                                  :let [ink (vec (drawing/arrow-paint-regions document arrow))]
-                                  :when (seq ink)]
-                              [id {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))}]))]
+                                  :let [obstacle (arrow-obstacle document arrow)]
+                                  :when obstacle]
+                              [id obstacle]))]
         (.set arrow-obstacle-cache document obstacles)
         obstacles)))
 
@@ -1413,29 +1418,67 @@
       :else
       (fit-snapped-reaction-arrow document boxes arrow source product clearance))))
 
+(defn- first-new-arrow-crossing [ids ink contacts]
+  (some (fn [id]
+          (when-let [arrow (ink id)]
+            (when-let [other (->> (arrow-contacts (:ink arrow) (dissoc ink id))
+                                  (remove (contacts id))
+                                  sort first)]
+              [id other])))
+        ids))
+
+(defn- separate-following-arrows [document fits plans original-ink contacts fit]
+  (let [ids (sort (keys plans))
+        obstacle #(arrow-obstacle document (:arrow %))]
+    (loop [fits fits
+           ink (into {} (keep (fn [[id pose]] (when-let [part (obstacle pose)] [id part]))) fits)]
+      (if-let [[first-id second-id] (first-new-arrow-crossing ids ink contacts)]
+        ;; Give either shaft a chance to use another lane or neighbouring angle.
+        (if-let [[id pose] (some (fn [id]
+                                  (let [pose (fit (plans id) (dissoc ink id))]
+                                    (when (:arrow pose) [id pose])))
+                                [second-id first-id])]
+          (recur (assoc fits id pose) (assoc ink id (obstacle pose)))
+          ;; Prefer keeping the first shaft only if it can clear the other's old pose.
+          (let [keep-first? (:arrow (fit (plans first-id) (select-keys original-ink [second-id])))
+                [kept parked] (if keep-first? [first-id second-id] [second-id first-id])]
+            (update fits parked assoc :arrow nil :crossing? true :artwork #{kept})))
+        fits))))
+
 (defn- following-arrow-fits [before document plans fit]
-  (let [original-ink (arrow-obstacles (if (= (:style before) (:style document)) before document))
+  (let [original-ink (arrow-obstacles before)
         refitting (set (map :id plans))
-        stationary (into {} (remove (fn [[id]]
-                                      (or (refitting id)
-                                          (not= (get-in before [:objects id]) (get-in document [:objects id])))))
-                         original-ink)]
+        contacts (into {} (map (fn [{:keys [id arrow]}]
+                                 [id (arrow-contacts (drawing/arrow-paint-regions before arrow)
+                                                     (dissoc original-ink id))])) plans)
+        same-style? (= (:style before) (:style document))
+        stationary (into {} (keep (fn [[id arrow]]
+                                    (when (and (not (refitting id)) (= :arrow (:kind arrow)))
+                                      (when-let [ink (if (and same-style? (= arrow (get-in before [:objects id])))
+                                                       (original-ink id)
+                                                       (arrow-obstacle document arrow))]
+                                        [id ink]))))
+                         (:objects document))
+        parked? (fn [fits {:keys [id arrow]}]
+                  (let [updated (get-in fits [id :arrow])]
+                    (or (nil? updated) (= arrow updated))))]
     (loop [plans plans, stationary stationary, settled {}]
       (let [captions (into #{} (mapcat :captions) plans)
-            fits (into {} (for [{:keys [id arrow carried] :as plan} plans
-                                :let [existing (when (seq stationary)
-                                                 (arrow-contacts (drawing/arrow-paint-regions before arrow) stationary))
-                                      clearance {:carried-objects (into captions carried)
-                                                 :stationary-arrows (apply dissoc stationary existing)}]]
-                            [id (fit plan clearance)]))
-            parked (into #{} (keep (fn [{:keys [id arrow]}]
-                                     (let [updated (get-in fits [id :arrow])]
-                                       (when (or (nil? updated) (= arrow updated)) id)))) plans)
-            pending (filterv (comp not parked :id) plans)]
+            propose (fn [{:keys [id carried] :as plan} other-arrows]
+                      (fit plan {:carried-objects (into captions carried)
+                                 :stationary-arrows (apply dissoc (into stationary other-arrows) (contacts id))}))
+            candidates (into {} (map (fn [plan] [(:id plan) (propose plan nil)])) plans)
+            fits (if (and (next plans) (not-any? (partial parked? candidates) plans))
+                   (separate-following-arrows document candidates (into {} (map (juxt :id identity)) plans)
+                                              original-ink contacts propose)
+                   candidates)
+            [parked pending] ((juxt filter remove) (partial parked? fits) plans)
+            parked-ids (map :id parked)]
         ;; Treat future positions as provisional. A step that keeps its old
         ;; shaft also keeps its old caption in the clearance check.
         (if (and (seq parked) (seq pending))
-          (recur pending (into stationary (select-keys original-ink parked)) (into settled (select-keys fits parked)))
+          (recur pending (into stationary (select-keys original-ink parked-ids))
+                 (into settled (select-keys fits parked-ids)))
           (into settled fits))))))
 
 (defn- place-following-arrows [before document plans fits]
@@ -1448,9 +1491,10 @@
         ;; Every caption sees the other shafts at their proposed poses.
         placed (reduce (fn [doc {:keys [id captions]}] (fit-carried-captions before doc id captions))
                        translated plans)]
-    (reduce (fn [result {:keys [arrow artwork angle-snap?]}]
+    (reduce (fn [result {:keys [arrow artwork angle-snap? crossing?]}]
               (cond-> result
                 angle-snap? (assoc :angle-snap? true)
+                crossing? (assoc :arrow-crossing? true)
                 (nil? arrow) (assoc :blocked? true)
                 (seq artwork) (-> (assoc :covered-arrow? true)
                                   (update :arrow-artwork (fnil into #{}) artwork))))

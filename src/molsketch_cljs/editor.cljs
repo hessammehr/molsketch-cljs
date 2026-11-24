@@ -116,8 +116,9 @@
       (m/style-items after items {:color colour}))
     after))
 
-(defn- reaction-spacing-message [{:keys [blocked? separator-blocked? covered-arrow? separator-artwork]}]
-  (cond covered-arrow? "Foreground artwork blocks the linked arrow"
+(defn- reaction-spacing-message [{:keys [blocked? separator-blocked? covered-arrow? separator-artwork arrow-crossing?]}]
+  (cond arrow-crossing? "A linked arrow stays in place to avoid a crossing"
+        covered-arrow? "Foreground artwork blocks the linked arrow"
         blocked? "Leave more space between the molecules for the linked arrow"
         (seq separator-artwork) "Foreground artwork blocks the linked plus sign"
         separator-blocked? "Leave more space between the molecules for the linked plus sign"))
@@ -147,18 +148,19 @@
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
           (assoc :drawing-views (into (sorted-map) (subseq drawing-views <= (count (:past history)))))))))
 
-(defn- prepare-edit [previous document]
+(defn- prepare-edit [previous document & [reaction-base]]
   (let [mapped (reactions/retain-compatible-atom-maps document previous)
         removed-maps? (not= (:schemes document) (:schemes mapped))
         document (if (identical? (:bonds mapped) (:bonds previous)) mapped
                     (-> mapped m/retain-brackets m/synchronize-groups m/reconcile-schemes (ring-fills/reconcile previous)))
-        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants previous (reflow-annotations previous document))
+        {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants
+                                      (or reaction-base previous) (reflow-annotations previous document))
         document (cip/discard-cold-values previous document)]
     {:document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
      :spacing (reaction-spacing-message reflow) :removed-maps? removed-maps?}))
 
-(defn commit [state document]
-  (let [{:keys [document spacing removed-maps?]} (prepare-edit (get-in state [:history :present]) document)
+(defn commit [state document & [reaction-base]]
+  (let [{:keys [document spacing removed-maps?]} (prepare-edit (get-in state [:history :present]) document reaction-base)
         edit (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state) (:structure-preview state))
         spacing (or spacing (:reaction-spacing-message edit))]
     (cond-> (record-document state document spacing)
@@ -3811,7 +3813,9 @@
                 (and moved? target) (-> state (commit doc)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
-                moved? (cond-> (commit state doc)
+                ;; Plain translations already fitted their linked artwork. Check any
+                ;; further geometry changes from finalizing the edit against that fit.
+                moved? (cond-> (commit state doc (when-not (or condition-drop plus-drop) doc))
                          condition-drop (assoc :message (str "Reaction "
                                                              (cond (:multiple? condition-drop) "conditions"
                                                                    (:reagent? condition-drop) "reagent"
