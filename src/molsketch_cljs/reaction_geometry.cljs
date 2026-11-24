@@ -330,26 +330,30 @@
         [index step] (map-indexed vector steps)]
     [[:schemes scheme index] step]))
 
+(defn- condition-arrow? [arrow]
+  (and (empty? (:anchors arrow)) (reactions/reaction-shaft? arrow)))
+
 (defn condition-target [document arrow-id]
-  (let [{:keys [from to anchors] :as arrow} (get-in document [:objects arrow-id])]
+  (let [{:keys [from to] :as arrow} (get-in document [:objects arrow-id])]
     (when (and from to (> (v/distance from to) 1e-8))
       (let [[[path step] & others] (filter #(some #{arrow-id} (:arrows (second %))) (condition-steps document))]
         (when (and (nil? others)
-                   (if step (= [arrow-id] (:arrows step))
-                       (and (empty? anchors) (reactions/reaction-shaft? arrow))))
+                   (if step (= [arrow-id] (:arrows step)) (condition-arrow? arrow)))
           (cond-> {:arrow arrow-id :side :above} path (assoc :step path)))))))
 
+(defn- assign-condition-row [document {:keys [arrow path]} side entries]
+  (if path
+    (update-in document (conj path side) (fnil into []) entries)
+    (reactions/apply-draft document nil [{:arrows [arrow] side (vec entries)}])))
+
 (defn add-caption-condition [document {:keys [arrow step side]} id]
-  (let [entry {:object id}]
-    (if step
-      (update-in document (conj step side) (fnil conj []) entry)
-      (reactions/apply-draft document nil [{:arrows [arrow] side [entry]}]))))
+  (assign-condition-row document {:arrow arrow :path step} side [{:object id}]))
 
 (defn- condition-shaft [document step]
   (or (reactions/single-participant-arrow document step)
       (let [[id & others] (:arrows step)
             arrow (get-in document [:objects id])]
-        (when (and (nil? others) (empty? (:anchors arrow)) (reactions/reaction-shaft? arrow))
+        (when (and (nil? others) (condition-arrow? arrow))
           id))))
 
 (defn- project-condition [document frame {:keys [object atoms]}]
@@ -428,10 +432,14 @@
            document)))
      document steps)))
 
+(defn- reaction-caption? [document id caption]
+  (and (= :text (:kind caption)) (not (:overall-charge? caption))
+       (not (m/alternative-definition document [:objects id]))))
+
 (defn- condition-source [document steps id & [selection]]
   (let [item [:objects id]
         caption (get-in document item)]
-    (when (and (= :text (:kind caption))
+    (when (and (reaction-caption? document id caption)
                (set/subset? (m/expand-selection document #{item}) (or selection #{item})))
       (let [[[path step] & others] (for [[path step] steps
                                         object (m/step-objects step)
@@ -509,21 +517,29 @@
 
 (defonce ^:private condition-target-cache (js/WeakMap.))
 
-(defn- condition-destinations [document]
-  (or (.get condition-target-cache document)
-      (let [steps (condition-steps document)
-            uses (frequencies (mapcat (comp :arrows second) steps))
-            targets (vec (for [[path step] steps
-                               :let [id (condition-shaft document step)]
-                               :when (= 1 (uses id))
-                               :let [arrow (get-in document [:objects id])
-                                     frame (arrow-frame document arrow)]
-                               :when frame]
-                           {:path path :arrow id :frame frame :slices (delay (shaft-slices arrow frame))
-                            :shafts (delay (mapv (comp curves/samples :path)
-                                                 (:shafts (arrows/layout arrow (drawing/style document arrow)))))}))]
-        (.set condition-target-cache document targets)
-        targets)))
+(defn- condition-destinations [document & [captions?]]
+  (let [{:keys [linked captions]}
+        (or (.get condition-target-cache document)
+            (let [steps (condition-steps document)
+                  uses (frequencies (mapcat (comp :arrows second) steps))
+                  target (fn [id path]
+                           (let [arrow (get-in document [:objects id])]
+                             (when-let [frame (arrow-frame document arrow)]
+                               {:path path :arrow id :frame frame :slices (delay (shaft-slices arrow frame))
+                                :shafts (delay (mapv (comp curves/samples :path)
+                                                     (:shafts (arrows/layout arrow (drawing/style document arrow)))))})))
+                  linked (vec (for [[path step] steps
+                                    :let [id (condition-shaft document step)]
+                                    :when (= 1 (uses id))
+                                    :let [destination (target id path)] :when destination]
+                                destination))
+                  captions (delay (into linked (keep (fn [[id arrow]]
+                                                       (when (and (not (uses id)) (condition-arrow? arrow))
+                                                         (target id nil)))) (:objects document)))
+                  targets {:linked linked :captions captions}]
+              (.set condition-target-cache document targets)
+              targets))]
+    (if captions? @captions linked)))
 
 (defn linked-caption [document id]
   (let [source (condition-source document (condition-steps document) id)]
@@ -536,33 +552,46 @@
         (assoc target :frame (arrow-frame document (get-in document [:objects arrow]))
                :side role :original-side role :entry entry)))))
 
-(defn remove-condition [document {:keys [path role entry entries]}]
+(defn- remove-condition-entries [document {:keys [path role entry entries]}]
   (cond-> document path (update-in (conj path role) #(into [] (remove (set (or entries [entry]))) %))))
 
+(defn- remove-empty-condition-step [document [_ scheme :as path]]
+  (if (and path (not (m/step-assigned? (get-in document path))))
+    (reactions/apply-draft document scheme (filterv m/step-assigned? (get-in document [:schemes scheme])))
+    document))
+
+(defn remove-condition [document {:keys [path] :as source}]
+  (remove-empty-condition-step (remove-condition-entries document source) path))
+
 (defn- place-linked-condition [document {:keys [path role entry entries] :as source}
-                               {destination-path :path :keys [arrow]} side]
+                               {destination-path :path :keys [arrow] :as destination} side]
   (if (= [path role] [destination-path side])
     document
     (let [{:keys [object objects atoms]} entry
-          document (remove-condition document source)
+          document (remove-condition-entries document source)
           placed (if object
                    (update-in document [:objects object] #(place-condition document arrow side % object))
                    (place-condition-artwork document arrow side objects (set atoms)))]
-      (-> (update-in placed (conj destination-path side) (fnil into []) (or entries [entry]))
-          (m/map-scheme-steps #(when (m/step-assigned? %) %))))))
+      (-> (assign-condition-row placed destination side (or entries [entry]))
+          (remove-empty-condition-step path)))))
+
+(defn- caption-drop? [{:keys [object objects atoms]}]
+  (and (not (seq atoms)) (or object (seq objects))))
 
 (defn move-condition [document entry arrow side]
   (let [steps (condition-steps document)
         source (movable-condition document steps entry)
-        destination (first (filter #(= arrow (:arrow %)) (condition-destinations document)))]
+        destination (first (filter #(= arrow (:arrow %)) (condition-destinations document (caption-drop? entry))))]
     (when (and source destination (#{:above :below} side))
       (place-linked-condition document source destination side))))
 
 (defn condition-drag [document {:keys [object objects atoms] :as entry}]
-  (let [steps (condition-steps document)]
-    (when-let [source (when (seq steps) (movable-condition document steps entry))]
+  (let [steps (condition-steps document)
+        captions? (caption-drop? entry)]
+    (when-let [source (when (or (seq steps) (and captions? (some condition-arrow? (vals (:objects document)))))
+                        (movable-condition document steps entry))]
       {:source source :center (v/box-center (drawing/bounds document atoms (if object [object] objects)))
-       :destinations (delay (condition-destinations document))})))
+       :destinations (delay (condition-destinations document captions?))})))
 
 (defn- condition-at-point [point {:keys [frame slices] :as target} unit]
   (let [{:keys [origin length axis normal above-side]} frame
@@ -579,9 +608,7 @@
   (let [steps (condition-steps document)]
     {:destinations (condition-destinations document)
      :conditions
-     (concat (for [[id object] (:objects document)
-                   :when (and (= :text (:kind object)) (not (:overall-charge? object))
-                              (not (m/alternative-definition document [:objects id])))
+     (concat (for [id (keys (:objects document))
                    :let [{:keys [path entry]} (condition-source document steps id)]
                    :when (and entry (nil? path))]
                {:entry entry :box (drawing/bounds document [] [id])})
@@ -637,26 +664,31 @@
         (assoc target :contact contact :distance distance
                :role (if (or (< distance margin) (pos? (* above-side side))) :above :below))))))
 
-(defn- condition-destination-at [document destinations point moving-ids {:keys [linked? pointer-radius]}]
+(defn- condition-destination-at [document destinations point moving-ids {:keys [linked? pointer-radius new-row-radius]}]
   (let [unit (get-in document [:style :bond-length])
         margin (* 0.2 unit)
-        limit (if pointer-radius (min pointer-radius (* 1.8 unit)) (* 1.8 unit))
-        separation (if pointer-radius (min margin (/ pointer-radius 5)) margin)
+        reach (* 1.8 unit)
         moving (into [] (keep (:objects document)) moving-ids)
         artwork? #(and (m/layerable-artwork? %) (not-any? (partial identical? %) moving))
         exposed? #(not (selection/covering-object document %1 [:objects %2] artwork?))
         drop-point-exposed? (fn [{:keys [path arrow]}]
                               ;; A condition already in this row can be the point at which the user aims.
-                              (let [step (get-in document path)
+                              (let [step (when path (get-in document path))
                                     labels (into #{} (keep (comp (:objects document) :object))
-                                                 (mapcat step m/reaction-condition-roles))]
+                                                 (mapcat #(get step %) m/reaction-condition-roles))]
                                 (not (selection/covering-object document point [:objects arrow]
                                                                #(and (artwork? %) (not (labels %)))))))
-        nearby (into [] (comp (keep #(shaft-target point limit margin exposed? %))
+        find-shaft (fn [target]
+                     (let [radius (or (when-not (:path target) new-row-radius) pointer-radius)
+                           limit (min reach (or radius reach))
+                           separation (if radius (min margin (/ radius 5)) margin)]
+                       (some-> (shaft-target point limit margin exposed? target) (assoc :separation separation))))
+        nearby (into [] (comp (keep find-shaft)
                               (filter #(or (not linked?) (<= margin (:distance %))))
                               (filter drop-point-exposed?)) destinations)
         [{:keys [distance] :as target} other] (sort-by :distance nearby)]
-    (when (and target (or (nil? other) (> (- (:distance other) distance) separation)))
+    (when (and target (or (nil? other) (> (- (:distance other) distance)
+                                         (max (:separation target) (:separation other)))))
       (select-keys target [:path :arrow :role :contact]))))
 
 (defn condition-drop [document {:keys [source center destinations]} offset pointer radius]
@@ -664,8 +696,11 @@
         {:keys [object objects atoms]} (:entry source)
         moving-ids (if object [object] objects)
         targets @destinations
-        aimed (condition-destination-at document targets pointer moving-ids {:pointer-radius radius})
-        centered (condition-destination-at document targets (v/translate center offset) moving-ids {:linked? (not link?)})
+        aimed (condition-destination-at document targets pointer moving-ids
+                                        {:pointer-radius radius :new-row-radius (* 2.6 radius)})
+        ;; A new row needs a deliberate pointer aim. Its moving centre can refine the side.
+        centered-targets (filter #(or (:path %) (= (:arrow %) (:arrow aimed))) targets)
+        centered (condition-destination-at document centered-targets (v/translate center offset) moving-ids {:linked? (not link?)})
         {:keys [path role arrow contact] :as target}
         (cond
           (nil? aimed) centered

@@ -37149,6 +37149,122 @@ test("move a selection of conditions between reaction steps in one drag", async 
   }
 });
 
+test("drag existing captions onto an empty reaction arrow and transfer the whole row", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "drag-captions-to-empty-arrow", format);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const marker = canvas.locator("[data-condition-drop]");
+  const labels = ["H2O", "Heat"].map(name => canvas.getByText(name, { exact: true }));
+  const centres = () => Promise.all(labels.map(async label => {
+    const { x, y, width, height } = await label.boundingBox();
+    return [x + width / 2, y + height / 2];
+  }));
+  const midpoints = () => shafts.evaluateAll(paths => paths.map(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+
+  function checkRoles(buffer, [arrowIndex, side] = []) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    if (arrowIndex === undefined) {
+      assert.equal(steps.length, 0);
+      return;
+    }
+    assert.equal(steps.length, 1);
+    const [step] = steps;
+    assert.equal(step.getAttribute("ReactionStepArrows"), xml.getElementsByTagName("arrow")[arrowIndex].getAttribute("id"));
+    assert.equal(step.getAttribute("ReactionStepReactants"), null);
+    assert.equal(step.getAttribute("ReactionStepProducts"), null);
+    const ids = step.getAttribute(`ReactionStepObjects${side}Arrow`).split(/\s+/);
+    const locations = new Map(Array.from(xml.getElementsByTagName("t"), t => [t.getAttribute("id"), t.textContent]));
+    assert.deepEqual(ids.map(id => locations.get(id)), ["H2O", "Heat"]);
+  }
+
+  await tool("Text");
+  const caption = page.getByRole("dialog", { name: "Place caption", exact: true });
+  for (const [index, label] of ["H2O", "Heat"].entries()) {
+    await click(120, 120 + 52 * index);
+    await caption.getByRole("textbox", { name: "Caption", exact: true }).fill(label);
+    await caption.getByRole("button", { name: "Place", exact: true }).click();
+    await labels[index].waitFor();
+  }
+  await tool("Arrow");
+  await drag([318, 355], [518, 355]);
+  await drag([684, 355], [884, 355]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  const initialArrows = await midpoints();
+  const original = await centres();
+  checkRoles((await save("cdxml")).buffer);
+
+  async function selectLabels() {
+    await click(1040, 620);
+    const [a, b] = await centres();
+    await page.mouse.click(...a);
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...b);
+    await page.keyboard.up("Shift");
+  }
+  async function aim(arrow, dy) {
+    const [start] = await centres();
+    const [x, y] = initialArrows[arrow];
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(x, y + dy, { steps: 8 });
+  }
+  await selectLabels();
+  await aim(0, -25);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await page.keyboard.down("Shift");
+  await marker.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await marker.waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
+  assert.deepEqual(await centres(), original);
+  checkRoles((await save("cdxml")).buffer);
+
+  await selectLabels();
+  await aim(0, -25);
+  await marker.waitFor();
+  await screenshot(page, "attach-caption-row-to-empty-arrow-preview.png");
+  await page.mouse.up();
+  await status.getByText("Reaction conditions linked", { exact: true }).waitFor();
+  const placed = await centres();
+  assert.ok(placed.every(([, y]) => y < initialArrows[0][1]));
+  near(placed[1][1] - placed[0][1], original[1][1] - original[0][1], 0.05);
+  checkRoles((await save("cdxml")).buffer, [0, "Above"]);
+
+  await selectLabels();
+  await aim(1, 24);
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "below");
+  await page.mouse.up();
+  await status.getByText("Reaction conditions moved", { exact: true }).waitFor();
+  const moved = await centres();
+  assert.ok(moved.every(([, y]) => y > initialArrows[1][1]));
+  assert.deepEqual(await midpoints(), initialArrows);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await centres(), placed);
+  checkRoles((await save("cdxml")).buffer, [0, "Above"]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await centres(), moved);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    checkRoles((await save("cdxml")).buffer, [1, "Below"]);
+  }
+});
+
 test("attach a caption by dragging, move its step or side, and reopen its role", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 500], ["5-ring", 820]]) {

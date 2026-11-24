@@ -11,6 +11,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
+            [molsketch-cljs.formats.cdx-reaction-routes :as route-witness]
             [molsketch-cljs.formats.cdx-reactions :as native-reactions]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
@@ -2779,6 +2780,46 @@
     (is (= (:schemes doc) (:schemes result)))
     (is (empty? (:groups result)))
     (is (= [11 12 13] (vec (sort (source/references (first (native-steps tree)))))))))
+
+(deftest drag-caption-to-an-unassigned-shaft-requires-a-clear-aim
+  (let [document (assoc m/blank :objects
+                  {1 {:kind :arrow :from [80 100] :to [140 100]}
+                   2 {:kind :arrow :from [80 112] :to [140 112]}
+                   3 {:kind :text :pos [25 25] :text "Heat"}
+                   4 {:kind :text :pos [35 25] :text "−" :overall-charge? true}})
+        drag (geometry/condition-drag document {:object 3})
+        drop-at (fn [aim centre]
+                  (geometry/condition-drop document drag (v/displacement (:center drag) centre) aim 4))
+        {:keys [arrow role document] :as dropped} (drop-at [110 94] [110 94])
+        moved (geometry/move-condition document {:object 3} 2 :below)]
+    (is (some? dropped))
+    (is (= [1 :above] [arrow role]))
+    (is (nil? (drop-at [110 106] [110 106])))
+    (is (nil? (drop-at [110 128] [110 94])))
+    (is (nil? (geometry/condition-drag document {:object 4})))
+    (is (true? (get-in moved [:objects 1 :free-reaction-arrow?])))
+    (is (= [2] (:arrows (first (reaction-smiles/steps moved)))))
+    (is (= [{:object 3}] (:below (first (reaction-smiles/steps moved)))))))
+
+(deftest separate-a-caption-only-step-merged-into-a-parallel-reaction
+  (let [annotation (reactions/normalize-step {:id 7 :arrows [3] :below [{:object 5}]})
+        reaction (reactions/normalize-step {:id 9 :arrows [4] :reactants [[1]] :products [[2]]})
+        document (assoc m/blank :nodes {1 {:pos [12 20] :elem :O} 2 {:pos [95 20] :elem :N}}
+                         :objects {3 {:kind :arrow :from [32 20] :to [72 20]}
+                                   4 {:kind :arrow :from [33 24] :to [73 24]}
+                                   5 {:kind :text :pos [49 39] :text "Heat"}}
+                         :schemes {6 [annotation] 8 [reaction]})
+        marks (map (fn [[id tag]] [id (route-witness/decode (subs tag (count route-witness/tag-prefix)))])
+                   (route-witness/tags document))
+        merged (assoc reaction :arrows [3] :below (:below annotation))
+        reopen (fn [step] (route-witness/restore document {6 [step]} marks (delay #{}) []))
+        result (:schemes (reopen merged))
+        roles #(set (map (fn [step] (dissoc step :id)) (mapcat val %)))]
+    (is (= (roles (:schemes document)) (roles result)))
+    (is (= (roles (:schemes document)) (roles (:schemes (reopen (assoc merged :below []))))))
+    (is (= (roles (:schemes document)) (roles (:schemes (reopen (assoc merged :arrows [4]))))))
+    (is (nil? (reopen (assoc merged :above (:below annotation) :below []))))
+    (is (nil? (reopen (assoc merged :products []))))))
 
 (deftest restore-a-caption-only-step-after-chemdraw-drops-its-step-table
   (let [base "test/fixtures/native/arrow-first-condition."

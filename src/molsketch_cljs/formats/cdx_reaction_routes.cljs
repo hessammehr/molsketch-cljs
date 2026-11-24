@@ -160,6 +160,30 @@
                            (adjacent-shafts? document (first (:arrows step)) (first (:arrows lost))))]
             [(:arrows step) (:arrows lost)]))))
 
+(defn- collapsed-annotation-steps [document recorded keyed]
+  (let [steps (filter #(= 1 (count (:arrows %))) (map :step recorded))
+        {reactions true annotations false} (group-by #(boolean (m/step-participants? %)) steps)
+        assignments (remove #{:arrows} roles)
+        conditions (set m/reaction-condition-roles)
+        ;; ChemDraw may merge a reaction and caption-only step onto either shaft.
+        ;; When it moves the reaction to the caption's shaft, CDX may also omit the caption link.
+        matches (for [annotation annotations reaction reactions
+                      :let [a (:arrows annotation) b (:arrows reaction)
+                            [native & others] (concat (keyed a) (keyed b))
+                            on-caption? (= a (:arrows native))]
+                      :when (and native (empty? others)
+                                 (adjacent-shafts? document (first a) (first b))
+                                 (every? (fn [role]
+                                           (let [saved (into (set (reaction role)) (annotation role))
+                                                 actual (set (native role))]
+                                             (if (and on-caption? (conditions role))
+                                               (set/subset? actual saved)
+                                               (= actual saved))))
+                                         assignments))]
+                  [a b])
+        uses (frequencies (mapcat identity matches))]
+    (into #{} cat (filter #(every? (fn [arrows] (= 1 (uses arrows))) %) matches))))
+
 (defn- restore-reagents [models keyed records]
   (let [steps (mapcat val models)
         assigned (into #{} (mapcat :atoms) (mapcat #(mapcat % m/reaction-condition-roles) steps))
@@ -242,7 +266,9 @@
                (every? #(every? known (:arrows %)) native))
       (let [substituted (when damaged?
                           (substituted-shafts document recorded (concat native-steps free-steps) known keyed))
-            collapsed (when damaged? (collapsed-parallel-steps document recorded keyed))
+            collapsed (when damaged?
+                        (into (collapsed-parallel-steps document recorded keyed)
+                              (collapsed-annotation-steps document recorded keyed)))
             restore-all? (or duplicated? (seq substituted))
             component-of (into {} (for [component (m/components document) atom component] [atom component]))
             native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)
@@ -265,7 +291,7 @@
                 fresh (volatile! (m/next-id (assoc document :schemes models)))
                 recovered (if (and (seq collapsed) (not (or restore-all? annotation-loss?)))
                             (filter #(let [arrows (get-in % [:step :arrows])]
-                                       (or (keyed arrows) (collapsed arrows))) recorded)
+                                       (or (keyed arrows) (collapsed arrows) (annotated arrows))) recorded)
                             recorded)
                 routes (into {} (for [[_ entries] (sort-by key (group-by :scheme recovered))]
                                   [(vswap! fresh inc)

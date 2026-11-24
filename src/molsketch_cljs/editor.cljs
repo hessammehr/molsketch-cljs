@@ -1819,7 +1819,7 @@
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
         single-object (when (and (= mode :move) (= :objects (first target)) (= #{target} moving)) (second target))
         plus-drag (when single-object (separator-drag doc single-object))
-        condition (when (and (= mode :move) (seq (:schemes doc)) (nil? plus-drag))
+        condition (when (and (= mode :move) (nil? plus-drag))
                     (let [items (or (:molecule atom) moving)
                           objects (into [] (keep (fn [[kind id]] (when (= kind :objects) id))) items)
                           entry (cond single-object {:object single-object}
@@ -4046,8 +4046,7 @@
         link (if caption (reaction-geometry/linked-caption doc caption)
                  (reaction-geometry/linked-reagent doc item))]
     (if link
-      (assoc (commit state (-> (reaction-geometry/remove-condition doc link)
-                               (m/map-scheme-steps #(when (m/step-assigned? %) %))))
+      (assoc (commit state (reaction-geometry/remove-condition doc link))
              :message (if caption "Reaction condition unlinked" "Reaction reagent unlinked"))
       state)))
 
