@@ -145,7 +145,7 @@
           box))))
 
 (defn painted-svg-outline [object]
-  (when (= :svg-artwork (:kind object))
+  (when (#{:svg-artwork :math-formula} (:kind object))
     (let [outline (svg-artwork/painted-outline object)]
       (when (:box outline) outline))))
 

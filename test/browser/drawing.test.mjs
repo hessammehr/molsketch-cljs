@@ -17359,6 +17359,112 @@ test("lasso a sparse SVG diagram without selecting the chemistry in its transpar
     "c1ccccc1>>C1CCCCC1");
 });
 
+test("lasso chemistry through a formula's clear space and move the formula by its ink", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(510, 330);
+  await countBonds(6);
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  await click(510, 330);
+  const tex = String.raw`\hspace{3em}\mathrm{A}\hspace{10em}\mathrm{B}\hspace{3em}`;
+  const field = page.getByRole("textbox", { name: "LaTeX" });
+  await field.fill(tex);
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  const formula = canvas.locator("[data-math-formula]");
+  await formula.waitFor();
+  const transform = await formula.getAttribute("transform");
+  const chemistry = await lineGeometry(canvas);
+  const [[left, top, right, bottom]] = await paintedRingBoxes(canvas, [[0, 6]], true);
+  const [a, b] = await formula.locator("path").evaluateAll(paths =>
+    paths.map(path => path.getBoundingClientRect().toJSON()));
+  const mid = a.y + a.height / 2;
+  assert.ok(a.right + 40 < left && b.left - 40 > right && top < mid && mid < bottom);
+
+  const trace = async points => {
+    await page.mouse.move(...points[0]);
+    await page.mouse.down();
+    for (const corner of points.slice(1)) await page.mouse.move(...corner, { steps: 4 });
+  };
+  const highlights = canvas.locator("[data-atom-highlight]");
+  const frame = canvas.locator("[data-transform-frame]");
+  await canvas.press("Escape");
+  await tool("Lasso");
+  const start = [left - 18, mid];
+  await trace([start, [start[0], top - 18], [right + 18, top - 18],
+    [right + 18, bottom + 18], [start[0], bottom + 18], start]);
+  await highlights.first().waitFor();
+  assert.equal(await highlights.count(), 6);
+  assert.equal(await canvas.locator("[data-artwork-highlight]").count(), 0);
+  await page.mouse.up();
+  await frame.waitFor();
+  const selected = await saveChainFixture(page, tools, "formula-gap-selection", "svg", true);
+  assert.match(selected.buffer.toString(), /data-bond=/);
+  assert.doesNotMatch(selected.buffer.toString(), /data-math-formula|math-formula/);
+  assert.equal(await formula.getAttribute("transform"), transform);
+
+  await canvas.press("Escape");
+  await frame.waitFor({ state: "detached" });
+  await tool("Lasso");
+  const upper = top - 40, lower = Math.max(a.bottom, b.bottom) + 16, split = top - 14;
+  const l = a.left - 18, r = b.right + 18, innerA = a.right + 18, innerB = b.left - 18;
+  await trace([[l, upper], [r, upper], [r, lower], [innerB, lower],
+    [innerB, split], [innerA, split], [innerA, lower], [l, lower], [l, upper]]);
+  const outline = canvas.locator("path[data-artwork-highlight]");
+  await outline.waitFor();
+  assert.equal(await highlights.count(), 0);
+  await screenshot(page, "lasso-formula-ink-preview.png");
+  await page.mouse.up();
+  await frame.waitFor();
+  const grab = await formula.locator("path").first().evaluate(path => {
+    const box = path.getBBox();
+    for (const y of [0.52, 0.6, 0.68, 0.44, 0.76]) {
+      for (const x of [0.5, 0.36, 0.64, 0.7, 0.3]) {
+        const point = new DOMPoint(box.x + x * box.width, box.y + y * box.height);
+        if (!path.isPointInFill(point)) continue;
+        const screen = point.matrixTransform(path.getScreenCTM());
+        return [screen.x, screen.y];
+      }
+    }
+  });
+  assert.ok(grab, "the formula has painted ink to grab");
+  const [zoom] = await canvasMatrix(canvas);
+  const [x, y] = await formula.evaluate(node => {
+    const { e, f } = node.transform.baseVal.getItem(0).matrix;
+    return [e, f];
+  });
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.mouse.move(grab[0] + 42, grab[1] - 37, { steps: 6 });
+  await page.mouse.up();
+  const displaced = () => page.waitForFunction(({ x, y, zoom }) => {
+    const { e, f } = document.querySelector("[data-math-formula]").transform.baseVal.getItem(0).matrix;
+    return Math.abs((e - x) * zoom - 42) <= 1 && Math.abs((f - y) * zoom + 37) <= 1;
+  }, { x, y, zoom });
+  await displaced();
+  const moved = await formula.getAttribute("transform");
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(before =>
+    document.querySelector("[data-math-formula]")?.getAttribute("transform") === before, transform);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await displaced();
+  assert.equal(await formula.getAttribute("transform"), moved);
+  await canvas.press("Escape");
+  await screenshot(page, "lasso-formula-and-chemistry.png");
+  const file = await saveChainFixture(page, tools, "lasso-painted-formula", "svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(file);
+  await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.equal(await formula.getAttribute("transform"), moved);
+  assert.equal(await formula.getAttribute("aria-label"), tex);
+  await formula.dblclick({ force: true });
+  assert.equal(await field.inputValue(), tex);
+  await field.press("Escape");
+});
+
 test("change the alignment axis from a floating toolbar while keeping a stationary product reference", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } =
     await drawing(t, { viewport: { width: 320, height: 500 } });

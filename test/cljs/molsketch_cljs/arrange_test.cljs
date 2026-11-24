@@ -745,17 +745,18 @@
   (let [[artwork] (svg-artwork/from-source
                    (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='100pt' viewBox='0 0 100 100'>"
                         "<path fill-rule='evenodd' d='M25 25H75V75H25Z M42 42H58V58H42Z'/></svg>"))
-        document (assoc-in m/blank [:objects 1] artwork)
         selected #{[:objects 1]}
         outer [[18 18] [82 18] [82 82] [18 82] [18 18]]
         cutout (fn [left right]
                  (into outer [[left 45] [right 45] [right 55] [left 55] [left 45] [18 18]]))]
-    (is (= selected (selection/rectangle document [18 18] [82 82])))
-    (is (empty? (selection/rectangle document [28 18] [82 82])))
-    (is (= selected (selection/lasso document outer)))
-    (is (= selected (selection/lasso document (cutout 45 55))))
-    (is (empty? (selection/lasso document (cutout 30 39))))
-    (is (empty? (selection/lasso document (into outer (rest outer)))))))
+    (doseq [kind [:svg-artwork :math-formula]
+            :let [document (assoc-in m/blank [:objects 1] (assoc artwork :kind kind))]]
+      (is (= selected (selection/rectangle document [18 18] [82 82])))
+      (is (empty? (selection/rectangle document [28 18] [82 82])))
+      (is (= selected (selection/lasso document outer)))
+      (is (= selected (selection/lasso document (cutout 45 55))))
+      (is (empty? (selection/lasso document (cutout 30 39))))
+      (is (empty? (selection/lasso document (into outer (rest outer))))))))
 
 (deftest lasso-and-modifier-selections-have-no-document-history
   (let [initial (assoc (editor/create area-document) :tool :lasso :selection #{[:nodes 4]})
