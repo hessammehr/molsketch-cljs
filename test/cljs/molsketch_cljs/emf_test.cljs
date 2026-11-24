@@ -478,6 +478,40 @@
     (is (> (first (colour-at [27.15 30])) 245) "The approach to the half-way stop is still red")
     (is (= 255 (peek (colour-at [26.85 30]))) "The next band starts at the same half-way stop")))
 
+(deftest transparent-hard-stops-cut-vector-openings-in-linear-and-radial-gradients
+  (let [source [:svg {:width 180 :height 90 :viewBox "0 0 180 90" :overflow "visible"}
+                [:defs
+                 [:linearGradient {:id "stripes" :gradientUnits "userSpaceOnUse" :x1 0 :x2 40 :spreadMethod "reflect"}
+                  [:stop {:offset 0 :stop-color "#407d88"}]
+                  [:stop {:offset 0.25 :stop-color "#407d88"}]
+                  [:stop {:offset 0.25 :stop-color "transparent"}]
+                  [:stop {:offset 0.75 :stop-opacity 0}]
+                  [:stop {:offset 0.75 :stop-color "#ad7c24"}]
+                  [:stop {:offset 1 :stop-color "#ad7c24"}]]
+                 [:radialGradient {:id "rings" :gradientUnits "userSpaceOnUse" :cx 125 :cy 45 :fr 8 :r 40}
+                  [:stop {:offset 0 :stop-opacity 0}]
+                  [:stop {:offset 0.2 :stop-opacity 0}]
+                  [:stop {:offset 0.2 :stop-color "#407d88"}]
+                  [:stop {:offset 0.5 :stop-color "#407d88"}]
+                  [:stop {:offset 0.5 :stop-opacity 0}]
+                  [:stop {:offset 0.75 :stop-opacity 0}]
+                  [:stop {:offset 0.75 :stop-color "#ad7c24"}]
+                  [:stop {:offset 1 :stop-color "#ad7c24"}]]]
+                [:rect {:width 80 :height 45 :fill "url(#stripes)"}]
+                [:path {:d "M0 65H80" :stroke "url(#stripes)" :stroke-width 7}]
+                [:rect {:x 85 :width 92 :height 90 :fill "url(#rings)"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! (constantly {}))
+        shapes (emf-clip/prepare scene warn! (constantly {}))
+        shade (partial shade-at shapes)
+        teal [64 125 136]
+        ochre [173 124 36]]
+    (doseq [y [20 65]
+            [x expected] [[4 teal] [20 nil] [35 ochre] [45 ochre] [60 nil] [76 teal]]]
+      (is (= expected (shade [x y])) (str [x y])))
+    (doseq [[x expected] [[125 nil] [140 teal] [150 nil] [160 ochre] [172 ochre]]]
+      (is (= expected (shade [x 45])) (str [x 45])))))
+
 (deftest periodic-svg-gradients-extend-on-both-sides-of-the-original-band
   (let [source [:svg {:width 114 :height 100 :viewBox "0 0 114 100" :overflow "visible"}
                 [:defs

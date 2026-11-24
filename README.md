@@ -224,9 +224,9 @@ For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Pa
 
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
 
-In WordCraft, choose **EMF** in the export menu, then **Save EMF** and **Insert → Pictures**. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
+For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 
-EMF exports opaque SVG linear and radial gradients as vector colour bands in fills and strokes, including clipped dashes. It supports padded sRGB gradients with the radial focal circle inside the outer circle. SVG keeps the gradient definitions with the embedded artwork.
+EMF exports SVG linear and radial gradients as vector colour bands in fills and strokes, including clipped dashes and fully transparent openings at hard stops. SVG preserves gradual changes in opacity and keeps the original gradient definitions with the embedded artwork.
 
 EMF keeps SVG arrowheads and other vertex markers on paths, lines and polygons as vectors. It preserves solid colours borrowed from the line or fill. Save SVG to retain markers that borrow a gradient or pattern.
 

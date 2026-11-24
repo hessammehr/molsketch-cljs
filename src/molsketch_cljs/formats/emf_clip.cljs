@@ -135,12 +135,13 @@
         (array-seq polygons)))
 
 (defn- polygon-ink [polygons fill]
-  (when (seq polygons)
+  (when (and fill (seq polygons))
     {:kind :path :matrix svg/identity-matrix :style {:fill fill :fill-rule "nonzero"}
      :segments (polygon-segments polygons)}))
 
 (defn- rgb-hex [channels]
-  (str "#" (apply str (map #(.padStart (.toString (js/Math.round %) 16) 2 "0") channels))))
+  (when channels
+    (str "#" (apply str (map #(.padStart (.toString (js/Math.round %) 16) 2 "0") channels)))))
 
 (def ^:private periodic-band-limit 2048)
 
@@ -191,27 +192,43 @@
                (linear-rgb-bands sample middle end colour b))
        (list [start colour])))))
 
+(defn- span-shades [linear? [left a] [right b] start end]
+  (if-not a
+    [[start nil]]
+    (let [linear-span? (and linear? (not= a b))
+          from (if linear-span? (mapv srgb->linear a) a)
+          to (if linear-span? (mapv srgb->linear b) b)
+          delta (mapv - to from)
+          sample (fn [offset]
+                   (let [weight (/ (- offset left) (- right left))
+                         colour (mapv #(+ %1 (* weight %2)) from delta)]
+                     (if linear-span? (mapv linear->srgb colour) colour)))]
+      (if linear-span?
+        (linear-rgb-bands sample start end (sample start) (sample end))
+        (srgb-bands sample start end (* (/ (- end start) (- right left)) (colour-distance a b)))))))
+
 (defn- gradient-shades [stops interpolation minimum maximum]
   (let [[first-stop first-colour] (first stops)
         [last-stop last-colour] (peek stops)
         extended (->> (conj stops [(max last-stop maximum) last-colour])
                       (into [[(min first-stop minimum) first-colour]]))
         linear? (= "linearRGB" interpolation)]
-    (for [[[left a] [right b]] (partition 2 1 extended)
+    (for [[[left :as from] [right :as to]] (partition 2 1 extended)
           :let [start (max minimum left) end (min maximum right)]
           :when (< start end)
-          :let [linear-span? (and linear? (not= a b))
-                from (if linear-span? (mapv srgb->linear a) a)
-                to (if linear-span? (mapv srgb->linear b) b)
-                delta (mapv - to from)
-                sample (fn [offset]
-                         (let [weight (/ (- offset left) (- right left))
-                               colour (mapv #(+ %1 (* weight %2)) from delta)]
-                           (if linear-span? (mapv linear->srgb colour) colour)))]
-          [edge colour] (if linear-span?
-                          (linear-rgb-bands sample start end (sample start) (sample end))
-                          (srgb-bands sample start end (* (/ (- end start) (- right left)) (colour-distance a b))))]
+          [edge colour] (span-shades linear? from to start end)]
       [edge (rgb-hex colour)])))
+
+(defn- shade-bands [shades maximum]
+  (mapv (fn [[start colour] [end]] [start end colour]) shades (concat (rest shades) [[maximum]])))
+
+(defn- cut-transparent-bands [polygons bands opening]
+  (let [holes (into-array (mapcat (fn [[start end colour]]
+                                   (when-not colour (array-seq (opening start end))))
+                                 bands))]
+    (if (seq holes)
+      (combine (.. clipper -ClipType -ctDifference) polygons holes nil)
+      polygons)))
 
 (defn- visible-shades [{:keys [stops spread interpolation]} minimum maximum]
   (if (= spread "pad")
@@ -229,7 +246,8 @@
           inverse (svg/inverse matrix)]
       (cond
         (nil? inverse) (throw (ex-info "singular SVG gradient transforms" {}))
-        (or (= 1 (count stops)) (zero? length)) [(polygon-ink polygons (rgb-hex (second (peek stops))))]
+        (or (= 1 (count stops)) (zero? length))
+        (when-let [ink (polygon-ink polygons (rgb-hex (second (peek stops))))] [ink])
         :else
         (let [tangent (v/scale direction (/ 1 length))
               normal [(- (second tangent)) (first tangent)]
@@ -241,17 +259,20 @@
               place (fn [along across]
                       (svg/project matrix
                                    (v/translate from (v/translate (v/scale direction along) (v/scale normal across)))))
-              shades (visible-shades gradient (- left epsilon) (+ right epsilon))]
+              end (+ right epsilon)
+              shades (vec (visible-shades gradient (- left epsilon) end))
+              upper (- top epsilon)
+              lower (+ bottom epsilon)
+              strip (fn [start end]
+                      #js [(integer-path [(place start upper) (place end upper)
+                                         (place end lower) (place start lower)])])
+              polygons (cut-transparent-bands polygons (shade-bands shades end) strip)
+              initial (polygon-ink polygons (second (first shades)))]
           ;; Paint each shade over the previous one to keep antialiased strip
           ;; boundaries opaque in readers that render the paths separately.
-          (into [(polygon-ink polygons (second (first shades)))]
+          (into (cond-> [] initial (conj initial))
                 (keep (fn [[edge colour]]
-                        (let [upper (- top epsilon)
-                              lower (+ bottom epsilon)
-                              end (+ right epsilon)
-                              strip (integer-path [(place edge upper) (place end upper)
-                                                   (place end lower) (place edge lower)])]
-                          (polygon-ink (intersection polygons #js [strip] nil) colour))))
+                        (when colour (polygon-ink (intersection polygons (strip edge end) nil) colour))))
                 (rest shades)))))))
 
 (defn- periodic-radial-range [polygons matrix [[from start] [to end]]]
@@ -273,9 +294,9 @@
 (defn- radial-region [polygons {:keys [matrix circles stops spread] :as gradient}]
   (when (and (seq polygons) (seq stops))
     (let [[[from start] [to end]] circles
-          outer-ink (polygon-ink polygons (rgb-hex (second (peek stops))))]
+          outside (rgb-hex (second (peek stops)))]
       (cond
-        (or (= 1 (count stops)) (zero? end)) [outer-ink]
+        (or (= 1 (count stops)) (zero? end)) (when-let [ink (polygon-ink polygons outside)] [ink])
         (= (first circles) (peek circles)) nil
         :else
         (let [padded? (= spread "pad")
@@ -290,13 +311,23 @@
                            size (+ start (* edge (- end start)))]
                        (integer-path (map #(svg/project matrix (v/translate center (v/scale % size)))
                                           directions))))
-              colour-inside (fn [[edge colour]]
-                              (polygon-ink (intersection polygons #js [(disc edge)] nil) colour))
-              bands (mapv (fn [[_ colour] [edge]] [edge colour]) shades (concat (rest shades) [[maximum]]))
-              layers (cond-> (rseq bands) (and padded? (pos? start)) (concat [[0 (rgb-hex (second (first stops)))]]))
-              outer-ink (if padded? outer-ink (assoc-in outer-ink [:style :fill] (second (peek shades))))]
+              outside (if padded? outside (second (peek shades)))
+              bands (shade-bands shades maximum)
+              inner (when (and padded? (pos? start)) [[nil 0 (rgb-hex (second (first stops)))]])
+              regions (concat inner bands [[maximum nil outside]])
+              opening (fn [from to]
+                        (let [outer (if to #js [(disc to)] polygons)]
+                          (if from
+                            (combine (.. clipper -ClipType -ctDifference) outer #js [(disc from)] nil)
+                            outer)))
+              polygons (cut-transparent-bands polygons regions opening)
+              layers (reverse (concat inner bands))
+              outer-ink (polygon-ink polygons outside)]
           ;; Nest the discs so separate antialiased fills cannot expose the backdrop between bands.
-          (into [outer-ink] (keep colour-inside) layers))))))
+          (into (cond-> [] outer-ink (conj outer-ink))
+                (keep (fn [[_ edge colour]]
+                        (when colour (polygon-ink (intersection polygons #js [(disc edge)] nil) colour))))
+                layers))))))
 
 (defn- clipped-region [polygons clip]
   (if clip (intersection polygons (:paths clip) nil) polygons))

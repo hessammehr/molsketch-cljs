@@ -1058,6 +1058,12 @@ test("export repeating and reflected SVG gradients as vectors", t => checkVector
   fillColours: [0x887d40, 0xddd3a4, 0xa06876], minimumColours: 90,
 }));
 
+test("export hard-stop transparent gradient openings as vectors", t => checkVectorClipExport(t, {
+  fixture: "hard-stop-gradient-artwork.svg", filename: "Benzene with transparent gradient artwork",
+  sourceSelector: "stop[stop-opacity='0']", clipCount: 2,
+  fillColours: [0x3b62b4, 0x7e5169], minimumColours: 20,
+}));
+
 test("export hatched SVG figures as vector tiles beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "pattern-artwork.svg", filename: "Benzene with a hatched vector figure",
   sourceSelector: "pattern[href]", clipCount: 2,

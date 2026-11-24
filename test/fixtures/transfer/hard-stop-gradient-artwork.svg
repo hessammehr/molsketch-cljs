@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="214" height="106" viewBox="0 0 214 106">
+  <defs>
+    <linearGradient id="stripes" gradientUnits="userSpaceOnUse" x1="12" x2="45" spreadMethod="reflect">
+      <stop offset="0" stop-color="#407d88"/>
+      <stop offset=".34" stop-color="#9ac2c7"/>
+      <stop offset=".34" stop-color="transparent"/>
+      <stop offset=".62" stop-opacity="0"/>
+      <stop offset=".62" stop-color="#b4623b"/>
+      <stop offset="1" stop-color="#b4623b"/>
+    </linearGradient>
+    <radialGradient id="annuli" gradientUnits="userSpaceOnUse" cx="163" cy="39" r="28" fx="158" fr="6">
+      <stop offset="0" stop-opacity="0"/>
+      <stop offset=".26" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#346661"/>
+      <stop offset=".53" stop-color="#accdbd"/>
+      <stop offset=".53" stop-color="transparent"/>
+      <stop offset=".7" stop-color="transparent"/>
+      <stop offset=".7" stop-color="#69517e"/>
+      <stop offset="1" stop-color="#69517e"/>
+    </radialGradient>
+    <clipPath id="trim">
+      <rect x="122" y="8" width="83" height="62" rx="12"/>
+    </clipPath>
+  </defs>
+  <path d="M4 39H210 M55 4V74 M162 4V74" fill="none" stroke="#334551" stroke-width="1"/>
+  <rect x="9" y="8" width="92" height="62" rx="12" fill="url(#stripes)"/>
+  <rect x="116" y="4" width="95" height="70" fill="url(#annuli)" clip-path="url(#trim)"/>
+  <path d="M12 90H201" fill="none" stroke="#334551" stroke-width="1"/>
+  <path d="M12 90H201" fill="none" stroke="url(#stripes)" stroke-width="9"/>
+</svg>

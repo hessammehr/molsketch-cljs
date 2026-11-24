@@ -223,11 +223,15 @@
                   source (get style :stop-color "#000000")
                   source (if (= "currentcolor" (str/lower-case source)) (:color style "#000000") source)
                   paint (colour/colord source)
-                  offset (min 1 (max (or (some-> result peek first) 0) (length-in (:offset attrs) 1)))
-                  rgb (when (.isValid paint) (.toRgb paint))]
-              (when-not (and rgb (>= (alpha (:stop-opacity style)) 1) (= (.alpha paint) 1))
+                  [previous-offset previous-colour] (peek result)
+                  offset (min 1 (max (or previous-offset 0) (length-in (:offset attrs) 1)))
+                  opacity (* (.alpha paint) (min 1 (max 0 (alpha (:stop-opacity style)))))
+                  rgb (when (and (.isValid paint) (= opacity 1)) (.toRgb paint))]
+              ;; Opacity changes at coincident stops leave edges we can clip in vectors.
+              (when (or (not (.isValid paint)) (< 0 opacity 1)
+                        (and previous-offset (< previous-offset offset) (not= (some? previous-colour) (some? rgb))))
                 (throw (ex-info "transparent SVG gradient stops or unsupported stop colours" {})))
-              (conj result [offset [(aget rgb "r") (aget rgb "g") (aget rgb "b")]])))
+              (conj result [offset (when rgb [(aget rgb "r") (aget rgb "g") (aget rgb "b")])])))
           [] stops))
 
 (defn- radial-circles [attrs [width height]]
