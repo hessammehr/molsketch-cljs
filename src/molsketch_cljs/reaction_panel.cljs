@@ -57,13 +57,16 @@
                      (step-change-message result)
                      "Map at least two atom pairs to review this step"))))))
 
-(defn- map-drag-hint [{:keys [action replaced error]}]
-  (case action
-    :add "Release to add an atom pair"
-    :remove "Release to remove this atom pair"
-    :replace (str "Release to replace " (count replaced) " atom " (if (next replaced) "pairs" "pair"))
-    :blocked error
-    "Drag to an atom on the other side of the step"))
+(defn- map-drag-hint [{:keys [map-preview edge-pan drag-pan]}]
+  (let [{:keys [action replaced error]} map-preview]
+    (if drag-pan
+      "Panning · Release Space to resume the drag"
+      (case action
+        :add "Release to add an atom pair"
+        :remove "Release to remove this atom pair"
+        :replace (str "Release to replace " (count replaced) " atom " (if (next replaced) "pairs" "pair"))
+        :blocked error
+        (if (:active? edge-pan) "Panning at canvas edge" "Drag to an atom on the other side of the step")))))
 
 (defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning
                      bond-review member-preview] :as draft}
@@ -172,7 +175,7 @@
        [:div.reaction-feedback
         [:p.reaction-prompt {:role "status"}
          [:span {:aria-hidden (when map-drag? true)} prompt]
-         (when map-drag? [:span.reaction-drag-hint (map-drag-hint (:map-preview gesture))])]
+         (when map-drag? [:span.reaction-drag-hint (map-drag-hint gesture)])]
         (when (pos? mark-count)
           [:button {:type "button" :aria-label "Apply scheme and mark bond changes"
                     :title (if (= :scheme (:scope bond-review)) "Apply the scheme and annotate unmarked bonds in the reviewed steps"

@@ -30417,6 +30417,122 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   }
 });
 
+test("map a reaction atom beyond the canvas edge without zooming out", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const y = 330;
+  await tool("Ring");
+  for (const x of [200, 800]) await click(x, y);
+  await tool("5-ring");
+  await click(1090, y);
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([200, y], [800, y]);
+  await drag([800, y], [1090, y]);
+  const geometry = await lineGeometry(canvas);
+  const [source, target] = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    [bonds.slice(0, 6), bonds.slice(6, 12)].map((ring, index) =>
+      ring.flatMap(bond => {
+        const line = bond.querySelector("line");
+        return [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]];
+      }).sort((a, b) => index ? a[0] - b[0] : b[0] - a[0])[0]));
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = panel.getByLabel("Reaction step", { exact: true });
+  await panel.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+  await page.setViewportSize({ width: 700, height: 560 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth <= 700);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const screen = point => layer.evaluate((element, point) => {
+    const p = new DOMPoint(...point).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  }, point);
+  const preview = canvas.locator("[data-map-preview]");
+  const markers = canvas.locator("[data-atom-map]");
+  const panning = panel.getByRole("status").getByText(/Panning at canvas edge/);
+  const edge = (await canvas.boundingBox()).width - 3;
+  const revealAndAim = async () => {
+    const bounds = await canvas.boundingBox();
+    const zoom = await layer.evaluate(g => g.getScreenCTM().a);
+    assert.ok((await screen(target))[0] > bounds.x + bounds.width + 30);
+    await page.mouse.move(...await screen(source));
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + edge, (await screen(target))[1], { steps: 5 });
+    await panning.waitFor();
+    await page.waitForFunction(({ target, x }) => new DOMPoint(...target)
+      .matrixTransform(document.querySelector("[data-canvas-layer]").getScreenCTM()).x < x,
+    { target, x: bounds.x + edge - 60 });
+    await page.mouse.move(bounds.x + edge - 40, (await screen(target))[1]);
+    await panning.waitFor({ state: "detached" });
+    await page.mouse.move(...await screen(target));
+    await canvas.locator('[data-map-target="add"]').waitFor();
+    assert.equal(await markers.count(), 0);
+    assert.deepEqual(await canvas.boundingBox(), bounds);
+    assert.equal(await layer.evaluate(g => g.getScreenCTM().a), zoom);
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+  };
+
+  await revealAndAim();
+  await screenshot(page, "map-atom-after-edge-pan.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await markers.count(), 0);
+  await panel.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+
+  await page.mouse.wheel((await screen(target))[0] - 766, 0);
+  await page.waitForFunction(target => new DOMPoint(...target)
+    .matrixTransform(document.querySelector("[data-canvas-layer]").getScreenCTM()).x > 750, target);
+  await revealAndAim();
+  await page.mouse.up();
+  await markers.nth(1).waitFor();
+  assert.equal(await markers.count(), 2);
+  await step.selectOption("1");
+  await markers.first().waitFor({ state: "detached" });
+  await step.selectOption("0");
+  await markers.nth(1).waitFor();
+  await panel.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  const save = format => saveChainFixture(page, tools, "map-atom-past-edge", format);
+  const expectedSmiles = (await save("smiles")).buffer.toString().trim();
+  const mappedPositions = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const atoms = new Map(Array.from(xml.getElementsByTagName("n"), node =>
+      [node.getAttribute("id"), node.getAttribute("p").split(/\s+/).map(Number)]));
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    assert.equal(second.getAttribute("ReactionStepAtomMapManual"), null);
+    return (first.getAttribute("ReactionStepAtomMapManual") ?? "").split(/\s+/).filter(Boolean).map(id => atoms.get(id));
+  };
+  const checkMap = async () => {
+    const [from, to] = await mappedPositions();
+    near(from[0], source[0], 0.01);
+    near(from[1], source[1], 0.01);
+    near(to[0], target[0], 0.01);
+    near(to[1], target[1], 0.01);
+  };
+  await checkMap();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await mappedPositions(), []);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkMap();
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const input = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await checkMap();
+    assert.equal((await save("smiles")).buffer.toString().trim(), expectedSmiles);
+  }
+});
+
 test("remove exactly one imported atom map by picking its ends or using Step actions", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
