@@ -295,18 +295,20 @@
                                :ring-fill-edit {:face face :colour colour :hex colour}})))
 
 (defn preview-ring-fill [state value]
-  (let [{:keys [base] {:keys [face]} :ring-fill-edit} (:structure-preview state)
-        colour (some-> value ring-fills/hex-colour)
-        state (assoc-in state [:structure-preview :ring-fill-edit :hex] value)]
-    (if (and value (nil? colour))
-      (assoc-in state [:structure-preview :error] "Use a six-digit hex colour.")
-      (update state :structure-preview
-              (fn [draft]
-                (cond-> (-> draft (dissoc :error :preview :summary)
-                            (assoc-in [:ring-fill-edit :colour] colour))
-                  (not (ring-fills/fill-matches? base face colour))
-                  (assoc :preview (ring-fills/set-fill base face colour)
-                         :summary (if colour "Ring fill applied" "Ring fill cleared"))))))))
+  (if-let [face (get-in state [:structure-preview :ring-fill-edit :face])]
+    (let [base (get-in state [:structure-preview :base])
+          colour (some-> value ring-fills/hex-colour)
+          state (assoc-in state [:structure-preview :ring-fill-edit :hex] value)]
+      (if (and value (nil? colour))
+        (assoc-in state [:structure-preview :error] "Use a six-digit hex colour.")
+        (update state :structure-preview
+                (fn [draft]
+                  (cond-> (-> draft (dissoc :error :preview :summary)
+                              (assoc-in [:ring-fill-edit :colour] colour))
+                    (not (ring-fills/fill-matches? base face colour))
+                    (assoc :preview (ring-fills/set-fill base face colour)
+                           :summary (if colour "Ring fill applied" "Ring fill cleared")))))))
+    state))
 
 (defn linker-preview? [{:keys [insertion removal]}]
   (or (some? insertion) (some? removal)))
@@ -1210,8 +1212,7 @@
 (defn ring-interior-at [{:keys [view] :as state} point [kind :as item]]
   (when (and point (not= :nodes kind))
     (let [doc (document state)]
-      (when-let [{:keys [face colour] :as shape} (or (ring-fills/painted-shape-at doc point)
-                                                    (ring-fills/shape-at doc point))]
+      (when-let [{:keys [face colour] :as shape} (ring-fills/interior-shape-at doc point)]
         (let [layer (if colour (drawing/ring-fill-item doc face) [:nodes (first face)])]
           (when (or (nil? item)
                     (and (= :objects kind) (not (covering-object doc point layer)))

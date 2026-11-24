@@ -2963,6 +2963,11 @@
 (defn- floating-edit-form [label finish!]
   {:role "dialog" :aria-label label :no-validate true
    :on-submit #(do (.preventDefault %) (finish! true))
+   :on-mouse-down (fn [event]
+                    (when-let [button (.closest (.-target event) "button")]
+                      ;; WebKit blurs the form before click unless the button takes focus here.
+                      (.preventDefault event)
+                      (when-not (.-disabled button) (.focus button #js {:preventScroll true}))))
    :on-key-down (fn [event]
                   (.stopPropagation event)
                   (case (.-key event)

@@ -37,6 +37,7 @@
         [copied _ ids] (m/append-document doc selected [50 0])
         split (editor/document (editor/commit painted (m/connect doc 2 4)))
         [[shape attrs]] (nth (drawing/structure doc) 2)]
+    (is (identical? blank (editor/preview-ring-fill blank blue)))
     (is (= square-with-branch (editor/document unpainted)))
     (is (= {face blue} (:ring-fills doc) (:ring-fills selected) (:ring-fills moved)))
     (is (= [:polygon blue true] [shape (:fill attrs) (:data-ring-fill attrs)]))
@@ -162,6 +163,8 @@
                 (ring-fills/swept-faces nested [0 0] [0 0])))
     (is (= #{inner} (ring-fills/swept-faces nested [3.2 3.5] [4 3.5])
                      (ring-fills/swept-faces nested [3.5 3.5] [3.5 3.5])))
+    (is (= inner (:face (ring-fills/interior-shape-at painted centre))))
+    (is (= outer (:face (ring-fills/interior-shape-at painted [6 6]))))
     (is (= blue (editor/ring-fill-colour sampled)))
     (is (identical? (:history brush) (:history sampled)))
     (is (= #{outer inner} (ring-fills/swept-faces nested [-1 3.5] [13 3.5])))))

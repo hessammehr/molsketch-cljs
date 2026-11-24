@@ -92,6 +92,8 @@ The pastel ring-fill sheet records all six approved swatches on benzene, a colou
 
 The floating ring-fill fixture records a custom colour on one indane face and the original pastel on its neighbour. The ChemDraw 18 SVG shows both curves behind the shared bond. ChemDraw's native files retain both exact colours, and its SVG renderer differs by at most one level per RGB channel.
 
+The nested ring-fill fixture shows two separately painted indane faces inside a pale-straw macrocycle. ChemDraw 18 renders the three exact colours in the same order beneath the bonds. Both native re-saves retain all three editable fills, all 34 bonds, and the two molecular identities.
+
 The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. The specimen uses an upright formyl carbonyl and an angled backbone. All four preserve the outer carbonyl join and their chemical identities.
 
 The branched alkene sheet checks automatic stroke placement and explicit centring across E/Z geometries. The alkyl-chain fixture compares its continuous zigzag backbone and inset stroke against an independent ChemDraw SVG. The acyclic geometry sheet covers zero to four substituents. The angle matrix also checks axial continuity, separation, reflection, and endpoint reversal across 1,369 layouts. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.

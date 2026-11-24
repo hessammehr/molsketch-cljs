@@ -15121,6 +15121,81 @@ test("recolour one fused ring from the floating toolbar", async t => {
   }
 });
 
+test("edit a fused guest inside a painted macrocycle from its exposed interiors", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const host = [620, 320], benzene = [604, 340], pentagon = [604, 281];
+  const straw = "#F5EDD6", blue = "#E1ECF3", pink = "#F4E4E8";
+  const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const vertices = polygon => polygon.evaluate(el => el.points.length);
+  const status = page.getByRole("status");
+  const hover = async at => page.mouse.move(...await point(at));
+  const save = format => saveChainFixture(page, tools, "nested-fused-ring-fills", format);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  const size = tools.getByRole("spinbutton", { name: "Ring size", exact: true });
+  await size.fill("24");
+  await size.press("Enter");
+  await click(...host);
+  await countBonds(24);
+  await fillColour(tools, straw);
+  await click(...host);
+  const hostInk = await lineGeometry(canvas);
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([614, 309], [614, 276]);
+  await countBonds(34);
+  const original = await lineGeometry(canvas);
+  const identity = (await save("smiles")).buffer.toString().trim();
+
+  await fillColour(tools, blue);
+  await hover(benzene);
+  assert.equal(await vertices(canvas.locator("[data-ring-fill-target]")), 6);
+  await tool("Select");
+  await hover(benzene);
+  assert.equal(await vertices(canvas.locator("[data-ring-interior-hover]")), 6);
+  await drag(pentagon, [pentagon[0] + 46, pentagon[1] + 12]);
+  const moved = await lineGeometry(canvas);
+  assert.deepEqual(moved.slice(0, hostInk.length), hostInk);
+  assert.notDeepEqual(moved.slice(hostInk.length), original.slice(hostInk.length));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  const palette = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  const apply = colour => palette.getByRole("button", { name: colour, exact: true }).click();
+  await hover(benzene);
+  await canvas.press("Enter");
+  await palette.getByRole("button", { name: "Clear fill", exact: true, pressed: true }).waitFor();
+  await apply(blue);
+  await fill(blue).waitFor();
+  await page.keyboard.press("Enter");
+  await palette.waitFor({ state: "detached" });
+  await hover(pentagon);
+  assert.equal(await vertices(canvas.locator("[data-ring-interior-hover]")), 5);
+  await page.mouse.click(...await point(pentagon), { button: "right" });
+  await page.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).click();
+  assert.equal(await vertices(canvas.locator("[data-ring-fill-target]")), 5);
+  await apply(pink);
+  await page.keyboard.press("Enter");
+  await palette.waitFor({ state: "detached" });
+  assert.equal(await vertices(fill(straw)), 24);
+  assert.equal(await vertices(fill(blue)), 6);
+  assert.equal(await vertices(fill(pink)), 5);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await hover([1000, 630]);
+  await screenshot(page, "nested-fused-ring-fills.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(34);
+    assert.deepEqual(await Promise.all([straw, blue, pink].map(colour => vertices(fill(colour)))), [24, 6, 5]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("pick a custom ring fill from the canvas and count only changed faces", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

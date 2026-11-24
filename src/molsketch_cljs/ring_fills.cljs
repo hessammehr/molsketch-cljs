@@ -225,3 +225,11 @@
                        (.set painted-shapes document shapes)
                        shapes))]
       (containing-shape shapes point))))
+
+(defn interior-shape-at [document point]
+  (let [bounded (shape-at document point)
+        painted (painted-shape-at document point)]
+    ;; A smaller ring's outline remains visible inside a painted host.
+    (if (and bounded (or (nil? painted) (< (:area bounded) (:area painted))))
+      bounded
+      painted)))
