@@ -45,17 +45,12 @@ async function openFileSubmenu(tools, name, action = "click") {
   if (!await trigger.evaluate(summary => summary.parentElement.open)) await trigger[action]();
 }
 
-async function chooseExportFormat(tools, format) {
-  await openFileSubmenu(tools, "Save & export");
-  await tools.getByLabel("Export format", { exact: true }).selectOption(format);
-}
-
 async function chooseDrawingTool(tools, name, action = "click") {
   const button = label => tools.getByRole("button", { name: label, exact: true });
-  if (/^Copy (vector artwork|for ChemDraw|for draw\.io|SMILES)$/.test(name)) {
+  if (["Vector artwork", "ChemDraw", "draw.io", "SMILES"].includes(name)) {
     await openFileSubmenu(tools, "Copy", action);
   } else if (/^(Save |Print (selection )?\/ PDF)/.test(name)) {
-    await openFileSubmenu(tools, "Save & export", action);
+    await openFileSubmenu(tools, "Save", action);
   }
   const size = { "Ring": 6, "5-ring": 5 }[name];
   if (size) {
@@ -435,7 +430,7 @@ test("pinch and pan a drawing on touch without committing either finger as an ed
   const file = tools.getByLabel("File", { exact: true });
   for (const format of ["smiles", "cdxml", "cdx"]) {
     await file.tap();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tapTool(`Save ${format.toUpperCase()}`)]);
     const buffer = await readFile(await download.path());
     if (format === "smiles") {
@@ -522,7 +517,7 @@ test("drop plain SVG as vector artwork and save it beside editable chemistry", a
   assert.equal(exported.getElementsByTagName("text").length, 5);
   assert.ok(exported.getElementsByTagName("line").length > 5);
   await file.click();
-  await chooseExportFormat(tools, "emf");
+  await openFileSubmenu(tools, "Save");
   const [emf] = await Promise.all([page.waitForEvent("download"), tool("Save EMF")]);
   const packets = emfRecords(await readFile(await emf.path()));
   assert.equal(packets.filter(({ kind }) => kind === 84).length, 5);
@@ -698,7 +693,7 @@ test("rotate an imported diagram and edit a reaction arrow through the clear cor
   near(await checkFrame(), 1, 0.01);
   await click(1100, 480);
   await file.click();
-  await chooseExportFormat(tools, "smiles");
+  await openFileSubmenu(tools, "Save");
   const [smiles] = await Promise.all([page.waitForEvent("download"), tool("Save SMILES")]);
   assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
 });
@@ -792,7 +787,7 @@ test("pick front artwork and drag a selected rear diagram from their overlap", a
   await waitForDiagram(moved);
   assert.equal(await front.getAttribute("transform"), stationary);
   await file.click();
-  await chooseExportFormat(tools, "smiles");
+  await openFileSubmenu(tools, "Save");
   const [smiles] = await Promise.all([page.waitForEvent("download"), tool("Save SMILES")]);
   assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1");
 });
@@ -943,7 +938,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
                                            ["cdxml", "CDXML", "[data-shape]"],
                                            ["cdx", "CDX", "[data-shape]"]]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [saved] = await Promise.all([page.waitForEvent("download"), tool("Save " + label)]);
     const name = "fused-ring-backdrop." + format;
     const buffer = await readFile(await saved.path());
@@ -983,7 +978,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   const file = tools.getByLabel("File", { exact: true });
   const save = async format => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
     const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -1239,7 +1234,7 @@ test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", a
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -1335,7 +1330,7 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await file.click();
-  await tool("Copy vector artwork");
+  await tool("Vector artwork");
   await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(copied, /^data:image\/svg\+xml;base64,/);
@@ -1368,7 +1363,7 @@ test("copy and save a reaction as a draw.io vector image cell", async t => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const copy = async () => {
     await file.click();
-    await tool("Copy for draw.io");
+    await tool("draw.io");
     await status.getByText("Diagram copied. Use Edit → Paste in draw.io.", { exact: true }).waitFor();
     return page.evaluate(() => navigator.clipboard.readText());
   };
@@ -1971,7 +1966,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   await click(730, 245);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await file.click();
-  await tool("Copy vector artwork");
+  await tool("Vector artwork");
   await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(link, /^data:image\/svg\+xml;base64,/);
@@ -1983,7 +1978,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   assert.ok(copy.getElementById("molsketch").textContent.includes(webp.buffer.toString("base64")));
   const nativeDrawing = await save("Save editable drawing");
   await file.click();
-  await chooseExportFormat(tools, "emf");
+  await openFileSubmenu(tools, "Save");
   const [emf] = await Promise.all([page.waitForEvent("download"), tool("Save EMF")]);
   const emfPackets = emfRecords(await readFile(await emf.path()));
   assert.ok(emfPackets.some(({ kind }) => kind === 64));
@@ -2000,7 +1995,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
     await emf.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "embedded-structure.emf"));
   }
   await file.click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([page.waitForEvent("download"), tool("Save CDXML")]);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
     await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "embedded-structure.cdxml"));
@@ -2183,7 +2178,7 @@ test("place, edit and export a vector math formula beside a molecule", async t =
 
   const save = async (format, label) => {
     await file.click();
-    if (format) await chooseExportFormat(tools, format);
+    if (format) await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(label)]);
     if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
       await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "formula-" + download.suggestedFilename()));
@@ -2630,7 +2625,7 @@ test("pivot terminal substituents without losing alkene or wedge stereochemistry
   await canvas.getByText("F", { exact: true }).waitFor();
   const save = async (format, name) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -2719,7 +2714,7 @@ test("preview and flip one alkene while preserving a neighbouring stereocentre",
   };
   const save = async (format, name) => {
     await fileMenu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -2954,7 +2949,7 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
   };
   const save = async format => {
     await fileMenu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -3132,7 +3127,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await screenshot(page, "authored-stereo-groups.png");
   const save = async (format, name) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -3289,7 +3284,7 @@ test("drag a selected ethyl branch without stretching its attachment", async t =
 
   await click(725, 415);
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdx");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDX", exact: true }).click(),
@@ -3438,7 +3433,7 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
 
   const download = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -3904,7 +3899,7 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
   const file = tools.getByLabel("File", { exact: true });
   const save = async (format, name) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder && name) await download.saveAs(resolve(folder, name));
@@ -4295,7 +4290,7 @@ test("expand a filled cyclohexanone to a substituted lactone from a ring bond", 
   const file = tools.getByLabel("File", { exact: true });
   const save = async (format, base = "expanded-lactone") => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `${base}.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -4768,7 +4763,7 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
   const file = tools.getByLabel("File", { exact: true });
   const save = async (format, base = "contracted-lactone") => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `${base}.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -4889,7 +4884,7 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   const file = tools.getByLabel("File", { exact: true });
   const save = async (format, base = "expanded-fused-outer-ring") => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `${base}.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -5448,7 +5443,7 @@ test("resize a filled unsaturated ring fused to benzene and keep its double bond
   const file = tools.getByLabel("File", { exact: true });
   async function save(format, base = "expanded-unsaturated-ring") {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `${base}.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -5931,7 +5926,7 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
 
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -6016,7 +6011,7 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -6126,7 +6121,7 @@ test("draw and reverse a coordinate bond and preserve the donor through chemistr
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -6205,7 +6200,7 @@ test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
 
   async function save(format, stem = "ring-on-explicit-amine") {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -6307,7 +6302,7 @@ test("ring placement on an alcohol and a methyl sprout on pyridine assign the fo
 
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `oxonium-and-pyridinium.${format}`;
@@ -6511,7 +6506,7 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
   const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [saved] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -6604,7 +6599,7 @@ test("resize angled caption type from a canvas corner", async t => {
   const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `resized-caption.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -7753,7 +7748,7 @@ test("edit a rotated ChemDraw caption in place and reopen the exported drawing",
   const exports = [];
   for (const format of ["svg", "cdx", "emf"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -7835,7 +7830,7 @@ test("format formulas and type superscripts directly in the caption", async t =>
     ["BF", "4", "−", "H", "2", "O", "x", "3"]);
   const file = tools.getByLabel("File", { exact: true });
   await file.click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click()]);
   const xml = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
@@ -8364,7 +8359,7 @@ test("interpret a formatted counterion as editable chemistry", async t => {
   await label.waitFor();
   assert.deepEqual(await label.locator("tspan").allTextContents(), ["BF", "4", "−"]);
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "smiles");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
   assert.equal((await readFile(await download.path(), "utf8")).trim(), "F[B-](F)(F)F");
@@ -8518,7 +8513,7 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -8790,7 +8785,7 @@ test("pick and export a native charged atom by its visible label", async t => {
   await page.mouse.click(...await screen(glyph));
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save selection as ${format.toUpperCase()}`, exact: true }).click(),
@@ -8924,7 +8919,7 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await screenshot(page, "charged-benzoate.png");
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -9483,7 +9478,7 @@ test("copy native geometry only with its complete basis and preserve it on paste
   }
   async function copy() {
     await file.click();
-    await chooseDrawingTool(tools, "Copy for ChemDraw");
+    await chooseDrawingTool(tools, "ChemDraw");
     await status.getByText(/CDXML copied/).waitFor();
     return page.evaluate(() => navigator.clipboard.readText());
   }
@@ -9945,7 +9940,7 @@ test("draw a frame and a circle with live constraints and reopen the artwork", a
   }, [w, h]);
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -10410,7 +10405,7 @@ test("import, drag, and recolour ChemDraw frames without changing the molecule",
   }
   async function save(format, selection = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const label = selection ? `Save selection as ${format.toUpperCase()}` : `Save ${format.toUpperCase()}`;
     const [download] = await Promise.all([
       page.waitForEvent("download"), tools.getByRole("button", { name: label, exact: true }).click(),
@@ -10494,7 +10489,7 @@ test("transfer a free circle near a molecule without changing any bond orders", 
   }
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -11282,7 +11277,7 @@ test("set point gaps in the inspectors and retain them in both ChemDraw download
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -11328,7 +11323,7 @@ test("keep dashed-double artwork and double-bond chemistry through native export
   await screenshot(page, "dashed-double-drawing.png");
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -12452,9 +12447,9 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   const copy = tools.getByLabel("Copy", { exact: true });
-  const save = tools.getByLabel("Save & export", { exact: true });
-  const vector = tools.getByRole("button", { name: "Copy vector artwork", exact: true });
-  const format = tools.getByLabel("Export format", { exact: true });
+  const save = tools.getByLabel("Save", { exact: true });
+  const vector = tools.getByRole("button", { name: "Vector artwork", exact: true });
+  const svg = tools.getByRole("button", { name: "Save SVG", exact: true });
   const focused = locator => locator.evaluate(node => document.activeElement === node);
 
   await tool("Bond");
@@ -12466,12 +12461,14 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   assert.deepEqual(await panel.locator(":scope > button").allTextContents(), ["New drawing", "Open…", "Import…"]);
   assert.equal(await focused(panel.getByRole("button", { name: "New drawing", exact: true })), true);
   await vector.waitFor({ state: "hidden" });
-  await format.waitFor({ state: "hidden" });
+  await svg.waitFor({ state: "hidden" });
   await copy.press("ArrowRight");
   await vector.waitFor();
   assert.equal(await focused(vector), true);
   const [parentBounds, copyBounds] = await Promise.all([panel.boundingBox(), vector.boundingBox()]);
   assert.ok(copyBounds.x >= parentBounds.x + parentBounds.width, "The submenu opens beside File in a wide pane");
+  assert.deepEqual(await tools.locator(".file-submenu[open] .file-submenu-actions button").allTextContents(),
+    ["Vector artwork", "ChemDraw", "draw.io", "SMILES"]);
   await screenshot(page, "file-copy-submenu.png");
   await vector.press("Escape");
   await vector.waitFor({ state: "hidden" });
@@ -12480,16 +12477,29 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await panel.waitFor({ state: "hidden" });
   assert.equal(await focused(file), true);
 
+  await file.click();
+  await copy.hover();
+  await vector.waitFor();
+  await save.hover();
+  await vector.waitFor({ state: "hidden" });
+  await svg.waitFor();
+  await screenshot(page, "file-save-submenu.png");
+  await file.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+
   await page.setViewportSize({ width: 320, height: 540 });
   await file.click();
-  await copy.click();
+  await copy.hover();
   await vector.waitFor();
-  await save.click();
+  await save.hover();
   await vector.waitFor({ state: "hidden" });
-  await format.waitFor();
+  await svg.waitFor();
   const actions = tools.locator(".file-submenu[open] .file-submenu-actions");
   const bounds = await actions.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  assert.equal(await actions.getByRole("combobox").count(), 0);
+  assert.deepEqual(await actions.locator(".file-save-format > button:first-child").allTextContents(),
+    ["Editable drawing", "SVG", "EMF", "PDF…", "draw.io", "CDX", "CDXML", "MOL", "SDF", "RXN", "SMILES"]);
   await screenshot(page, "file-export-submenu-narrow.png");
   const selection = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), selection.click()]);
@@ -12498,8 +12508,12 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await panel.waitFor({ state: "hidden" });
   assert.equal(await focused(canvas), true);
   await file.click();
-  await format.waitFor({ state: "hidden" });
+  await svg.waitFor({ state: "hidden" });
   await vector.waitFor({ state: "hidden" });
+  await save.hover();
+  const [smiles] = await Promise.all([page.waitForEvent("download"),
+    tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
+  assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "CC");
 });
 
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
@@ -12706,7 +12720,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -13137,7 +13151,7 @@ test("resize a stereochemical reaction bond without distorting either branch", a
   const fixed = dialogue.getByRole("combobox", { name: "Keep fixed", exact: true });
   const save = async (format, label) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: "Save " + format.toUpperCase(), exact: true }).click()]);
     const name = label + "." + format;
@@ -13314,7 +13328,7 @@ test("make a stereocentre's hydrogen explicit and collapse it without changing c
   }
   async function save(format, stage) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: "Save " + format.toUpperCase(), exact: true }).click()]);
     const name = stage + "." + format;
@@ -13646,7 +13660,7 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
   const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `coloured-bonds-and-rings.${format}`;
@@ -14429,7 +14443,7 @@ test("a fast ring-fill stroke catches the corners of two rings in one edit", asy
 
   const fileMenu = tools.getByLabel("File", { exact: true });
   await fileMenu.click();
-  await chooseExportFormat(tools, "cdx");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDX", exact: true }).click(),
@@ -14702,7 +14716,7 @@ test("making butane's middle bond double preserves the backbone by default", asy
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "butane-offset-double.png");
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -14972,7 +14986,7 @@ test("terminal ethyl bonds follow the drawn axis with both clicks and shortcuts"
   await canvas.press("Escape");
   await screenshot(page, "terminal-ethyl.png");
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -15053,7 +15067,7 @@ test("a rotated terminal bond snaps to the local zigzag and joins the snapped at
   const fileMenu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await fileMenu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -15499,7 +15513,7 @@ test("copy and duplicate just the picked bonds of a fused ring", async t => {
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await file.click();
-  await tool("Copy for ChemDraw");
+  await tool("ChemDraw");
   await status.getByText(/^CDXML copied\./).waitFor();
   checkCDXML(await page.evaluate(() => navigator.clipboard.readText()));
   await canvas.press("ControlOrMeta+d");
@@ -15777,7 +15791,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
 
   await click(975, 400);
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -16053,7 +16067,7 @@ test("space and align linked arrows with their own conditions", async t => {
   const file = tools.getByLabel("File", { exact: true });
   async function save(format, prefix = "arranged-reaction-captions") {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool("Save " + format.toUpperCase())]);
     const name = prefix + "." + format;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -16814,7 +16828,7 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   const centre = ([x1, y1, x2, y2]) => [(x1 + x2) / 2, (y1 + y2) / 2];
   const save = async (format, label) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `${label ?? "oriented-reactant"}.${format}`;
@@ -17203,7 +17217,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
 
   async function save(format, artifact) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -17335,7 +17349,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   const files = new Map();
   for (const format of ["cdxml", "cdx", "svg"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -17459,7 +17473,7 @@ test("define a named R-group from a drawn query and two detached alternatives", 
 
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
       name: `Save ${format.toUpperCase()}`, exact: true,
     }).click()]);
@@ -17577,7 +17591,7 @@ test("rank both attachments on an R-group query and its drawn alternatives", asy
   const downloads = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
       name: `Save ${format.toUpperCase()}`, exact: true,
     }).click()]);
@@ -17622,7 +17636,7 @@ test("a selected ChemDraw query carries its R-group definition through copy and 
   };
   const save = async (stem, format, selection = false) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click()]);
     const name = `${stem}.${format}`;
@@ -17672,7 +17686,7 @@ test("a selected ChemDraw query carries its R-group definition through copy and 
   await page.mouse.dblclick(...target);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await file.click();
-  await chooseDrawingTool(tools, "Copy vector artwork");
+  await chooseDrawingTool(tools, "Vector artwork");
   await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^data:image\/svg\+xml;base64,/);
   const xml = await save("selected-r-group", "cdxml", true);
@@ -17785,7 +17799,7 @@ test("drag a visible R-group frame without moving its query molecule", async t =
 
   for (const format of ["svg", "cdxml", "cdx"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
       name: `Save ${format.toUpperCase()}`, exact: true,
     }).click()]);
@@ -17834,7 +17848,7 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
   }
   async function save(format, selection = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click(),
@@ -18755,7 +18769,7 @@ test("join two native molecules with one bond and save one editable connection t
   const file = tools.getByLabel("File", { exact: true });
   async function save(format, prefix = "joined-native-rings") {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool("Save " + format.toUpperCase())]);
     const name = prefix + "." + format;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -19006,7 +19020,7 @@ test("find heterocycle templates and join quinoline through a written amine", as
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -19335,7 +19349,7 @@ test("assemble three chairs without overlapping neighbouring rings", async t => 
   const fileMenu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await fileMenu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -19469,7 +19483,7 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
   const fileMenu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await fileMenu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tool(`Save ${format.toUpperCase()}`),
@@ -19517,7 +19531,7 @@ test("copy an editable ChemDraw route without the neighbouring drawing", async t
   await countBonds(38);
   await canvas.press("Escape");
   await file.click();
-  await tool("Copy for ChemDraw");
+  await tool("ChemDraw");
   await status.getByText(/^CDXML copied\./).waitFor();
   assert.equal(parse(await copied()).getElementsByTagName("b").length, 38);
   await page.mouse.move(...arrow);
@@ -19574,12 +19588,12 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
   }
   async function copySMILES(expected) {
     await file.click();
-    await tool("Copy SMILES");
+    await tool("SMILES");
     await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text.trim() === expected), expected);
   }
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tool(`Save ${format.toUpperCase()}`),
@@ -19593,7 +19607,7 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
   assert.equal(await markedBonds.count(), 0);
   await copySMILES(identity);
   await file.click();
-  await tool("Copy for ChemDraw");
+  await tool("ChemDraw");
   await status.getByText(/^CDXML copied\./).waitFor();
   const copiedXML = await page.evaluate(() => navigator.clipboard.readText());
   const copied = new DOMParser().parseFromString(copiedXML, "application/xml");
@@ -19627,7 +19641,7 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
   await copySMILES(identity);
 
   await file.click();
-  await tool("Copy vector artwork");
+  await tool("Vector artwork");
   await status.getByText(/SVG (artwork|link) copied/).waitFor();
   await file.click();
   await tool("New drawing");
@@ -19673,22 +19687,19 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
   const xml = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
   const marked = document => Array.from(document.getElementsByTagName("b"))
     .filter(bond => /Wedge|WedgedHash/.test(bond.getAttribute("Display") ?? ""));
-  const showFormat = async format => {
-    await file.click();
-    await chooseExportFormat(tools, format);
-  };
-
   await open("ordered-stereocentres.cdxml", source);
   const original = await lineGeometry(canvas);
-  await showFormat("cdxml");
-  assert.equal(await option.isChecked(), false);
+  await file.click();
   const plain = xml(await download("Save CDXML"));
   assert.equal(marked(plain).length, 0);
 
-  await showFormat("cdxml");
+  const more = tools.getByLabel("Tools", { exact: true });
+  await more.click();
+  assert.equal(await option.isChecked(), false);
   await option.click();
   await tools.locator('input[type="checkbox"]:checked').waitFor();
   await screenshot(page, "chemdraw-stereobonds-option.png");
+  await file.click();
   const cdxml = await download("Save CDXML", "ordered-chemdraw.cdxml");
   const prepared = xml(cdxml);
   assert.equal(marked(prepared).length, 3);
@@ -19700,8 +19711,7 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
     ["Wedge", "WedgedHash"]);
   const coordinates = document => Array.from(document.getElementsByTagName("n"), node => node.getAttribute("p"));
   assert.deepEqual(coordinates(prepared), coordinates(plain));
-  await showFormat("cdx");
-  assert.ok(await option.isChecked());
+  await file.click();
   const cdx = await download("Save CDX", "ordered-chemdraw.cdx");
   assert.deepEqual(await lineGeometry(canvas), original);
   assert.equal(await canvas.locator("[data-bond] polygon").count(), 0);
@@ -19711,13 +19721,13 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
     return [p.x, p.y];
   });
   await page.mouse.dblclick(...centre);
-  await showFormat("cdxml");
+  await file.click();
   const selected = xml(await download("Save selection as CDXML"));
   assert.equal(selected.getElementsByTagName("n").length, 4);
   assert.equal(marked(selected).length, 1);
   await click(950, 500);
-  await showFormat("svg");
-  await option.waitFor({ state: "detached" });
+  await file.click();
+  await option.waitFor({ state: "hidden" });
   assert.equal(xml(await download("Save SVG")).getElementsByTagName("polygon").length, 0);
 
   for (const [name, data] of [["prepared.cdx", cdx], ["prepared.cdxml", cdxml]]) {
@@ -19726,7 +19736,7 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
     await countBonds(0);
     await open(name, data);
     assert.ok(await canvas.locator("[data-bond] polygon").count() >= 3);
-    await showFormat("smiles");
+    await file.click();
     assert.equal((await download("Save SMILES")).toString().trim(), "F[C@@](Cl)(Br)I.F[C@H](Cl)Br");
   }
 });
@@ -19757,7 +19767,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   const chooseSugar = () => pick("rhamnose", "α-L-Rhamnopyranose");
   const copySmiles = async () => {
     await file.click();
-    await chooseDrawingTool(tools, "Copy SMILES");
+    await chooseDrawingTool(tools, "SMILES");
     await page.waitForFunction(expected => navigator.clipboard.readText().then(s => s.trim() === expected), identity);
   };
 
@@ -19797,7 +19807,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   const downloads = [];
   for (const format of ["cdxml", "cdx", "svg", "sdf"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
       name: `Save ${format.toUpperCase()}`, exact: true,
     }).click()]);
@@ -19833,7 +19843,7 @@ test("link three imported rings through two oxygen atoms", async t => {
     [...document.querySelectorAll("svg.canvas text")].filter(text => text.textContent === "O").length === n, count);
   const checkSmiles = async () => {
     await file.click();
-    await chooseDrawingTool(tools, "Copy SMILES");
+    await chooseDrawingTool(tools, "SMILES");
     await page.waitForFunction(() => navigator.clipboard.readText()
       .then(value => value.trim() === "c1ccc(Oc2cccc(Oc3ccccc3)c2)cc1"));
   };
@@ -19930,7 +19940,7 @@ test("link three imported rings through two oxygen atoms", async t => {
   const downloads = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -20145,7 +20155,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await screenshot(page, "bridged-alcohol.png");
 
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML" }).click(),
@@ -20328,7 +20338,7 @@ test("bridge two explicit NH labels and retain both nitrogen bridgeheads", async
   const menu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await menu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -20394,7 +20404,7 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await tool("Select");
   await click(700, 320);
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "smiles");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 10000 }),
     tools.getByRole("button", { name: "Save SMILES" }).click(),
@@ -20496,7 +20506,7 @@ test("click a crowded junction to place a ring at the first clear angle", async 
 
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -20744,7 +20754,7 @@ test("keep one ring at an occupied outline and fuse on the clear side", async t 
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -20819,7 +20829,7 @@ test("keep different ring sizes off the occupied side of a shared bond", async t
 
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -20912,7 +20922,7 @@ test("warn when a ring crosses existing bonds and recover in the same drag", asy
 
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -21160,7 +21170,7 @@ test("preview and sprout a bond into the clear terminal direction", async t => {
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `clear-bond-sprout.${format}`;
@@ -21638,7 +21648,7 @@ test("resize a ring and change a bond brush during a drag without committing a s
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -21903,7 +21913,7 @@ test("size picker uses its own bond pattern and previews new double strokes", as
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -22147,7 +22157,7 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await countBonds(10);
   await canvas.press("Escape");
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -22184,7 +22194,7 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   const crossing = await point([390, 260]);
   const copySmiles = async expected => {
     await file.click();
-    await chooseDrawingTool(tools, "Copy SMILES");
+    await chooseDrawingTool(tools, "SMILES");
     await page.waitForFunction(value => navigator.clipboard.readText().then(text => text.trim() === value), expected);
   };
 
@@ -22265,7 +22275,7 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   const exports = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -22363,7 +22373,7 @@ test("swap the visible bond at one crossing and preserve its other crossing", as
   const outputs = [];
   for (const format of ["cdxml", "cdx", "svg", "smiles"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `crossing-order.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -22422,7 +22432,7 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
   assert.ok(Math.abs(gap) > 2 && side !== 0);
   const save = async (format, name) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -22541,7 +22551,7 @@ test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => 
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `reflected-equilibrium.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -22585,7 +22595,7 @@ test("warn before chemical export when a native ring circle has single bond orde
   };
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -22623,7 +22633,7 @@ test("review and restore both rings of a ChemDraw aromatic system", async t => {
   };
   const save = async format => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `reviewed-naphthalene.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -22883,7 +22893,7 @@ test("switch aromatic depiction directly on one connected system", async t => {
   };
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
       name: `Save ${format.toUpperCase()}`, exact: true,
     }).click()]);
@@ -23168,7 +23178,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
 
 async function saveChainFixture(page, tools, name, format, selection = false) {
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, format);
+  await openFileSubmenu(tools, "Save");
   const label = format === "drawio" ? "draw.io" : format.toUpperCase();
   const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${label}`, exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
@@ -23780,7 +23790,7 @@ test("press 9 to sprout a pair of bonds in one undo step", async t => {
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `two-branch-shortcut.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -23859,7 +23869,7 @@ test("keep the chosen aromatic circles while editing a biphenyl substituent", as
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `biphenyl-circle-substitution.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -23929,7 +23939,7 @@ test("preserve the circle colour of pasted aromatic artwork and recolour it with
   await canvas.press("ControlOrMeta+a");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await file.click();
-  await tool("Copy vector artwork");
+  await tool("Vector artwork");
   await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
   const vector = await page.evaluate(() => navigator.clipboard.readText());
 
@@ -24034,7 +24044,7 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
   const files = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -24098,7 +24108,7 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   }
   async function download(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [saved] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -24303,7 +24313,7 @@ test("condense a positioned radical and recover the same dot in editable formats
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool("Save " + format.toUpperCase())]);
     const name = "positioned-condensed-doublet." + format;
     if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await download.saveAs(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, name));
@@ -24361,7 +24371,7 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   }
   async function download(format, artifact) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [saved] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", {name: `Save ${format.toUpperCase()}`, exact: true}).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -24964,7 +24974,7 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   await screenshot(page, "protected-pyrrolidine.png");
 
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "smiles");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 10000 }),
     tools.getByRole("button", { name: "Save SMILES" }).click(),
@@ -25079,7 +25089,7 @@ test("draw and reverse a hollow wedge, then reopen the chiral structure", async 
   };
   const save = async (format, name) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder && name) await download.saveAs(resolve(folder, name));
@@ -25179,7 +25189,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const identity = "CC(C)(O)CC[C@@H](O)[C@](C)(O)[C@H]1CC[C@@]2(O)C3=CC(=O)[C@@H]4C[C@@H](O)[C@@H](O)C[C@]4(C)[C@H]3CC[C@]12C";
   async function download(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -25778,7 +25788,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await screenshot(page, "arrow-drawer-shallow-bend.png");
   const length = await path.evaluate(p => p.getTotalLength());
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -26415,7 +26425,7 @@ test("resize a bracket pair independently around stationary chemistry", async t 
 
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `resized-brackets.${format}`;
@@ -26506,7 +26516,7 @@ test("turn written amine and alcohol hydrogens into editable radical sites", asy
 
   async function save(format, keep = false) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder && keep) await download.saveAs(resolve(folder, `written-radical-sites.${format}`));
@@ -26665,7 +26675,7 @@ test("draw a bracketed charged radical annotation from icon drawers", async t =>
   const symbol = name => choose("Charges, radicals and lone pairs", name);
   const save = async format => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `chemical-toolbar.${format}`;
@@ -26811,7 +26821,7 @@ test("place both amide lone pairs and tether attached marks while dragging", asy
   const file = tools.getByLabel("File", { exact: true });
   const save = async (format, name) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder && name) await download.saveAs(resolve(folder, name));
@@ -26988,7 +26998,7 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   const buffers = [];
   for (const format of ["cdx", "cdxml", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `transition-state.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -27166,7 +27176,7 @@ test("drag imported inline doublet dots without moving the formula or bonds", as
   }
   async function save(format, keep = false) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder && keep) await download.saveAs(resolve(folder, `moved-inline-doublet.${format}`));
@@ -27523,7 +27533,7 @@ test("drag existing chemical symbols without moving their atoms", async t => {
   for (const format of ["cdxml", "cdx"]) {
     const offsets = await relative();
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const buffer = await readFile(await download.path());
@@ -27665,7 +27675,7 @@ test("drag a lone pair around an atom and continue with a command plan", async t
 
   for (const format of ["cdx", "cdxml", "smiles"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -27712,7 +27722,7 @@ test("lone pairs stay tangent to the atom and keep their dot directions in nativ
   const outputs = [];
   for (const format of ["cdxml", "cdx"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `lone-pair-directions.${format}`;
@@ -27792,7 +27802,7 @@ test("keep the fishhook barb flush with its shaft after reshaping", async t => {
   assert.equal(await verifyStraight(), original);
   await screenshot(page, "joined-fishhook.png");
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "svg");
+  await openFileSubmenu(tools, "Save");
   const [file] = await Promise.all([page.waitForEvent("download"), chooseDrawingTool(tools, "Save SVG")]);
   const source = await readFile(await file.path(), "utf8");
   const svg = new DOMParser().parseFromString(source, "image/svg+xml");
@@ -27832,12 +27842,12 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   };
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await tools.getByLabel("File", { exact: true }).click();
-  await tool("Copy for ChemDraw");
+  await tool("ChemDraw");
   await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
   checkCDXML(await page.evaluate(() => navigator.clipboard.readText()));
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const buffer = await readFile(await download.path());
@@ -28579,7 +28589,7 @@ test("an attached mechanism arrow clears a label added after drawing", async t =
   const file = tools.getByLabel("File", {exact: true});
   for (const format of ["cdx", "cdxml"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", {name: `Save ${format.toUpperCase()}`, exact: true}).click()]);
     const name = `mechanism-label-reflow.${format}`;
@@ -28601,7 +28611,7 @@ test("an attached mechanism arrow clears a label added after drawing", async t =
     assert.ok((await tip())[0] < reopened.x - 0.5);
   }
   await file.click();
-  await chooseExportFormat(tools, "smiles");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", {name: "Save SMILES", exact: true}).click()]);
   assert.equal((await readFile(await download.path(), "utf8")).trim(), "CC(C)=O");
@@ -29616,7 +29626,7 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdxml", "cdx"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `lone-pair-arrow.${format}`;
@@ -30205,7 +30215,7 @@ test("erase electron marks in a mechanism without erasing their atom or moving t
   const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdx", "cdxml"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `erased-mechanism.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -30475,7 +30485,7 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   const files = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -32061,7 +32071,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
 
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -32148,7 +32158,7 @@ test("reopen hollow, open, and right-barbed Bézier arrows with their controls",
   const files = [];
   for (const format of ["cdxml", "cdx"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `single-bezier-styles.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -32232,7 +32242,7 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
 
   for (const format of ["cdxml", "cdx"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `bezier-equilibrium.${format}`;
@@ -32279,7 +32289,7 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   async function save(format, selection = false) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const prefix = selection ? "Save selection as " : "Save ";
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: prefix + format.toUpperCase(), exact: true }).click()]);
@@ -32333,7 +32343,7 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   await condition.waitFor({ state: "detached" });
 
   await file.click();
-  await chooseExportFormat(tools, "rxn");
+  await openFileSubmenu(tools, "Save");
   await tools.getByRole("button", { name: "Save RXN", exact: true }).click();
   await status.getByText(/RXN holds one step/).waitFor();
   await tool("Select");
@@ -33125,7 +33135,7 @@ test("save a mapped reaction with both shafts of its Bézier equilibrium arrow",
 
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `linked-bezier-equilibrium.${format}`;
@@ -33225,7 +33235,7 @@ test("a curved reaction follows a dragged product after toggling and reopening",
   };
   const save = async format => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `following-curved-reaction.${format}`;
@@ -33340,7 +33350,7 @@ test("bend an imported elliptical equilibrium arrow through straight without los
 
   const save = async (format, stem = "elliptical-equilibrium-edited") => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `${stem}.${format}`;
@@ -33602,7 +33612,7 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, reshaped);
 
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -33754,7 +33764,7 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
   await click(800, 450);
   await screenshot(page, "retargeted-mechanism-arrow.png");
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -33853,7 +33863,7 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
   await screenshot(page, "erase-sweep-result.png");
 
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -34512,7 +34522,7 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   };
   async function save(name) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, "cdxml");
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: "Save CDXML", exact: true }).click(),
@@ -34681,7 +34691,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await screenshot(page, "standalone-two-step-route.png");
 
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDXML" }).click(),
@@ -35525,7 +35535,7 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `arrows-in-gaps.${format}`;
@@ -35954,7 +35964,7 @@ test("drag directly between molecules to create one linked route", async t => {
   const files = [];
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -36151,7 +36161,7 @@ test("duplicate an arrow with its own caption and no extra reaction participants
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, "svg");
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
     await download.saveAs(resolve(folder, "duplicate-arrow-with-caption.svg"));
   }
@@ -36532,7 +36542,7 @@ test("copy a reaction selection with its chosen captions and both editable steps
   await caption("Pd/C").click({ modifiers: ["Shift"] });
   const file = tools.getByLabel("File", { exact: true });
   await file.click();
-  await tool("Copy for ChemDraw");
+  await tool("ChemDraw");
   await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
   const payload = await page.evaluate(() => navigator.clipboard.readText());
   const check = xml => {
@@ -36552,7 +36562,7 @@ test("copy a reaction selection with its chosen captions and both editable steps
   if (folder) await writeFile(resolve(folder, "copied-reaction-subset.cdxml"), payload);
   async function save(format, selection = false, prefix = "copied-reaction-subset") {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const label = "Save " + (selection ? "selection as " : "") + format.toUpperCase();
     const [download] = await Promise.all([page.waitForEvent("download"), tool(label)]);
     const name = prefix + "." + format;
@@ -36640,7 +36650,7 @@ test("select and duplicate a linked route from its arrow", async t => {
   await status.getByText("Reaction step selected", { exact: true }).waitFor();
   const save = async (format, selection = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const label = `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`;
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: label, exact: true }).click()]);
@@ -36749,7 +36759,7 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
   const file = tools.getByLabel("File", { exact: true });
   const save = async (format, name) => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -38101,7 +38111,7 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   const linked = canvas.locator('[data-plus-link="reactants"]');
   const save = async (format, artifact = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `added-co-reactant.${format}`;
@@ -38852,7 +38862,7 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
   };
   const save = async (format, artifact = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `dragged-coproduct.${format}`;
@@ -39045,7 +39055,7 @@ test("link existing captions and a reagent while drawing a reaction arrow", asyn
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `condition-first-step.${format}`;
@@ -39155,7 +39165,7 @@ test("link and move the molecules on both plus-separated sides of a reaction", a
   await screenshot(page, "direct-esterification.png");
   async function save(format, name = "direct-esterification") {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -39349,7 +39359,7 @@ test("place a condition directly on each step of a drawn route", async t => {
 
   async function save(format, artifact = false, selection = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`, exact: true }).click(),
@@ -39509,7 +39519,7 @@ test("place long reaction conditions clear of the neighbouring molecules", async
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -40585,7 +40595,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -41074,7 +41084,7 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   };
   const save = async (format, artifact = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -41404,7 +41414,7 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   };
   const save = async format => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `curved-reaction-condition.${format}`;
@@ -41572,7 +41582,7 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
   const file = tools.getByLabel("File", { exact: true });
   const save = async format => {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `dragged-reagent.${format}`;
@@ -42127,7 +42137,7 @@ test("transform just the selected reaction arrow and carry its conditions", asyn
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `flipped-reaction-condition.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -42252,7 +42262,7 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
 
   const save = async (format, artifact = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -42337,7 +42347,7 @@ test("paste a mapped route with one editable intermediate and reopen its file ex
   }
   async function save(format, artifact) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", {name: `Save ${format.toUpperCase()}`, exact: true}).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -42431,7 +42441,7 @@ test("move a selected fused reaction intermediate by its shared bond without str
   };
   const save = async (format, name) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -42873,7 +42883,7 @@ test("grow a reaction intermediate through the space used by its conditions", as
 
   async function save(format, artifact = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -43008,7 +43018,7 @@ test("split a linked intermediate with the eraser and move each new participant"
 
   const save = async (format, artifact = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `split-intermediate.${format}`;
@@ -43072,7 +43082,7 @@ test("split a linked intermediate with the eraser and move each new participant"
   await canvas.press("ControlOrMeta+a");
   const file = tools.getByLabel("File", { exact: true });
   await file.click();
-  await tool("Copy vector artwork");
+  await tool("Vector artwork");
   await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
   const vector = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(vector, /^data:image\/svg\+xml;base64,/);
@@ -43297,7 +43307,7 @@ test("edit an intermediate without drawing through its linked arrow", async t =>
 
   async function save(format, retain = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -43395,7 +43405,7 @@ test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
   await screenshot(page, "compact-reaction.png");
 
   await tools.getByLabel("File", { exact: true }).click();
-  await chooseExportFormat(tools, "cdx");
+  await openFileSubmenu(tools, "Save");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save CDX", exact: true }).click(),
@@ -43518,7 +43528,7 @@ test("start and branch a linked route without overlapping the existing product",
   const files = [];
   for (const format of ["cdxml", "cdx"]) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -43877,7 +43887,7 @@ test("add a precursor to a linked route and reopen all its steps", async t => {
 
   const save = async (format, artifact = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -44406,7 +44416,7 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -44526,7 +44536,7 @@ test("arrange a hand-drawn cycle with an incoming step and a branch", async t =>
 
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -44640,7 +44650,7 @@ test("draw and export a reductive amination with a co-reactant", async t => {
 
   async function exportDrawing(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
@@ -44850,7 +44860,7 @@ test("edit atom lists from their visible labels and reopen the query exports", a
   const files = [];
   for (const format of ["mol", "sdf", "cdx", "cdxml", "svg"]) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `atom-lists-edited.${format}`;
@@ -44918,7 +44928,7 @@ test("edit a mixed ChemDraw atom list and reopen every format that retains its g
   await click(840, 470);
 
   await file.click();
-  await chooseExportFormat(tools, "mol");
+  await openFileSubmenu(tools, "Save");
   await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
   await page.getByText("Use CDX, CDXML or editable SVG to retain generic groups in atom lists.", { exact: false }).waitFor();
   await page.waitForFunction(() => !document.querySelector(".file-menu").open);
@@ -45146,7 +45156,7 @@ async function stampReferenceBranches(t, example) {
   const file = tools.getByLabel("File", {exact: true});
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const name = `copied-${example}-reference.${format}`;
@@ -45274,7 +45284,7 @@ test("move a formyl branch to another site on a hand-drawn benzene", async t => 
   const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
     const name = `moved-formyl-branch.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
@@ -45375,7 +45385,7 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   const fileMenu = tools.getByLabel("File",{exact:true});
   async function save(format, base = "crowded-route") {
     await fileMenu.click();
-    await chooseExportFormat(tools, format);
+    await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button",{name:`Save ${format.toUpperCase()}`,exact:true}).click()]);
     const name = `${base}.${format}`;
@@ -46912,7 +46922,7 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   await mark("u0").waitFor();
   await file.click();
-  await chooseExportFormat(tools, "mol");
+  await openFileSubmenu(tools, "Save");
   await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
   await status.getByText(/MOL and SDF cannot require saturated atoms/).waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) await reopen(format, "u0", 2);
@@ -46988,7 +46998,7 @@ test("edit additional hydrogen queries and reopen them in editable formats", asy
   await canvas.press("ControlOrMeta+Shift+z");
   await marker.getByText("H2+", { exact: true }).waitFor();
   await file.click();
-  await chooseExportFormat(tools, "cdxml");
+  await openFileSubmenu(tools, "Save");
   await tools.getByRole("button", { name: "Save CDXML", exact: true }).click();
   await status.getByText(/CDX and CDXML only support H0/).waitFor();
   for (const format of ["svg", "mol", "sdf"]) await reopen(format, "H2+", 12);
@@ -47058,7 +47068,7 @@ test("edit atom substitution counts and search for their heavy neighbours", asyn
   await canvas.press("ControlOrMeta+Shift+z");
   await markerText("s≤1").waitFor();
   await file.click();
-  await chooseExportFormat(tools, "mol");
+  await openFileSubmenu(tools, "Save");
   await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
   await status.getByText(/MOL and SDF support exact substitution counts from 0 to 5/).waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) await reopen(format, "maximum", "s≤1", 2);

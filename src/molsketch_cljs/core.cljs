@@ -2818,58 +2818,58 @@
     (set! (.-multiple input) import?)
     (.click input)))
 
+(defn- open-file-submenu! [menu]
+  (doseq [branch (array-seq (.querySelectorAll (.-parentElement menu) ".file-submenu[open]"))
+          :when (not= branch menu)]
+    (set! (.-open branch) false))
+  (set! (.-open menu) true))
+
 (defn- file-submenu [label content]
   [:details.file-submenu
-   {:on-toggle (fn [event]
-                 (let [menu (.-currentTarget event)]
-                   (when (.-open menu)
-                     (doseq [sibling (array-seq (.querySelectorAll (.-parentElement menu) ".file-submenu[open]"))
-                             :when (not= sibling menu)]
-                       (set! (.-open sibling) false)))))
-    :on-key-down (fn [event]
+   {:on-key-down (fn [event]
                    (let [menu (.-currentTarget event)
-                         target (.-target event)]
-                     (when (and (.-open menu)
-                                (or (= "Escape" (.-key event))
-                                    (and (= "ArrowLeft" (.-key event)) (not (editing-text? event))
-                                         (not= "SELECT" (.-tagName target)))))
+                         key (.-key event)]
+                     (when (and (.-open menu) (#{"Escape" "ArrowLeft"} key))
                        (.preventDefault event)
                        (.stopPropagation event)
                        (close-menu! menu))))}
    [:summary {:aria-label label
+              :on-pointer-enter (fn [event]
+                                  (when (= "mouse" (.-pointerType event))
+                                    (open-file-submenu! (.-parentElement (.-currentTarget event)))))
+              :on-click (fn [event]
+                          (.preventDefault event)
+                          (open-file-submenu! (.-parentElement (.-currentTarget event))))
               :on-key-down (fn [event]
-                             (let [menu (.-parentElement (.-currentTarget event))]
-                               (if (= "ArrowRight" (.-key event))
-                                 (do (.preventDefault event)
-                                     (.stopPropagation event)
-                                     (set! (.-open menu) true)
-                                     (some-> (.querySelector menu "button:not(:disabled)") .focus))
-                                 (open-tool-variants! event menu))))}
+                             (when (#{"ArrowRight" "ArrowDown" "Enter"} (.-key event))
+                               (.preventDefault event)
+                               (.stopPropagation event)
+                               (let [menu (.-parentElement (.-currentTarget event))]
+                                 (open-file-submenu! menu)
+                                 (some-> (.querySelector menu "button") .focus))))}
     label]
    [:div.file-submenu-actions content]])
 
+(def ^:private save-formats
+  [[:native "Editable drawing"] [:svg "SVG"] [:emf "EMF"] [:pdf "PDF…"] [:drawio "draw.io"] [:cdx "CDX"]
+   [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:rxn "RXN"] [:smiles "SMILES"]])
+
 (defn- save-submenu [{:keys [app-state] :as session}]
-  (let [{:keys [selection export-format chemdraw-stereobonds?] :or {export-format :svg}} @app-state
-        format-name (if (= export-format :drawio) "draw.io" (str/upper-case (name export-format)))
-        pdf? (= :pdf export-format)
-        save (fn [selection?]
-               (if pdf? (print! session selection?) (save! session export-format selection? chemdraw-stereobonds?)))]
-    [file-submenu "Save & export"
-     [:<>
-      [menu-action session "Save editable drawing" #(save! session :native) {:title "⌘/Ctrl-S"}]
-      [:div.toolbox-rule]
-      [menu-choice "Export format" (name export-format)
-       [["svg" "SVG"] ["emf" "EMF"] ["pdf" "PDF"] ["drawio" "draw.io"] ["cdx" "CDX"] ["cdxml" "CDXML"]
-        ["mol" "MOL"] ["sdf" "SDF"] ["rxn" "RXN"] ["smiles" "SMILES"]]
-       #(swap! app-state assoc :export-format (keyword %))]
-      (when (and (#{:cdx :cdxml} export-format) (some :tetrahedral-order (vals (:nodes (current session)))))
-        [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes in this export copy"}
-         [:input {:type "checkbox" :checked (boolean chemdraw-stereobonds?)
-                  :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
-         "Add stereobonds for ChemDraw"])
-      [menu-action session (if pdf? "Print / PDF" (str "Save " format-name)) #(save false)]
-      (when (seq selection)
-        [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]]))
+  (let [{:keys [selection chemdraw-stereobonds?]} @app-state
+        save (fn [format selection?]
+               (if (= :pdf format) (print! session selection?)
+                   (save! session format selection? chemdraw-stereobonds?)))]
+    [file-submenu "Save"
+     (for [[format label] save-formats
+           :let [full-label (case format :native "Save editable drawing" :pdf "Print / PDF" (str "Save " label))
+                 selection-label (if (= :pdf format) "Print selection / PDF" (str "Save selection as " label))]]
+       ^{:key format}
+       [:div.file-save-format
+        [menu-action session label #(save format false)
+         {:aria-label full-label :title (if (= :native format) "Save editable drawing (⌘/Ctrl-S)" full-label)}]
+        (when (and (seq selection) (not= :native format))
+          [menu-action session [tool-icons/icon :selection] #(save format true)
+           {:aria-label selection-label :title selection-label}])])]))
 
 (defn file-menu [{:keys [svg-element] :as session}]
   [toolbox-menu [tool-icons/icon :file] "file-menu"
@@ -2896,10 +2896,10 @@
       [:div.toolbox-rule]
       [file-submenu "Copy"
        [:<>
-        [menu-action session "Copy vector artwork" #(copy! session) {:title "⌘/Ctrl-C"}]
-        [menu-action session "Copy for ChemDraw" #(copy-chemdraw! session) {:title "CDXML text (⌘/Ctrl-Alt-C)"}]
-        [menu-action session "Copy for draw.io" #(copy-drawio! session)]
-        [menu-action session "Copy SMILES" #(copy-smiles! session) {:title "⌘/Ctrl-Shift-C"}]]]
+        [menu-action session "Vector artwork" #(copy! session) {:title "Copy vector artwork (⌘/Ctrl-C)"}]
+        [menu-action session "ChemDraw" #(copy-chemdraw! session) {:title "Copy CDXML text (⌘/Ctrl-Alt-C)"}]
+        [menu-action session "draw.io" #(copy-drawio! session) {:title "Copy for draw.io"}]
+        [menu-action session "SMILES" #(copy-smiles! session) {:title "Copy SMILES (⌘/Ctrl-Shift-C)"}]]]
       [save-submenu session]]
      {:aria-label "File" :title "File"
       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
@@ -3296,6 +3296,11 @@
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
+       (when (some :tetrahedral-order (vals (:nodes document)))
+         [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes when saving CDX or CDXML"}
+          [:input {:type "checkbox" :checked (boolean (:chemdraw-stereobonds? state))
+                   :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
+          "Add stereobonds for ChemDraw"])
        [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
         #(when (seq %) (depict-aromatic! session (keyword %)))]
        (when (seq (m/native-aromatic-warnings (editor/document state)))
