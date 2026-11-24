@@ -1330,30 +1330,43 @@
      :reference-box (drawing/bond-ink-box (get (drawing/bond-artwork document) reference))
      :stroke-style? true}))
 
-(defn- preview-alignment [state point]
-  (let [{:keys [base selection mode target bond atom text-items] :as draft} (:alignment state)
-        radius (pointer-radius (:view state))
-        pointed (cond
-                  (and bond (#{:horizontal :vertical} mode)) :axis
-                  (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
-                  (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
-                  (and text-items point) (text-sample-at base point)
-                  point (artwork-with-ring-interior
-                         state point (hit base point radius (complement selection/painted-svg-outline))))]
-    (if (= pointed target) state
+(defn- alignment-target [state point]
+  (let [{:keys [base mode bond atom text-items]} (:alignment state)
+        radius (pointer-radius (:view state))]
+    (cond
+      (and bond (#{:horizontal :vertical} mode)) :axis
+      (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
+      (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
+      (and text-items point) (text-sample-at base point)
+      point (artwork-with-ring-interior
+             state point (hit base point radius (complement selection/painted-svg-outline))))))
+
+(defn- preview-alignment-target [state pointed]
+  (let [{:keys [base selection mode target bond atom text-items] :as draft} (:alignment state)]
+    (if (= pointed target)
+      state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
         (assoc state :alignment
-               (if pointed
+               (if-not pointed
+                 draft
                  (try
-                   (assoc draft :preview
-                          (cond
-                            (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
-                            text-items (preview-text-size base selection text-items pointed)
-                            bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
-                            atom (arrange/atom-alignment base atom mode (second pointed))
-                            :else (arrange/alignment base selection mode #{pointed})))
-                   (catch :default error (assoc draft :error (.-message error))))
-                 draft))))))
+                   (let [preview (cond
+                                   (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
+                                   text-items (preview-text-size base selection text-items pointed)
+                                   bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
+                                   atom (arrange/atom-alignment base atom mode (second pointed))
+                                   :else (arrange/alignment base selection mode #{pointed}))]
+                     (cond-> (assoc draft :preview preview)
+                       (vector? pointed) (assoc :last-reference pointed)))
+                   (catch :default error (assoc (dissoc draft :last-reference) :error (.-message error))))))))))
+
+(defn- preview-alignment [state point]
+  (preview-alignment-target state (alignment-target state point)))
+
+(defn resume-alignment-reference [state]
+  (let [{:keys [target last-reference]} (:alignment state)]
+    (cond-> (assoc-in state [:alignment :in-toolbar?] true)
+      (and (nil? target) last-reference) (preview-alignment-target last-reference))))
 
 (defn begin-bond-alignment [state bond & [mode]]
   (-> (cancel state)
@@ -1375,8 +1388,11 @@
       state)))
 
 (defn set-alignment-mode [state mode]
-  (-> state (update :alignment #(assoc (dissoc % :target :preview :error) :mode mode))
-      (preview-alignment (pointer-position state))))
+  (let [target (get-in state [:alignment :target])
+        changed (update state :alignment #(assoc (dissoc % :target :preview :error) :mode mode))]
+    (if (and (vector? target) (not (#{:horizontal :vertical} mode)))
+      (preview-alignment-target changed target)
+      (preview-alignment changed (pointer-position state)))))
 
 (defn place-alignment [state]
   (let [{:keys [base preview bond atom mode includes-labels?]} (:alignment state)]
@@ -3625,7 +3641,7 @@
       (cond
         (:number-edit state) (assoc state :hover (numbering-target state point))
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
-        (:alignment state) (preview-alignment state point)
+        (:alignment state) (preview-alignment (update state :alignment dissoc :in-toolbar?) point)
         (:branch-edit state) (preview-branch state point modifiers)
         (:reaction-extension state) (preview-extension state point modifiers)
         (get-in state [:reaction-edit :destination-choice])
@@ -3711,7 +3727,9 @@
     (pointer-move (assoc state :view view) (view-point view pointer-offset) pointer-modifiers)))
 
 (defn repoint [state]
-  (if (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point])))
+  ;; Controls can wrap or change the footer height while a reference is held.
+  (if (or (get-in state [:alignment :in-toolbar?])
+          (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point]))))
     state
     (if-let [point (pointer-position state)]
       (pointer-move state point (:pointer-modifiers state))

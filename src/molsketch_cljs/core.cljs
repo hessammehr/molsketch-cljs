@@ -1789,7 +1789,7 @@
     (cond-> rooms (< end floor) (conj [end floor]))))
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork
-                              {:keys [compact-widths minimum-height allow-field-overlap? gap]
+                              {:keys [compact-widths minimum-height allow-field-overlap? gap top-positioned?]
                                :or {minimum-height 76 gap 6}}]
   (let [widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
@@ -1828,8 +1828,8 @@
             bottom (+ row (:height closest))
             above? (<= bottom (second field))]
         (assoc controls :left column :max-width (:width closest)
-               :top (if above? "auto" row)
-               :bottom (when above? (- canvas-height bottom))
+               :top (if (and above? (not top-positioned?)) "auto" row)
+               :bottom (when (and above? (not top-positioned?)) (- canvas-height bottom))
                :max-height (if above? (- bottom ceiling) (- floor row))))
       controls)))
 
@@ -2472,7 +2472,8 @@
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
-(defn- artwork-formatting-style [{:keys [view size]} document items width height minimum-height & [{:keys [gap avoid ink]}]]
+(defn- artwork-formatting-style [{:keys [view size]} document items width height minimum-height
+                                 & [{:keys [gap avoid ink top-positioned?]}]]
   (let [[canvas-width canvas-height] size
         screen (partial screen-ink-box view)
         [left _ right bottom :as target] (screen (arrange/bounds document items))
@@ -2485,7 +2486,8 @@
         artwork (mapv screen (inline-control-boxes document nil))
         fit (fn [boxes]
               (let [layout (clear-inline-controls size preferred [width height] target boxes
-                                                  {:minimum-height minimum-height :gap gap})]
+                                                  {:minimum-height minimum-height :gap gap
+                                                   :top-positioned? top-positioned?})]
                 (when (:max-width layout) layout)))
         layout (or (when avoid (fit (conj artwork avoid)))
                    (fit artwork)
@@ -3567,38 +3569,6 @@
        ^{:key "tools"} [tools-menu session state document compact?]
        ^{:key "shortcuts"} [shortcuts-menu]])]])
 
-(defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview includes-labels?]}]
-  [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
-                                                      (= mode :text-size) (if includes-labels? "Match text size" "Match caption size")
-                                                      (= mode :length) "Match bond length"
-                                                      bond "Orient by bond"
-                                                      atom "Align by atom"
-                                                      :else "Align to artwork")}
-   (cond
-     (= mode :stroke-style) nil
-     (= mode :text-size) (when-let [size (:text-size preview)]
-                           [:span (str (js/Number (.toFixed size 2)) " pt")])
-     (= mode :length)
-     (when-let [[before after] (:lengths preview)]
-       [:span (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
-     (or atom bond)
-     (for [[axis icon label key] (if atom
-                                 [[:y :horizontal "Same row" "H"] [:x :vertical "Same column" "V"]]
-                                 [[:horizontal :horizontal "Horizontal" "H"] [:vertical :vertical "Vertical" "V"]
-                                  [:parallel :parallel "Parallel to bond" "P"]])]
-       ^{:key axis}
-       [:button {:type "button" :aria-label label :aria-pressed (= mode axis) :title (str label " (" key ")")
-                 :on-click #(do (swap! app-state editor/set-alignment-mode axis) (some-> @svg-element .focus))}
-        [tool-icons/icon icon]])
-     :else [menu-choice "Align by" (name mode)
-      [["center" "Horizontal centres"] ["left" "Left edges"] ["right" "Right edges"]
-       ["middle" "Vertical centres"] ["top" "Top edges"] ["bottom" "Bottom edges"]]
-      #(swap! app-state editor/set-alignment-mode (keyword %))])
-   (when (#{:horizontal :vertical} mode)
-     [:button {:type "button" :title "Enter" :disabled (nil? preview)
-               :on-click #(finish-alignment! session true)} "Apply"])
-   [:button {:type "button" :title "Esc" :on-click #(finish-alignment! session false)} "Cancel"]])
-
 (defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
   [:section.reaction-panel.reaction-row {:aria-label "Define R-group"}
    [:strong name]
@@ -3645,17 +3615,73 @@
                  (when (and hover (<= rank valence) (not (some #{hover} ports))) (str " · next rank " rank))
                  (when (alternatives/ready? valence counts) " · Enter to define")))))
 
-(defonce ^:private branch-ink-cache (js/WeakMap.))
+(defonce ^:private formatting-ink-cache (js/WeakMap.))
 
-(defn- branch-control-ink [document]
-  (or (.get branch-ink-cache document)
+(defn- formatting-ink [document]
+  (or (.get formatting-ink-cache document)
       (let [strokes (keep #(drawing/bond-ink-box (drawing/bond document %)) (keys (:bonds document)))
             labels (map #(drawing/bounds document [%] []) (keys (:nodes document)))
             objects (mapcat #(drawing/object-ink-boxes document %)
                             (remove #(m/background-artwork? document %) (keys (:objects document))))
             boxes (into [] cat [strokes labels objects])]
-        (.set branch-ink-cache document boxes)
+        (.set formatting-ink-cache document boxes)
         boxes)))
+
+(def ^:private artwork-alignment-modes
+  [[:left :align-left "Left edges"] [:center :align-center "Horizontal centres"] [:right :align-right "Right edges"]
+   [:top :align-left "Top edges"] [:middle :align-center "Vertical centres"] [:bottom :align-right "Bottom edges"]])
+
+(defn- alignment-controls [{:keys [app-state] :as session}
+                           {:keys [base mode bond atom selection text-items preview includes-labels?]}]
+  (let [size-match? (= mode :text-size)
+        bond-match? (editor/bond-match-modes mode)
+        modes (cond
+                (or size-match? bond-match?) nil
+                atom [[:y :horizontal "Same row" "H"] [:x :vertical "Same column" "V"]]
+                bond [[:horizontal :horizontal "Horizontal" "H"] [:vertical :vertical "Vertical" "V"]
+                      [:parallel :parallel "Parallel to bond" "P"]]
+                :else artwork-alignment-modes)
+        label (cond (= mode :stroke-style) "Match bond stroke"
+                    size-match? (if includes-labels? "Match text size" "Match caption size")
+                    (= mode :length) "Match bond length"
+                    bond "Orient by bond"
+                    atom "Align by atom"
+                    :else "Align to artwork")
+        targets (cond bond [[:bonds bond]] atom [[:nodes atom]] size-match? text-items :else selection)
+        document (if (#{:horizontal :vertical} mode) (or (:document preview) base) base)
+        width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes))))
+        state @app-state
+        height (if (< (first (:size state)) (+ width 12)) 70 38)
+        style (artwork-formatting-style state document targets width height 38
+                                       {:ink (delay (formatting-ink document)) :top-positioned? true})
+        finish! (partial finish-alignment! session)
+        resume! (fn [_] (when (:alignment @app-state) (swap! app-state editor/resume-alignment-reference)))]
+    [:form.inline-text-editor
+     {:on-submit #(do (.preventDefault %) (finish! true))
+      :on-key-down #(when (#{"Enter" "Escape"} (.-key %))
+                      (.preventDefault %) (.stopPropagation %) (finish! (= "Enter" (.-key %))))}
+     [:div.inline-text-tools.alignment-tools {:style style
+                                              :on-pointer-enter resume! :on-focus resume!
+                                              :on-click #(focus-inline-button! app-state :alignment %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label label}
+       (for [[axis icon title key] modes]
+         ^{:key axis}
+         [:button {:type "button" :aria-label title :aria-pressed (= mode axis)
+                   :title (if key (str title " · " key) title)
+                   :on-click #(swap! app-state (fn [state]
+                                                 (editor/set-alignment-mode (editor/resume-alignment-reference state) axis)))}
+          (if (#{:top :middle :bottom} axis)
+            [:span {:style {:transform "rotate(90deg)"}} (tool-icons/icon icon)]
+            (tool-icons/icon icon))])
+       (when size-match?
+         (when-let [size (:text-size preview)]
+           [:output.alignment-measure (str (js/Number (.toFixed size 2)) " pt")]))
+       (when-let [[before after] (:lengths preview)]
+         [:output.alignment-measure (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
+       [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
+        (tool-icons/icon :apply)]]]]))
 
 (defn- branch-aiming-area [{:keys [view size]} base {:keys [fixed moving]}]
   (let [[width height] size
@@ -3681,7 +3707,7 @@
         style (artwork-formatting-style state document
                                        (when side [[:nodes (:fixed side)] [:nodes (:moving side)]]) width height 38
                                        {:avoid (when (and rotate? side) (branch-aiming-area state base side))
-                                        :ink (delay (branch-control-ink document))})
+                                        :ink (delay (formatting-ink document))})
         label (case operation
                 :flip-alkene "Flip alkene geometry"
                 :reflect "Reflect branch"
@@ -4783,6 +4809,7 @@
           :reflect [reflection-controls session state draft]
           [transform-editor session draft]))
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
+      (when alignment [alignment-controls session alignment])
       (when branch [branch-controls session branch])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
@@ -4827,9 +4854,8 @@
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when-not (or (:reaction-edit state) (:structure-search state))
        [editor-footer (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
-        (when-not (or inspector? (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
-          (cond alignment [alignment-controls session alignment]
-                (not branch) [active-tool-controls session state]))
+        (when-not (or inspector? alignment branch (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
+          [active-tool-controls session state])
         [:span {:role "status"}
          (or (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))

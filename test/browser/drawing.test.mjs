@@ -16430,6 +16430,83 @@ test("lasso a sparse SVG diagram without selecting the chemistry in its transpar
     "c1ccccc1>>C1CCCCC1");
 });
 
+test("change the alignment axis from a floating toolbar while keeping a stationary product reference", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } =
+    await drawing(t, { viewport: { width: 320, height: 500 } });
+  const first = [88, 123], fixed = [231, 254], blank = [299, 365];
+  await tool("Benzene");
+  await click(...first);
+  await tool("5-ring");
+  await click(...fixed);
+  await countBonds(11);
+  await tool("Arrow");
+  await drag(first, fixed);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const guide = canvas.locator("[data-alignment-guide]");
+  const bar = page.getByRole("toolbar", { name: "Align to artwork", exact: true });
+  const choice = name => bar.getByRole("button", { name, exact: true });
+  const file = tools.getByLabel("File", { exact: true });
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const shaftBefore = await shaft.getAttribute("d");
+  async function open() {
+    await click(...first);
+    await page.mouse.click(...await point(first), { button: "right" });
+    await page.getByRole("menuitem", { name: "Align to artwork…", exact: true }).click();
+    await bar.waitFor();
+  }
+  await open();
+  const strip = await bar.boundingBox();
+  assert.ok(strip.height <= 32 && strip.x >= 0 && strip.x + strip.width <= 320);
+  await page.mouse.move(...await point(fixed));
+  await guide.waitFor({ state: "attached" });
+  const shiftedX = await lineGeometry(canvas);
+  assert.notDeepEqual(shiftedX.slice(0, 9), original.slice(0, 9));
+  assert.deepEqual(shiftedX.slice(-5), original.slice(-5));
+  await page.mouse.move(...await point(blank));
+  await guide.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await choice("Vertical centres").hover();
+  await guide.waitFor({ state: "attached" });
+  await choice("Vertical centres").click();
+  await page.waitForFunction(() => {
+    const guide = document.querySelector("[data-alignment-guide]");
+    return guide && guide.y1.baseVal.value === guide.y2.baseVal.value;
+  });
+  const shiftedY = await lineGeometry(canvas);
+  assert.deepEqual(shiftedY.slice(-5), original.slice(-5));
+  assert.notEqual(await shaft.getAttribute("d"), shaftBefore);
+  const bounds = await paintedRingBoxes(canvas, [[0, 6], [6, 11]]);
+  near((bounds[0][1] + bounds[0][3]) / 2, (bounds[1][1] + bounds[1][3]) / 2, 0.001);
+  await screenshot(page, "floating-alignment-preview.png");
+  await page.setViewportSize({ width: 320, height: 488 });
+  await guide.waitFor({ state: "attached" });
+  assert.equal(await choice("Vertical centres").evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press("Enter");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), shiftedY);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), shiftedY);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "floating-alignment", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    const rings = await paintedRingBoxes(canvas, [[0, 6], [6, 11]]);
+    near((rings[0][1] + rings[0][3]) / 2, (rings[1][1] + rings[1][3]) / 2, 0.002);
+    const identity = await saveChainFixture(page, tools, "floating-alignment", "smiles");
+    assert.equal(identity.buffer.toString().trim(), "c1ccccc1>>C1CCCC1");
+  }
+});
+
 test("align a caption to a stationary ring from its centre or edge", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
@@ -16449,7 +16526,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   const originalX = await captionX();
   const originalBonds = await lineGeometry(canvas);
   const guide = canvas.locator("[data-alignment-guide]");
-  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const controls = page.getByRole("toolbar", { name: "Align to artwork" });
   const ringCentre = await point([460, 260]);
   const ringEdge = await lineEnd(canvas, 0, 1);
   const begin = async () => {
@@ -16460,7 +16537,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   };
 
   await begin();
-  await controls.getByLabel("Align by").selectOption("left");
+  await controls.getByRole("button", { name: "Left edges", exact: true }).click();
   await page.mouse.move(...ringCentre);
   await guide.waitFor({ state: "attached" });
   const leftGuide = Number(await guide.getAttribute("x1"));
@@ -16560,13 +16637,13 @@ test("align a wedge to the painted edge of a padded graphic beside a linked reac
   const ink = [panelBox[0] + 4, ringCentre[1]];
   const padding = await point([290, 300]);
   await tool("Select");
-  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const controls = page.getByRole("toolbar", { name: "Align to artwork" });
   const guide = canvas.locator("[data-alignment-guide]");
   const begin = async () => {
     await page.mouse.dblclick(original[0] + original[2] / 2, original[1] + original[3] / 2);
     await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection").selectOption("align-to");
-    await controls.getByLabel("Align by").selectOption("left");
+    await controls.getByRole("button", { name: "Left edges", exact: true }).click();
   };
   await begin();
   await page.mouse.move(...ringCentre);
@@ -16676,7 +16753,7 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
   const originalTail = await tail();
   const leftRing = await lineEnd(canvas, 0, 1);
   const rightRing = await lineEnd(canvas, 6, 1);
-  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const controls = page.getByRole("toolbar", { name: "Align to artwork" });
   const guide = canvas.locator("[data-alignment-guide]");
   async function begin() {
     await page.mouse.dblclick(...await point(carbon));
@@ -16695,12 +16772,12 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
   assert.notDeepEqual(aligned.lines, original.lines);
   await screenshot(page, "align-mechanism-preview.png");
 
-  await controls.getByLabel("Align by").selectOption("middle");
+  await controls.getByRole("button", { name: "Vertical centres", exact: true }).click();
   await page.mouse.move(...rightRing);
   await page.getByRole("status").getByText("Leave more space between the attached mechanism arrow ends",
     { exact: true }).waitFor();
   assert.deepEqual(await geometry(), original);
-  await controls.getByLabel("Align by").selectOption("center");
+  await controls.getByRole("button", { name: "Horizontal centres", exact: true }).click();
   await page.mouse.move(...leftRing);
   await guide.waitFor({ state: "attached" });
   assert.deepEqual(await geometry(), aligned);
@@ -16820,11 +16897,11 @@ test("space and align linked arrows with their own conditions", async t => {
   assert.deepEqual(await positions(), spaced);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("svg", "spaced-reaction-captions");
 
-  const controls = page.getByRole("group", { name: "Align to artwork" });
+  const controls = page.getByRole("toolbar", { name: "Align to artwork" });
   const align = async () => {
     await page.mouse.click(...await middle(1));
     await choose("align-to");
-    await controls.getByLabel("Align by").selectOption("top");
+    await controls.getByRole("button", { name: "Top edges", exact: true }).click();
     await page.mouse.move(...await middle(0));
     await canvas.locator("[data-alignment-guide]").waitFor({ state: "attached" });
   };
@@ -16863,7 +16940,7 @@ test("align specific atoms in a linked reaction while keeping both molecules rig
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
-  const controls = page.getByRole("group", { name: "Align by atom" });
+  const controls = page.getByRole("toolbar", { name: "Align by atom" });
   const guide = canvas.locator("[data-alignment-guide]");
   const source = canvas.locator("[data-atom-alignment-source]");
   const reference = canvas.locator("[data-atom-alignment-reference]");
@@ -17003,7 +17080,7 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   };
   const anchor = await mid(2);
   const target = await mid(10);
-  const controls = page.getByRole("group", { name: "Match bond length" });
+  const controls = page.getByRole("toolbar", { name: "Match bond length" });
   const reference = canvas.locator("[data-bond-length-reference]");
   const open = async () => {
     await page.mouse.click(...anchor, { button: "right" });
@@ -17380,7 +17457,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "matched-bond-stroke", format);
-  const controls = page.getByRole("group", { name: "Match bond stroke" });
+  const controls = page.getByRole("toolbar", { name: "Match bond stroke" });
   const markedSample = canvas.locator("[data-bond-style-reference]");
   const middle = bond => bond.locator("line").first().evaluate(line => {
     const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
@@ -17531,7 +17608,7 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   const bonds = canvas.locator("[data-bond]");
-  const controls = page.getByRole("group", { name: "Orient by bond" });
+  const controls = page.getByRole("toolbar", { name: "Orient by bond" });
   const guide = canvas.locator("[data-alignment-guide]");
   const reference = canvas.locator("[data-orientation-reference]");
   const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
