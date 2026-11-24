@@ -270,25 +270,37 @@
         :when (some (fn [mark] (some #(drawing/ink-contact? mark %) regions)) paint)]
     id))
 
+(defn- contact-atom [{[kind id] :item}]
+  (when (= kind :nodes) id))
+
+(defn- electron-anchor? [{:keys [pair-id electron-id]}]
+  (or pair-id electron-id))
+
 (defn obstructions
   ([document arrow] (obstructions document arrow nil nil))
   ([document {:keys [anchors] :as arrow} candidates base]
-   (when (and (:from anchors) (:to anchors))
-     (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
-           atoms (if candidates (:nodes candidates) (keys (:nodes document)))
-           bonds (if candidates (:bonds candidates) (keys (:bonds document)))
-           ;; Direct atom contacts clip against their labels. Electron contacts clear the dots first.
-           attached (into #{} (keep (fn [{[kind id] :item :keys [pair-id electron-id]}]
-                                     (when (and (= kind :nodes) (not (or pair-id electron-id))) id)))
-                          (vals anchors))
-           participants (when (seq bonds) (drawing/arrow-participant-atoms document anchors))
-           objects (if candidates
-                     (artwork-obstructions document paint (:objects candidates))
-                     (drawing/foreground-artwork-contact document paint))]
-       (into #{} (concat (map #(vector :objects %) objects)
-                         (map #(vector :nodes %) (drawing/atom-label-contact document paint attached atoms))
-                         (map #(vector :charges %) (charge-obstructions document paint atoms))
-                         (map #(vector :bonds %) (drawing/bond-ink-contact document paint participants bonds base))))))))
+   (let [complete? (and (:from anchors) (:to anchors))
+         sites (vals anchors)
+         electrons (into #{} (comp (filter electron-anchor?) (keep contact-atom)) sites)
+         ;; A free end may cross the rest of the drawing. Its electron attachment still needs label clearance.
+         atoms (cond complete? (if candidates (:nodes candidates) (keys (:nodes document)))
+                     candidates (set/intersection electrons (:nodes candidates))
+                     :else electrons)]
+     (when (or complete? (seq atoms))
+       (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
+             direct (into #{} (comp (keep contact-atom) (remove electrons)) sites)
+             labels (drawing/atom-label-contact document paint direct atoms)
+             charges (charge-obstructions document paint atoms)
+             ink (into (into #{} (map #(vector :nodes %)) labels) (map #(vector :charges %)) charges)]
+         (if complete?
+           (let [bonds (if candidates (:bonds candidates) (keys (:bonds document)))
+                 participants (when (seq bonds) (drawing/arrow-participant-atoms document anchors))
+                 objects (if candidates
+                           (artwork-obstructions document paint (:objects candidates))
+                           (drawing/foreground-artwork-contact document paint))]
+             (into (into ink (map #(vector :objects %)) objects)
+                   (map #(vector :bonds %)) (drawing/bond-ink-contact document paint participants bonds base)))
+           ink))))))
 
 (defn obstruction-description [items]
   (let [kinds (set (map first items))]
@@ -318,7 +330,7 @@
     (let [changed (delay (changed-obstruction-items before after))]
       (doseq [[id original] (:objects before)
               :let [arrow (get-in after [:objects id])]
-              :when (and (get-in arrow [:anchors :from]) (get-in arrow [:anchors :to]))]
+              :when (seq (:anchors arrow))]
         (if (= original arrow)
           (let [candidates @changed]
             (when-let [hits (not-empty (obstructions after arrow candidates before))]
@@ -337,9 +349,8 @@
 (defn crosses-contact-label? [document arrow contacts]
   (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))]
     (some (fn [{:keys [anchor]}]
-            (let [[kind id] (:item anchor)]
-              (when-let [box (when (= :nodes kind) (atom-label-box document id))]
-                (some #(drawing/ink-contact? % {:box box}) paint))))
+            (when-let [box (atom-label-box document (contact-atom anchor))]
+              (some #(drawing/ink-contact? % {:box box}) paint)))
           contacts)))
 
 (defn- clearance-style [document arrow]
@@ -586,16 +597,18 @@
          (let [style (drawing/style after arrow)
                previous (appearance-contacts before arrow)
                current (appearance-contacts after arrow)
+               moved-marks (when require-mark-clearance? (moved-mark-contacts previous current))
+               _ (when (and (seq moved-marks)
+                            (<= (v/distance (get-in current [:from :point] from)
+                                            (get-in current [:to :point] to))
+                                (:line-width (clearance-style after arrow))))
+                   (throw (clearance-error id)))
                start (or (reclip-end before after arrow :from (previous :from) (current :from)) from)
                end (or (reclip-end before after arrow :to (previous :to) (current :to)) to)
                reclipped (cond
                            (= [from to] [start end]) arrow
                            (clear-span? from to start end (:line-width style)) (m/fit-arrow-ends arrow [start end])
-                           require-mark-clearance?
-                           (let [contacts (moved-mark-contacts previous current)]
-                             (if (seq contacts)
-                               (or (fit-ends after arrow contacts) (throw (clearance-error id)))
-                               arrow))
+                           (seq moved-marks) (or (fit-ends after arrow moved-marks) (throw (clearance-error id)))
                            :else arrow)
                covered (covered-bond-ends after previous current)
                exposed (into (array-map)

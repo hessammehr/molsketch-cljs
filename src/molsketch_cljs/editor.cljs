@@ -3003,12 +3003,11 @@
 
 (defn- alternative-bends [bend]
   (let [magnitude (abs bend)
-        side (if (neg? bend) -1 1)]
+        side (if (neg? bend) -1 1)
+        nearby (filter #(<= 0 % 60) (map #(+ magnitude %) [-8 8 -16 16 -24 24]))]
     (remove #{bend}
             (distinct (cons (- bend)
-                       (for [change [-8 8 -16 16 -24 24]
-                             :let [amount (+ magnitude change)]
-                             :when (<= 0 amount 60)
+                       (for [amount (concat nearby [50 60])
                              direction [side (- side)]]
                          (* amount direction)))))))
 

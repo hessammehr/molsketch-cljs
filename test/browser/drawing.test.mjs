@@ -28856,6 +28856,123 @@ test("attach a mechanism arrow to an exposed dot when artwork covers the lone-pa
   }
 });
 
+test("keep the label clear when a mechanism arrow has one attached end", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [376, 268], aimed = [566, 286];
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const guide = canvas.locator("[data-curve-contact]");
+  const label = canvas.getByText("OH", { exact: true });
+  const save = format => saveChainFixture(page, tools, "single-attached-label-clearance", format);
+  const path = () => shaft.getAttribute("d");
+  const status = page.getByRole("status");
+  const handle = tag => canvas.locator(`[data-arrow-handle=":${tag}"]`).evaluate(dot => {
+    const p = new DOMPoint(dot.cx.baseVal.value, dot.cy.baseVal.value).matrixTransform(dot.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const onShaft = fraction => shaft.evaluate((path, fraction) => {
+    const p = path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const crossesLabel = async () => shaft.evaluate((path, { x, y, width, height }) => {
+    const length = path.getTotalLength();
+    for (let distance = 0; distance < length; distance += 0.2) {
+      const p = path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
+      if (p.x > x + 0.75 && p.x < x + width - 0.75 && p.y > y + 0.75 && p.y < y + height - 0.75) return true;
+    }
+    return false;
+  }, await label.boundingBox());
+  const expectLabelState = async overlaps => assert.equal(await crossesLabel(), overlaps);
+  const awaitPath = value => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, value);
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await countBonds(1);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await label.waitFor();
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(donor, [donor[0], donor[1] - 44]);
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  await pair.waitFor();
+  const source = await pair.evaluate(mark => {
+    const box = mark.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const freeTip = await point(aimed);
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...source);
+  await canvas.locator('[data-curve-start="lone-pair"]').waitFor();
+  const begin = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...freeTip, { steps: 5 });
+    await guide.waitFor({ state: "attached" });
+    await shaft.waitFor();
+  };
+  await begin();
+  await expectLabelState(false);
+  const initial = await path();
+  await page.keyboard.down("Control");
+  await guide.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await guide.waitFor({ state: "attached" });
+  await awaitPath(initial);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await shaft.waitFor({ state: "detached" });
+  await begin();
+  await page.mouse.up();
+  await guide.waitFor({ state: "detached" });
+  await awaitPath(initial);
+  await tool("Select");
+  await page.mouse.click(...await onShaft(0.5));
+  const from = await handle("from");
+  const fixedTip = await handle("to");
+  fixedTip.forEach((coordinate, i) => near(coordinate, freeTip[i], 0.1));
+  const bend = await handle("bend");
+  const covered = [bend[0], (await label.boundingBox()).y + 72];
+  await page.mouse.move(...bend);
+  await page.mouse.down();
+  await page.mouse.move(...covered, { steps: 7 });
+  const error = status.getByText(/Arrow would cross an atom label/);
+  await error.waitFor();
+  await awaitPath(initial);
+  await page.keyboard.down("Control");
+  await error.waitFor({ state: "detached" });
+  await expectLabelState(true);
+  await page.keyboard.up("Control");
+  await error.waitFor();
+  await awaitPath(initial);
+  await page.mouse.move(bend[0], bend[1] - 13, { steps: 4 });
+  await error.waitFor({ state: "detached" });
+  await expectLabelState(false);
+  const reshaped = await path();
+  assert.notEqual(reshaped, initial);
+  await page.mouse.up();
+  await awaitPath(reshaped);
+  assert.deepEqual(await handle("from"), from);
+  assert.deepEqual(await handle("to"), fixedTip);
+  await canvas.press("ControlOrMeta+z");
+  await awaitPath(initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await awaitPath(reshaped);
+  await screenshot(page, "single-attached-label-clearance.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await expectLabelState(false);
+    const xml = (await save("cdxml")).buffer.toString();
+    assert.match(xml, /molsketch\/arrow-anchor\/from\//);
+    assert.doesNotMatch(xml, /molsketch\/arrow-anchor\/to\//);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CO");
+  }
+});
+
 test("nudge a selected lone pair while keeping its mechanism arrow attached", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];

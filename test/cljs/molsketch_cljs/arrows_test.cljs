@@ -44,6 +44,22 @@
     (is (nil? (mechanism-arrows/mark-at covered [10 10] 2.5 true)))
     (is (nil? (mechanism-arrows/mark-at covered rim 2.5 false)))))
 
+(deftest a-free-tip-keeps-clear-of-its-electron-attachment-label
+  (let [donor {:pos [0 0] :elem :O
+               :chemical-symbols [{:symbol :lone-pair :pair-id 1 :offset [-9 0]}]}
+        arrow {:kind :arrow :from [-9 0] :to [42 0]
+               :anchors {:from {:item [:nodes 1] :pair-id 1}}}
+        document (assoc m/blank :nodes {1 donor 2 {:pos [22 0] :elem :O}} :objects {3 arrow})
+        clear (assoc-in document [:objects 3] (assoc arrow :from [-9 -16] :to [42 -16]))
+        both (assoc-in arrow [:anchors :to] {:item [:nodes 2]})]
+    (is (= #{[:nodes 1]} (mechanism-arrows/obstructions document arrow)))
+    (is (= #{[:nodes 1]} (mechanism-arrows/obstructions document both)))
+    (is (empty? (mechanism-arrows/obstructions document arrow {:nodes #{2}} document)))
+    (is (empty? (mechanism-arrows/obstructions document (dissoc arrow :anchors))))
+    (is (thrown-with-msg? js/Error #"cross an atom label"
+                          (mechanism-arrows/check-arrow-clearance clear document)))
+    (is (nil? (mechanism-arrows/check-arrow-clearance document (assoc-in document [:nodes 2 :pos] [26 0]))))))
+
 (deftest arrow-presets-keep-chemical-direction-when-changing-to-retrosynthesis
   (let [arrow (assoc (editor/arrow-draft :normal [72 80] [170 80])
                      :control [96 65] :control2 [145 63] :line-type :dash :style {:color "#1F8688"})
