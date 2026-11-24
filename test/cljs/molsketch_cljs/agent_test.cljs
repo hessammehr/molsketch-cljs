@@ -19,6 +19,7 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]
@@ -26,6 +27,32 @@
 
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
+
+(deftest exact-artwork-size-preserves-a-grouped-reflected-frame
+  (let [[artwork] (svg-artwork/from-source
+                    "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10'/></svg>")
+        artwork (assoc artwork :center [120 100] :major [117 104] :minor [123 104])
+        target [:objects 50]
+        source (assoc-in ethanol target artwork)
+        [source selection] (m/group-items source (m/all-items source))
+        context {:document source :selection selection :ids {}}
+        command {:op "resize-artwork" :id 50 :width 30 :height 20}
+        result (agent/execute context command)
+        expected (assoc-in source target (assoc artwork :major [111 112] :minor [126 108]))
+        opened (editor/begin-artwork-size (assoc (editor/create source) :selection selection) target)
+        draft (-> opened editor/toggle-artwork-proportions
+                  (editor/preview-transform-edit :width "30")
+                  (editor/preview-transform-edit :height "20"))
+        committed (editor/dismiss-item-edit draft :transform-edit)]
+    (is (= expected (:document result) (editor/document draft)))
+    (is (= selection (:selection result)))
+    (is (= result (agent/execute result command)))
+    (is (= source (editor/document (editor/cancel draft))))
+    (is (= expected (editor/document committed)))
+    (is (= selection (:selection committed)))
+    (is (empty? (get-in (editor/apply-transform-edit opened) [:history :past])))
+    (is (thrown-with-msg? js/Error #"Artwork dimensions must be positive"
+                          (agent/execute context (assoc command :width 0))))))
 
 (deftest format-bonds-applies-each-choice-to-its-matching-strokes
   (let [nodes (into {} (for [id (range 1 17)] [id {:pos [(* 14 id) 0]}]))

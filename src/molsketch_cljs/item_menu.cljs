@@ -572,6 +572,10 @@
                  "Unlink reaction condition"])]
        :math-formula [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
                                 :on-click #(choose! session #{target} edit! true)} "Edit formula…"]
+       (:svg-artwork :raster-artwork)
+       [:button {:type "button" :role "menuitem" :auto-focus (not multiple?) :title "Enter"
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-artwork-size target)) true)}
+        "Size artwork…"]
        nil)
      (when selected?
        [:button {:type "button" :role "menuitem"
@@ -593,7 +597,7 @@
                                        (fn [] (swap! app-state editor/arrange-selection :layer direction)) false)}
           label]))
      (when (and (not repeat?) (or multiple? (not basic?)))
-       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (#{:text :shape :math-formula} kind)))
+       [:button {:type "button" :role "menuitem" :auto-focus (not (or multiple? basic? (#{:text :shape :math-formula :svg-artwork :raster-artwork} kind)))
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
                                    :math-formula "formula" "item"))])]))

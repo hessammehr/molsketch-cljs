@@ -15,6 +15,7 @@
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.agent-panel :as agent-panel]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.item-menu :as item-menu]
@@ -646,6 +647,7 @@
       (swap! app-state editor/begin-repeat items)
       (editor/arrow-item? document target) (swap! app-state editor/begin-arrow-edit (second target))
       formula (swap! app-state editor/begin-math-edit nil formula)
+      (artwork/graphic? (get-in document target)) (swap! app-state editor/begin-artwork-size target)
       caption (let [point (editor/pointer-position state)
                     at-caption? (and point (= [:objects caption] (editor/target state point)))]
                 (swap! app-state editor/begin-caption (when at-caption? point) caption))
@@ -1406,9 +1408,12 @@
         editing-bonds (or (get-in state [:bond-edit :ids]) (some-> (get-in state [:bond-edit :id]) vector))
         editing-arrow (get-in state [:arrow-edit :id])
         editing-repeat (:repeat-edit state)
+        editing-artwork (when (= :artwork-size (get-in state [:transform-edit :kind]))
+                          (get-in state [:transform-edit :selection]))
         selected (cond
                    editing-arrow #{[:objects editing-arrow]}
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
+                   editing-artwork editing-artwork
                    editing-repeat #{}
                    :else
                    (when-not (or bridge? erase? painting-element? painting-bond? menu-target branch-preview? drop-join? (:math-edit state)
@@ -1416,9 +1421,9 @@
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
-        exact-transform? (= :transform (get-in state [:transform-edit :kind]))
+        exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
         frame (when-not (or (seq editing-bonds) editing-arrow editing-repeat (:math-edit state) branch-preview?)
-                (when-let [frame (editor/selection-frame state)]
+                (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
@@ -4609,24 +4614,36 @@
       (when issue [:p.atom-error {:role "alert"} issue])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
-                         {:keys [base selection fields focus-field preview error error-field obstacles allow-overlap?]}]
-  (let [overlap? (or (seq obstacles) allow-overlap?)
-        height (+ 66 (if error 48 0) (if overlap? 24 0))
-        style (artwork-formatting-style @app-state base selection 296 height 66)
+                         {:keys [kind base selection fields focus-field preview error error-field obstacles allow-overlap? ratio]}]
+  (let [state @app-state
+        sizing? (= :artwork-size kind)
+        overlap? (or (seq obstacles) allow-overlap?)
+        control-height (if sizing? (if (< (first (:size state)) 240) 70 40) 66)
+        height (+ control-height (if error 48 0) (if overlap? 24 0))
+        style (artwork-formatting-style state base selection (if sizing? 264 296) height control-height)
+        controls (if sizing? [[:width "Width (pt)" "W"] [:height "Height (pt)" "H"]]
+                     [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
+                      [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]])
         finish! (partial finish-transform! session)]
-    [:form.inline-text-editor (floating-edit-form "Transform selection" finish!)
+    [:form.inline-text-editor (floating-edit-form (if sizing? "Size artwork" "Transform selection") finish!)
      [:div.inline-text-tools.exact-transform-tools
       {:style style :on-click #(focus-inline-button! app-state :transform-edit %)}
-      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Exact transform"}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label (if sizing? "Artwork dimensions" "Exact transform")}
        [:div.exact-transform-fields
-        (for [[field label symbol] [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
-                                    [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]]]
+        (for [[field label symbol] controls]
           ^{:key field}
           [:label {:title label}
            [:span {:aria-hidden true} symbol]
            [:input {:type "number" :step "any" :input-mode "decimal" :aria-label label
                     :value (fields field) :auto-focus (= field focus-field) :aria-invalid (= error-field field)
                     :on-change #(swap! app-state editor/preview-transform-edit field (.. % -target -value))}]])]
+       (when sizing?
+         [:<>
+          [:span.artwork-size-unit {:aria-hidden true} "pt"]
+          [:button {:type "button" :aria-label "Constrain proportions" :aria-pressed (boolean ratio)
+                    :title (if ratio "Unlock proportions" "Lock proportions")
+                    :on-click #(swap! app-state editor/toggle-artwork-proportions)}
+           (tool-icons/icon (if ratio :lock :unlock))]])
        [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
@@ -4735,7 +4752,10 @@
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
-        compact-inline? (and (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
+        transform-kind (get-in state [:transform-edit :kind])
+        compact-inline? (and (or (= :artwork-size transform-kind)
+                                 (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
+                             (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
@@ -4753,8 +4773,8 @@
         destination-choice (:destination-choice reaction)
         placement (:reaction-extension state)
         picking-participant? (boolean (:target placement))
-        spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
-        exact-transform? (= :transform (get-in state [:transform-edit :kind]))
+        spacing (when (= :spacing transform-kind) (:transform-edit state))
+        exact-transform? (#{:transform :artwork-size} transform-kind)
         floating-transform? (or exact-transform? spacing)
         inspector? (or (:style-edit state) (and (not floating-transform?) (:transform-edit state)))
         {:keys [x y zoom]} (:view state)

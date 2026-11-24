@@ -250,6 +250,8 @@ Right-click an atom or bond and choose **SDF data…** to give its record a titl
 
 Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
 
+Press **Enter** over an embedded graphic or right-click and choose **Size artwork…** to set its width and height in points. The lock keeps the current proportions. The preview keeps the centre and rotation fixed. Press **Enter** to apply or **Esc** to cancel.
+
 Open, import or drop a PDF to place its pages side by side as SVG artwork at their physical sizes. When the clipboard offers a PDF and a bitmap preview, paste uses the PDF and can fall back to the preview. PDF paths stay vector in SVG exports, and text uses available fonts. PDF links, annotations and hidden text are omitted. The headless agent accepts PDF through `--input`.
 
 Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.

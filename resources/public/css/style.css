@@ -244,6 +244,7 @@
 :where(.molsketch-editor) .exact-transform-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 120px; min-width: 0; gap: 3px 5px; }
 :where(.molsketch-editor) .exact-transform-fields label { display: grid; grid-template-columns: 1em minmax(0, 1fr); align-items: center; gap: 3px; color: #526865; }
 :where(.molsketch-editor) .exact-transform-fields input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 27px; padding: 3px; border: 1px solid #cdd6d2; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+:where(.molsketch-editor) .artwork-size-unit { padding-inline: 2px; color: #526865; }
 :where(.molsketch-editor) .exact-transform-tools :is(.atom-error, .transform-overlap) { margin: 4px; }
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .brush-preview { width: 21px; height: 14px; }
 :where(.molsketch-editor) :is(.bond-strokes, .arrow-edit-options) { padding: 4px 0 0; margin-top: 3px; border-top: 1px solid #e1e8e5; }
@@ -336,6 +337,7 @@
 :where(.molsketch-editor) .structure-dialog > div { display: flex; justify-content: flex-end; gap: 8px; }
 :where(.molsketch-editor) > footer { position: relative; flex: none; background: inherit; }
 :where(.molsketch-editor) .editor-footer-content { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 27px; padding: 4px 9px; font-size: 13px; line-height: 18px; color: #52605c; border-top: 1px solid #dce2de; }
+:where(.molsketch-editor) .editor-footer-content > [role=status] { max-height: 2lh; overflow-y: auto; overscroll-behavior: contain; }
 :where(.molsketch-editor) > footer[data-captured] > .editor-footer-content { position: absolute; inset-inline: 0; bottom: 0; min-height: 100%; align-content: start; background: inherit; pointer-events: none; z-index: 1; }
 :where(.molsketch-editor) .review-aromatic { font: inherit; color: #254e4b; padding: 1px 7px; border: 1px solid #bccac2; border-radius: 4px; background: #f0f4f1; cursor: pointer; }
 :where(.molsketch-editor) .review-aromatic:hover { background: #e1eae5; }

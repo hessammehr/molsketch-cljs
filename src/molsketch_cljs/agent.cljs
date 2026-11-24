@@ -398,6 +398,7 @@
    "remove-linker" [:atom :fixed :id :allow-overlap]
    "flip-alkene" [:bond :fixed :allow-overlap]
    "transform" [:items :at :angle :factor :allow-overlap]
+   "resize-artwork" [:id :width :height :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "reverse-reaction" [:scheme] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap :snap-angle]
@@ -945,6 +946,11 @@
                     (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                     (update context :document arrange/transform selection {:at at :angle angle :factor factor
                                                                             :allow-overlap? allow-overlap?}))
+      "resize-artwork" (let [id (reference context :objects id)
+                             size [(finite-number (:width command) "Width") (finite-number (:height command) "Height")]
+                             allow-overlap? (:allow-overlap command false)]
+                         (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                         (update context :document arrange/resize-artwork id size {:allow-overlap? allow-overlap?}))
       "duplicate" (let [[document selection] (arrange/duplicate document (targets context command)
                                                                 (point (:offset command (vec (repeat 2 (get-in document [:style :bond-length]))))))]
                     (assoc context :document document :selection selection))

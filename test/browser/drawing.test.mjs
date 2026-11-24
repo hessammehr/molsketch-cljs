@@ -598,6 +598,162 @@ test("save transparent ChemDraw artwork beside editable chemistry", async t => {
   assert.equal(await artwork.locator("text").count(), 6);
 });
 
+test("set the dimensions of rotated vector and raster artwork beside a two-step route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  for (const [name, x] of [["Benzene", 180], ["Ring", 530], ["5-ring", 920]]) {
+    await tool(name);
+    await click(x, 345);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([180, 345], [530, 345]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([530, 345], [920, 345]);
+  const ink = await lineGeometry(canvas);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]:not([data-svg-artwork] *)');
+  const paths = await shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect x="20" y="12" width="80" height="36" rx="4" fill="#2D7378"/><path d="M29 39 L51 24 68 34 91 19" fill="none" stroke="#fff" stroke-width="2"/></svg>';
+  const imageData = await page.evaluateHandle(svg => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([svg], "inset-chart.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, svg);
+  await tool("Select");
+  const [cx, cy] = await point([356, 154]);
+  await canvas.dispatchEvent("drop", { dataTransfer: imageData, clientX: cx, clientY: cy });
+  const diagram = canvas.locator("[data-svg-artwork]");
+  await diagram.waitFor();
+  await canvas.press("Shift+d");
+  const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  await transform.getByRole("spinbutton", { name: "Rotation (°)", exact: true }).fill("30");
+  await transform.getByRole("button", { name: "Apply", exact: true }).click();
+  await transform.waitFor({ state: "detached" });
+  const size = page.getByRole("dialog", { name: "Size artwork", exact: true });
+  const width = size.getByRole("spinbutton", { name: "Width (pt)", exact: true });
+  const height = size.getByRole("spinbutton", { name: "Height (pt)", exact: true });
+  const proportions = size.getByRole("button", { name: "Constrain proportions", exact: true });
+  const apply = size.getByRole("button", { name: "Apply", exact: true });
+  const geometry = () => diagram.evaluate(element => {
+    const matrix = element.transform.baseVal.getItem(0).matrix;
+    const svg = element.firstElementChild;
+    const w = svg.width.baseVal.value;
+    const h = svg.height.baseVal.value;
+    const center = new DOMPoint(w / 2, h / 2).matrixTransform(matrix);
+    return { width: Math.hypot(matrix.a, matrix.b) * w, height: Math.hypot(matrix.c, matrix.d) * h,
+      center: [center.x, center.y], angle: Math.atan2(matrix.b, matrix.a) * 180 / Math.PI };
+  });
+  const before = await geometry();
+  near(before.angle, -30, 0.001);
+  async function editDiagram() {
+    const mark = await diagram.locator("rect").boundingBox();
+    await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+    await canvas.press("Enter");
+    await size.waitFor();
+    await width.waitFor();
+  }
+  const checkPlacement = async (w, h) => {
+    const placed = await geometry();
+    near(placed.width, w, 0.0001);
+    near(placed.height, h, 0.0001);
+    near(placed.angle, before.angle, 0.0001);
+    placed.center.forEach((pos, axis) => near(pos, before.center[axis], 0.0001));
+  };
+  await editDiagram();
+  assert.equal(await width.inputValue(), "90");
+  assert.equal(await height.inputValue(), "45");
+  assert.equal(await proportions.getAttribute("aria-pressed"), "true");
+  await width.fill("120");
+  await height.and(size.locator('input[value="60"]')).waitFor();
+  await checkPlacement(120, 60);
+  await proportions.click();
+  await proportions.and(size.locator('[aria-pressed="false"]')).waitFor();
+  const lockedTransform = await diagram.getAttribute("transform");
+  await height.fill("44");
+  await page.waitForFunction(transform => document.querySelector("[data-svg-artwork]")?.getAttribute("transform") !== transform,
+    lockedTransform);
+  await width.and(size.locator('input[value="120"]')).waitFor();
+  await checkPlacement(120, 44);
+  await page.keyboard.press("Escape");
+  await size.waitFor({ state: "detached" });
+  await checkPlacement(90, 45);
+  await editDiagram();
+  await width.fill("0");
+  await size.getByRole("alert").waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await width.fill("104");
+  await height.and(size.locator('input[value="52"]')).waitFor();
+  await screenshot(page, "artwork-size-in-place.png");
+  await apply.click();
+  await size.waitFor({ state: "detached" });
+  await checkPlacement(104, 52);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await checkPlacement(90, 45);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await checkPlacement(104, 52);
+
+  const rasterData = await page.evaluateHandle(async () => {
+    const source = document.createElement("canvas");
+    source.width = 96;
+    source.height = 40;
+    const g = source.getContext("2d");
+    g.fillStyle = "#E3C76C";
+    g.fillRect(0, 0, 96, 40);
+    const blob = await new Promise(resolve => source.toBlob(resolve, "image/png"));
+    const drop = new DataTransfer();
+    drop.items.add(new File([blob], "swatch.png", { type: "image/png" }));
+    return drop;
+  });
+  const [rx, ry] = await point([712, 157]);
+  await canvas.dispatchEvent("drop", { dataTransfer: rasterData, clientX: rx, clientY: ry });
+  const image = canvas.locator("[data-raster-artwork]");
+  await image.waitFor();
+  await page.mouse.click(rx, ry, { button: "right" });
+  await page.getByRole("menuitem", { name: "Size artwork…", exact: true }).click();
+  await height.waitFor();
+  assert.equal(await width.inputValue(), "72");
+  assert.equal(await height.inputValue(), "30");
+  await height.fill("40");
+  await width.and(size.locator('input[value="96"]')).waitFor();
+  await apply.click();
+  await size.waitFor({ state: "detached" });
+  const imageTransform = await image.getAttribute("transform");
+  assert.deepEqual(await lineGeometry(canvas), ink);
+  assert.deepEqual(await shafts.evaluateAll(items => items.map(path => path.getAttribute("d"))), paths);
+  const save = format => saveChainFixture(page, tools, "exact-embedded-artwork", format);
+  const file = await save("svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles(file);
+  await status.getByText("Opened exact-embedded-artwork.svg", { exact: false }).waitFor();
+  await countBonds(17);
+  await checkPlacement(104, 52);
+  assert.equal(await image.getAttribute("transform"), imageTransform);
+  assert.equal(await diagram.locator("path").count(), 1);
+  assert.match(await image.getAttribute("xlink:href"), /^data:image\/png/);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+
+  await page.setViewportSize({ width: 280, height: 232 });
+  await page.mouse.move(1, 2);
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 280);
+  await status.getByText("This format omits embedded artwork.", { exact: false }).waitFor();
+  assert.ok((await canvas.boundingBox()).height >= 48, "a long export notice leaves the shallow canvas usable");
+  const beforeFit = await canvas.locator("[data-canvas-layer]").getAttribute("transform");
+  await canvas.press("f");
+  await page.waitForFunction(before => document.querySelector("svg.canvas [data-canvas-layer]").getAttribute("transform") !== before,
+    beforeFit);
+  await editDiagram();
+  const toolbar = size.getByRole("toolbar", { name: "Artwork dimensions", exact: true });
+  const [bar, area] = await Promise.all([toolbar.boundingBox(), canvas.boundingBox()]);
+  assert.ok(bar.height <= 40 && bar.x >= area.x && bar.x + bar.width <= area.x + area.width);
+  assert.ok(bar.y >= area.y && bar.y + bar.height <= area.y + area.height);
+  await screenshot(page, "artwork-size-shallow.png");
+  await page.keyboard.press("Escape");
+  await size.waitFor({ state: "detached" });
+  await checkPlacement(104, 52);
+});
+
 test("rotate an imported diagram and edit a reaction arrow through the clear corner", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 190], ["Ring", 572], ["5-ring", 950]]) {

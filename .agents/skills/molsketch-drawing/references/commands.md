@@ -90,6 +90,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `flip-alkene` | Double `bond` ID or alias and optional `fixed` atom ID or alias. Flips assigned E/Z geometry on a non-ring carbon double bond with substituents on both ends. Use `allow-overlap:true` for deliberate crossings. |
 | `scale` | positive `factor`, optional `items` and `center`. Use `allow-overlap:true` for deliberate crossings with an attached mechanism arrow. |
 | `transform` | optional `at:[x,y]`, `angle`, positive `factor`, and `items`. Uses the selection centre as the pivot for scaling and rotation, then places the resulting artwork centre at `at`. Omit `at` to keep the original centre. Use `allow-overlap:true` for deliberate crossings with an attached mechanism arrow. |
+| `resize-artwork` | SVG or raster artwork `id` and positive `width` and `height` in points along its local axes. Preserves the centre, orientation and source artwork. Use `allow-overlap:true` for deliberate crossings with an attached mechanism arrow. |
 | `duplicate` | optional `items`, `offset` (default one bond length in each direction); selects the new copy |
 | `group` | optional `items` and `id` alias; groups selected artwork including its complete connected molecules |
 | `ungroup` | optional `items`; releases each selected outer group while leaving nested groups selectable |

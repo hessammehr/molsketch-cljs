@@ -1172,6 +1172,16 @@
       (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document final))
       final)))
 
+(defn resize-artwork [document id size & [{:keys [allow-overlap?]}]]
+  (let [original (get-in document [:objects id])]
+    (when-not (artwork/graphic? original)
+      (throw (ex-info "Choose an embedded SVG or raster image." {})))
+    (let [resized (artwork/resize original size)]
+      (if (= resized original) document
+        (let [result (assoc-in document [:objects id] resized)]
+          (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document result))
+          result)))))
+
 (defn- box-frame [[l t r b :as box] zoom pair & [to-world grip-operation]]
   (let [point (or to-world
                   (when-let [[across down] (:axes pair)]

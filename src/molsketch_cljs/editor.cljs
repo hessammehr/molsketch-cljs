@@ -15,6 +15,7 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.history :as h]
             [molsketch-cljs.math-formula :as math-formula]
@@ -4055,23 +4056,49 @@
       (cancel state))))
 
 (defn transform-number [field input]
-  (let [value (js/Number input)]
+  (let [value (js/Number input)
+        positive-message (case field
+                           :percent "Enter a scale greater than 0%."
+                           :width "Enter a width greater than 0 pt."
+                           :height "Enter a height greater than 0 pt."
+                           nil)]
     (when-not (and (not (str/blank? input)) (js/Number.isFinite value)
-                   (or (not= :percent field) (pos? (/ value 100))))
-      (throw (ex-info (if (= :percent field) "Enter a scale greater than 0%." "Enter a finite number.") {:field field})))
+                   (or (nil? positive-message) (pos? (if (= :percent field) (/ value 100) value))))
+      (throw (ex-info (or positive-message "Enter a finite number.") {:field field})))
     value))
+
+(defn- display-size [value]
+  (str (js/Number (.toPrecision value 12))))
+
+(defn- preview-artwork-size [{:keys [base id fields size ratio allow-overlap?] :as draft} field]
+  (let [number (fn [axis value] (let [input (fields axis)]
+                                  (if (= input (display-size value)) value (transform-number axis input))))
+        next-size (if ratio
+                    (let [width? (= :width field)
+                          value (number field (nth size (if width? 0 1)))]
+                      (cond
+                        (= value (nth size (if width? 0 1))) size
+                        width? [value (/ value ratio)]
+                        :else [(* value ratio) value]))
+                    (mapv number [:width :height] size))
+        sibling (if (= :width field) :height :width)]
+    (cond-> (assoc draft :size next-size
+                         :preview (arrange/resize-artwork base id next-size {:allow-overlap? allow-overlap?}))
+      ratio (assoc-in [:fields sibling] (display-size (nth next-size (if (= :width sibling) 0 1)))))))
 
 (defn- preview-transform-draft [state {:keys [base selection fields center edited allow-overlap?] :as draft} field]
   (let [draft (dissoc draft :preview :error :error-field :obstacles)]
     (try
-      (let [{:keys [angle percent]} fields
-            at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
-                     [:x :y] center)
-            angle (transform-number :angle angle)
-            factor (/ (transform-number :percent percent) 100)]
-        (assoc state :transform-edit
-               (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor
-                                                                       :allow-overlap? allow-overlap?}))))
+      (assoc state :transform-edit
+             (if (= :artwork-size (:kind draft))
+               (preview-artwork-size draft field)
+               (let [{:keys [angle percent]} fields
+                     at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
+                              [:x :y] center)
+                     angle (transform-number :angle angle)
+                     factor (/ (transform-number :percent percent) 100)]
+                 (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor
+                                                                         :allow-overlap? allow-overlap?})))))
       (catch :default error
         (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]
           (assoc state :transform-edit (assoc draft :error (.-message error)
@@ -4079,7 +4106,11 @@
                                                    :error-field (or marked-field (when (= :mechanism-clearance feature) field)))))))))
 
 (defn preview-transform-edit [state field input]
-  (preview-transform-draft state (-> (:transform-edit state) (assoc-in [:fields field] input) (update :edited conj field)) field))
+  (let [draft (:transform-edit state)
+        draft (assoc-in draft [:fields field] input)]
+    (preview-transform-draft state (if (= :artwork-size (:kind draft))
+                                     (assoc draft :size-field field)
+                                     (update draft :edited conj field)) field)))
 
 (defn allow-transform-overlap [state allow?]
   (let [{:keys [kind base selection axis] :as draft} (:transform-edit state)
@@ -4087,7 +4118,24 @@
     (if (= :reflect kind)
       (assoc state :transform-edit (assoc draft :preview (when allow?
                                                            (arrange/reflect base selection axis {:allow-overlap? true}))))
-      (preview-transform-draft state draft (:error-field draft)))))
+      (preview-transform-draft state draft (or (:size-field draft) (:error-field draft))))))
+
+(defn begin-artwork-size [state [_ id :as item]]
+  (let [state (cancel state)
+        base (document state)
+        object (get-in base item)
+        [width height :as size] (artwork/dimensions object)]
+    (if (every? #(and (js/Number.isFinite %) (pos? %)) size)
+      (assoc state :transform-edit {:kind :artwork-size :id id :base base :selection #{item} :preview base
+                                   :focus-field :width :size-field :width :size size :ratio (/ width height)
+                                   :fields {:width (display-size width) :height (display-size height)}}
+             :tool :select :hover nil :message nil)
+      (assoc state :message "This artwork has no measurable size"))))
+
+(defn toggle-artwork-proportions [state]
+  (update state :transform-edit
+          (fn [{:keys [ratio size] :as draft}]
+            (assoc draft :ratio (when-not ratio (apply / size))))))
 
 (defn begin-transform-edit [state & [focus-field]]
   (let [state (cancel state)
@@ -4125,14 +4173,17 @@
         (preview-spacing-edit ""))))
 
 (defn apply-transform-edit [state]
-  (let [{:keys [base preview expanded-selection kind notice]} (:transform-edit state)]
+  (let [{:keys [base preview selection expanded-selection kind notice]} (:transform-edit state)
+        selection (or expanded-selection (when (and preview (= :artwork-size kind))
+                                           (m/expand-selection preview selection)))]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Transform again.")
       preview (cond-> (assoc (commit state preview) :message (case kind
                                                                :spacing "Selection spaced"
                                                                :reflect "Selection reflected"
+                                                               :artwork-size "Artwork resized"
                                                                "Selection transformed"))
-                expanded-selection (assoc :selection expanded-selection)
+                selection (assoc :selection selection)
                 notice (assoc :reaction-spacing-message notice))
       :else state)))
 
@@ -5343,14 +5394,14 @@
   (or (when (or (get-in state [:structure-preview :floating?]) (linker-preview? (:structure-preview state)))
         :structure-preview)
       (when (:stereo-edit state) :stereo-edit)
-      (when (#{:reflect :transform :spacing} (get-in state [:transform-edit :kind])) :transform-edit)
+      (when (#{:reflect :transform :spacing :artwork-size} (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
 
 (defn dismiss-item-edit [state key]
   (let [{:keys [kind id error fields initial pending] :as draft} (state key)]
     (cond
       (= :structure-preview key) (finish-structure-preview state (not (or error (linker-preview? draft))))
-      (and (= :transform-edit key) (= :transform kind))
+      (and (= :transform-edit key) (#{:transform :artwork-size} kind))
       (cond-> (dissoc (apply-transform-edit state) key)
         error (assoc :message (str "Edit discarded. " error)))
       (#{:stereo-edit :transform-edit} key) (dissoc state key)

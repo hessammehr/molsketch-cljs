@@ -25,6 +25,8 @@
    :file "M3.5 1.8h5.8L13 5.5v8.7H3.5ZM9.3 1.8v3.7H13M6 8.4h4.5M6 11h4.5"
    :templates "M3 2h7l3 3v9H3ZM9 2v4h4M5 9l2-2 3 1v3l-3 1-2-2Z"
    :rectangle "M2.5 4.5h11v7h-11Z"
+   :lock "M4 7h8v6H4ZM5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5v1.2"
+   :unlock "M4 7h8v6H4ZM5.5 7V5a2.5 2.5 0 0 1 4.8-1M8 9.5v1.2"
    :oval "M14 8a6 4 0 1 1-12 0 6 4 0 1 1 12 0Z"
    :circle-radius "M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 1 1 11 0ZM8 8h5.5M8 7.5v1"
    :stroke-width "M2.3 5.8h6.6v4.4H2.3ZM11 5.8h3m-3 4.4h3m-1.5-4.4v4.4"
