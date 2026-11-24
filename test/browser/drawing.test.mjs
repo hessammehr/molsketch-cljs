@@ -44276,6 +44276,103 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   }
 });
 
+test("keep a carried reagent clear of a frame when dragging a reaction intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const source = [180, 310], intermediate = [510, 310], product = [840, 310], reagent = [540, 148];
+  for (const [name, position] of [["Benzene", source], ["Ring", intermediate], ["5-ring", product], ["Benzene", reagent]]) {
+    await tool(name);
+    await click(...position);
+  }
+  await countBonds(23);
+  await tool("Arrow");
+  await drag(source, intermediate);
+  await drag(intermediate, product);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  await page.mouse.dblclick(...await point(reagent));
+  await drag(reagent, [345, 284]);
+  await click(1070, 605);
+  const save = format => saveChainFixture(page, tools, "carried-reagent-clearance", format);
+  const identity = "c1ccccc1>c1ccccc1>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+
+  const reagentBox = async () => (await paintedRingBoxes(canvas, [[17, 23]], true))[0];
+  const snapMessage = status.getByText("Reaction arrows snap to 15° · ⌘/Ctrl frees the angle", { exact: true });
+  const moveIntermediate = async () => {
+    await page.mouse.move(...await point(intermediate));
+    await page.mouse.down();
+    await page.mouse.move(...await point([570, 455]), { steps: 7 });
+    await snapMessage.waitFor();
+  };
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await page.mouse.up();
+    await snapMessage.waitFor({ state: "detached" });
+  };
+  await moveIntermediate();
+  const nominal = await reagentBox();
+  await cancel();
+  const area = await canvas.boundingBox();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([nominal[0] + 2 - area.x, nominal[1] - area.y],
+    [nominal[2] - 3 - area.x, nominal[1] + 10 - area.y]);
+  await tool("Select");
+  const shape = canvas.locator("[data-shape]");
+  const outline = await shape.getAttribute("d");
+  const frameBox = () => shape.evaluate(element => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    const halfWidth = Number(element.getAttribute("stroke-width")) * element.getScreenCTM().a / 2;
+    return [left - halfWidth, top - halfWidth, right + halfWidth, bottom + halfWidth];
+  });
+  const original = await lineGeometry(canvas);
+  const separated = ([l, t, r, b], [u, v, x, y]) => r < u || l > x || b < v || t > y;
+  const assertClear = async () => {
+    const [ink, frame] = await Promise.all([reagentBox(), frameBox()]);
+    assert.ok(separated(ink, frame), "the carried reagent clears the stationary frame");
+    return ink;
+  };
+  const [before, frame] = await Promise.all([reagentBox(), frameBox()]);
+  assert.ok(separated(before, frame) && !separated(nominal, frame), "only the uncorrected drag crosses the frame");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "carried-reagent-start", "cdx");
+
+  await moveIntermediate();
+  const preview = await assertClear();
+  assert.notDeepEqual(preview, nominal);
+  await screenshot(page, "carried-reagent-clearance-preview.png");
+  await cancel();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await moveIntermediate();
+  assert.deepEqual(await assertClear(), preview);
+  await page.mouse.up();
+  const moved = await lineGeometry(canvas);
+  assert.equal(await shape.getAttribute("d"), outline);
+  assert.deepEqual(moved.slice(0, 9), original.slice(0, 9));
+  assert.deepEqual(moved.slice(15, 20), original.slice(15, 20));
+  const offset = moved[20].map((value, index) => value - original[20][index]);
+  assert.ok(Math.hypot(...offset) > 1);
+  for (const [index, line] of moved.slice(20).entries()) {
+    line.forEach((value, coordinate) => near(value - original[index + 20][coordinate], offset[coordinate % 2], 0.0001));
+  }
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), moved);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    await assertClear();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("drag a drawn reagent onto a reaction step and transfer it to the next step", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 310], ["Ring", 510, 310], ["5-ring", 840, 310], ["Benzene", 540, 148]]) {

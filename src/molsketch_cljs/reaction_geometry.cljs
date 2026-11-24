@@ -365,7 +365,7 @@
     (when (> (v/len (offset after 0)) (+ 1e-8 (v/len (offset before 0))))
       (offset after gap))))
 
-(defn- nearby-caption-offset [before {:keys [frame side obstacles box]} gap unit outward]
+(defn- nearby-condition-offset [before {:keys [frame side obstacles box]} gap unit outward]
   (let [{:keys [origin length axis]} frame
         centre (v/box-center box)
         along #(v/inner-product axis (v/displacement origin %))
@@ -391,10 +391,10 @@
 (defn- compact-caption-offset [before after style outward]
   (let [unit (:bond-length style)
         gap (condition-gap style)
-        nearby (nearby-caption-offset before after gap unit outward)]
+        nearby (nearby-condition-offset before after gap unit outward)]
     (if (>= (caption-shaft-gap after nearby) unit)
       (let [tight-gap (min gap (max (:line-width style) (:margin style)))
-            compact (nearby-caption-offset before after tight-gap unit nearby)]
+            compact (nearby-condition-offset before after tight-gap unit nearby)]
         (if (< (caption-shaft-gap after compact) unit) compact nearby))
       nearby)))
 
@@ -948,6 +948,33 @@
         across (v/scale (:normal after) (* side (+ gap (row-clearance after half-size side))))]
     (v/displacement center (v/translate (:origin after) (v/translate along across)))))
 
+(defn- fit-carried-reagents [before document arrow rows]
+  (let [reagents (keep (fn [row]
+                         (when-let [atoms (not-empty (m/selection-nodes before row))]
+                           (m/expand-selection before (m/molecular-items before atoms))))
+                       rows)
+        old-frame (when (seq reagents) (arrow-frame before (get-in before [:objects arrow])))
+        frame (when old-frame (arrow-frame document (get-in document [:objects arrow])))]
+    (if frame
+      (reduce (fn [doc items]
+                (let [atoms (m/selection-nodes doc items)
+                      objects (condition-object-ids [items])
+                      layout (fn [drawing frame]
+                               (let [box (drawing/bounds drawing atoms objects)]
+                                 {:frame frame :side (:side (projected-box frame box)) :box box
+                                  :obstacles (condition-obstacles drawing (conj objects arrow) atoms)}))
+                      old (layout before old-frame)
+                      proposed (layout doc frame)
+                      style (:style doc)
+                      gap (condition-gap style)]
+                  ;; Keep a row's reagents together, including any disconnected ions.
+                  (if-let [outward (avoid-added-overlap old proposed gap)]
+                    (let [offset (nearby-condition-offset old proposed gap (:bond-length style) outward)]
+                      (m/transform-selection doc items #(v/translate % offset)))
+                    doc)))
+              document reagents)
+      document)))
+
 (defn- move-arrow [before document id updated rows]
   (let [changed (assoc-in document [:objects id] updated)
         original-frame (when (seq rows) (arrow-frame before (get-in before [:objects id])))
@@ -1042,7 +1069,8 @@
 
 (defn- follow-step-arrow [before document id updated rows]
   (let [rows (existing-condition-rows document rows)
-        moved (if (= (get-in before [:objects id]) updated) document (move-arrow before document id updated rows))]
+        moved (if (= (get-in before [:objects id]) updated) document (move-arrow before document id updated rows))
+        moved (fit-carried-reagents before moved id rows)]
     (fit-carried-captions before moved id (carried-captions before document rows))))
 
 (defn- lane-molecules [step arrow]
@@ -1591,9 +1619,11 @@
                                  (move-arrow before doc id updated rows)
                                  doc)))
                            document plans)
-        ;; Every caption sees the other shafts at their proposed poses.
+        reagents (reduce (fn [doc {:keys [id rows]}] (fit-carried-reagents before doc id rows))
+                         translated (sort-by :id plans))
+        ;; Every caption sees the other shafts and reagents at their fitted positions.
         placed (reduce (fn [doc {:keys [id captions]}] (fit-carried-captions before doc id captions))
-                       translated plans)]
+                       reagents plans)]
     (reduce (fn [result {:keys [arrow artwork angle-snap? crossing?]}]
               (cond-> result
                 angle-snap? (assoc :angle-snap? true)
