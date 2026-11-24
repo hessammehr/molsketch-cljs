@@ -311,8 +311,8 @@
     (when-let [error (reactions/authored-step-error document step)]
       (throw (ex-info error {})))
     (if following?
-      (do (require! (reactions/single-participant-arrow document step)
-                    "Follow participants needs one reaction arrow and molecules on both sides")
+      (do (require! (reactions/participant-arrow document step)
+                    "Follow participants needs one reaction arrow and at least one molecule")
           (assoc step :follow-participants? true))
       step)))
 

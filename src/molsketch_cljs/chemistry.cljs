@@ -875,7 +875,7 @@
            id)
          (mapcat m/step-objects
                  (filter (fn [step]
-                           (and (:follow-participants? step) (reactions/single-participant-arrow document step)
+                           (and (:follow-participants? step) (reactions/participant-arrow document step)
                                 (some atoms (mapcat identity (mapcat step m/reaction-molecule-roles)))))
                          (mapcat val (:schemes document)))))))
 

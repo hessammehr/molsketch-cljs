@@ -799,8 +799,9 @@
     (let [document (document state)
           {:keys [scheme active] :as linked} (some->> (selected-arrow state) (reactions/linked-step document))
           step (reaction-edit/current-step linked)]
-      (when-let [id (reactions/single-participant-arrow document step)]
-        {:id id :path [:schemes scheme active] :following? (boolean (:follow-participants? step))}))))
+      (when-let [id (reactions/participant-arrow document step)]
+        {:id id :path [:schemes scheme active] :following? (boolean (:follow-participants? step))
+         :roles (into #{} (filter #(seq (get step %))) m/reaction-molecule-roles)}))))
 
 (defn toggle-following-step [state]
   (if-let [{:keys [id path following?]} (selected-following-step state)]
@@ -3118,6 +3119,7 @@
                           :replacement replacement :scope scope)))
         snap (if (:align modifiers) identity #(snap-rise % (:zoom view)))
         curve-end? (and (not reaction-end) (#{:from :to} end)
+                        (not (m/step-participants? (reaction-edit/current-step (reactions/linked-step base id))))
                         (or (:anchors arrow) (:arc arrow) (:beziers arrow) (:control arrow))
                         (#{:normal :fishhook :both} (:arrow-type arrow)))
         ;; An off-centre grab preserves its offset for the free drag. Snap at the pointer.

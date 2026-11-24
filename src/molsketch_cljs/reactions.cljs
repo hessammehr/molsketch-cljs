@@ -89,16 +89,20 @@
 (defn above-side [[x y]]
   (if (or (neg? x) (and (zero? x) (pos? y))) 1 -1))
 
-(defn single-participant-arrow [document {:keys [reactants products arrows] :as step}]
+(defn participant-arrow [document {:keys [arrows] :as step}]
   (let [[id] arrows
         arrow (get-in document [:objects id])]
-    (when (and (= 1 (count arrows)) (seq reactants) (seq products)
+    (when (and (= 1 (count arrows)) (m/step-participants? step)
                (= :arrow (:kind arrow))
                (or (participant-arrow-types (:arrow-type arrow :normal))
                    ;; A source scheme may explicitly use a shaft without arrowheads.
                    (and (= :none (:arrow-type arrow)) (:id step)))
                (not (:anchors arrow)))
       id)))
+
+(defn single-participant-arrow [document {:keys [reactants products] :as step}]
+  (when (and (seq reactants) (seq products))
+    (participant-arrow document step)))
 
 (defn single-straight-arrow [document step]
   (when-let [id (single-participant-arrow document step)]

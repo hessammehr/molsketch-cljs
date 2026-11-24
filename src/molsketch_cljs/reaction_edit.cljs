@@ -249,8 +249,7 @@
       (some #(some % (m/step-atoms step)) (when step new-ends))
       {:error "Choose a molecule without another role in this step"}
       :else
-      (let [points (mapv (fn [atoms end] (if-let [box (boxes atoms)] (v/box-center box) (original end)))
-                         ends [:from :to])
+      (let [points (geometry/participant-endpoints boxes original ends)
             arrow (m/fit-arrow-ends original points)
             {:keys [arrow error] :as link} (preview-direct-link document context id arrow tail head step)]
         (if error
@@ -267,7 +266,7 @@
   (let [{previous-scheme :scheme previous :step original-steps :steps active :active} (open-arrow-step document id)
         document (or positioned (assoc-in document [:objects id] arrow))
         step (-> previous (reactions/assign-step-roles roles) (assoc :arrows [id]) reactions/normalize-step)
-        step (cond-> step (reactions/single-participant-arrow document step) (assoc :follow-participants? true))
+        step (cond-> step (reactions/participant-arrow document step) (assoc :follow-participants? true))
         {:keys [scheme steps attachment-warning]}
         (if (next original-steps)
           {:scheme previous-scheme :steps (assoc original-steps active step)}

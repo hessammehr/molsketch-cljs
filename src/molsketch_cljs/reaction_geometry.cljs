@@ -98,7 +98,8 @@
 
 (defn- check-arrow-fit [document boxes source product arrow]
   (cond
-    (nil? arrow) {:arrow nil :error "Leave more space between the molecules"}
+    (nil? arrow) {:arrow nil :error (if (and source product) "Leave more space between the molecules"
+                                       "Leave more space between the molecule and the free arrow tip")}
     (arrow-obstructed? document boxes source product arrow)
     {:arrow nil :error (if (curved-path? arrow) "The curved arrow would cross a molecule"
                            "Another molecule is between the arrow ends")}
@@ -122,6 +123,10 @@
                   [(curves/interpolate from to start) (curves/interpolate from to end)]))
          updated (some->> (fit-ends document arrow axis clip) (fit-arrow arrow))]
      (check-arrow-fit document boxes source product updated))))
+
+(defn participant-endpoints [boxes arrow molecules]
+  (mapv (fn [atoms end] (if-let [box (boxes atoms)] (v/box-center box) (arrow end)))
+        molecules [:from :to]))
 
 (defn- reagent-components [document atoms]
   (loop [remaining atoms components []]
@@ -884,7 +889,8 @@
     (when-let [{:keys [scheme steps active]} (reactions/linked-step document id)]
       (let [step (steps active)
             arrow (get-in document [:objects id])]
-        (when (= id (reactions/single-participant-arrow document step))
+        (when (and (= id (reactions/participant-arrow document step))
+                   (seq (get step (get (reactions/endpoint-roles arrow) index))))
           (let [layout (delay (let [boxes (participant-boxes document)]
                                 {:boxes boxes :ends (end-molecules boxes step arrow)}))]
             {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
@@ -892,11 +898,13 @@
              :participant-steps (delay (participant-step-paths document scheme (get (:ends @layout) index)))}))))))
 
 (defn- fit-reaction-step [document {:keys [id arrow step path]} boxes [source product :as ends]]
-  (if-not (every? boxes ends)
-    {:error "Assign a reactant and product before fitting the arrow"}
+  (if-not (and (some boxes ends)
+               (every? (fn [[role end]] (or (empty? (get step role)) (boxes end)))
+                       (map vector (reactions/endpoint-roles arrow) ends)))
+    {:error "Assign a molecule before fitting the arrow"}
     (let [step (assoc step :follow-participants? true)
           {:keys [arrow error] :as fit} (arrow-between document boxes source product arrow
-                                                       (mapv #(v/box-center (boxes %)) ends))]
+                                                       (participant-endpoints boxes arrow ends))]
       (cond
         error (select-keys fit [:error :artwork])
         (not= ends (end-molecules boxes step arrow)) {:error "Leave more space from the other molecules in the step"}
@@ -906,7 +914,7 @@
 (defn prepare-step-edit [document id]
   (let [target (reaction-end document id :from)
         uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
-    (when-not (and target (= 1 (uses id)))
+    (when-not (and (= id (reactions/single-participant-arrow document (:step target))) (= 1 (uses id)))
       (throw (ex-info "Choose a linked step with its own reaction arrow" {})))
     target))
 
@@ -1012,7 +1020,7 @@
                                   :arrow new-id :selection #{[:objects id] [:objects new-id]})))))))))
 
 (defn refit-reaction-arrow [document id]
-  (when-let [{:keys [layout] :as target} (reaction-end document id :from)]
+  (when-let [{:keys [layout] :as target} (or (reaction-end document id :from) (reaction-end document id :to))]
     (let [{:keys [boxes ends]} @layout]
       (fit-reaction-step document target boxes ends))))
 
@@ -1057,7 +1065,7 @@
   (let [arrow-uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
     (reduce (fn [{current :document highlights :highlights} path]
               (let [step (get-in current path)
-                    id (reactions/single-participant-arrow current step)
+                    id (reactions/participant-arrow current step)
                     arrow (get-in current [:objects id])
                     boxes (if (identical? (:nodes document) (:nodes current)) boxes (participant-boxes current))
                     target {:path path :step step :id id :arrow arrow}
@@ -1076,7 +1084,7 @@
         paths (when (= scope :route) @participant-steps)
         result {:document document :highlights (participant-highlights boxes arrow next-ends)}]
     (cond
-      (not (every? boxes (conj ends replacement)))
+      (not (and (boxes previous) (boxes replacement)))
       (assoc result :error "Choose a molecule to reconnect the arrow")
 
       (= previous replacement)
@@ -1115,10 +1123,27 @@
                   (v/translate corner (v/scale normal (- lane (height corner)))))))
           boxes [second first] [-1 1])))
 
+(defn- arrow-around-free-tip [document boxes arrow source product snap-angle?]
+  (let [[from to :as points] (participant-endpoints boxes arrow [source product])
+        fixed (if source to from)
+        axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
+        box (boxes (or source product))
+        clip (fn [gap]
+               (when-let [end (edge-on-axis fixed axis box gap (if source second first))]
+                 (if source [end fixed] [fixed end])))
+        ends (when (and box snap-angle? (not= from to)) (fit-ends document arrow axis clip))]
+    ;; When the nearest snapped ray misses a distant molecule, follow its outline at the free angle.
+    (if ends
+      (assoc (check-arrow-fit document boxes source product (fit-arrow arrow ends)) :angle-snap? true)
+      (arrow-between document boxes source product arrow points))))
+
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle?]
   (let [offset (first offsets)
         participants (mapv boxes [source product])]
     (cond
+      (not (and source product))
+      (arrow-around-free-tip document boxes arrow source product snap-angle?)
+
       (every? #(< (v/distance-squared offset %) 1e-16) (rest offsets))
       (let [updated (m/transform-object arrow #(v/translate % offset))]
         (check-arrow-fit document boxes source product updated))
@@ -1141,7 +1166,7 @@
   (let [steps (for [[scheme steps] (:schemes before)
                     [index {:keys [follow-participants?] :as step}] (map-indexed vector steps)
                     :when follow-participants?
-                    :let [id (reactions/single-participant-arrow before step)] :when id]
+                    :let [id (reactions/participant-arrow before step)] :when id]
                 [scheme index id step])]
     (if (seq steps)
       (let [selected (if (seq selection) (set selection) (m/all-items before))
@@ -1153,9 +1178,11 @@
                   (let [atoms (apply set/union (reactions/atom-roles step))
                         path [:objects id]
                         arrow (get-in before path)
-                        ends (juxt :from :to)
+                        updated-arrow (get-in document path)
+                        assigned-ends (keep (fn [[end role]] (when (seq (get step role)) end))
+                                            (map vector [:from :to] (reactions/endpoint-roles arrow)))
                         independent? (and (selected path) (not (every? selected-atoms atoms))
-                                          (not= (ends arrow) (ends (get-in document path))))]
+                                          (some #(not= (arrow %) (updated-arrow %)) assigned-ends))]
                     (cond
                       independent? (update-in result [:document :schemes scheme index] dissoc :follow-participants?)
 
@@ -1163,7 +1190,7 @@
                            (some #(not= [0 0] (moved %)) atoms))
                       (let [[source product] (end-molecules @before-boxes step arrow)
                             offsets (mapv moved (set/union source product))
-                            result (if (or (selected path) (not (and source product))) result
+                            result (if (or (selected path) (not (or source product))) result
                                      (let [{updated :arrow :keys [artwork angle-snap?]}
                                            (arrow-for-moved-participants document @boxes arrow source product offsets snap-angle?)]
                                        (cond-> (assoc result :document (follow-step-arrow before doc id (or updated arrow)
@@ -1203,7 +1230,7 @@
             ends (if preferred? relative (fit-ends document arrow axis #(clip current-boxes %)))
             updated (when ends (fit-arrow arrow ends))]
         (check-arrow-fit document boxes source product updated))
-      (arrow-between document boxes source product arrow (mapv v/box-center current-boxes)))))
+      (arrow-between document boxes source product arrow (participant-endpoints boxes arrow [source product])))))
 
 (defn reflow-edited-participants [before document & [transferred-atoms]]
   (if (and (seq (:schemes before))
@@ -1218,11 +1245,11 @@
           components-in (fn [parts lane] (into #{} (mapcat parts) lane))
           changes (for [[scheme steps] (:schemes document)
                         step steps :when (:follow-participants? step)
-                        :let [id (reactions/single-participant-arrow document step)
+                        :let [id (reactions/participant-arrow document step)
                               old (some #(when (= (:id step) (:id %)) %) (get-in before [:schemes scheme]))
                               arrow (get-in before [:objects id])]
                         :when (and id (:follow-participants? old)
-                                   (= id (reactions/single-participant-arrow before old))
+                                   (= id (reactions/participant-arrow before old))
                                    (= arrow (get-in document [:objects id])))
                         :let [old-lanes (lane-molecules old arrow)
                               old-molecules (mapcat identity old-lanes)
@@ -1236,7 +1263,8 @@
                               a (@boxes source)
                               b (@boxes product)
                               old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]]
-                        :when (and old-source old-product a b (not= source product)
+                        :when (and (or a b) (not= source product)
+                                   (= (mapv some? [old-source old-product]) (mapv some? [a b]))
                                    (= lanes (mapv (partial components-in old-pieces) old-lanes))
                                    (some (fn [molecule]
                                            (let [parts (old-pieces molecule)]

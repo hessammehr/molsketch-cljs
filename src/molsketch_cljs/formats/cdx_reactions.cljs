@@ -143,7 +143,8 @@
         arrow (reactions/single-participant-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
             (when (retro-step? document step) (map #(vector % retro-roles-tag) arrows))
-            (when (and arrow follow-participants?) [[arrow follow-participants-tag]])
+            (when-let [following-arrow (when follow-participants? (reactions/participant-arrow document step))]
+              [[following-arrow follow-participants-tag]])
             (when (and arrow tag-participants?) (participant-tags document arrow step))
             (condition-tags document free-captions? step)
             (when (seq pluses)
@@ -446,18 +447,20 @@
                      result)))
                {:schemes (when schemes ordered)} tagged)))
 
-(defn- restore-following [tree document index schemes]
-  (let [tagged (into #{} (keep (fn [{:keys [id children]}]
-                                (when (some #(= "" (tag-suffix % follow-participants-tag)) children)
-                                  (get-in index [:objects id]))))
-                     (source/objects tree))]
-    (if (seq tagged)
-      (update-vals schemes
-                   (fn [steps]
-                     (mapv #(cond-> %
-                              (tagged (reactions/single-participant-arrow document %)) (assoc :follow-participants? true))
-                           steps)))
-      schemes)))
+(defn- following-arrows [tree index]
+  (into #{} (keep (fn [{:keys [id children]}]
+                    (when (some #(= "" (tag-suffix % follow-participants-tag)) children)
+                      (get-in index [:objects id]))))
+        (source/objects tree)))
+
+(defn- restore-following [tagged document schemes]
+  (if (seq tagged)
+    (update-vals schemes
+                 (fn [steps]
+                   (mapv #(cond-> %
+                            (tagged (reactions/participant-arrow document %)) (assoc :follow-participants? true))
+                         steps)))
+    schemes))
 
 (defn- participant-marks [tree document index]
   (for [{:keys [id children]} (source/objects tree)
@@ -698,11 +701,12 @@
           retained (:schemes (m/map-scheme-steps (assoc document :schemes models)
                                                  #(when-not (ignored (:id %)) %)))
           unassigned (delay (marked-unassigned-atoms tree document))
+          following (following-arrows tree index)
           {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms]}
-          (routes/restore document retained (route-witnesses tree index) unassigned free-steps)
+          (routes/restore document retained (route-witnesses tree index) unassigned free-steps following)
           separated (restore-separators tree document index (or restored-routes retained))
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated unassigned)
-          restored (restore-following tree document index restored)
+          restored (restore-following following document restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
           {restored :schemes :keys [restored-captions free-captions]} (restore-conditions tree document index restored)
           raw (into {} (map (juxt :id identity)) (mapcat val models))

@@ -2821,6 +2821,25 @@
     (is (nil? (reopen (assoc merged :above (:below annotation) :below []))))
     (is (nil? (reopen (assoc merged :products []))))))
 
+(deftest a-native-save-keeps-the-authored-open-end-of-a-following-arrow
+  (let [step (reactions/normalize-step {:id 7 :arrows [5] :reactants [[1]]})
+        document (assoc m/blank :nodes {1 {:elem :O :pos [10 60]} 2 {:elem :N :pos [165 60]}
+                                         3 {:elem :O :pos [180 -90]} 4 {:elem :F :pos [280 60]}}
+                        :objects {5 {:kind :arrow :from [32 60] :to [110 60]}}
+                        :schemes {6 [step]})
+        marks (map (fn [[id tag]] [id (route-witness/decode (subs tag (count route-witness/tag-prefix)))])
+                   (route-witness/tags document))
+        reopen (fn [native following]
+                 (or (:schemes (route-witness/restore document {6 [native]} marks (delay #{}) [] following))
+                     {6 [native]}))
+        native #(assoc step :products [[%]])
+        mapped (assoc (native 3) :atom-map [[1 3]] :manual-map [[1 3]])]
+    (is (= {6 [step]} (reopen (native 3) #{5})))
+    (is (= {6 [(native 2)]} (reopen (native 2) #{5})))
+    (is (= {6 [(native 4)]} (reopen (native 4) #{5})))
+    (is (= {6 [mapped]} (reopen mapped #{5})))
+    (is (= {6 [(native 3)]} (reopen (native 3) #{})))))
+
 (deftest restore-a-caption-only-step-after-chemdraw-drops-its-step-table
   (let [base "test/fixtures/native/arrow-first-condition."
         tree (cdx/read (js/Uint8Array. (fs/readFileSync (str base "cdx"))))]

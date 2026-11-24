@@ -1335,7 +1335,7 @@
                    (when-not (or bridge? erase? painting-element? painting-bond? menu-target branch-preview? drop-join? (:math-edit state)
                                  placing-template? (#{:ring :ring-fill} (:tool state)))
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
-        linked-arrow (when-not branch-preview? (:id (editor/selected-following-step state)))
+        following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         frame (when-not (or (seq editing-bonds) editing-arrow (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame state)]
@@ -1554,8 +1554,8 @@
          {:keys [key point]} (arrows/handles object)
          :let [bend? (not (#{:from :to} key))
                active? (and (= id active-arrow) (= key active-grip))
-               role (when (= id linked-arrow)
-                      (get (reactions/endpoint-roles object) ({:from 0 :to 1} key)))]]
+               role (get (reactions/endpoint-roles object) ({:from 0 :to 1} key))
+               role (when (and (= id (:id following-step)) (contains? (:roles following-step) role)) role)]]
      ^{:key (str "handle" id key)}
      [:circle {:cx (first point) :cy (second point) :r (/ (arrows/handle-radius key) zoom)
                :fill (cond active? "#255d5f" bend? "#367d80" :else "white")
@@ -3600,8 +3600,13 @@
           (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove")))
       (case (:tool state)
     :select (or (bracket-hint state)
+                (when-let [{:keys [roles following?]} (editor/selected-following-step state)]
+                  (if (= 1 (count roles))
+                    (if following?
+                      "Drag a molecule to move its arrow end · ⌘/Ctrl-drag the free end to link"
+                      "Manual arrow placement · ⌘/Ctrl-drag the free end to link")
+                    "Drag the shaft to move · Drag an end onto a molecule to reconnect"))
                 (cond
-                  (editor/selected-following-step state) "Drag the shaft to move · Drag an end onto a molecule to reconnect"
                   (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
                   (and (= 1 (count (:selection state)))
                        (contains? (:selection state) [:objects (editor/selected-caption state)]))

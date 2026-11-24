@@ -34331,6 +34331,118 @@ test("link a reaction arrow one end at a time while keeping its condition", asyn
   }
 });
 
+test("follow one reaction participant while holding the free arrow tip in place", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const text = canvas.getByText("H2O", { exact: true });
+  const follow = page.getByRole("button", { name: "Follow molecules", pressed: true });
+  const middle = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const grip = end => canvas.locator(`[data-arrow-handle=":${end}"]`).evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const angle = () => shaft.evaluate(path => {
+    const from = path.getPointAtLength(0);
+    const to = path.getPointAtLength(path.getTotalLength());
+    return Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+  });
+  const captionPosition = () => text.evaluate(node => [node.getAttribute("x"), node.getAttribute("y")]);
+  const save = format => saveChainFixture(page, tools, "following-one-reaction-participant", format);
+  const pickArrow = async () => {
+    await page.mouse.click(...await middle());
+    await follow.waitFor();
+  };
+
+  await tool("Arrow");
+  await drag([420, 300], [640, 300]);
+  await page.mouse.move(...await middle());
+  await canvas.press("t");
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("H2O");
+  await field.press("Enter");
+  await text.waitFor();
+  await tool("Ring");
+  await click(254, 300);
+  await countBonds(6);
+  await tool("Select");
+  await page.mouse.click(...await middle());
+  await page.keyboard.down("Control");
+  await page.mouse.move(...await grip("from"));
+  await page.mouse.down();
+  await page.mouse.move(...await point([254, 300]), { steps: 7 });
+  await canvas.locator('[data-arrow-participant="reactant"]').waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText(/Reactant linked/).waitFor();
+  await follow.waitFor();
+  const before = await shaft.getAttribute("d");
+  const freeTip = await grip("to");
+  const originalCaption = await captionPosition();
+  const originalBonds = await lineGeometry(canvas);
+  assert.match(await canvas.locator('[data-arrow-handle=":to"] title').textContent(), /links a reaction step/);
+
+  async function startMove() {
+    await page.mouse.move(...await point([254, 300]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([254, 388]), { steps: 7 });
+    await status.getByText(/snap to 15°/).waitFor();
+    near(await angle(), -15, 0.01);
+  }
+  await startMove();
+  assert.notDeepEqual(await captionPosition(), originalCaption);
+  const snapped = await shaft.getAttribute("d");
+  for (const key of ["Control", "Meta"]) {
+    await page.keyboard.down(key);
+    await page.waitForFunction(expected => document.querySelector("svg.canvas [data-canvas-layer] path[fill=none][stroke-width]").getAttribute("d") !== expected, snapped);
+    const freeAngle = await angle();
+    assert.ok(freeAngle > -14.5 && freeAngle < -11);
+    await page.keyboard.up(key);
+    await status.getByText(/snap to 15°/).waitFor();
+    near(await angle(), -15, 0.01);
+  }
+  await canvas.press("Escape");
+  await status.getByText(/snap to 15°/).waitFor({ state: "hidden" });
+  await page.mouse.up();
+  assert.equal(await shaft.getAttribute("d"), before);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await startMove();
+  await screenshot(page, "follow-first-reaction-participant.png");
+  await page.mouse.up();
+  await pickArrow();
+  assert.deepEqual(await grip("to"), freeTip);
+  assert.notDeepEqual(await captionPosition(), originalCaption);
+  const moved = await shaft.getAttribute("d");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), before);
+  assert.deepEqual(await captionPosition(), originalCaption);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), moved);
+
+  await pickArrow();
+  const head = await grip("to");
+  await page.mouse.move(...head);
+  await page.mouse.down();
+  await page.mouse.move(head[0] + 28, head[1] - 18, { steps: 5 });
+  await page.mouse.up();
+  await follow.waitFor();
+  assert.notDeepEqual(await grip("to"), freeTip);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type=file]').setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await text.waitFor();
+    await pickArrow();
+    await countBonds(6);
+  }
+});
+
 test("link an existing free arrow by dragging its endpoint", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
