@@ -48,9 +48,10 @@ async function openFileSubmenu(tools, name, action = "click") {
 async function chooseDrawingTool(tools, name, action = "click") {
   const button = label => tools.getByRole("button", { name: label, exact: true });
   if (["Vector artwork", "ChemDraw", "draw.io", "SMILES"].includes(name)) {
-    await openFileSubmenu(tools, "Copy", action);
+    const selected = await tools.getByLabel("Copy selection", { exact: true }).count();
+    await openFileSubmenu(tools, selected ? "Copy selection" : "Copy", action);
   } else if (/^(Save |Print (selection )?\/ PDF)/.test(name)) {
-    await openFileSubmenu(tools, "Save", action);
+    await openFileSubmenu(tools, /^(Save|Print) selection\b/.test(name) ? "Save selection" : "Save", action);
   }
   const size = { "Ring": 6, "5-ring": 5 }[name];
   if (size) {
@@ -8785,7 +8786,7 @@ test("pick and export a native charged atom by its visible label", async t => {
   await page.mouse.click(...await screen(glyph));
   async function save(format) {
     await tools.getByLabel("File", { exact: true }).click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, "Save selection");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save selection as ${format.toUpperCase()}`, exact: true }).click(),
@@ -10405,7 +10406,7 @@ test("import, drag, and recolour ChemDraw frames without changing the molecule",
   }
   async function save(format, selection = false) {
     await tools.getByLabel("File", { exact: true }).click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const label = selection ? `Save selection as ${format.toUpperCase()}` : `Save ${format.toUpperCase()}`;
     const [download] = await Promise.all([
       page.waitForEvent("download"), tools.getByRole("button", { name: label, exact: true }).click(),
@@ -12448,14 +12449,27 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   const file = tools.getByLabel("File", { exact: true });
   const copy = tools.getByLabel("Copy", { exact: true });
   const save = tools.getByLabel("Save", { exact: true });
+  const copySelection = tools.getByLabel("Copy selection", { exact: true });
+  const saveSelection = tools.getByLabel("Save selection", { exact: true });
   const vector = tools.getByRole("button", { name: "Vector artwork", exact: true });
   const svg = tools.getByRole("button", { name: "Save SVG", exact: true });
   const focused = locator => locator.evaluate(node => document.activeElement === node);
+  const formats = ["Editable drawing", "SVG", "EMF", "PDF…", "draw.io", "CDX", "CDXML", "MOL", "SDF", "RXN", "SMILES"];
+  const actions = tools.locator(".file-submenu[open] .file-submenu-actions");
 
   await tool("Bond");
   await click(140, 195);
-  await countBonds(1);
-  await canvas.press("ControlOrMeta+a");
+  await click(450, 195);
+  await countBonds(2);
+  assert.equal(await copySelection.count(), 0);
+  assert.equal(await saveSelection.count(), 0);
+  await tool("Select");
+  const firstBond = await canvas.locator("[data-bond] line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...firstBond);
   await file.press("ArrowDown");
   const panel = tools.locator(".file-popover");
   assert.deepEqual(await panel.locator(":scope > button").allTextContents(), ["New drawing", "Open…", "Import…"]);
@@ -12483,28 +12497,35 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await save.hover();
   await vector.waitFor({ state: "hidden" });
   await svg.waitFor();
+  assert.deepEqual(await actions.getByRole("button").allTextContents(), formats);
   await screenshot(page, "file-save-submenu.png");
   await file.press("Escape");
   await panel.waitFor({ state: "hidden" });
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  for (const [branch, bonds] of [[copySelection, 1], [copy, 2]]) {
+    await file.click();
+    await branch.hover();
+    await actions.getByRole("button", { name: "ChemDraw", exact: true }).click();
+    await page.waitForFunction(async count => ((await navigator.clipboard.readText()).match(/<b\s/g) ?? []).length === count, bonds);
+  }
 
   await page.setViewportSize({ width: 320, height: 540 });
   await file.click();
   await copy.hover();
   await vector.waitFor();
-  await save.hover();
+  await saveSelection.hover();
   await vector.waitFor({ state: "hidden" });
-  await svg.waitFor();
-  const actions = tools.locator(".file-submenu[open] .file-submenu-actions");
+  const selection = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
+  await selection.waitFor();
   const bounds = await actions.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
   assert.equal(await actions.getByRole("combobox").count(), 0);
-  assert.deepEqual(await actions.locator(".file-save-format > button:first-child").allTextContents(),
-    ["Editable drawing", "SVG", "EMF", "PDF…", "draw.io", "CDX", "CDXML", "MOL", "SDF", "RXN", "SMILES"]);
+  assert.deepEqual(await actions.getByRole("button").allTextContents(), formats);
   await screenshot(page, "file-export-submenu-narrow.png");
-  const selection = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), selection.click()]);
   assert.match(download.suggestedFilename(), /\.svg$/);
-  assert.match(await readFile(await download.path(), "utf8"), /data-bond=/);
+  assert.equal((await readFile(await download.path(), "utf8")).match(/data-bond=/g)?.length, 1);
   await panel.waitFor({ state: "hidden" });
   assert.equal(await focused(canvas), true);
   await file.click();
@@ -12513,7 +12534,7 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await save.hover();
   const [smiles] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
-  assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "CC");
+  assert.deepEqual((await readFile(await smiles.path(), "utf8")).trim().split(/[.\r\n]+/), ["CC", "CC"]);
 });
 
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {
@@ -23178,7 +23199,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
 
 async function saveChainFixture(page, tools, name, format, selection = false) {
   await tools.getByLabel("File", { exact: true }).click();
-  await openFileSubmenu(tools, "Save");
+  await openFileSubmenu(tools, selection ? "Save selection" : "Save");
   const label = format === "drawio" ? "draw.io" : format.toUpperCase();
   const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${label}`, exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
@@ -32289,7 +32310,7 @@ test("export one mapped step of a drawn route as RXN and reopen it for editing",
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   async function save(format, selection = false) {
     await file.click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const prefix = selection ? "Save selection as " : "Save ";
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: prefix + format.toUpperCase(), exact: true }).click()]);

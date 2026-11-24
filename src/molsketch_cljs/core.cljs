@@ -217,17 +217,21 @@
            #(finish-file-open! session request % nil)
            #(finish-file-open! session request nil %))))
 
-(defn copy! [session]
-  (-> (transfer/copy-svg (exported session))
-      (.then #(message! session %))
-      (.catch #(message! session (str "Could not copy: " (.-message %))))))
-
-(defn copy-chemdraw! [session]
-  (let [failed! #(message! session (str "Could not copy for ChemDraw: " (.-message %)))]
+(defn copy! [session format selection?]
+  (let [[copy action] (case format
+                        :svg [transfer/copy-svg "copy"]
+                        :cdxml [transfer/copy-chemdraw "copy for ChemDraw"]
+                        :drawio [transfer/copy-drawio "copy for draw.io"]
+                        :smiles [transfer/copy-smiles "copy SMILES"])
+        failed! #(message! session (str "Could not " action ": " (.-message %)))]
     (try
-      (-> (transfer/copy-chemdraw (exported session))
-          (.then #(message! session %))
-          (.catch failed!))
+      (let [document (cond
+                       (not selection?) (current session)
+                       (= :smiles format) (exported-reaction session)
+                       :else (exported session))]
+        (-> (copy document)
+            (.then #(message! session %))
+            (.catch failed!)))
       (catch :default error (failed! error)))))
 
 (defn- copy-reaction! [{:keys [app-state]} scope format]
@@ -253,14 +257,6 @@
             (-> (copy document) (.then done!) (.catch failed!)))
           (catch :default error (failed! error)))))))
 
-(defn copy-drawio! [session]
-  (let [failed! #(message! session (str "Could not copy for draw.io: " (.-message %)))]
-    (try
-      (-> (transfer/copy-drawio (exported session))
-          (.then #(message! session %))
-          (.catch failed!))
-      (catch :default error (failed! error)))))
-
 (defn cut! [{:keys [app-state] :as session}]
   (let [state @app-state]
     (cond
@@ -278,11 +274,6 @@
                 (.then #(finish! true (str "Selection cut · " %)))
                 (.catch failed!)))
           (catch :default error (failed! error)))))))
-
-(defn copy-smiles! [session]
-  (-> (js/Promise.resolve (exported-reaction session))
-      (.then transfer/copy-smiles) (.then #(message! session %))
-      (.catch #(message! session (str "Could not copy SMILES: " (.-message %))))))
 
 (defn insert-position [{:keys [app-state] :as session} & [queued?]]
   (let [state @app-state previous (or (when queued? (last (filter :pos (:pending-imports state)))) (:last-insert state))]
@@ -1015,8 +1006,8 @@
             (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
             (and command (.-altKey event) (not (.-shiftKey event))
                  (or (= lower "c") (= "KeyC" (.-code event))))
-            (do (when-not (.-repeat event) (copy-chemdraw! session)) true)
-            (and command (= lower "c")) (do (if (.-shiftKey event) (copy-smiles! session) (copy! session)) true)
+            (do (when-not (.-repeat event) (copy! session :cdxml true)) true)
+            (and command (= lower "c")) (do (copy! session (if (.-shiftKey event) :smiles :svg) true) true)
             (and command (= lower "x")) (do (when-not (.-repeat event) (cut! session)) true)
             (and command (.-shiftKey event) (= lower "v") (canvas-key? session event))
             (do (when-not (.-repeat event) (paste-and-place! session)) true)
@@ -2834,9 +2825,10 @@
                        (.stopPropagation event)
                        (close-menu! menu))))}
    [:summary {:aria-label label
-              :on-pointer-enter (fn [event]
-                                  (when (= "mouse" (.-pointerType event))
-                                    (open-file-submenu! (.-parentElement (.-currentTarget event)))))
+              :on-pointer-move (fn [event]
+                                 (let [menu (.-parentElement (.-currentTarget event))]
+                                   (when (and (= "mouse" (.-pointerType event)) (not (.-open menu)))
+                                     (open-file-submenu! menu))))
               :on-click (fn [event]
                           (.preventDefault event)
                           (open-file-submenu! (.-parentElement (.-currentTarget event))))
@@ -2854,24 +2846,28 @@
   [[:native "Editable drawing"] [:svg "SVG"] [:emf "EMF"] [:pdf "PDF…"] [:drawio "draw.io"] [:cdx "CDX"]
    [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:rxn "RXN"] [:smiles "SMILES"]])
 
-(defn- save-submenu [{:keys [app-state] :as session}]
-  (let [{:keys [selection chemdraw-stereobonds?]} @app-state
-        save (fn [format selection?]
+(defn- copy-submenu [session selection?]
+  [file-submenu (if selection? "Copy selection" "Copy")
+   (for [[format label] [[:svg "Vector artwork"] [:cdxml "ChemDraw"] [:drawio "draw.io"] [:smiles "SMILES"]]]
+     ^{:key format}
+     [menu-action session label #(copy! session format selection?)])])
+
+(defn- save-submenu [{:keys [app-state] :as session} selection?]
+  (let [chemdraw-stereobonds? (:chemdraw-stereobonds? @app-state)
+        save (fn [format]
                (if (= :pdf format) (print! session selection?)
                    (save! session format selection? chemdraw-stereobonds?)))]
-    [file-submenu "Save"
+    [file-submenu (if selection? "Save selection" "Save")
      (for [[format label] save-formats
-           :let [full-label (case format :native "Save editable drawing" :pdf "Print / PDF" (str "Save " label))
-                 selection-label (if (= :pdf format) "Print selection / PDF" (str "Save selection as " label))]]
+           :let [action (case format
+                          :native (if selection? "Save selection as editable drawing" "Save editable drawing")
+                          :pdf (if selection? "Print selection / PDF" "Print / PDF")
+                          (str (if selection? "Save selection as " "Save ") label))]]
        ^{:key format}
-       [:div.file-save-format
-        [menu-action session label #(save format false)
-         {:aria-label full-label :title (if (= :native format) "Save editable drawing (⌘/Ctrl-S)" full-label)}]
-        (when (and (seq selection) (not= :native format))
-          [menu-action session [tool-icons/icon :selection] #(save format true)
-           {:aria-label selection-label :title selection-label}])])]))
+       [menu-action session label #(save format)
+        {:aria-label action :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}])]))
 
-(defn file-menu [{:keys [svg-element] :as session}]
+(defn file-menu [{:keys [app-state svg-element] :as session}]
   [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover.file-popover
       [menu-action session "New drawing" #(new-drawing! session)]
@@ -2894,13 +2890,10 @@
                                                        "Could not import: "))
                                   (load-file! session (first files))))))}]
       [:div.toolbox-rule]
-      [file-submenu "Copy"
-       [:<>
-        [menu-action session "Vector artwork" #(copy! session) {:title "Copy vector artwork (⌘/Ctrl-C)"}]
-        [menu-action session "ChemDraw" #(copy-chemdraw! session) {:title "Copy CDXML text (⌘/Ctrl-Alt-C)"}]
-        [menu-action session "draw.io" #(copy-drawio! session) {:title "Copy for draw.io"}]
-        [menu-action session "SMILES" #(copy-smiles! session) {:title "Copy SMILES (⌘/Ctrl-Shift-C)"}]]]
-      [save-submenu session]]
+      [copy-submenu session false]
+      (when (seq (:selection @app-state)) [copy-submenu session true])
+      [save-submenu session false]
+      (when (seq (:selection @app-state)) [save-submenu session true])]
      {:aria-label "File" :title "File"
       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
      {:on-toggle (fn [event]

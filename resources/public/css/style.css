@@ -48,9 +48,6 @@
 :where(.molsketch-editor) .file-submenu > summary::after { content: ''; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 :where(.molsketch-editor) .file-submenu[open] > summary { background: #e6ede8; }
 :where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; }
-:where(.molsketch-editor) .file-save-format { display: flex; gap: 2px; }
-:where(.molsketch-editor) .file-save-format button:first-child { flex: 1; }
-:where(.molsketch-editor) .file-save-format button:nth-child(2) { padding-inline: 7px; color: #527069; }
 @container (width > 575px) {
   :where(.molsketch-editor) .file-popover { overflow: visible; }
   :where(.molsketch-editor) .file-submenu-actions { position: absolute; top: 0; left: calc(100% - 1px); width: 238px; max-height: min(68dvh, 530px); overflow-y: auto; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
