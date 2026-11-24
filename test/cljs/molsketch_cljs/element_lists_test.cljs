@@ -167,7 +167,7 @@
                    (str/replace "  8  8  0" "  8  8  2")
                    (str/replace #"(?m)^M  ALS.*\n" "")
                    (str/replace "M  END" "  7 F    3   9  17  35\n  8 T    2   7   8\nM  END"))
-        unsupported (chemistry/read-mol (str/replace source "Cl  Br" "Cl  Q"))
+        unsupported (chemistry/read-mol (str/replace source "Cl  Br" "Cl  Zzz"))
         other-query (chemistry/read-mol (str/replace source "M  END" "M  LIN  1   7   2   6   1\nM  END"))
         auto-v3000 (molfile/write
                     (assoc-in (chemistry/read-mol source) [:nodes 7 :element-list :elements]
@@ -296,3 +296,18 @@
       (is (= 7 (count (:nodes doc)) (count (:bonds doc))))
       (is (not-any? #(= :unsupported-chemistry (:kind %)) (:warnings doc)))
       (is (every? #(< (abs %) 0.0051) (map - (position source) (position doc)))))))
+
+(deftest mol-reads-generic-atom-lists-written-by-chemdraw
+  (doseq [version ["v2000" "v3000"]]
+    (let [source (fs/readFileSync (str "test/fixtures/native/generic-atom-lists-" version ".mol") "utf8")
+          doc (chemistry/read-mol source)
+          query #(get-in doc [:nodes % :element-list])]
+      (is (= 7 (count (:bonds doc))))
+      (is (= (mapv #(atoms/element-list [] [%] false) ["A" "Q" "X"])
+             (mapv query [2 4 8])))
+      (is (= (atoms/element-list [:O] ["X"] false) (query 10)))
+      (is (= (atoms/element-list [:F] ["X"] false) (query 12)))
+      (is (= (atoms/element-list [:C] false) (query 14)))
+      ;; This ChemDraw export omitted the generic metal condition and left a bare L.
+      (is (= #{[:nodes 6]} (:items (first (:warnings doc)))))
+      (is (nil? (query 6))))))

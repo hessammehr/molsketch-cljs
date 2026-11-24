@@ -1,5 +1,6 @@
 (ns molsketch-cljs.structure-search
-  (:require [clojure.string :as str]
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
             [clojure.walk :as walk]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atom-query :as atom-query]
@@ -46,6 +47,46 @@
       (let [data (molecule-json predicate)]
         (get-in data [:molecules 0 :extensions (query-extension data) :atomQueries 0]))
       (finally (.delete predicate)))))
+
+(def ^:private generic-atom-probe
+  (delay (molfile/write-v2000
+          (assoc m/blank :nodes (into {} (map-indexed (fn [index label]
+                                                        [(inc index) {:elem (keyword label) :pos [0 0]}])
+                                                      atoms/ctfile-generic-atoms))))))
+
+(defn- query-elements [{:keys [descr negated val children]}]
+  (let [listed (case descr
+                 "AtomAtomicNum" (if-let [element (get atoms/elements val)] #{element} #{})
+                 "AtomOr" (into #{} (mapcat query-elements) children)
+                 (throw (ex-info "Could not read the toolkit's generic atom definition" {:predicate descr})))]
+    (if negated (set/difference atoms/element-set listed) listed)))
+
+(defn- generic-atom-classes [toolkit]
+  (rdkit/use-molecule toolkit @generic-atom-probe
+    (fn [query]
+      (let [data (molecule-json query)
+            predicates (get-in data [:molecules 0 :extensions (query-extension data) :atomQueries])]
+        (zipmap atoms/ctfile-generic-atoms (map query-elements predicates))))))
+
+(defn- expand-generic-atom-list [classes {:keys [elements generic-names exclude?]}]
+  (when-let [unsupported (seq (remove classes generic-names))]
+    (throw (ex-info (str "Find Structure cannot match these generic groups: " (str/join ", " unsupported)
+                         ". Use A, M, Q or X, or list the elements explicitly.")
+                    {:kind :generic-atom-list :names (vec unsupported)})))
+  (let [listed (into (set elements) (mapcat classes) generic-names)
+        complement (set/difference atoms/element-set listed)
+        ;; Keep the smaller side of the same set, but CTfiles need at least one element.
+        invert? (and (seq complement) (< (count complement) (count listed)))
+        selected (if invert? complement listed)]
+    (atoms/element-list (filterv selected atoms/elements) (if invert? (not exclude?) exclude?))))
+
+(defn- search-charges [graph query]
+  (let [charges (formal-charges query)]
+    (if graph
+      (mapv (fn [[_ node] charge]
+              (if (atoms/generic-atom-list? node) (:charge node) charge))
+            (sort-by key (:nodes graph)) charges)
+      charges)))
 
 (defn- substitution-predicate [toolkit document id {:keys [exact maximum minimum as-drawn]}]
   (let [exact (if as-drawn (atom-query/heavy-degree document id) exact)
@@ -99,15 +140,18 @@
             (rdkit/use-molecule toolkit (js/JSON.stringify (clj->js data)) f))
           (f query))))))
 
-(defn- query-input [graph mode]
-  (when (some atoms/generic-atom-list? (vals (:nodes graph)))
-    (throw (ex-info "Use an element-only list for Find Structure. This list contains ChemDraw generic groups."
-                    {:kind :generic-atom-list})))
-  (let [graph (chemistry/check-expanded-graph graph mode)]
+(defn- query-input [toolkit graph mode]
+  (let [graph (chemistry/check-expanded-graph graph mode)
+        generic-nodes (filter atoms/generic-atom-list? (vals (:nodes graph)))
+        classes (when (seq generic-nodes) (generic-atom-classes toolkit))
+        ;; V3000 keeps charge and isotope outside the negated element predicate.
+        write (if (some #(or (contains? % :charge) (:isotope %)) generic-nodes)
+                molfile/write-v3000 molfile/write)]
     ;; The temporary MOL supplies predicates that can be replaced in RDKit's query tree.
-    (molfile/write (update (dissoc graph :mol-source) :nodes update-vals
-                           #(cond-> % (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated)
-                                      (:substitution-count %) (assoc :substitution-count {:exact 1}))))))
+    (write (update (dissoc graph :mol-source) :nodes update-vals
+                   #(cond-> % (atoms/generic-atom-list? %) (update :element-list (partial expand-generic-atom-list classes))
+                              (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated)
+                              (:substitution-count %) (assoc :substitution-count {:exact 1}))))))
 
 (defn- match-component [toolkit document component query query-charges]
   (try
@@ -125,7 +169,8 @@
                     charges (formal-charges target)
                     items (fn [{:keys [atoms bonds]}]
                             (let [ids (mapv atom-ids atoms)]
-                              (when (and (not-any? unknown ids) (= query-charges (mapv charges atoms)))
+                              (when (and (not-any? unknown ids)
+                                         (every? true? (map #(or (nil? %1) (= %1 (charges %2))) query-charges atoms)))
                                 (into (into #{} (map #(vector :nodes (get owners % %))) ids)
                                       (comp (map bond-ids) (filter visible-bonds) (map #(vector :bonds %))) bonds))))]
                 {:matches (into [] (keep items) (take match-limit matches))
@@ -157,12 +202,12 @@
                            (:graph (expanded-component document atoms)))
                    drawn-query? (query-graph? graph)
                    input (if graph
-                           (query-input graph (if drawn-query? :ctfile :chemical))
+                           (query-input toolkit graph (if drawn-query? :ctfile :chemical))
                            text)]
                (use-search-query toolkit graph input
                  (fn [^js query]
                    (let [smiles (.get_smiles query)
-                         charges (formal-charges query)]
+                         charges (search-charges graph query)]
                      (when (or (empty? charges) (str/includes? smiles "."))
                        (throw (ex-info "Search for one connected molecular fragment at a time" {})))
                      (let [parts (mapv #(match-component toolkit document % query charges) (m/components document))]

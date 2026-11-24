@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.structure-search :as search]))
@@ -85,6 +86,35 @@
                                        (into #{} (for [{:keys [items]} matches [kind id] items :when (= :nodes kind)
                                                        :let [element (get-in document [:nodes id :elem])] :when (not= :C element)]
                                                    element))))))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
+(deftest drawn-generic-lists-match-atomic-classes-and-keep-other-constraints
+  (async done
+    (-> (chemistry/read-smiles "[2H]C.CF.CCl.CBr.CI.CO.CN.CC.C[O-].[Na+].[Zn+2].[Ge].[At].[He]")
+        (.then (fn [document]
+                 (let [cases [["[O,X]" {} #{[:O 0] [:O -1] [:F 0] [:Cl 0] [:Br 0] [:I 0] [:At 0]}]
+                              ["NOT [O,X]" {} #{[:H 0] [:C 0] [:N 0] [:Na 1] [:Zn 2] [:Ge 0] [:He 0]}]
+                              ["[M]" {} #{[:Na 1] [:Zn 2] [:Ge 0]}]
+                              ["[M]" {:charge 2} #{[:Zn 2]}]
+                              ["[Q]" {:charge -1} #{[:O -1]}]
+                              ["[A]" {:isotope 2} #{}]
+                              ["[A,H]" {:isotope 2} #{[:H 0]}]
+                              ["NOT [A,H]" {} #{}]
+                              ["NOT [C,Q]" {} #{[:H 0]}]
+                              ["[O,X]" {:hydrogen-query 1} #{[:O 0]}]]
+                       find (fn [[label props expected]]
+                              (let [[doc id] (m/add-atom document [140 120] (merge (atoms/parse-label label) props))]
+                                (-> (search/find-matches doc #{[:nodes id]} "")
+                                    (.then (fn [{:keys [drawn-query? matches skipped]}]
+                                             (is drawn-query?)
+                                             (is (zero? skipped))
+                                             (is (= expected
+                                                    (into #{} (for [match matches [_ id] (:items match)
+                                                                    :let [atom (get-in document [:nodes id])]]
+                                                                [(:elem atom) (:charge atom 0)])))
+                                                 (str label " " props)))))))]
+                   (js/Promise.all (into-array (map find cases))))))
         (.catch (fn [error] (is false (str error))))
         (.finally done))))
 

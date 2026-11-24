@@ -161,7 +161,7 @@
                            symbols (when entries (str/split (str/trim entries) #"\s+"))]
                        [(some-> id number-field)
                         (when (= (number-field size) (count symbols))
-                          (atoms/element-list (map keyword symbols) (= flag "T")))]))
+                          (atoms/ctfile-atom-list symbols (= flag "T")))]))
         placeholders (into {} (for [[id node] (:nodes document) :when (= :L (:elem node))] [id nil]))]
     ;; An M ALS property supersedes the obsolete atom-list block.
     (reduce-kv (fn [doc id query]
@@ -173,6 +173,10 @@
                    (update doc :warnings (fnil conj []) (query-warning nil))))
                document (into (into placeholders legacy) properties))))
 
+(defn- generic-atom-fields [element]
+  (when (some #{element} atoms/ctfile-generic-atoms)
+    {:elem :* :element-list (atoms/element-list [] [element] false)}))
+
 (defn read-v2000 [lines]
   (let [counts (nth lines 3 "") na (field counts 0 3) nb (field counts 3 6)
         scale (scale-factor m/blank)
@@ -180,8 +184,9 @@
         doc (assoc m/blank :name (first lines) :mol-chiral (field counts 12 15)
                    :nodes (into {} (for [i (range na) :let [line (nth atom-lines i)
                                                          element (str/trim (subs line (min 31 (count line)) (min 34 (count line))))]]
-                                     [(inc i) (cond-> {:pos [(* scale (field line 0 10)) (* (- scale) (field line 10 20))]
-                                                      :elem (keyword element)}
+                                     [(inc i) (cond-> (merge {:pos [(* scale (field line 0 10)) (* (- scale) (field line 10 20))]
+                                                              :elem (keyword element)}
+                                                             (generic-atom-fields element))
                                                 (not (zero? (field line 34 36))) (assoc :mass-difference (field line 34 36))
                                                 (not (zero? (field line 36 39))) (assoc :charge (get {1 3 2 2 3 1 5 -1 6 -2 7 -3} (field line 36 39) 0))
                                                 (= 4 (field line 36 39)) (assoc :radical 2)
@@ -198,7 +203,9 @@
                                    (field line 15 18) (field line 18 21))))
                     doc (range nb))
         tail (drop (+ 4 na nb) lines)
-        [legacy tail] (split-at (field counts 6 9) tail)
+        ;; Some native writers count an unsupported generic entry without writing a legacy record for it.
+        legacy-count (count (take-while #(re-find #"^\s*\d+\s+[TF]\s" %) (take (field counts 6 9) tail)))
+        [legacy tail] (split-at legacy-count tail)
         [doc properties] (v2000-properties doc tail)]
     (validate
      (reduce (fn [doc line]
@@ -264,7 +271,7 @@
              (re-matches #"\s*(\d+)\s+(?:\"((?:NOT\s+)?\[[^\]]*\])\"|((?:NOT\s+)?\[[^\]]*\]))\s+(.*)" line)]
     (let [type (or quoted unquoted)]
       {:tokens (into [id type] (str/split fields #"\s+"))
-       :query (atoms/parse-element-list type)})))
+       :query (atoms/parse-ctfile-atom-list type)})))
 
 (defn read-v3000 [lines]
   (let [scale (scale-factor m/blank)
@@ -289,6 +296,7 @@
                                       (into {} (for [[name key] {"CHG" :charge "MASS" :isotope "RAD" :radical "CFG" :mol-parity "VAL" :valence}
                                                      :when (contains? attrs name)] [key (get attrs name)]))
                                       (when (pos? (number-field mapping)) {:atom-map (number-field mapping)})
+                                      (generic-atom-fields element)
                                       (when query {:element-list query}))]
                       (recur (rest records) section
                              (cond-> (assoc-in doc [:nodes id] node)
@@ -300,7 +308,8 @@
                                (read-substitution id (get attrs "SUBST" js/NaN))
                                (some #(str/starts-with? % "HCOUNT=") attributes)
                                (read-hydrogen-query id (get attrs "HCOUNT" js/NaN))
-                               (and query-atom (not query)) (update :warnings (fnil conj []) (query-warning id)))))
+                               (or (and query-atom (not query)) (= element "L"))
+                               (update :warnings (fnil conj []) (query-warning id)))))
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
                           order (number-field order)

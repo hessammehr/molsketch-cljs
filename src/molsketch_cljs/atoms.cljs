@@ -38,9 +38,21 @@
   (when-let [[_ negated symbols] (re-matches #"(?i)(NOT\s+)?\[([^\[\]]*)\]" (str/trim text))]
     [(boolean negated) (mapv str/trim (str/split symbols #"," -1))]))
 
-(defn parse-element-list [text]
+(def ctfile-generic-atoms ["A" "M" "Q" "X"])
+(def ^:private ctfile-generic-atom-set (set ctfile-generic-atoms))
+
+(defn- split-list-symbols [symbols]
+  (let [{elements true generics false} (group-by #(contains? element-set (keyword %)) symbols)]
+    [(mapv keyword elements) generics]))
+
+(defn ctfile-atom-list [symbols exclude?]
+  (let [[elements generics] (split-list-symbols symbols)]
+    (when (every? ctfile-generic-atom-set generics)
+      (element-list elements generics exclude?))))
+
+(defn parse-ctfile-atom-list [text]
   (when-let [[exclude? symbols] (list-parts text)]
-    (element-list (map keyword symbols) exclude?)))
+    (ctfile-atom-list symbols exclude?)))
 
 (def chemical-keys [:elem :charge :isotope :radical :hydrogen-count :element-list])
 (def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse?])
@@ -127,14 +139,14 @@
         body (subs text 0 (- (count text) (count suffix)))]
     (cond-> (parse-body body formula-parts) radical (assoc :radical radical))))
 
-(def ^:private singleton-generic-names #{"A" "Q" "R" "X"})
+(def ^:private singleton-generic-names (conj ctfile-generic-atom-set "R"))
 
 (defn- parse-query-list [text]
   (when-let [[exclude? symbols] (list-parts text)]
-    (let [[elements generics] ((juxt filter remove) #(element-set (keyword %)) symbols)]
+    (let [[elements generics] (split-list-symbols symbols)]
       (when (or (empty? generics) exclude? (< 1 (count symbols))
                 (singleton-generic-names (first generics)) (str/starts-with? (first generics) "@"))
-        (element-list (map keyword elements) (map #(str/replace-first % #"^@" "") generics) exclude?)))))
+        (element-list elements (map #(str/replace-first % #"^@" "") generics) exclude?)))))
 
 (defn- editable-list-text [{:keys [elements generic-names exclude?] :as query}]
   ;; A generic name can also be a real element symbol or look like a single-atom formula.

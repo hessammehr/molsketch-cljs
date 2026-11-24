@@ -44912,7 +44912,7 @@ test("edit a mixed ChemDraw atom list and reopen every format that retains its g
   await canvas.press("ControlOrMeta+a");
   await canvas.press("ControlOrMeta+f");
   const search = page.getByRole("search", { name: "Find structure" });
-  await search.getByText("Use an element-only list for Find Structure.", { exact: false }).waitFor();
+  await search.getByText("No matches", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await search.waitFor({ state: "detached" });
   await click(840, 470);
@@ -44940,6 +44940,57 @@ test("edit a mixed ChemDraw atom list and reopen every format that retains its g
     assert.equal(await input.inputValue(), "NOT [F,Cl,X]");
     await input.press("Escape");
   }
+});
+
+test("find drawn mixed generic queries by their bonds and exclusion", async t => {
+  const { page, canvas, tool, point, drag, click, countBonds } = await drawing(t);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const search = page.getByRole("search", { name: "Find structure" });
+  const status = text => search.getByText(text, { exact: true });
+  const label = text => canvas.getByText(text, { exact: true });
+  const labelEnd = async (x, text) => {
+    await page.mouse.move(...await point([x + 36, 300]));
+    await canvas.press("t");
+    await input.fill(text);
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+  };
+  const find = async expected => {
+    await tool("Select");
+    await click(188, 300);
+    await canvas.press("ControlOrMeta+f");
+    await status(expected).waitFor();
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+    await click(835, 445);
+  };
+
+  for (const [x, text] of [[170, "[O,X]"], [310, "O"], [450, "Br"], [590, "N"], [730, "F"]]) {
+    await tool("Bond");
+    await drag([x, 300], [x + 36, 300]);
+    await labelEnd(x, text);
+  }
+  await countBonds(5);
+  await label("[O,X]").waitFor();
+  await find("1 of 3 matches");
+  await search.getByRole("button", { name: "Next match" }).click();
+  await status("2 of 3 matches").waitFor();
+  await close();
+
+  await labelEnd(170, "NOT [C,O,X]");
+  await label("NOT [C,O,X]").waitFor();
+  await find("1 of 1 matches");
+  await close();
+  await canvas.press("ControlOrMeta+z");
+  await label("[O,X]").waitFor();
+  await find("1 of 3 matches");
+  await close();
+
+  await labelEnd(170, "[O,R]");
+  await find("Find Structure cannot match these generic groups: R. Use A, M, Q or X, or list the elements explicitly.");
+  await close();
 });
 
 test("edit legacy MOL aliases in place and keep their underlying atoms on export", async t => {
