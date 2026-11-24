@@ -70,7 +70,7 @@
 
 (defn- query-warnings [text]
   (when (or (re-find #"(?m)^M  (?:RGP|LOG|LIN)\b" text)
-            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS|HCOUNT)=" text))
+            (re-find #"\b(?:ENDPTS|ATTCHPT|RGROUPS)=" text))
     [{:kind :unsupported-mol :message "Some query information is not yet represented in the editor."}]))
 
 (defn- read-ring-bond-count [document id code]
@@ -102,6 +102,24 @@
           (update-in document [:nodes id] dissoc :substitution-count))
       (warn-atom-query document id :substitution-count "substitution count"))))
 
+(defn- read-hydrogen-query [document id code]
+  (cond
+    (= 0 code) document
+    (= -1 code) (assoc-in document [:nodes id :hydrogen-query] 0)
+    (and (js/Number.isInteger code) (<= 1 code 4))
+    (assoc-in document [:nodes id :hydrogen-query] code)
+    :else (warn-atom-query document id :hydrogen-query "hydrogen count")))
+
+(defn- v2000-hydrogen-query [line]
+  (let [count-code (field line 42 45)
+        legacy (field line 51 54)]
+    (cond
+      (= 1 count-code) -1
+      (not (zero? count-code)) (if (<= 2 count-code 5) (dec count-code) js/NaN)
+      (= 1 legacy) -1
+      (= 0 legacy) 0
+      :else js/NaN)))
+
 (defn- v2000-properties [document lines]
   ;; Alias and legacy group labels occupy a whole line, even if the text
   ;; resembles a property record.
@@ -130,7 +148,7 @@
           (recur doc (next lines) (conj properties line))))
       (fail "The MOL file is incomplete" {}))))
 
-(defn- read-v2000-lists [document atom-lines legacy-lines property-lines]
+(defn- read-v2000-lists [document legacy-lines property-lines]
   (let [legacy (map (fn [line]
                      (let [[_ id flag size entries] (re-matches #"\s*(\d+)\s+([TF])\s+(\d)\s+([\d\s]+)" line)
                            numbers (when entries (str/split (str/trim entries) #"\s+"))]
@@ -149,10 +167,7 @@
     (reduce-kv (fn [doc id query]
                  (if (contains? (:nodes doc) id)
                    (if query
-                     (cond-> (update-in doc [:nodes id] assoc :elem :* :element-list query)
-                       (pos? (field (nth atom-lines (dec id)) 42 45))
-                       (update :warnings (fnil conj [])
-                               (assoc (query-warning id) :message "A MOL atom list has an unsupported hydrogen-count query.")))
+                     (update-in doc [:nodes id] assoc :elem :* :element-list query)
                      (-> doc (assoc-in [:nodes id :elem] :L)
                          (update :warnings (fnil conj []) (query-warning id))))
                    (update doc :warnings (fnil conj []) (query-warning nil))))
@@ -173,6 +188,9 @@
                                                 (pos? (field line 39 42)) (assoc :mol-parity (field line 39 42))
                                                 (pos? (field line 48 51)) (assoc :valence (if (= 15 (field line 48 51)) 0 (field line 48 51)))
                                                 (pos? (field line 60 63)) (assoc :atom-map (field line 60 63)))])))
+        doc (reduce-kv (fn [document i line]
+                         (read-hydrogen-query document (inc i) (v2000-hydrogen-query line)))
+                       doc atom-lines)
         doc (reduce (fn [document i]
                       (let [line (nth lines (+ 4 na i) "")]
                         (read-bond document (+ na i 1)
@@ -201,7 +219,7 @@
                  doc))
              (-> doc
                  (assoc :mol-sgroups (sgroups/read-v2000 properties na))
-                 (read-v2000-lists atom-lines legacy properties)
+                 (read-v2000-lists legacy properties)
                  (update :warnings (fnil into []) (query-warnings (str/join "\n" properties))))
              properties))))
 
@@ -280,6 +298,8 @@
                                (read-unsaturation id (get attrs "UNSAT" js/NaN))
                                (some #(str/starts-with? % "SUBST=") attributes)
                                (read-substitution id (get attrs "SUBST" js/NaN))
+                               (some #(str/starts-with? % "HCOUNT=") attributes)
+                               (read-hydrogen-query id (get attrs "HCOUNT" js/NaN))
                                (and query-atom (not query)) (update :warnings (fnil conj []) (query-warning id)))))
                     (= section "BOND")
                     (let [[id order a b & attributes] tokens
@@ -376,11 +396,12 @@
     (str/join "\n"
               (concat [(str/replace (:name document "molsketch") #"[\r\n]" " ") "  molsketch        2D" ""
                        (str (pad (count nodes) 3) (pad (count bonds) 3) "  0  0" (pad (:mol-chiral document 0) 3) "  0  0  0  0  0999 V2000")]
-                      (for [[id {:keys [pos elem mass-difference mol-parity atom-map element-list]}] nodes
+                      (for [[id {:keys [pos elem mass-difference mol-parity atom-map element-list hydrogen-query]}] nodes
                             :let [valence (export-valence document id)]]
                         (str (coordinate (first pos)) (coordinate (- (second pos))) (coordinate 0) " "
                              (.padEnd (name (if element-list :L (or elem :C))) 3 " ") (pad (or mass-difference 0) 2) "  0"
-                             (pad (or mol-parity 0) 3) "  0  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
+                             (pad (or mol-parity 0) 3) (pad (if (some? hydrogen-query) (inc hydrogen-query) 0) 3)
+                             "  0" (pad (if (= valence 0) 15 (or valence 0)) 3)
                              "  0  0  0" (pad (or atom-map 0) 3) "  0  0"))
                       (for [[_ b] bonds] (str (apply str (map #(pad % 3) (bond-fields mapping b)))
                                              "  0" (pad (topology-code (:topology b) 0) 3)
@@ -431,6 +452,7 @@
                                           props (assoc node :valence (if (= 0 valence) -1 valence)
                                                             :unsaturation (unsaturation-code node)
                                                             :substitution-count (atom-query/substitution-mdl-code (:substitution-count node))
+                                                            :hydrogen-query (if (= 0 (:hydrogen-query node)) -1 (:hydrogen-query node))
                                                             :ring-bond-count (get-in atom-query/ring-bond-counts
                                                                                     [(:ring-bond-count node) :mdl]))
                                           atom-type (if element-list
@@ -439,9 +461,9 @@
                                                       (name (or elem :C)))]]
                                 (str (mapping id) " " atom-type " " (/ (first pos) scale) " " (/ (- (second pos)) scale)
                                      " 0 " (or atom-map 0)
-                                     (apply str (for [[key code] {:charge "CHG" :isotope "MASS" :radical "RAD"
-                                                                 :valence "VAL" :mol-parity "CFG" :ring-bond-count "RBCNT"
-                                                                 :unsaturation "UNSAT" :substitution-count "SUBST"}
+                                     (apply str (for [[key code] [[:charge "CHG"] [:isotope "MASS"] [:radical "RAD"]
+                                                                 [:valence "VAL"] [:mol-parity "CFG"] [:ring-bond-count "RBCNT"]
+                                                                 [:unsaturation "UNSAT"] [:substitution-count "SUBST"] [:hydrogen-query "HCOUNT"]]
                                                       :let [value (get props key)] :when (some? value)]
                                                   (str " " code "=" value))))))
                       ["M  V30 END ATOM" "M  V30 BEGIN BOND"]
@@ -465,7 +487,8 @@
        (= (set (keys (:bonds document))) (set (keys (:bonds baseline))))
        (every? (fn [[id node]]
                  (let [before (get-in baseline [:nodes id])
-                       properties [:elem :element-list :ring-bond-count :unsaturation :substitution-count :mol-alias :charge :isotope :radical :valence :hydrogen-count
+                       properties [:elem :element-list :ring-bond-count :unsaturation :substitution-count :hydrogen-query
+                                   :mol-alias :charge :isotope :radical :valence :hydrogen-count
                                    :mol-parity :mass-difference :atom-map :stereo-group :tetrahedral-order]]
                    (and (= (select-keys node properties) (select-keys before properties))
                         (every? #(< (abs %) 1e-10)

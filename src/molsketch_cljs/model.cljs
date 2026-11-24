@@ -775,7 +775,7 @@
        (not= :show label-visibility)
        (not-any? #(contains? node %) [:label :mol-alias :label-runs :hydrogen-count :isotope :mass-difference
                                     :abbreviation :generic-nickname :atom-map :mol-parity :tetrahedral-order
-                                    :stereo-group :stereo-label :valence :attachment-point])))
+                                    :stereo-group :stereo-label :valence :attachment-point :hydrogen-query])))
 
 (defn erase-selection
   "Erase picked items, including any plain skeletal ends they leave disconnected."

@@ -41983,6 +41983,82 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
   await screenshot(page, "atom-unsaturation-query.png");
 });
 
+test("edit additional hydrogen queries and reopen them in editable formats", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  for (const end of [[376, 390], [340, 354], [304, 390], [340, 426]]) await drag([340, 390], end);
+  await drag([235, 240], [271, 240]);
+  await tool("Ring");
+  await click(540, 345);
+  await tool("Benzene");
+  await click(765, 345);
+  await countBonds(17);
+
+  const origin = [155, 220];
+  await tool("Oxygen (O)");
+  await click(...origin);
+  await tool("Select");
+  await page.mouse.move(...await point(origin));
+  await canvas.press("c");
+  await click(...origin);
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const query = inspector.getByRole("combobox", { name: "Additional hydrogens (query)", exact: true });
+  const marker = canvas.locator("[data-atom-hydrogen-query]");
+  const status = page.getByRole("status");
+  const file = tools.getByText("File", { exact: true });
+  const search = page.getByRole("search", { name: "Find structure" });
+  async function edit(value, expected, apply = true) {
+    await canvas.press("Enter");
+    await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+    assert.equal(await inspector.getByRole("textbox", { name: "Hydrogen count", exact: true }).inputValue(), "");
+    await query.selectOption(value);
+    await marker.getByText(expected, { exact: true }).waitFor();
+    const action = inspector.getByRole("button", { name: apply ? "Apply" : "Cancel", exact: true });
+    await action.click();
+    await inspector.waitFor({ state: "detached" });
+  }
+  async function find(count) {
+    await marker.click();
+    await canvas.press("ControlOrMeta+f");
+    const result = search.locator('p[aria-live="polite"]');
+    await result.filter({ hasNotText: "Finding matches…" }).waitFor();
+    const text = await result.innerText();
+    if (!text.startsWith(`1 of ${count} matches`)) await screenshot(page, "hydrogen-query-search.png");
+    assert.match(text, new RegExp(`^1 of ${count} matches`));
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  }
+  async function reopen(format, text, count) {
+    const saved = await saveChainFixture(page, tools, `hydrogen-query-${count}`, format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await marker.getByText(text, { exact: true }).waitFor();
+    await find(count);
+  }
+  await edit("0", "H0");
+  await find(1);
+  await marker.click();
+  await edit("2", "H2+", false);
+  await marker.getByText("H0", { exact: true }).waitFor();
+  for (const format of ["cdx", "cdxml"]) await reopen(format, "H0", 1);
+
+  await marker.click();
+  await edit("2", "H2+");
+  await find(12);
+  await canvas.press("ControlOrMeta+z");
+  await marker.getByText("H0", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await marker.getByText("H2+", { exact: true }).waitFor();
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("cdxml");
+  await tools.getByRole("button", { name: "Save CDXML", exact: true }).click();
+  await status.getByText(/CDX and CDXML only support H0/).waitFor();
+  for (const format of ["svg", "mol", "sdf"]) await reopen(format, "H2+", 12);
+  await screenshot(page, "atom-hydrogen-count-query.png");
+});
+
 test("edit atom substitution counts and search for their heavy neighbours", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   await tool("Bond");

@@ -86,7 +86,7 @@
     (element "represent" {"object" (str id) "attribute" (second (get schema/by-tag tag))} [])))
 
 (def chemical-properties #{"NodeType" "Element" "ElementList" "GenericList" "Charge" "Isotope" "Radical" "NumHydrogens" "UnsaturatedBonds"
-                           "SubstituentsUpTo" "SubstituentsExactly" "Order" "B" "E" "AS" "BS"
+                           "SubstituentsUpTo" "SubstituentsExactly" "ImplicitHydrogens" "Order" "B" "E" "AS" "BS"
                            "EnhancedStereoType" "EnhancedStereoGroupNum" "Geometry" "BondOrdering" "Attachments"})
 
 (defn special-losses [root]

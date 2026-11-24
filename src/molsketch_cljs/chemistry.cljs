@@ -224,6 +224,12 @@
                           :properties "Resolve substitution count queries before calculating molecular properties"
                           "Use a query format or editable SVG to retain substitution count constraints")
                         {:kind :substitution-count})))
+      (when (some :hydrogen-query (vals (:nodes document)))
+        (throw (ex-info (case mode
+                          :geometry "Resolve hydrogen count queries before geometry cleanup"
+                          :properties "Resolve hydrogen count queries before calculating molecular properties"
+                          "Use MOL, SDF or editable SVG to retain hydrogen count queries")
+                        {:kind :hydrogen-query})))
       (when-let [query (some #(when (some % (vals (:bonds document))) %)
                              [:query-order :topology])]
         (let [description (if (= query :topology) "bond topology queries" "bond order queries")]

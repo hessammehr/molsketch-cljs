@@ -49,6 +49,26 @@
         (.catch (fn [error] (is false (str error))))
         (.finally done))))
 
+(deftest drawn-hydrogen-counts-include-isotopes-and-account-for-drawn-hydrogens
+  (async done
+    (-> (chemistry/read-smiles "C.CC.CCC.CC(C)(C)C.[2H]C(F)(F)F.[2H]C(F)F.c1ccccc1")
+        (.then (fn [document]
+                 (let [[document id] (m/add-atom document [120 180] {:elem :* :element-list {:elements [:C :N]}})
+                       [with-deuterium isotope] (m/add-atom document [135 180] {:elem :H :isotope 2})
+                       with-deuterium (m/connect with-deuterium id isotope)
+                       find (fn [target selection n]
+                              (search/find-matches (assoc-in target [:nodes id :hydrogen-query] n) selection ""))]
+                   (js/Promise.all
+                    (into-array
+                     (concat (map #(find document #{[:nodes id]} %) (range 5))
+                             (map #(find with-deuterium #{[:nodes id] [:nodes isotope]} %) (range 3))))))))
+        (.then (fn [results]
+                 (is (every? :drawn-query? (array-seq results)))
+                 (is (every? (comp zero? :skipped) (array-seq results)))
+                 (is (= [1 18 11 9 1 1 1 0] (mapv (comp count :matches) (array-seq results))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
 (deftest drawn-atom-lists-can-search-for-concrete-molecules
   (async done
     (-> (chemistry/read-smiles "CF.CCl.CBr")

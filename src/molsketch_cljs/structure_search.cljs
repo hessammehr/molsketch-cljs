@@ -29,7 +29,8 @@
 
 (defn- query-graph? [graph]
   (boolean (or (some (some-fn :query-order :topology) (vals (:bonds graph)))
-               (some (some-fn :element-list :ring-bond-count :unsaturation :substitution-count) (vals (:nodes graph))))))
+               (some (some-fn :element-list :ring-bond-count :unsaturation :substitution-count :hydrogen-query)
+                     (vals (:nodes graph))))))
 
 (defn- molecule-json [^js molecule]
   (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true))
@@ -62,17 +63,22 @@
   (let [atoms (keep-indexed (fn [index [id node]]
                               (let [spiro? (= :four-or-more (:ring-bond-count node))
                                     saturated? (= :saturated (:unsaturation node))
-                                    substitution (:substitution-count node)]
-                                (when (or spiro? saturated? substitution) [index spiro? saturated? id substitution])))
+                                    substitution (:substitution-count node)
+                                    hydrogen-query (:hydrogen-query node)]
+                                (when (or spiro? saturated? substitution hydrogen-query)
+                                  {:index index :id id :spiro? spiro? :saturated? saturated?
+                                   :substitution substitution :hydrogen-query hydrogen-query})))
                             (sort-by key (:nodes graph)))]
     (rdkit/use-molecule toolkit input
       (fn [query]
         (if (seq atoms)
           (let [data (update-in (molecule-json query) [:molecules 0] dissoc :conformers)
-                minimum (when (some second atoms) (query-atom-data toolkit "[x{4-}]"))
+                minimum (when (some :spiro? atoms) (query-atom-data toolkit "[x{4-}]"))
                 path [:molecules 0 :extensions (query-extension data) :atomQueries]
-                data (reduce (fn [data [index spiro? saturated? id substitution]]
-                               (let [substitution (when substitution (substitution-predicate toolkit graph id substitution))]
+                data (reduce (fn [data {:keys [index spiro? saturated? id substitution hydrogen-query]}]
+                               (let [substitution (when substitution (substitution-predicate toolkit graph id substitution))
+                                     drawn-hydrogens (when hydrogen-query
+                                                       (- (count (m/neighbours graph id)) (atom-query/heavy-degree graph id)))]
                                  (update-in data (conj path index)
                                           (fn [predicate]
                                             (walk/postwalk
@@ -82,6 +88,10 @@
                                                  (and spiro? (= "AtomRingBondCount" (:descr part)) (= 4 (:val part))) minimum
                                                  (and saturated? (= "AtomUnsaturated" (:descr part))) (assoc part :negated true)
                                                  (and substitution (= "AtomExplicitDegree" (:descr part))) substitution
+                                                 ;; Include explicit target hydrogens, then account for those already drawn in the query.
+                                                 (and hydrogen-query (#{"AtomImplicitHCount" "less_AtomImplicitHCount"} (:descr part)))
+                                                 (-> part (update :descr str/replace "ImplicitHCount" "HCount")
+                                                     (update :val + drawn-hydrogens))
                                                  :else part))
                                              predicate)))))
                              data atoms)]
@@ -91,7 +101,7 @@
 (defn- query-input [graph mode]
   (let [graph (chemistry/check-expanded-graph graph mode)]
     ;; The temporary MOL supplies predicates that can be replaced in RDKit's query tree.
-    (molfile/write (update graph :nodes update-vals
+    (molfile/write (update (dissoc graph :mol-source) :nodes update-vals
                            #(cond-> % (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated)
                                       (:substitution-count %) (assoc :substitution-count {:exact 1}))))))
 

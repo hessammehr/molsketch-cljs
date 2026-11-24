@@ -4613,6 +4613,7 @@
    :ring-bond-count [:ring-bond-count]
    :unsaturation [:unsaturation]
    :substitution-count [:substitution-count]
+   :hydrogen-query [:hydrogen-query]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
 (defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]

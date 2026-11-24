@@ -65,6 +65,7 @@
                                                                             [:pos :label :mol-alias :generic-nickname :style :label-visibility
                                                                              :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
                                                                              :atom-number :atom-number-hidden? :ring-bond-count :unsaturation :substitution-count
+                                                                             :hydrogen-query
                                                                              :stereo-label-hidden? :attachment-point :chemical-symbols]))
                                                     :id id)
                                             (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
@@ -198,7 +199,7 @@
 (defn atom-properties [value]
   (known-keys! value (concat (remove #{:element-list} atoms/chemical-keys)
                             [:label :mol-alias :style :label-face :label-visibility :label-alignment :hide-hydrogens?
-                             :atom-number :atom-number-hidden? :ring-bond-count :unsaturation :substitution-count]))
+                             :atom-number :atom-number-hidden? :ring-bond-count :unsaturation :substitution-count :hydrogen-query]))
   (when (contains? value :label) (require! (or (nil? (:label value)) (string? (:label value))) "Label must be text or null"))
   (when (contains? value :atom-number)
     (require! (or (nil? (:atom-number value)) (string? (:atom-number value))) "Atom number must be text or null"))
@@ -223,7 +224,7 @@
       (if (:element-list props)
         (require! (= :* element) "An atom list replaces the element")
         (require! (atoms/element-set element) "Unknown element")))
-    (doseq [[key low high] [[:charge -128 127] [:isotope 1 65535] [:radical 0 3] [:hydrogen-count 0 14]]
+    (doseq [[key low high] [[:charge -128 127] [:isotope 1 65535] [:radical 0 3] [:hydrogen-count 0 14] [:hydrogen-query 0 4]]
             :let [value (get props key)] :when (some? value)]
       (require! (and (js/Number.isInteger value) (<= low value high)) (str (name key) " is out of range")))
     (when (contains? props :hide-hydrogens?) (require! (boolean? (:hide-hydrogens? props)) "hide-hydrogens? must be true or false"))

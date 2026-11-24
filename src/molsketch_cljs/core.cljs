@@ -2016,6 +2016,9 @@
               (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/unsaturation-modes)]
              [atom-field session :substitution-count "Substituents (query)"
               {:placeholder "Any" :title "Non-hydrogen neighbours. Enter an exact count, ≤2, 6+, or * (as drawn)"}]
+             [atom-choices session :hydrogen-query "Additional hydrogens (query)"
+              (into [["" "Any"] ["0" "None (H0)"]]
+                    (map (fn [n] [(str n) (str "At least " n " (H" n ")")])) (range 1 5))]
              [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
              [atom-choices session :alignment "Label position" label-positions]]
             [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)

@@ -86,6 +86,51 @@
     (is (thrown-with-msg? js/Error #"retain substitution count constraints"
                           (chemistry/write-smiles (with-count {:exact 2}))))))
 
+(deftest hydrogen-count-query-transfer-is-independent-of-label-hydrogens
+  (let [count-at #(get-in % [:nodes 1 :hydrogen-query])
+        document (assoc m/blank :nodes {1 {:pos [15 15] :elem :C}})
+        with-count #(assoc-in document [:nodes 1 :hydrogen-query] %)
+        native-binary #(-> % chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (doseq [n (range 5)]
+      (let [v2 (molfile/write-v2000 (with-count n))
+            v3 (molfile/write-v3000 (with-count n))]
+        (is (= (str "  " (inc n)) (subs (nth (str/split-lines v2) 4) 42 45)))
+        (is (str/includes? v3 (str "HCOUNT=" (if (zero? n) -1 n))))
+        (doseq [source [v2 v3]]
+          (let [readback (chemistry/read-mol source)
+                cleared (update-in readback [:nodes 1] dissoc :hydrogen-query)]
+            (is (= n (count-at readback)))
+            (is (nil? (get-in readback [:nodes 1 :hydrogen-count])))
+            (is (empty? (:warnings readback)))
+            (is (nil? (count-at (chemistry/read-mol (chemistry/write-mol cleared)))))))
+        (is (= n (count-at (first (molfile/sdf-records (chemistry/write-sdf (with-count n)))))))))
+    (let [v2 (str/split-lines (molfile/write-v2000 document))
+          line (nth v2 4)
+          legacy (str (subs line 0 51) "  1" (subs line 54))
+          invalid (str (subs line 0 42) "  6" (subs line 45))]
+      (is (= 0 (count-at (chemistry/read-mol (str/join "\n" (assoc v2 4 legacy))))))
+      (is (= :hydrogen-query (:feature (first (:warnings (chemistry/read-mol
+                                                         (str/join "\n" (assoc v2 4 invalid)))))))))
+    (let [native (-> (with-count 0) (assoc-in [:nodes 1 :elem] :N) (assoc-in [:nodes 1 :hydrogen-count] 2))
+          xml (cdxml/write native)]
+      (is (str/includes? xml "ImplicitHydrogens=\"yes\""))
+      (doseq [[readback write-read] [[(cdxml/read xml) #(cdxml/read (cdxml/write %))]
+                                     [(native-binary native) native-binary]]]
+        (is (= 0 (count-at readback)))
+        (is (= 2 (get-in readback [:nodes 1 :hydrogen-count])))
+        (is (= 0 (count-at (write-read (assoc-in readback [:nodes 1 :pos] [20 20])))))
+        (is (nil? (count-at (write-read (update-in readback [:nodes 1] dissoc :hydrogen-query)))))))
+    (is (thrown-with-msg? js/Error #"only support H0" (cdxml/write (with-count 1))))
+    (is (thrown-with-msg? js/Error #"retain hydrogen count queries" (chemistry/write-smiles (with-count 0))))))
+
+(deftest reads-h0-from-a-chemdraw-resave
+  (let [document (-> (js/Uint8Array. (fs/readFileSync "test/fixtures/native/hydrogen-count-query.cdx"))
+                     cdx/read chemdraw/read)
+        nodes (filter (comp :hydrogen-query val) (:nodes document))]
+    (is (= 17 (count (:bonds document))))
+    (is (= [0] (mapv (comp :hydrogen-query val) nodes)))
+    (is (= "H0" (get-in (drawing/atom-query-layouts document) [(ffirst nodes) :runs 0 :text])))))
+
 (deftest ctfile-element-lists-have-query-semantics
   (async done
     (let [source (fixture)

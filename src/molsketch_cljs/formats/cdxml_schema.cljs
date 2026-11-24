@@ -42,7 +42,7 @@
    [0x401 "LabelDisplay" :enum8 alignment] [0x402 "Element" :u16] [0x403 "ElementList" :element-list]
    [0x420 "Isotope" :u16]
    [0x421 "Charge" :i8] [0x422 "Radical" :enum8 {0 "None" 1 "Singlet" 2 "Doublet" 3 "Triplet"}]
-   [0x425 "RingBondCount" :enum8 atom-query/cdx-xml-count]
+   [0x424 "ImplicitHydrogens" :implied] [0x425 "RingBondCount" :enum8 atom-query/cdx-xml-count]
    [0x426 "UnsaturatedBonds" :enum8 atom-query/cdx-xml-unsaturation]
    [0x429 "AbnormalValence" :implied] [0x42b "NumHydrogens" :u16] [0x42e "HDot" :implied] [0x42f "HDash" :implied]
    [0x430 "Geometry" :enum8 {0 "Unknown" 1 "1Ligand" 2 "Linear" 3 "Bent" 4 "TrigonalPlanar" 5 "TrigonalPyramidal"

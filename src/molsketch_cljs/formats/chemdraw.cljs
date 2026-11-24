@@ -263,6 +263,7 @@
       ring-bond-count (assoc :ring-bond-count ring-bond-count)
       unsaturation (assoc :unsaturation unsaturation)
       (seq substitution) (assoc :substitution-count substitution)
+      (prop object 0x424) (assoc :hydrogen-query 0)
       (native-r-group? object) (merge abbreviations/r-group)
       (prop object 0x421) (assoc :charge (signed-prop object 0x421 0))
       (prop object 0x420) (assoc :isotope (number-prop object 0x420 0))
@@ -1011,11 +1012,13 @@
                  (:charge node) (assoc 0x421 (cdx/bytes (:charge node) 1))
                  (:isotope node) (assoc 0x420 (cdx/bytes (:isotope node) 2))
                  (:radical node) (assoc 0x422 (cdx/bytes (:radical node) 1))
+                 (= 0 (:hydrogen-query node)) (assoc 0x424 [])
                  (some? ring-code) (assoc 0x425 (cdx/bytes ring-code 1))
                  unsaturation-code (assoc 0x426 (cdx/bytes unsaturation-code 1))
                  (some? maximum) (assoc 0x435 (cdx/bytes maximum 1))
                  (some? exact) (assoc 0x436 (cdx/bytes exact 1))
-                 (or (some? ring-code) unsaturation-code (:substitution-count node)) (assoc 0x43a [1])
+                 (or (some? ring-code) unsaturation-code (:substitution-count node) (= 0 (:hydrogen-query node)))
+                 (assoc 0x43a [1])
                  (seq (:atom-number node)) (assoc 0x439 (into [0 0] (text/utf8 (:atom-number node)))
                                                   0x43c [(if (:atom-number-hidden? node) 0 1)])
                  (contains? node :hydrogen-count) (assoc 0x42b (cdx/bytes (:hydrogen-count node) 2))
@@ -1057,7 +1060,7 @@
 
 (defn node-tree [document resources id node]
   {:tag 0x8004 :id id :properties (if (:mol-alias node)
-                                    (assoc (select-keys (node-properties document resources id node) [0x200 0x301 0x425 0x426 0x435 0x436 0x439 0x43a 0x43c])
+                                    (assoc (select-keys (node-properties document resources id node) [0x200 0x301 0x424 0x425 0x426 0x435 0x436 0x439 0x43a 0x43c])
                                            0x400 [0 0])
                                     (merge (node-properties document resources id node) (ordered-stereo-properties document id)))
    :children (let [runs (native-label-runs document id)
@@ -1625,18 +1628,23 @@
         unsaturation-unchanged? (and (= (:unsaturation before) (:unsaturation after)) (prop original 0x426))
         substitution-changed? (not= (:substitution-count before) (:substitution-count after))
         substitution-native? (some #(prop original %) [0x435 0x436])
+        hydrogen-changed? (not= (:hydrogen-query before) (:hydrogen-query after))
+        hydrogen-native? (some? (prop original 0x424))
         queries-changed? (or substitution-changed?
+                             hydrogen-changed?
                              (not= (select-keys before [:ring-bond-count :unsaturation])
                                    (select-keys after [:ring-bond-count :unsaturation])))
         generated (cond-> generated
                     ring-unchanged? (update :properties dissoc 0x425)
                     unsaturation-unchanged? (update :properties dissoc 0x426)
                     (and substitution-native? (not substitution-changed?)) (update :properties dissoc 0x435 0x436)
-                    (and (not queries-changed?) (or ring-unchanged? unsaturation-unchanged? substitution-native?))
+                    (and hydrogen-native? (not hydrogen-changed?)) (update :properties dissoc 0x424)
+                    (and (not queries-changed?) (or ring-unchanged? unsaturation-unchanged? substitution-native? hydrogen-native?))
                     (update :properties dissoc 0x43a))
         delta (mapv - (:pos after) (:pos before))]
     (cond-> (-> original
-                (cond-> substitution-changed? (update :properties dissoc 0x435 0x436))
+                (cond-> substitution-changed? (update :properties dissoc 0x435 0x436)
+                        hydrogen-changed? (update :properties dissoc 0x424))
                 (update :properties merge (:properties generated))
                 (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
       (:mol-alias after) (update :properties dissoc 0x402 0x403 0x420 0x421 0x422 0x42b 0x430 0x431)
@@ -2104,6 +2112,10 @@
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn write [document & [projected-arrows binary?]]
+  (when (some #(pos? (:hydrogen-query % 0))
+              (concat (vals (:nodes document)) (abbreviations/chemical-nodes document)))
+    (throw (ex-info "CDX and CDXML only support H0. Use MOL, SDF or editable SVG to retain minimum hydrogen counts."
+                    {:kind :hydrogen-query})))
   (when (some #(get-in % [:substitution-count :minimum])
               (concat (vals (:nodes document)) (abbreviations/chemical-nodes document)))
     (throw (ex-info "CDX and CDXML cannot require six or more substituents. Use MOL, SDF or editable SVG to retain this query."
