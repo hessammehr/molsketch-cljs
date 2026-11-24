@@ -49,7 +49,7 @@
       arrows)))
 
 (defn choose-role [draft role]
-  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning)))
+  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning :copy-feedback)))
 
 (defn choose-step [{:keys [role] :as draft} index]
   (if (get-in draft [:steps index])
@@ -482,11 +482,21 @@
                              (when-let [error (reactions/authored-step-error base step)]
                                (str "Step " (inc index) " · " error)))) steps))))
 
+(defn copy-drawing [{:keys [steps scheme layout-preview layout-error] :as draft} scope]
+  (let [steps (if (= :route scope) steps (when-let [step (current-step draft)] [step]))]
+    (when-let [error (or layout-error (validation-error draft)
+                         (when (empty? steps) "Choose a reaction step to copy"))]
+      (throw (ex-info error {})))
+    (let [artwork (or layout-preview (preview-artwork draft))
+          [document id] (reactions/save-scheme artwork scheme steps)
+          selection (into #{} (mapcat reactions/step-items) steps)]
+      (m/copy-document (update document :schemes select-keys [id]) selection))))
+
 (defn toggle-layout [draft]
   (update draft :layout? not))
 
 (defn change [draft f & args]
-  (let [next (apply f draft args)
+  (let [next (apply f (dissoc draft :copy-feedback) args)
         steps-changed? (not= (:steps draft) (:steps next))
         review-stale? (case (get-in draft [:bond-review :scope])
                         :scheme steps-changed?

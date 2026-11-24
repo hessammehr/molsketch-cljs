@@ -34827,6 +34827,78 @@ test("duplicate an arrow with its own caption and no extra reaction participants
   assert.equal(snapshot.nodes.length, 17);
 });
 
+test("copy the previewed reaction step or route without applying its edits", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  await tool("Ring");
+  await click(1110, 490);
+  await countBonds(23);
+  const save = format => saveChainFixture(page, tools, "copy-draft-reaction", format);
+  const before = (await save("cdx")).buffer;
+  await tool("Select");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const actions = scheme.getByRole("combobox", { name: "Reaction step actions" });
+  const status = scheme.getByRole("status");
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await page.mouse.click(...await lineEnd(canvas, 9, 1));
+  await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor();
+  await scheme.getByRole("button", { name: "Below arrow", exact: true }).click();
+  await caption("Pd/C").click();
+  await canvas.locator('[data-reaction-role="below"]').waitFor();
+  await canvas.press("l");
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+
+  const clipboardText = () => page.evaluate(() => navigator.clipboard.readText());
+  const inspect = (text, count) => {
+    const xml = new DOMParser().parseFromString(text, "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, count);
+    assert.equal(xml.getElementsByTagName("b").length, count === 1 ? 12 : 17);
+    assert.equal(steps[0].getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length, 2);
+    const captions = [...xml.getElementsByTagName("t")];
+    assert.deepEqual(captions.map(t => t.textContent).sort(), count === 1 ? ["Pd/C"] : ["Heat", "Pd/C"]);
+    assert.equal(steps[0].getAttribute("ReactionStepObjectsBelowArrow"), captions.find(t => t.textContent === "Pd/C").getAttribute("id"));
+    if (count === 2) assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  };
+  await canvas.press("ControlOrMeta+Alt+c");
+  await status.getByText(/CDXML copied/).waitFor();
+  const step = await clipboardText();
+  inspect(step, 1);
+  await actions.selectOption("copy-route-cdxml");
+  await status.getByText(/^Route · CDXML copied/).waitFor();
+  const route = await clipboardText();
+  inspect(route, 2);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS)
+    await writeFile(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "draft-route-from-clipboard.cdxml"), route);
+  await actions.selectOption("copy-route-svg");
+  await status.getByText(/^Route · SVG (artwork|link) copied/).waitFor();
+  const svg = await clipboardText();
+  assert.match(svg, /^data:image\/svg\+xml/);
+  await screenshot(page, "copy-reaction-draft.png");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before);
+
+  const file = tools.getByText("File", { exact: true });
+  for (const [name, data] of [["draft-step.cdxml", step], ["draft-route.svg", svg]]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await canvas.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, data);
+    const scopedCount = name.endsWith(".svg") ? 2 : 1;
+    await countBonds(scopedCount === 1 ? 12 : 17);
+    inspect((await save("cdxml")).buffer.toString(), scopedCount);
+  }
+});
+
 test("copy a reaction selection with its chosen captions and both editable steps", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;

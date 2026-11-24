@@ -96,8 +96,8 @@
         (if (:active? edge-pan) "Panning at canvas edge" "Drag to an atom on the other side of the step")))))
 
 (defn panel [{:keys [base steps active role error map-start map-hover scheme layout? layout-error layout-offset suggestion
-                     attachment-warning bond-review role-preview] :as draft}
-             gesture {:keys [change! finish! fit! review! focus!]}]
+                     attachment-warning bond-review role-preview copy-feedback] :as draft}
+             gesture {:keys [change! finish! fit! review! focus! copy!]}]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
         mark-count (count (edit/reviewed-centres draft))
@@ -106,6 +106,7 @@
         prompt (cond
                  layout-error layout-error
                  (= :step (:action role-preview)) (str "Click to select Step " (inc (:index role-preview)))
+                 (:message copy-feedback) (:message copy-feedback)
                  error error
                  bond-review (bond-review-message draft)
                  attachment-warning attachment-warning
@@ -159,6 +160,10 @@
                                     "maps" (change! edit/suggest-maps)
                                     "all-maps" (change! edit/suggest-all-maps)
                                     "all-bond-changes" (review! :scheme)
+                                    "copy-step-svg" (copy! :step :svg)
+                                    "copy-step-cdxml" (copy! :step :cdxml)
+                                    "copy-route-svg" (copy! :route :svg)
+                                    "copy-route-cdxml" (copy! :route :cdxml)
                                     "fit-route" (fit! :route)
                                     "fit" (fit! :drawing)
                                     (when-let [[_ index] (re-matches #"remove-map-(\d+)" action)]
@@ -181,7 +186,14 @@
                ^{:key pair} [:option {:value (str "remove-map-" index)}
                              (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))])])
           (when (> (count steps) 1) [:option {:value "fit-route"} "Fit route"])
-          [:option {:value "fit"} "Fit drawing"]])
+          [:option {:value "fit"} "Fit drawing"]
+          [:optgroup {:label "Copy draft" :disabled (or (some? layout-error) (:pending? copy-feedback))}
+           [:option {:value "copy-step-svg"} "Copy step artwork"]
+           [:option {:value "copy-step-cdxml"} "Copy step for ChemDraw"]
+           (when (> (count steps) 1)
+             [:<>
+              [:option {:value "copy-route-svg"} "Copy route artwork"]
+              [:option {:value "copy-route-cdxml"} "Copy route for ChemDraw"]])]])
        (when step
          [:<>
           (if (= role :atom-map)

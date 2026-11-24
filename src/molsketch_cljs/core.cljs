@@ -230,6 +230,29 @@
           (.catch failed!))
       (catch :default error (failed! error)))))
 
+(defn- copy-reaction! [{:keys [app-state]} scope format]
+  (let [{:keys [history reaction-edit]} @app-state
+        {:keys [active base copy-feedback]} reaction-edit]
+    (when-not (:pending? copy-feedback)
+      (let [token (js/Object.)
+            label (if (= :route scope) "Route" (str "Step " (inc active)))
+            done! (fn [message]
+                    (swap! app-state
+                           (fn [state]
+                             (if (identical? token (get-in state [:reaction-edit :copy-feedback :token]))
+                               (assoc-in state [:reaction-edit :copy-feedback] {:message (str label " · " message)})
+                               state))))
+            failed! #(done! (str "Could not copy: " (.-message %)))]
+        (swap! app-state assoc-in [:reaction-edit :copy-feedback]
+               {:token token :pending? true :message (str label " · Copying…")})
+        (try
+          (when (not= base (:present history))
+            (throw (ex-info "The drawing changed. Open the scheme again." {})))
+          (let [document (reaction-edit/copy-drawing reaction-edit scope)
+                copy (if (= :cdxml format) transfer/copy-chemdraw transfer/copy-svg)]
+            (-> (copy document) (.then done!) (.catch failed!)))
+          (catch :default error (failed! error)))))))
+
 (defn copy-drawio! [session]
   (let [failed! #(message! session (str "Could not copy for draw.io: " (.-message %)))]
     (try
@@ -788,6 +811,10 @@
     (cond
       (= key "Escape") (do (finish-reaction! session false) true)
       (and command (= "z" lower)) (do (history! session (if (.-shiftKey event) editor/redo editor/undo)) true)
+      (and command (not (.-shiftKey event)) (not (:destination-choice draft))
+           (or (= lower "c") (= "KeyC" (.-code event))))
+      (do (when-not (.-repeat event)
+            (copy-reaction! session :step (if (.-altKey event) :cdxml :svg))) true)
       command false
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
@@ -4078,6 +4105,7 @@
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
+         :copy! (partial copy-reaction! session)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        placement
        [:section.reaction-panel {:aria-label (case operation
