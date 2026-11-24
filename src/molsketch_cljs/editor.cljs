@@ -1815,6 +1815,13 @@
                             (visible-symbol-at doc point zoom))
                 (ffirst nearby))))))))
 
+(defn transform-field-at [state point]
+  (when point
+    (case (:operation (transform-handle state (selection-frame state) point))
+      :rotate :angle
+      :scale :percent
+      nil)))
+
 (defn handle-at [state point]
   (when (and point (#{:select :lasso :arrow} (:tool state)))
     (let [zoom (get-in state [:view :zoom])
@@ -3964,11 +3971,12 @@
       (throw (ex-info (if (= :percent field) "Enter a scale greater than 0%." "Enter a finite number.") {:field field})))
     value))
 
-(defn- preview-transform-draft [state {:keys [base selection fields allow-overlap?] :as draft} field]
+(defn- preview-transform-draft [state {:keys [base selection fields center edited allow-overlap?] :as draft} field]
   (let [draft (dissoc draft :preview :error :error-field :obstacles)]
     (try
-      (let [{:keys [x y angle percent]} fields
-            at [(transform-number :x x) (transform-number :y y)]
+      (let [{:keys [angle percent]} fields
+            at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
+                     [:x :y] center)
             angle (transform-number :angle angle)
             factor (/ (transform-number :percent percent) 100)]
         (assoc state :transform-edit
@@ -3981,7 +3989,7 @@
                                                    :error-field (or marked-field (when (= :mechanism-clearance feature) field)))))))))
 
 (defn preview-transform-edit [state field input]
-  (preview-transform-draft state (assoc-in (:transform-edit state) [:fields field] input) field))
+  (preview-transform-draft state (-> (:transform-edit state) (assoc-in [:fields field] input) (update :edited conj field)) field))
 
 (defn allow-transform-overlap [state allow?]
   (let [{:keys [kind base selection axis] :as draft} (:transform-edit state)
@@ -3991,14 +3999,16 @@
                                                            (arrange/reflect base selection axis {:allow-overlap? true}))))
       (preview-transform-draft state draft (:error-field draft)))))
 
-(defn begin-transform-edit [state]
+(defn begin-transform-edit [state & [focus-field]]
   (let [state (cancel state)
         base (document state)
         selection (:selection state)]
     (if (empty? selection) (assoc state :message "Select artwork to transform")
-      (let [[x y] (arrange/placement-center base selection)]
-        (assoc state :transform-edit {:base base :selection selection :preview base
-                                     :fields {:x (str x) :y (str y) :angle "0" :percent "100"}}
+      (let [[x y :as center] (arrange/placement-center base selection)
+            display #(str (js/Number (.toFixed % 3)))]
+        (assoc state :transform-edit {:kind :transform :base base :selection selection :preview base
+                                     :focus-field (or focus-field :x) :center center :edited #{}
+                                     :fields {:x (display x) :y (display y) :angle "0" :percent "100"}}
                :tool :select :hover nil)))))
 
 (defn preview-spacing-edit [state value]
@@ -5205,13 +5215,16 @@
 (defn item-edit-key [state]
   (or (when (get-in state [:structure-preview :floating?]) :structure-preview)
       (when (:stereo-edit state) :stereo-edit)
-      (when (= :reflect (get-in state [:transform-edit :kind])) :transform-edit)
+      (when (#{:reflect :transform} (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
 
 (defn dismiss-item-edit [state key]
-  (let [{:keys [id error fields initial pending] :as draft} (state key)]
+  (let [{:keys [kind id error fields initial pending] :as draft} (state key)]
     (cond
       (= :structure-preview key) (finish-structure-preview state (not error))
+      (and (= :transform-edit key) (= :transform kind))
+      (cond-> (dissoc (apply-transform-edit state) key)
+        error (assoc :message (str "Edit discarded. " error)))
       (#{:stereo-edit :transform-edit} key) (dissoc state key)
       (and (= :math-edit key) pending)
       (-> (assoc (dissoc state key) :tool :select :hover nil)

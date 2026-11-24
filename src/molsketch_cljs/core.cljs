@@ -1175,8 +1175,8 @@
           (case operation
             :rotate
             ^{:key id} [:circle.transform-grip.rotate-grip {:cx x :cy y :r s :fill "white" :data-transform-handle "rotate"}
-                         [:title (if caption? "Rotate caption · [ / ] · Alt for any angle"
-                                               "Drag to rotate · Alt for any angle")]]
+                         [:title (if caption? "Rotate caption · [ / ] · Alt frees the angle · Double-click for an exact angle"
+                                               "Drag to rotate · Alt frees the angle · Double-click for an exact angle")]]
             :wrap
             ^{:key id} [:rect.transform-grip.wrap-grip
                         {:x (- x (/ s 2)) :y (- y (* 1.5 s)) :width s :height (* 3 s) :rx (/ s 2)
@@ -1195,8 +1195,8 @@
                                    (some? (:axis-index handle)) (str "Resize " (if (zero? (:axis-index handle)) "width" "height")
                                                                      " · Alt from centre · Shift keeps proportions")
                                    (= operation :resize-shape) "Resize shape · Alt from centre · Shift keeps proportions"
-                                   caption? "Resize text · Alt from centre · Shift for 10% steps"
-                                   :else "Drag to resize · Alt from centre · Shift for 10% steps")]]))])]))
+                                   caption? "Resize text · Alt from centre · Shift snaps · Double-click for exact scale"
+                                   :else "Drag to resize · Alt from centre · Shift snaps · Double-click for exact scale")]]))])]))
 
 (defn alignment-overlay [{:keys [reference-box reference-bond lengths stroke-style? text-size] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]
@@ -1412,10 +1412,11 @@
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
+        exact-transform? (= :transform (get-in state [:transform-edit :kind]))
         frame (when-not (or (seq editing-bonds) editing-arrow editing-repeat (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame state)]
-                  (cond-> frame condition-drop (assoc :outline-only? true))))
-        [active-arrow active-grip] (when-not (or frame branch-preview?) (editor/active-arrow-handle state))
+                  (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
+        [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (cond
                 (every? #(= :bonds (first %)) selected) selected
@@ -2453,28 +2454,6 @@
       [:div.atom-actions
        [:button {:type "button" :title "Esc" :on-click #(finish-transform! session false)} "Cancel"]
        [:button {:type "submit" :disabled (nil? preview)} "Flip"]]]]))
-
-(defn transform-editor [{:keys [app-state] :as session} {:keys [fields preview error error-field obstacles allow-overlap?]}]
-  [:form.atom-editor.transform-editor
-   {:role "dialog" :aria-label "Transform selection"
-    :on-submit #(do (.preventDefault %) (finish-transform! session true))
-    :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-transform! session false))}
-   [:div.atom-editor-heading [:strong "Transform selection"] [:span "Enter to apply · Esc to cancel"]]
-   [:div.atom-properties
-    (for [[field label] [[:x "Centre X (pt)"] [:y "Centre Y (pt)"] [:angle "Rotation (°)"] [:percent "Scale (%)"]]]
-      ^{:key field} [:label [:span label]
-                     [:input {:type "number" :step "any" :value (fields field) :auto-focus (= :x field)
-                              :aria-invalid (= error-field field)
-                              :on-change #(swap! app-state editor/preview-transform-edit field (.-value (.-target %)))}]])]
-   (when error [:p.atom-error {:role "alert"} error])
-   (when (or (seq obstacles) allow-overlap?)
-     [:label.transform-overlap
-      [:input {:type "checkbox" :checked (boolean allow-overlap?)
-               :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
-      "Allow arrow overlap"])
-   [:div.atom-actions
-    [:button {:type "button" :on-click #(finish-transform! session false)} "Cancel"]
-    [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])
 
 (defn spacing-controls [{:keys [app-state] :as session} {:keys [axis fields preview gap notice error]}]
   [:form.reaction-panel
@@ -4206,28 +4185,30 @@
   (let [state @app-state]
     (when (and (#{:select :lasso} (:tool state))
                (not-any? state [:touch :reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
-      (let [point (point session event)
-            document (editor/document state)
-            hit (editor/hover-target state point)
-            ring (editor/ring-interior-at state point hit)]
-        (when-let [[kind id :as item] (if ring [:nodes (first (:face ring))] hit)]
-          (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
-                extend? (.-shiftKey event)
-                marker (when-not extend? (editor/stereo-label-at document point))
-                step (when (= :arrow object-kind) (editor/select-reaction-artwork state id :step extend?))]
-            (cond
-              marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
-              (and (= :objects kind) (get-in document [:objects id :bracket-members]))
-              (swap! app-state #(editor/begin-repeat (assoc % :selection #{}) #{item}))
-              (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
-              step (reset! app-state step)
-              (= :text object-kind)
-              (swap! app-state #(editor/begin-caption (assoc % :selection #{item} :hover item) point id))
-              (= :math-formula object-kind)
-              (swap! app-state #(editor/begin-math-edit (assoc % :selection #{item}) point id))
-              (= :arrow object-kind)
-              (do (swap! app-state assoc :selection #{item} :hover item)
-                  (edit-item! session)))))))))
+      (when-let [at (point session event)]
+        (if-let [field (editor/transform-field-at state at)]
+          (swap! app-state editor/begin-transform-edit field)
+          (let [document (editor/document state)
+                hit (editor/hover-target state at)
+                ring (editor/ring-interior-at state at hit)]
+            (when-let [[kind id :as item] (if ring [:nodes (first (:face ring))] hit)]
+              (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
+                    extend? (.-shiftKey event)
+                    marker (when-not extend? (editor/stereo-label-at document at))
+                    step (when (= :arrow object-kind) (editor/select-reaction-artwork state id :step extend?))]
+                (cond
+                  marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
+                  (and (= :objects kind) (get-in document [:objects id :bracket-members]))
+                  (swap! app-state #(editor/begin-repeat (assoc % :selection #{}) #{item}))
+                  (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
+                  step (reset! app-state step)
+                  (= :text object-kind)
+                  (swap! app-state #(editor/begin-caption (assoc % :selection #{item} :hover item) at id))
+                  (= :math-formula object-kind)
+                  (swap! app-state #(editor/begin-math-edit (assoc % :selection #{item}) at id))
+                  (= :arrow object-kind)
+                  (do (swap! app-state assoc :selection #{item} :hover item)
+                      (edit-item! session)))))))))))
 
 (defn- preview-field-keys! [session ^js event]
   (let [key (.-key event)]
@@ -4351,6 +4332,36 @@
             (tool-icons/icon choice)])])
       (when error [:p.atom-error {:role "alert"} error])]]))
 
+(defn- transform-editor [{:keys [app-state] :as session}
+                         {:keys [base selection fields focus-field preview error error-field obstacles allow-overlap?]}]
+  (let [overlap? (or (seq obstacles) allow-overlap?)
+        height (+ 66 (if error 48 0) (if overlap? 24 0))
+        style (artwork-formatting-style @app-state base selection 296 height 66)
+        finish! (partial finish-transform! session)]
+    [:form.inline-text-editor (floating-edit-form "Transform selection" finish!)
+     [:div.inline-text-tools.exact-transform-tools
+      {:style style :on-click #(focus-inline-button! app-state :transform-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Exact transform"}
+       [:div.exact-transform-fields
+        (for [[field label symbol] [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
+                                    [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]]]
+          ^{:key field}
+          [:label {:title label}
+           [:span {:aria-hidden true} symbol]
+           [:input {:type "number" :step "any" :input-mode "decimal" :aria-label label
+                    :value (fields field) :auto-focus (= field focus-field) :aria-invalid (= error-field field)
+                    :on-change #(swap! app-state editor/preview-transform-edit field (.. % -target -value))}]])]
+       [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
+        (tool-icons/icon :apply)]]
+      (when error [:p.atom-error {:role "alert"} error])
+      (when overlap?
+        [:label.transform-overlap
+         [:input {:type "checkbox" :checked (boolean allow-overlap?)
+                  :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
+         "Allow arrow overlap"])]]))
+
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
                                           atom-labels error hint resize-obstacles allow-overlap?]}]
@@ -4437,7 +4448,8 @@
         operation (:operation placement)
         picking-participant? (boolean (:target placement))
         spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
-        inspector? (or (:style-edit state) (:transform-edit state))
+        exact-transform? (= :transform (get-in state [:transform-edit :kind]))
+        inspector? (or (:style-edit state) (and (not exact-transform?) (:transform-edit state)))
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
@@ -4513,7 +4525,7 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (or floating? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
+                    :style (when (or floating? exact-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
                                                             :text-edit :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
@@ -4791,7 +4803,7 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
-             (when (:repeat-edit state) "Enter applies · Esc cancels")
+             (when (or (:repeat-edit state) exact-transform?) "Enter applies · Esc cancels")
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

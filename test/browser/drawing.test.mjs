@@ -29759,7 +29759,11 @@ test("keep a mechanism arrow clear when transforming its labelled molecule", asy
   const checkClearance = async () => {
     const box = await label.boundingBox();
     const [x, y] = await tip();
-    assert.ok(x < box.x + 4, `arrow tip ${x},${y} must clear isotope label at ${JSON.stringify(box)}`);
+    const runs = await label.locator("tspan").evaluateAll(parts => parts.map(part => part.getBoundingClientRect().toJSON()));
+    const atTip = runs.filter(run => run.y <= y && y <= run.y + run.height);
+    // The superscript can extend further left than the O while sitting above the tip.
+    const left = atTip.length ? Math.min(...atTip.map(run => run.x)) : box.x;
+    assert.ok(x < left + 4, `arrow tip ${x},${y} must clear label runs at ${JSON.stringify(runs)}`);
     return box.x - x;
   };
 
@@ -42921,6 +42925,105 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   await canvas.press("ControlOrMeta+z");
   await canvas.press("ControlOrMeta+z");
   assert.deepEqual(await identity(), second);
+});
+
+test("open exact transforms from a selection grip in a narrow drawing", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 515 } });
+  await tool("Benzene");
+  await click(116, 162);
+  await tool("5-ring");
+  await drag([126, 131], [126, 98]);
+  await countBonds(10);
+  await tool("Ring");
+  await click(242, 189);
+  await countBonds(16);
+  await tool("Arrow");
+  await drag([158, 271], [264, 271]);
+  await tool("Text");
+  await click(211, 271);
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await condition.fill("Heat");
+  await condition.press("Enter");
+  const caption = canvas.getByText("Heat", { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  await canvas.dblclick({ position: { x: 116, y: 162 } });
+
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const toolbar = dialog.getByRole("toolbar", { name: "Exact transform", exact: true });
+  const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  const rect = selector => canvas.locator(selector).boundingBox();
+  const original = await lineGeometry(canvas);
+  const captionBox = await caption.boundingBox();
+  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const startView = await view();
+  const openFrom = async handle => {
+    const { x, y, width, height } = await rect(`[data-transform-handle="${handle}"]`);
+    await page.mouse.dblclick(x + width / 2, y + height / 2);
+    await toolbar.waitFor();
+  };
+  const focused = control => control.evaluate(node => node === document.activeElement);
+  await openFrom("rotate");
+  assert.ok(await focused(angle));
+  assert.equal(await view(), startView);
+  const [panel, ink] = await Promise.all([toolbar.boundingBox(), rect("[data-transform-frame] polygon")]);
+  assert.ok(panel.width <= 308 && panel.height <= 70);
+  assert.ok(panel.y + panel.height <= ink.y || panel.y >= ink.y + ink.height);
+  assert.equal(await canvas.locator("[data-transform-handle]").count(), 0);
+  await angle.fill("30");
+  await page.waitForFunction(x => document.querySelector("[data-canvas-layer] [data-bond] line").x1.baseVal.value !== x, original[0][0]);
+  await scale.fill("0");
+  await dialog.getByRole("alert").getByText(/scale greater than 0/).waitFor();
+  await scale.press("Enter");
+  assert.equal(await scale.count(), 1);
+  await scale.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await openFrom(2);
+  assert.ok(await focused(scale));
+  await scale.fill("82");
+  await angle.fill("30");
+  const [x1, y1, x2, y2] = original[0];
+  const c = Math.cos(-Math.PI / 6), s = Math.sin(-Math.PI / 6);
+  const delta = [0.82 * ((x2 - x1) * c - (y2 - y1) * s), 0.82 * ((x2 - x1) * s + (y2 - y1) * c)];
+  await page.waitForFunction(([dx, dy]) => {
+    const line = document.querySelector("[data-canvas-layer] [data-bond] line");
+    return Math.abs(line.x2.baseVal.value - line.x1.baseVal.value - dx) < 0.002 &&
+      Math.abs(line.y2.baseVal.value - line.y1.baseVal.value - dy) < 0.002;
+  }, delta);
+  const preview = await lineGeometry(canvas);
+  assert.deepEqual(preview.slice(-6), original.slice(-6));
+  assert.deepEqual(await caption.boundingBox(), captionBox);
+  await screenshot(page, "exact-transform-toolbar.png");
+  const area = await canvas.boundingBox();
+  await page.mouse.click(area.x + area.width - 8, area.y + area.height - 8);
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.ok(await focused(canvas));
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await click(300, 362);
+
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "exact-transform-toolbar", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.ok(identity.includes("c1ccc2c(c1)CCC2") && identity.includes("C1CCCCC1"));
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    near(bondLength((await lineGeometry(canvas))[0]), bondLength(preview[0]), 0.002);
+    await caption.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
 });
 
 test("transform just the selected reaction arrow and carry its conditions", async t => {

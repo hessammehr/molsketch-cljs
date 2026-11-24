@@ -858,6 +858,7 @@
         picked #{[:groups id]}
         state (assoc (editor/create base) :selection picked)
         opened (editor/arrange-selection state :transform nil)
+        rotated (editor/document (editor/preview-transform-edit opened :angle "37.5"))
         draft (-> opened
                   (editor/preview-transform-edit :x "123.25")
                   (editor/preview-transform-edit :y "89.5")
@@ -869,6 +870,7 @@
         at [123.25 89.5]
         span (fn [document] (v/displacement (get-in document [:nodes 1 :pos]) (get-in document [:nodes 2 :pos])))]
     (is (empty? (get-in (editor/apply-transform-edit opened) [:history :past])))
+    (is (< (v/distance (arrange/placement-center base picked) (arrange/placement-center rotated picked)) 1e-8))
     (is (= base (get-in draft [:history :present]) (editor/document (editor/cancel draft))))
     (is (= base (editor/document invalid)))
     (is (= :percent (get-in invalid [:transform-edit :error-field])))
