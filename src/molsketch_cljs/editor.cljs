@@ -4184,7 +4184,7 @@
                                            (typography/caption-point pos (- (:rotation caption 0)) position) caption))
                 (count (captions/text runs)))
         range [caret caret]
-        formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]
+        formula? (or (nil? id) (formula-text/format-by-default? caption))]
     (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
                              :runs runs :initial-runs runs :anchor anchor :formula? formula?
                              :text-history (h/create {:runs runs :formula? formula? :range range})

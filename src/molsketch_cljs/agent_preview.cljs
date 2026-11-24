@@ -14,7 +14,11 @@
   (let [old-steps (steps before)
         new-steps (steps after)
         changed-steps (changed-keys old-steps new-steps)
-        step-values (keep identity (mapcat (juxt old-steps new-steps) changed-steps))
+        objects (changed-keys (:objects before) (:objects after))
+        step-values (for [id (into (set (keys old-steps)) (keys new-steps))
+                          step (distinct [(old-steps id) (new-steps id)])
+                          :when (and step (or (changed-steps id) (some objects (m/step-objects step))))]
+                      step)
         groups (changed-keys (:groups before) (:groups after))
         fills (changed-keys (:ring-fills before) (:ring-fills after))
         old-aromatic (set (:aromatic before))
@@ -24,7 +28,7 @@
      :nodes (into (changed-keys (:nodes before) (:nodes after))
                   cat [(mapcat m/step-atoms step-values) (mapcat identity fills) (mapcat :atoms aromatic)])
      :bonds (changed-keys (:bonds before) (:bonds after))
-     :objects (into (changed-keys (:objects before) (:objects after)) (mapcat m/step-objects step-values))
+     :objects (into objects (mapcat m/step-objects step-values))
      :groups groups}))
 
 (defn- local-bounds [document items]

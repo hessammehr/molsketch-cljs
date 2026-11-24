@@ -895,6 +895,41 @@
     (is (thrown-with-msg? js/Error #"Caption wrap width must be"
           (agent/execute context (assoc edit :wrap-width 5.5))))))
 
+(deftest revise-a-condition-and-change-its-side-in-one-command
+  (let [caption {:kind :text :text "Heat" :pos [64 44] :text-anchor "middle"}
+        arrow {:kind :arrow :from [110 60] :to [18 60] :control [64 31]}
+        document (assoc m/blank :nodes {1 {:pos [0 60]} 2 {:pos [128 60]} 3 {:pos [280 60]}}
+                        :objects {4 arrow 5 caption 6 {:kind :arrow :from [155 60] :to [260 60]}
+                                  7 {:kind :text :text "Workup" :pos [192 42]}}
+                        :schemes {10 [{:id 8 :arrows [4] :reactants [[2]] :products [[1]] :above [{:object 5}]
+                                       :atom-map [[2 1]] :manual-map [[2 1]]}
+                                      {:id 9 :arrows [6] :reactants [[1]] :products [[3]] :above [{:object 7}]}]})
+        selection #{[:nodes 2]}
+        ctx {:document document :selection selection :ids {"condition" [:objects 5]}}
+        command {:op "set-caption" :id "condition" :text "H2O" :side "below"}
+        {updated :document saved-selection :selection} (agent/execute ctx command)
+        manual (-> (editor/create document)
+                   (editor/begin-caption nil 5)
+                   (editor/change-caption-text "H2O")
+                   (editor/change-condition-side :below)
+                   editor/apply-caption
+                   editor/document)
+        shared (assoc-in ctx [:document :schemes 10 1 :above] [{:object 5}])
+        unlinked (update-in ctx [:document] dissoc :schemes)]
+    (is (= (get-in manual [:objects 5]) (get-in updated [:objects 5])))
+    (is (= (:schemes manual) (:schemes updated)))
+    (is (= [[2 1]] (get-in updated [:schemes 10 0 :manual-map])))
+    (is (= selection saved-selection))
+    (is (some :auto-script? (get-in updated [:objects 5 :runs])))
+    (is (not-any? :auto-script? (get-in (agent/execute ctx (assoc command :formula false)) [:document :objects 5 :runs])))
+    (is (= (dissoc (:objects document) 5) (dissoc (:objects updated) 5)))
+    (is (= updated (:document (agent/execute (assoc ctx :document updated) command))))
+    (is (thrown-with-msg? js/Error #"Unknown condition side" (agent/execute ctx (assoc command :side "left"))))
+    (doseq [source [shared unlinked]]
+      (is (thrown-with-msg? js/Error #"single reaction arrow" (agent/execute source command))))
+    (is (= (get-in shared [:document :schemes])
+           (get-in (agent/execute shared (dissoc command :side)) [:document :schemes])))))
+
 (deftest place-a-condition-clear-of-either-side-of-a-curved-reaction
   (let [arrow {:kind :arrow :from [28 60] :to [128 60] :control [78 -80]}
         document (assoc m/blank :nodes {1 {:pos [0 60]} 2 {:pos [154 60]}}
@@ -1044,6 +1079,19 @@
     (is (<= 600 (nth (:focus moved) 2) 699))
     (is (not (agent/ready? (assoc (editor/create before) :nudge {:preview after}))))
     (is (not (agent/ready? (assoc (editor/create before) :reaction-edit {:layout-preview after}))))))
+
+(deftest a-caption-only-command-preview-includes-its-step
+  (let [before (assoc ethanol
+                      :objects {10 {:kind :text :text "Heat" :pos [64 75]}
+                                11 {:kind :arrow :from [25 90] :to [110 90]}
+                                12 {:kind :text :text "Unrelated" :pos [700 700]}}
+                      :schemes {13 [{:id 14 :arrows [11] :reactants [[1 2 3]] :above [{:object 10}]}]})
+        after (assoc-in before [:objects 10 :text] "Dry heat")
+        frames (preview/frames before after #{})]
+    (is (= 0 (:changed-steps frames)))
+    (is (= (drawing/bounds after [1 2 3] [10 11]) (:focus frames)))
+    (is (= (:focus frames) (:focus (preview/frames after before #{}))))
+    (is (< (nth (:focus frames) 2) (nth (:whole frames) 2)))))
 
 (deftest document-style-can-switch-from-point-to-percentage-spacing
   (let [base (assoc-in ethanol [:style :bond-spacing-abs] 5.5)

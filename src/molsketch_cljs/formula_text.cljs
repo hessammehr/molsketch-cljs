@@ -68,6 +68,12 @@
           (recur more tail end (into (into result prefix) styled)))
         (captions/compact (into result remaining))))))
 
+(defn format-by-default? [caption]
+  (if (contains? caption :formula-format?)
+    (:formula-format? caption)
+    (let [runs (captions/editing-runs caption)]
+      (= runs (format-runs runs)))))
+
 (defn interpreted-label [value]
   (let [value (str/trim (str/replace value #"[−⁻]" "-"))]
     (try

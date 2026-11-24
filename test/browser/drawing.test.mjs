@@ -35110,6 +35110,84 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   }
 });
 
+test("preview and apply a condition revision with its owning reaction in view", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const save = format => saveChainFixture(page, tools, "command-reaction-condition", format);
+  const originalCDX = (await save("cdx")).buffer;
+  await page.mouse.click(...await midpoint(1));
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = name => panel.getByRole("textbox", { name, exact: true });
+  const before = JSON.parse(await snapshot("Drawing snapshot").inputValue());
+  const id = before.objects.find(object => object.text === "Pd/C").id;
+  const after = panel.getByRole("img", { name: "After commands", exact: true });
+  const currentCaption = caption("Pd/C");
+  const revised = caption("Pd/C, H2");
+  const edit = { op: "set-caption", id, text: "Pd/C, H2" };
+
+  async function preview(command) {
+    await snapshot("Command plan").fill(JSON.stringify({ version: 1, base: before.revision, commands: [command] }));
+    await panel.getByRole("button", { name: "Preview commands", exact: true }).click();
+    await after.waitFor();
+    await currentCaption.waitFor();
+    assert.equal(await revised.count(), 0);
+  }
+
+  await preview(edit);
+  const frame = await after.evaluate(svg => {
+    const { x, width } = svg.viewBox.baseVal;
+    const paths = [...svg.querySelectorAll('path[fill="none"][stroke-width]')].map(path => path.getBBox());
+    return { left: x, right: x + width, shafts: paths.map(path => [path.x, path.x + path.width]) };
+  });
+  assert.equal(frame.shafts.length, 2);
+  assert.ok(frame.left < frame.shafts[0][0] && frame.right > frame.shafts[0][1]);
+  assert.ok(frame.right < frame.shafts[1][1], "A caption-only edit frames its own step");
+  const viewBox = await after.getAttribute("viewBox");
+  await panel.getByRole("button", { name: "Before", exact: true }).click();
+  const priorPreview = panel.getByRole("img", { name: "Before commands", exact: true });
+  assert.equal(await priorPreview.getAttribute("viewBox"), viewBox);
+  await panel.getByRole("button", { name: "After", exact: true }).click();
+
+  await preview({ ...edit, side: "below" });
+  await panel.getByText("1 reaction step changed", { exact: true }).waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const proposed = JSON.parse(await snapshot("Preview snapshot").inputValue());
+  assert.deepEqual(proposed.nodes, before.nodes);
+  assert.deepEqual(proposed.bonds, before.bonds);
+  assert.deepEqual(proposed.selection, before.selection);
+  assert.ok(proposed.objects.find(object => object.id === id).runs.some(run => run.text === "2" && (run.face & 32)));
+  assert.deepEqual(proposed.schemes[0].steps[0].below, [{ object: id }]);
+  assert.deepEqual(proposed.schemes[0].steps[1], before.schemes[0].steps[1]);
+  await screenshot(page, "command-condition-on-reaction.png");
+  await panel.getByRole("button", { name: "Apply commands", exact: true }).click();
+  await revised.waitFor();
+  const applied = JSON.parse(await snapshot("Drawing snapshot").inputValue());
+  assert.deepEqual(applied.selection, before.selection);
+  await panel.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+  const commandFile = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await currentCaption.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, commandFile.buffer);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    const texts = new Map([...xml.getElementsByTagName("t")].map(t => [t.getAttribute("id"), t.textContent]));
+    assert.equal(texts.get(first.getAttribute("ReactionStepObjectsBelowArrow")), "Pd/C, H2");
+    assert.equal(texts.get(second.getAttribute("ReactionStepObjectsAboveArrow")), "Heat");
+  }
+});
+
 test("copy a reaction selection with its chosen captions and both editable steps", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;

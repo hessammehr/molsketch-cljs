@@ -156,7 +156,7 @@
         (shapes/with-corner-radius object style radius))
       object)))
 
-(defn caption-properties [caption command]
+(defn caption-properties [caption command & [default-formula?]]
   (let [{:keys [text runs text-anchor formula line-spacing wrap-width]} command
         line-spacing (if (string? line-spacing) (keyword line-spacing) line-spacing)
         explicit-runs? (contains? command :runs)]
@@ -190,7 +190,10 @@
                    (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor")))
                    (some? formula) (assoc :formula-format? formula))
           edited (cond
-                   (:formula-format? edited) (captions/with-runs edited (formula-text/format-runs (captions/runs edited)))
+                   (or (:formula-format? edited) (and (nil? formula) default-formula?))
+                   (let [runs (formula-text/format-runs (captions/runs edited))]
+                     (cond-> (captions/with-runs edited runs)
+                       (some :auto-script? runs) (assoc :formula-format? true)))
                    (false? formula) (captions/with-runs edited (formula-text/clear-automatic (captions/runs edited)))
                    :else edited)]
       (require! (not (str/blank? (:text edited))) "Caption text must not be empty")
@@ -371,7 +374,7 @@
    "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :arrow :side :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
-   "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
+   "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width :side]
    "match-caption-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
@@ -655,14 +658,28 @@
                   (-> context (assoc :document document)
                       (bind-id id :objects object-id)))
       "set-caption" (let [object-id (reference context :objects id)
-                          caption (get-in document [:objects object-id])]
-                      (require! (= :text (:kind caption)) "Choose an existing caption")
-                      (let [caption (caption-properties caption command)]
-                        (if-let [definition (m/alternative-definition document [:objects object-id])]
-                          (assoc context :document (alternatives/update-title document definition caption))
-                          (let [condition (reaction-geometry/editable-condition document object-id)
-                                caption (if condition (reaction-geometry/refit-caption document object-id caption condition) caption)]
-                            (assoc context :document (reactions/replace-caption document object-id caption))))))
+                          original (get-in document [:objects object-id])
+                          _ (require! (= :text (:kind original)) "Choose an existing caption")
+                          default-formula? (and (contains? command :text)
+                                                (reactions/condition-caption? document object-id)
+                                                (formula-text/format-by-default? original))
+                          caption (caption-properties original command default-formula?)
+                          condition (reaction-geometry/editable-condition document object-id)
+                          side (when (contains? command :side)
+                                 (require! condition "Choose a caption assigned to a single reaction arrow to change its side")
+                                 (choice (:side command) #{:above :below} "condition side"))]
+                      (assoc context :document
+                             (cond
+                               (and side (not= side (:side condition)))
+                               (let [revised (reactions/replace-caption document object-id caption)
+                                     moved (reaction-geometry/move-condition revised {:object object-id} (:arrow condition) side)]
+                                 (require! moved "Could not place the revised condition on that side")
+                                 moved)
+                               :else
+                               (if-let [definition (m/alternative-definition document [:objects object-id])]
+                                 (alternatives/update-title document definition caption)
+                                 (reactions/replace-caption document object-id
+                                   (if condition (reaction-geometry/refit-caption document object-id caption condition) caption))))))
       "match-caption-size"
       (let [sample (:sample command)
             _ (require! (and (vector? sample) (= 2 (count sample))) "Sample must be [kind, id]")
