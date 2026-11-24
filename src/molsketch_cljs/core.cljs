@@ -4719,7 +4719,7 @@
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
-        compact-inline? (and (some state [:text-edit :atom-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
+        compact-inline? (and (some state [:text-edit :atom-edit :bond-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])

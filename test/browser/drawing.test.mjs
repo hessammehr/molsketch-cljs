@@ -7432,6 +7432,67 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   near(Number(restored), 2.6, 0.001);
 });
 
+test("keep the floating bond toolbar usable in a shallow pane", async t => {
+  const { page, canvas, tool, click, countBonds } = await drawing(t, { viewport: { width: 280, height: 410 } });
+  const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const compact = page.locator("[data-compact-inline-edit]");
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(140, 12);
+  await countBonds(6);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond]").first();
+  const line = bond.locator("line").first();
+  const part = `svg.canvas [data-bond="${await bond.getAttribute("data-bond")}"] line`;
+  const midpoint = line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  };
+  await page.setViewportSize({ width: 280, height: 232 });
+  const original = await line.evaluate(midpoint);
+  const waitForPosition = () => page.waitForFunction(({ part, original }) => {
+    // Wait for the viewport observer to compensate for the surrounding chrome resizing.
+    const line = document.querySelector(part);
+    const matrix = line?.getScreenCTM();
+    if (!matrix) return false;
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const p = new DOMPoint(x, y).matrixTransform(matrix);
+    return Math.abs(p.x - original[0]) < 0.5 && Math.abs(p.y - original[1]) < 0.5;
+  }, { part, original });
+  async function edit() {
+    await page.mouse.move(...original);
+    await canvas.press("Enter");
+    await bar.waitFor();
+    await compact.waitFor();
+    await waitForPosition();
+  }
+  await edit();
+  await bar.getByRole("button", { name: "Stroke styles", exact: true }).click();
+  const strokes = dialog.getByRole("group", { name: "Stroke styles", exact: true });
+  await strokes.getByRole("button", { name: "Hollow wedge from 2", exact: true }).click();
+  await screenshot(page, "floating-bond-toolbar-shallow.png");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await compact.waitFor({ state: "detached" });
+  await waitForPosition();
+
+  await edit();
+  await openBondSettings(dialog);
+  await dialog.getByText("Dimensions", { exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Line width (pt)", exact: true }).fill("1.4");
+  await bond.locator('line[stroke-width="1.4"]').waitFor();
+  await bar.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await waitForPosition();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.notEqual(await line.getAttribute("stroke-width"), "1.4");
+  await waitForPosition();
+});
+
 test("bold selected ring bonds in the floating editor and leave the wedge intact", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 360, height: 470 } });
   const dialog = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
