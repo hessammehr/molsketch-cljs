@@ -1687,7 +1687,8 @@
      (when shortcut [:kbd {:aria-hidden true} shortcut])]))
 
 (defn tool-button [{:keys [app-state] :as session} tool label shortcut]
-  [toolbar-button session label shortcut (= tool (:tool @app-state)) #(select-tool % tool) {:icon tool}])
+  [toolbar-button session [tool-icons/icon tool] nil (= tool (:tool @app-state)) #(select-tool % tool)
+   {:description label :title (str label " (" shortcut ")")}])
 
 (defn atom-field [{:keys [app-state]} key label options]
   [:label [:span label]
@@ -2718,9 +2719,6 @@
                                 details-attrs)
    [:summary summary-attrs label] content])
 
-(defn utility-label [text icon]
-  [:<> [:span.utility-text text] [:span.utility-icon [tool-icons/icon icon]]])
-
 (defn dismiss-menus! [editor target]
   (doseq [menu (array-seq (.querySelectorAll editor "details.toolbox-menu[open]"))]
     (when-not (and target (.contains menu target))
@@ -2796,7 +2794,7 @@
         chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
     [colour-menu session {:label (if (seq items) "Selection colour" "Drawing colour") :class "selection-colour-menu"
                           :scope (if (seq items) "Selected artwork" "New artwork")
-                          :trigger (adaptive-label [:<> chip "Colour"] chip)
+                          :trigger chip
                           :colours (cons foreground (map second m/drawing-colours)) :current current
                           :recent (:custom-drawing-colour state) :apply! #(apply-colour! session %1 %2)}]))
 
@@ -2804,9 +2802,9 @@
   (let [current (editor/ring-fill-colour state)
         chip (colour-chip current (when-not current "clear-colour"))]
     [:div.toolbox-split.ring-fill-tool
-     [toolbar-button session [:<> chip "Ring fill"] nil (= :ring-fill (:tool state))
+     [toolbar-button session chip nil (= :ring-fill (:tool state))
       #(editor/arm-ring-fill % (editor/ring-fill-colour %))
-      {:description "Ring fill" :compact chip :options? true :title "Ring fill · Alt-click a filled ring to pick its colour"}]
+      {:description "Ring fill" :options? true :title "Ring fill · Alt-click a filled ring to pick its colour"}]
      [colour-menu session {:label "Ring fill colours" :class "tool-variants ring-fill-menu" :trigger ""
                            :colours (map second ring-fills/palette) :current current :recent (:custom-fill-colour state)
                            :clear? true
@@ -2826,7 +2824,7 @@
         pdf? (= :pdf export-format)
         save (fn [selection?]
                (if pdf? (print! session selection?) (save! session export-format selection? chemdraw-stereobonds?)))]
-    [toolbox-menu "File" "file-menu"
+    [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
@@ -2864,7 +2862,8 @@
          "Add stereobonds for ChemDraw"])
       [menu-action session (if pdf? "Print / PDF" (str "Save " format-name)) #(save false)]
       (when (seq selection)
-        [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]]))
+        [menu-action session (if pdf? "Print selection / PDF" (str "Save selection as " format-name)) #(save true)])]
+     {:aria-label "File" :title "File"}]))
 
 (defn- edit-actions [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))
@@ -2922,7 +2921,7 @@
            [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]))
 
 (defn edit-menu [session state document]
-  [toolbox-menu (utility-label "Edit" :edit) "edit-menu"
+  [toolbox-menu [tool-icons/icon :edit] "edit-menu"
    [:div.toolbox-popover [edit-actions session state document]]
    {:aria-label "Edit" :title "Edit"}])
 
@@ -2945,8 +2944,8 @@
           [label [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true}
                   (drawing/bond drawing 3)]])))
 
-(defn bond-tool [session state label shortcut properties options]
-  [toolbar-button session label shortcut
+(defn bond-tool [session state icon properties options]
+  [toolbar-button session icon nil
    (and (= :bond (:tool state)) (= properties (:bond-properties state {:order 1 :display :solid})))
    #(assoc % :tool :bond :bond-properties properties :message nil) options])
 
@@ -2957,7 +2956,7 @@
   (and (= :element (:tool state)) (= element (:element-tool state))))
 
 (defn element-tool [session state element label & [options?]]
-  [toolbar-button session (name element) nil (element-active? state element)
+  [toolbar-button session [tool-icons/element-icon element] nil (element-active? state element)
    #(arm-element % element) {:options? options? :description label}])
 
 (defn element-picker [{:keys [app-state] :as session} state]
@@ -2977,8 +2976,8 @@
           {:aria-label label :title label :pressed (= element chosen)}])]
       {:aria-label "More elements" :title "More elements"}]]))
 
-(defn ring-tool [session state label shortcut size alternating? options]
-  [toolbar-button session label shortcut
+(defn ring-tool [session state icon size alternating? options]
+  [toolbar-button session icon nil
    (and (= :ring (:tool state)) (= size (:ring-size state 6)) (= alternating? (boolean (:alternating state))))
    #(editor/arm-ring % size alternating?) options])
 
@@ -3031,7 +3030,7 @@
          [toolbar-button session [template-panel/thumbnail fragment {:class "tool-icon ring-template-icon"}] nil
           (and (= :template (:tool state)) (= template (get-in state [:template :catalog-id])))
           #(arm-heterocycle % definition) {:options? true :description "Ring" :title (:name definition)}])
-       [ring-tool session state [tool-icons/ring-icon chosen alternating?] nil chosen alternating?
+       [ring-tool session state [tool-icons/ring-icon chosen alternating?] chosen alternating?
         {:options? true :description "Ring" :title (str chosen "-membered ring" (when alternating? " · Alternating double bonds"))}])
      [toolbox-menu nil "tool-variants"
       [:div.toolbox-popover.ring-picker
@@ -3056,7 +3055,7 @@
   (let [chosen (:bond-picker-properties state {:order 1 :display :solid})
         [label _ shortcut] (first (filter #(= chosen (second %)) brush-options))]
     [:div.toolbox-split {:role "group" :aria-label "Bond tool"}
-     [bond-tool session state (brush-previews label) nil chosen
+     [bond-tool session state (brush-previews label) chosen
       {:options? true :description "Bond" :title (str label " bond" (when shortcut (str " (" shortcut ")")))}]
      [toolbox-menu nil "tool-variants"
       [:div.toolbox-popover.bond-picker
@@ -3222,7 +3221,7 @@
 
 (defn tools-menu [{:keys [app-state] :as session} state document compact?]
   (let [arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
-    [toolbox-menu (utility-label "Tools" :more) "tools-menu"
+    [toolbox-menu [tool-icons/icon :more] "tools-menu"
      [:div.toolbox-popover.toolbox-columns
       (when compact?
         [:div.toolbox-section.compact-edit-actions
@@ -3264,7 +3263,7 @@
 (defn shortcuts-menu []
   (r/with-let [query (r/atom "") origin (volatile! nil)]
     (let [groups (shortcuts/matching-groups @query)]
-      [toolbox-menu (adaptive-label [:<> "Shortcuts" [:kbd {:aria-hidden true} "?"]] [:kbd "?"]) "shortcuts-menu"
+      [toolbox-menu [tool-icons/icon :keyboard] "shortcuts-menu"
        [:div.toolbox-popover.shortcuts-list
         [:input.shortcuts-filter {:type "search" :aria-label "Find a shortcut" :placeholder "Find a shortcut"
                                  :on-change #(reset! query (.. % -target -value))}]
@@ -3310,8 +3309,10 @@
       {:description "Eraser"}]]
     [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
      [bond-drawer session state]
-     [bond-tool session state "Double" "2" {:order 2 :display :solid} {:description "Double bond" :icon :double}]
-     [bond-tool session state "Wedge" "W" {:order 1 :display :wedge} {:description "Wedge bond" :icon :wedge}]
+     [bond-tool session state [tool-icons/icon :double] {:order 2 :display :solid}
+      {:description "Double bond" :title "Double bond (2)"}]
+     [bond-tool session state [tool-icons/icon :wedge] {:order 1 :display :wedge}
+      {:description "Wedge bond" :title "Wedge bond (W)"}]
      [tool-button session :chain "Chain" "J"]]
     [:div.toolbox-group {:role "group" :aria-label "Atoms"}
      [element-tool session state :N "Nitrogen (N)"]
@@ -3320,7 +3321,7 @@
    [:div.toolbox-row
     [:div.toolbox-group {:role "group" :aria-label "Rings"}
      [ring-drawer session state]
-     [ring-tool session state "Benzene" nil 6 true {:icon :benzene}]
+     [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
      [ring-fill-tool session state]
      [toolbar-button session [tool-icons/icon :bridge] nil (= :bridge (:tool state)) editor/arm-bridge
       {:description "Build bridge" :title "Build bridge (Shift+B)"}]

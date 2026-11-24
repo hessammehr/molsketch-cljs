@@ -319,7 +319,7 @@ test("hold a touch on an atom or bond to edit a fused ring in place", async t =>
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(11);
   for (const saved of files) {
-    await tools.getByText("File", { exact: true }).tap();
+    await tools.getByLabel("File", { exact: true }).tap();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(11);
@@ -417,7 +417,7 @@ test("pinch and pan a drawing on touch without committing either finger as an ed
   assert.deepEqual(await lineGeometry(canvas), fused);
   await screenshot(page, "touch-fused-indane.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["smiles", "cdxml", "cdx"]) {
     await file.tap();
     await tools.getByLabel("Export format").selectOption(format);
@@ -495,7 +495,7 @@ test("drop plain SVG as vector artwork and save it beside editable chemistry", a
   assert.ok(wider > width + 20 && taller > height + 15);
   await screenshot(page, "plain-svg-placement.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
   const buffer = await readFile(await download.path());
@@ -551,7 +551,7 @@ test("save transparent ChemDraw artwork beside editable chemistry", async t => {
   assert.equal(oxygen.length, 6);
   assert.ok(oxygen.every(text => text.getAttribute("font-size") === "200px"));
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tool("New drawing");
   await countBonds(0);
@@ -666,7 +666,7 @@ test("rotate an imported diagram and edit a reaction arrow through the clear cor
   await waitForTransform(resizedTransform);
 
   await click(1090, 480);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   const [saved] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
   const buffer = await readFile(await saved.path());
@@ -764,7 +764,7 @@ test("pick front artwork and drag a selected rear diagram from their overlap", a
   await click(1040, 470);
   await screenshot(page, "rearranged-reaction-diagrams.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   const [saved] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
   const buffer = await readFile(await saved.path());
@@ -923,7 +923,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   await click(900, 480);
   await screenshot(page, "filled-fused-ring-with-backdrop.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const [format, label, selector] of [["svg", "SVG", "[data-svg-artwork]"],
                                            ["cdxml", "CDXML", "[data-shape]"],
                                            ["cdx", "CDX", "[data-shape]"]]) {
@@ -965,7 +965,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   await figure.locator(sourceSelector).first().waitFor({ state: "attached" });
   assert.deepEqual(await lineGeometry(canvas), drawn);
   await click(950, 600);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async format => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -1159,10 +1159,10 @@ test("edit a carbonyl through an SVG mask and export the open window as vectors"
   assert.equal(emf.filter(record => record.kind === 67).length, 3);
   assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
   const svg = await save("svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tool("New drawing");
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ ...svg, mimeType: "image/svg+xml" });
   await countBonds(1);
   await bond.locator("line").nth(1).waitFor({ state: "attached" });
@@ -1221,7 +1221,7 @@ test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", a
   assert.equal(changed, 0);
   await click(970, 580);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -1267,7 +1267,7 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
   await click(950, 600);
   assert.deepEqual(await lineGeometry(canvas), bonds);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
   const buffer = await readFile(await download.path());
@@ -1347,7 +1347,7 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
 test("copy and save a reaction as a draw.io vector image cell", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = (format, selected = false) => saveChainFixture(page, tools,
     selected ? "drawio-reaction-selection" : "drawio-reaction", format, selected);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -1424,7 +1424,7 @@ test("copy and save a reaction as a draw.io vector image cell", async t => {
 test("place PDF pages as vector artwork beside editable chemistry", async t => {
   const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const artwork = canvas.locator("[data-svg-artwork] svg");
   const buffer = await readFile(new URL("../fixtures/transfer/vector-pages.pdf", import.meta.url));
   const pdf = { name: "vector-pages.pdf", mimeType: "application/pdf", buffer };
@@ -1592,7 +1592,7 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
       <s font="3" size="10" face="0" color="4">${label} </s><s font="3" size="10" face="1" color="3">label</s>
     </t></page></CDXML>`;
   async function open(file) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   }
@@ -1654,7 +1654,7 @@ test("paste ChemDraw artwork with an implicit palette into a custom palette", as
     </page></CDXML>`;
   const xmlFile = (name, text) => ({ name, mimeType: "application/xml", buffer: Buffer.from(text) });
   async function open(file) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   }
@@ -1756,7 +1756,7 @@ test("a mixed file import keeps the readable files together and reports the skip
   await canvas.press("ControlOrMeta+Shift+z");
   await check();
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const previewImport = async () => {
     await file.click();
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
@@ -1852,7 +1852,7 @@ test("paste native ChemDraw text ahead of its graphics previews", async t => {
   const maps = steps.filter(step => step.hasAttribute("ReactionStepAtomMap"));
   assert.equal(maps.length, 1);
   assert.equal(maps[0].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 2);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const download of [cdxml, await save("cdx")]) {
     await file.click();
     await tool("New drawing");
@@ -1872,7 +1872,7 @@ test("paste native ChemDraw text ahead of its graphics previews", async t => {
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const asset = name => readFile(new URL("../fixtures/transfer/" + name, import.meta.url));
   const payload = async (name, mimeType) => ({ name, mimeType, buffer: await asset(name) });
   const [png, webp, jpeg, gif] = await Promise.all([
@@ -2056,7 +2056,7 @@ test("click away from a pending formula and keep drawing", async t => {
   await formula.waitFor();
   await screenshot(page, "formula-after-click-away.png");
   const saved = await saveChainFixture(page, tools, "formula-after-click-away", "svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);
   await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(12);
@@ -2067,7 +2067,7 @@ test("click away from a pending formula and keep drawing", async t => {
 
 test("place, edit and export a vector math formula beside a molecule", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const formula = canvas.locator("[data-math-formula]");
   const latex = page.getByRole("textbox", { name: "LaTeX" });
   const initial = String.raw`k = \frac{k_{\mathrm B}T}{h}\exp\!\left(-\frac{\Delta G^{\ddagger}}{RT}\right)`;
@@ -2297,7 +2297,7 @@ test("edit a formula between two reactions without covering their artwork", asyn
   const expected = ["C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCCC1"].sort();
   assert.deepEqual(await chemistry(), expected);
   const exported = await save("svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(exported);
   await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
   assert.equal(await formula.getAttribute("aria-label"), changed);
@@ -2356,7 +2356,7 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await page.getByText("Bond length locked", { exact: false }).waitFor();
   await screenshot(page, "bond-length-locked.png");
   await page.mouse.up();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await page.waitForFunction(y => document.querySelector("svg.canvas [data-bond] line").y2.baseVal.value === y, first[3]);
   assert.deepEqual(await lineGeometry(canvas), [first]);
@@ -2450,7 +2450,7 @@ test("pivot one terminal bond clear of a neighbouring atom label", async t => {
   const save = format => saveChainFixture(page, tools, "terminal-pivot-label-clear", format);
   const chemistry = async () => (await save("smiles")).buffer.toString().trim();
   assert.equal(await chemistry(), "CC1CCCCC1.O");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await canvas.press("Escape");
   await screenshot(page, "terminal-pivot-label-clear.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
@@ -2517,7 +2517,7 @@ test("join a length-locked terminal bond at a hand-placed atom", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   assert.equal(await chemistry(), "CO");
   await canvas.press("Escape");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exported = await save(format);
     await file.click();
@@ -2615,7 +2615,7 @@ test("pivot terminal substituents without losing alkene or wedge stereochemistry
   await mark([301, 244], "w");
   await canvas.getByText("F", { exact: true }).waitFor();
   const save = async (format, name) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -2685,10 +2685,10 @@ test("pivot terminal substituents without losing alkene or wedge stereochemistry
     files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(5);
     assert.equal(await identity(), before);
@@ -2697,7 +2697,7 @@ test("pivot terminal substituents without losing alkene or wedge stereochemistry
 
 test("preview and flip one alkene while preserving a neighbouring stereocentre", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   const open = async (name, buffer) => {
     await fileMenu.click();
     await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
@@ -2771,7 +2771,7 @@ test("preview and flip one alkene while preserving a neighbouring stereocentre",
   await countBonds(0);
   const native = await readFile(new URL("../fixtures/native/flipped-alkene.cdxml", import.meta.url));
   await open("native-flipped-alkene.cdxml", native);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -2884,7 +2884,7 @@ test("flip an alkene toward clear space and preview why its other end is blocked
   await screenshot(page, "clear-alkene-flip.png");
 
   const openFile = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(4);
@@ -2897,7 +2897,7 @@ test("flip an alkene toward clear space and preview why its other end is blocked
   }
 
   await openFile(beforeFile);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -2923,8 +2923,8 @@ test("flip an alkene toward clear space and preview why its other end is blocked
 
 test("show R/S and E/Z at the canvas and update the labels while editing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const fileMenu = tools.getByText("File", { exact: true });
-  const editMenu = tools.getByText("Edit", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
+  const editMenu = tools.getByLabel("Edit", { exact: true });
   const labels = canvas.locator("[data-cip-label]");
   const atomLabel = labels.and(canvas.locator('[data-cip-label^="nodes-"]'));
   const bondLabel = labels.and(canvas.locator('[data-cip-label^="bonds-"]'));
@@ -3111,13 +3111,13 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await relative.nth(1).waitFor({ state: "detached" });
   await mixture.waitFor();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await relative.nth(1).waitFor();
   await click(700, 320);
   await screenshot(page, "authored-stereo-groups.png");
   const save = async (format, name) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -3135,10 +3135,10 @@ test("edit stereochemical groups directly from wedges and their visible labels",
     files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(9);
     await relative.nth(1).waitFor();
@@ -3149,7 +3149,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
 
 test("keep stereo group controls beside their marker in a shallow pane", async t => {
   const { page, canvas, tools } = await drawing(t, { viewport: { width: 360, height: 224 } });
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/lactic-acid.cdxml"));
   await page.getByRole("status").getByText(/Opened lactic-acid/).waitFor();
   const marker = canvas.locator("[data-stereo-label]");
@@ -3274,7 +3274,7 @@ test("drag a selected ethyl branch without stretching its attachment", async t =
   assert.deepEqual(await lineGeometry(canvas), after);
 
   await click(725, 415);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdx");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -3284,10 +3284,10 @@ test("drag a selected ethyl branch without stretching its attachment", async t =
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await download.saveAs(resolve(folder, name));
   const buffer = await readFile(await download.path());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
   await countBonds(8);
   (await lineGeometry(canvas)).forEach((line, index) =>
@@ -3405,7 +3405,7 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
 
   await canvas.press("Control+z");
   await countBonds(11);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -3423,7 +3423,7 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   await click(720, 429);
 
   const download = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [file] = await Promise.all([
       page.waitForEvent("download"),
@@ -3438,10 +3438,10 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   assert.equal(smiles, "C1CCC2CNCC2C1");
   for (const format of ["cdx", "cdxml"]) {
     const file = await download(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(10);
     await fill.waitFor();
@@ -3528,7 +3528,7 @@ test("fit a differently scaled ring as part of an edge fusion", async t => {
   await canvas.press("ControlOrMeta+z");
   await countBonds(11);
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -3552,7 +3552,7 @@ test("fit a differently scaled ring as part of an edge fusion", async t => {
   const files = [];
   for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
   files.push(resolve(import.meta.dirname, "../fixtures/native/fit-ring-edges-resaved.cdx"));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const input of files) {
     await file.click();
     await tool("New drawing");
@@ -3634,7 +3634,7 @@ test("fuse rings by dragging from an off-centre grip onto the exposed seam", asy
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "off-centre-ring-fusion", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(10);
@@ -3723,7 +3723,7 @@ test("fuse a drawn pyrrole onto benzene without invalid junction carbons", async
   const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
   await circles.nth(1).waitFor();
   await screenshot(page, "pyrrole-fusion-circles.png");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "pyrrole-fusion-circles", format);
     await file.click();
@@ -3833,7 +3833,7 @@ test("fuse independently drawn aromatic rings from their single strokes", async 
   await countBonds(12);
   assert.equal(await circles.count(), 1);
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -3855,7 +3855,7 @@ test("fuse independently drawn aromatic rings from their single strokes", async 
   const files = [];
   for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
   files.push(resolve(import.meta.dirname, "../fixtures/native/aromatic-seam-fusion-resaved.cdx"));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const input of files) {
     await file.click();
     await tool("New drawing");
@@ -3887,7 +3887,7 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
   await drag([365, 250], [790, 250]);
   await page.getByRole("status").getByText("Reaction step linked").waitFor();
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async (format, name) => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -3956,7 +3956,7 @@ test("insert an ether oxygen into a branch and keep its reaction step editable",
   await screenshot(page, "bond-insertion-ether.png");
   await canvas.press("ControlOrMeta+z");
   await countBonds(14);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -4062,7 +4062,7 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
   await search.waitFor({ state: "detached" });
   assert.equal(await transform(), origin);
 
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tool("Find structure…");
   await search.getByText("1 of 2 matches", { exact: true }).waitFor();
   await input.fill("C1");
@@ -4084,7 +4084,7 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
   await paintedStroke.waitFor({ state: "detached" });
   assert.deepEqual(await colouredBonds(), []);
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Fit drawing");
   await canvas.press("ControlOrMeta+f");
   await input.fill("C=O");
@@ -4102,10 +4102,10 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
 
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(20);
     assert.equal((await colouredBonds()).length, 2);
@@ -4244,7 +4244,7 @@ test("pick the closer carbonyl when structure search highlights overlap", async 
   assert.deepEqual(await carbonylColours(), [true, false]);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "picked-carbonyl", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(14);
@@ -4278,7 +4278,7 @@ test("expand a filled cyclohexanone to a substituted lactone from a ring bond", 
   const oldFace = await fill.getAttribute("points");
   const geometry = await lineGeometry(canvas);
   const edge = Number(await canvas.locator("[data-bond]").nth(3).getAttribute("data-bond"));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async (format, base = "expanded-lactone") => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -4337,7 +4337,7 @@ test("expand a filled cyclohexanone to a substituted lactone from a ring bond", 
 
   await canvas.press("ControlOrMeta+z");
   await countBonds(8);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -4424,7 +4424,7 @@ test("highlight a foreground panel that would cover an expanded ring", async t =
   assert.deepEqual((await save("cdx")).buffer, start);
 
   await canvas.click({ position: edge });
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -4456,7 +4456,7 @@ test("highlight a foreground panel that would cover an expanded ring", async t =
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exported = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(exported);
     await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
     await countBonds(7);
@@ -4531,7 +4531,7 @@ test("fit a ring expansion around a nearby bond without moving the bond", async 
   await canvas.press("ControlOrMeta+z");
   await countBonds(7);
   await canvas.click({ position: edge });
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -4547,7 +4547,7 @@ test("fit a ring expansion around a nearby bond without moving the bond", async 
   assert.deepEqual((await save("cdx")).buffer, exports[0].buffer);
 
   for (const input of exports) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(input);
     await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(8);
@@ -4614,7 +4614,7 @@ test("fit a fused ring expansion while holding its shared edge and neighbour fix
   await screenshot(page, "fused-ring-resize-clear-fit.png");
   const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
   for (const input of exports) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(input);
     await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(13);
@@ -4671,7 +4671,7 @@ test("show the bond crossing introduced by a ring expansion before applying it",
   assert.deepEqual((await save("cdx")).buffer, baseline.buffer);
 
   await canvas.click({ position: edge });
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -4710,7 +4710,7 @@ test("show the bond crossing introduced by a ring expansion before applying it",
   await click(800, 500);
   await screenshot(page, "ring-resize-bond-clear.png");
   for (const source of [...exports, { ...baseline, name: "ring-resize-between-two-bonds.cdx", buffer: deliberate }]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(9);
@@ -4751,7 +4751,7 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
   const caption = page.getByRole("status");
   const lactone = await lineGeometry(canvas);
   const expanded = await fill.getAttribute("points");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async (format, base = "contracted-lactone") => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -4803,7 +4803,7 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
 
   await canvas.press("ControlOrMeta+z");
   await countBonds(9);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -4872,7 +4872,7 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   const stationaryWedge = await wedgeEnds();
   const outerBond = Number(await canvas.locator("[data-bond]").nth(8).getAttribute("data-bond"));
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async (format, base = "expanded-fused-outer-ring") => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -4948,7 +4948,7 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
 
   await canvas.press("ControlOrMeta+z");
   await countBonds(17);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -5030,7 +5030,7 @@ test("resize one filled spiro ring and keep its neighbour fixed", async t => {
   await click(900, 495);
   await screenshot(page, "expanded-spiro-ring.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "expanded-spiro-ring", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const expandedIdentity = "C1CCC2(CC1)CCOCC2";
@@ -5137,7 +5137,7 @@ test("resize a ring between two fixed spiro junctions", async t => {
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "expanded-double-spiro.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "expanded-double-spiro", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const expandedIdentity = "C1CCC2(C1)CCC1(CCCC1)COC2";
@@ -5237,7 +5237,7 @@ test("resize a central ring between two fixed fused edges", async t => {
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "expanded-two-fusions.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "expanded-two-fusions", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const expected = "C1CCC2CC3CCCCC3OCC2C1";
@@ -5295,7 +5295,7 @@ test("resize a ring with a fused edge and a spiro centre without moving either n
   const pinned = await neighbourPoints();
   const original = await centre.getAttribute("points");
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "expanded-mixed-junction", format);
   const initialFile = await saveChainFixture(page, tools, "before-mixed-junction", "cdx");
   const identity = async () => (await save("smiles")).buffer.toString().trim();
@@ -5364,7 +5364,7 @@ test("resize a ring with a fused edge and a spiro centre without moving either n
   await canvas.press("ControlOrMeta+z");
   await countBonds(16);
   await canvas.click({ position: edge });
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -5431,7 +5431,7 @@ test("resize a filled unsaturated ring fused to benzene and keep its double bond
   await circle.waitFor();
   const circleGeometry = await circle.getAttribute("r");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format, base = "expanded-unsaturated-ring") {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -5589,10 +5589,10 @@ test("reflect a branch across a wedge without changing either stereocentre or th
   const binary = await save("cdx");
   const svg = await save("svg");
   for (const input of [xml, binary, svg]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await countBonds(7);
     assert.equal((await save("smiles")).buffer.toString().trim(), originalChemistry);
@@ -5699,7 +5699,7 @@ test("preview branch rotation clear of a neighbouring atom label", async t => {
   await screenshot(page, "branch-pivot-label-clear.png");
   const save = format => saveChainFixture(page, tools, "branch-pivot-label-clear", format);
   assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCCC1.O");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exported = await save(format);
     await file.click();
@@ -5831,7 +5831,7 @@ test("rotate a branch through clear space in a foreground figure", async t => {
   assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCCC1");
   await screenshot(page, "branch-pivot-figure-clear.png");
   const svg = await save("svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator('input[type=file]').setInputFiles(svg);
   await status.getByText(`Opened ${svg.name}`, { exact: false }).waitFor();
   await figure.waitFor();
@@ -5916,7 +5916,7 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   assert.deepEqual(await lineGeometry(canvas), after);
 
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -5926,10 +5926,10 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder) await download.saveAs(resolve(folder, name));
     const buffer = await readFile(await download.path());
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(8);
     (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, j) => near(value, after[i][j], 0.006)));
@@ -5940,7 +5940,7 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
   const { page, canvas, tools, click, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url));
   const commands = JSON.parse(await readFile(new URL("../fixtures/plans/ecdysteroid-tail-edit.json", import.meta.url), "utf8"));
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "standalone-ecdysteroid.cdxml",
     mimeType: "application/xml", buffer });
   await countBonds(37);
@@ -5956,7 +5956,7 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
   const artwork = canvas.locator("g[shape-rendering]");
   const beforeArtwork = await artwork.innerHTML();
   const ion = canvas.locator("text").filter({ hasText: /^O-$/ });
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot" });
@@ -6001,7 +6001,7 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
   await screenshot(page, "ecdysteroid-tail-agent-result.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -6014,10 +6014,10 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
   }
   for (const format of ["cdxml", "cdx"]) {
     const { name, buffer } = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(37);
     await ion.waitFor();
@@ -6111,7 +6111,7 @@ test("draw and reverse a coordinate bond and preserve the donor through chemistr
   await screenshot(page, "drawn-coordinate-bond.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -6128,10 +6128,10 @@ test("draw and reverse a coordinate bond and preserve the donor through chemistr
   for (const format of ["cdxml", "cdx", "mol", "sdf"]) files.push(await save(format));
   assert.match(files[0].buffer.toString(), /Order="dative"/);
   for (const { name, buffer } of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(2);
     await waitForDirection(true);
@@ -6190,7 +6190,7 @@ test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   await screenshot(page, "ring-on-explicit-amine.png");
 
   async function save(format, stem = "ring-on-explicit-amine") {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -6204,10 +6204,10 @@ test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC(N2CCCC2)CC1");
   for (const format of ["cdxml", "cdx"]) {
     const { name, buffer } = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(12);
     await nitrogen.waitFor();
@@ -6292,7 +6292,7 @@ test("ring placement on an alcohol and a methyl sprout on pyridine assign the fo
   await screenshot(page, "oxonium-and-pyridinium.png");
 
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -6315,10 +6315,10 @@ test("ring placement on an alcohol and a methyl sprout on pyridine assign the fo
     assert.equal(incident.length, 3);
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(13);
     await oxygen.waitFor();
@@ -6494,7 +6494,7 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   await waitAngle(45);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -6587,7 +6587,7 @@ test("resize angled caption type from a canvas corner", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   await waitSize(15);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdxml", "cdx", "svg"]) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -6699,7 +6699,7 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   const save = format => saveChainFixture(page, tools, "long-caption", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -6717,7 +6717,7 @@ test("keep the controls and caret reachable when editing a long caption in a nar
 test("edit bonds and shafts without covering neighbouring reactions", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "local-inspectors", format);
   for (const [name, x, y] of [["Benzene", 943, 116], ["Ring", 1124, 116], ["Ring", 210, 369],
     ["Benzene", 490, 369], ["Ring", 780, 369]]) {
@@ -6841,7 +6841,7 @@ test("edit bonds and shafts without covering neighbouring reactions", async t =>
 test("edit a standalone caption beside linked reactions without covering their artwork", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "caption-beside-reactions", format);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   for (const [name, x, y] of [["Benzene", 160, 235], ["Ring", 600, 235],
@@ -7049,7 +7049,7 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
   const sources = [];
   for (const format of ["svg", "cdx", "cdxml"]) sources.push(await save(format));
   for (const saved of sources) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(11);
@@ -7162,7 +7162,7 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
   const save = format => saveChainFixture(page, tools, "short-pane-linked-condition", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -7293,7 +7293,7 @@ test("reach formula settings and atom properties in a shallow pane", async t => 
   await isotope.waitFor();
   await page.setViewportSize(wide);
   const saved = await saveChainFixture(page, tools, "short-pane-chemistry-and-formula", "svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator('input[type=file]').setInputFiles(saved);
   await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(8);
@@ -7309,7 +7309,7 @@ test("edit an imported variable-spacing caption at its painted baseline", async 
     <page id="1"><t id="2" p="120 120" CaptionLineHeight="variable" InterpretChemically="no">
     <s font="3" size="18">Hg\nWg\nyp\nAb</s></t></page></CDXML>`);
   const open = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   };
@@ -7389,7 +7389,7 @@ test("edit an imported variable-spacing caption at its painted baseline", async 
 test("edit a soft-wrapped native caption without inserting hard line breaks", async t => {
   const { page, canvas, tools } = await drawing(t);
   const open = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   };
@@ -7527,7 +7527,7 @@ test("drag a caption's wrap handle on a drawn two-step reaction", async t => {
   const save = format => saveChainFixture(page, tools, "dragged-caption-wrap", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await rows.nth(2).waitFor();
@@ -7681,7 +7681,7 @@ test("set caption line spacing in place and reopen the authored modes", async t 
   const uniform = await gaps("Uniform");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await saveChainFixture(page, tools, "authored-caption-spacing", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await check("Uniform", uniform);
@@ -7693,7 +7693,7 @@ test("set caption line spacing in place and reopen the authored modes", async t 
 test("edit a rotated ChemDraw caption in place and reopen the exported drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/native/expanded-condensed-radical-marks.cdxml", import.meta.url));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const importFile = async (name, buffer) => {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
@@ -7819,7 +7819,7 @@ test("format formulas and type superscripts directly in the caption", async t =>
   await ink.waitFor();
   assert.deepEqual(await ink.locator("tspan").evaluateAll(spans => spans.map(el => el.textContent)),
     ["BF", "4", "−", "H", "2", "O", "x", "3"]);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([page.waitForEvent("download"),
@@ -7922,7 +7922,7 @@ test("drop formula text at the pointer inside a linked reaction caption", async 
   await captionText.waitFor();
 
   const save = format => saveChainFixture(page, tools, "dropped-condition-formula", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(source);
@@ -8034,7 +8034,7 @@ test("copy, cut and paste styled caption text with editable chemical scripts", a
   await screenshot(page, "styled-caption-clipboard.png");
 
   const save = format => saveChainFixture(page, tools, "styled-caption-clipboard", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const input of [await save("cdxml"), await save("cdx"), await save("svg")]) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(input);
@@ -8168,7 +8168,7 @@ test("drag a formatted formula within a caption as one edit", async t => {
   await caption.waitFor();
 
   const save = format => saveChainFixture(page, tools, "dragged-caption-formula", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(source);
@@ -8221,7 +8221,7 @@ test("drag styled text between conditions on different reaction steps", async t 
     return [client.x, client.y];
   }, offset);
   const save = format => saveChainFixture(page, tools, "transferred-condition-text", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const inspect = buffer => {
     const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
     return [...xml.getElementsByTagName("step")].map(step => {
@@ -8349,7 +8349,7 @@ test("interpret a formatted counterion as editable chemistry", async t => {
   const label = canvas.locator("text").filter({ hasText: /^BF4−$/ });
   await label.waitFor();
   assert.deepEqual(await label.locator("tspan").allTextContents(), ["BF", "4", "−"]);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("smiles");
   const [download] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
@@ -8375,7 +8375,7 @@ test("apply formula text with Enter and grow mixed-size captions to fit", async 
   await field.press("Control+Enter");
   await field.waitFor({ state: "detached" });
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await file.click();
@@ -8401,7 +8401,7 @@ test("apply formula text with Enter and grow mixed-size captions to fit", async 
 
 test("edit a repeated letter at the pointed caret and undo with its formatting", async t => {
   const { page, canvas, tools } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tools.locator('input[type="file"]').setInputFiles({
     name: "caption-caret.cdxml", mimeType: "chemical/x-cdxml",
@@ -8503,7 +8503,7 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
   await screenshot(page, "water-formulas.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -8527,10 +8527,10 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
   await checkSmiles();
   await save("svg");
   for (const [format, buffer] of [["cdxml", xml], ["cdx", binary]]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await water.first().waitFor({ state: "detached" });
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `water-formulas.${format}`,
       mimeType: "application/octet-stream", buffer });
     await water.nth(1).waitFor();
@@ -8581,7 +8581,7 @@ test("keep drawn isotope and charge labels at the same position after reopening"
   const files = [xml, await save("cdx"), await save("svg")];
   files.push(...["cdx", "cdxml"].map(format =>
     resolve(import.meta.dirname, `../fixtures/native/drawn-inline-labels-resaved.${format}`)));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const art of files) {
     await file.click();
     await tool("New drawing");
@@ -8654,7 +8654,7 @@ test("stack charged ring labels around their bond junctions", async t => {
   const files = [xml, await save("cdx"), await save("svg")];
   files.push(...["cdx", "cdxml"].map(format =>
     resolve(import.meta.dirname, `../fixtures/native/stacked-ring-labels-resaved.${format}`)));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const art of files) {
     await file.click();
     await tool("New drawing");
@@ -8670,7 +8670,7 @@ test("stack charged ring labels around their bond junctions", async t => {
 test("edit a hydrogen glyph beside an unlabelled bond endpoint", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const input = page.getByRole("textbox", { name: "Atom or label" });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "crowded-atom-label", format);
   await tool("Ring");
   await click(235, 330);
@@ -8756,7 +8756,7 @@ test("pick and export a native charged atom by its visible label", async t => {
   const source = new DOMParser().parseFromString(buffer.toString(), "application/xml");
   const atom = Array.from(source.getElementsByTagName("n")).find(node => node.getAttribute("id") === "27");
   const [left, top] = atom.getElementsByTagName("t")[0].getAttribute("BoundingBox").split(" ").map(Number);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "isolated-formulas.cdxml",
     mimeType: "application/octet-stream", buffer });
   const hydronium = canvas.locator("text").filter({ hasText: /^OH3\+$/ });
@@ -8775,7 +8775,7 @@ test("pick and export a native charged atom by its visible label", async t => {
 
   await page.mouse.click(...await screen(glyph));
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -8909,7 +8909,7 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await click(700, 420);
   await screenshot(page, "charged-benzoate.png");
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -8925,10 +8925,10 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await verifyIdentity();
   for (const format of ["cdxml", "cdx"]) {
     const { name, buffer } = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(9);
     await ion.waitFor();
@@ -9079,7 +9079,7 @@ test("Undo cancels the latest pending paste and keeps the existing drawing", asy
   await countBonds(0);
   await pauseFileReads(page);
   await paste("paused-menu-paste.cdxml", 2);
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tool("Undo");
   await status.getByText("Import cancelled", { exact: true }).waitFor();
   await finish("paused-menu-paste.cdxml");
@@ -9089,7 +9089,7 @@ test("Undo cancels the latest pending paste and keeps the existing drawing", asy
 test("switching drawings through history discards delayed imports from the previous drawing", async t => {
   const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const { pending, finish } = await pauseFileReads(page);
   const open = async input => {
     await file.click();
@@ -9183,7 +9183,7 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   const { pending, finish } = await pauseFileReads(page);
   async function open(name, chainLength) {
     const buffer = Buffer.from(chainCDXML(chainLength));
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
     await pending(name);
   }
@@ -9248,7 +9248,7 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   await countBonds(6);
 
   await open("paused-before-new.cdxml", 5);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
   await finish("paused-before-new.cdxml");
@@ -9258,7 +9258,7 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
 
 test("undo and redo an Open or New drawing with the view of each drawing", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const camera = () => canvas.evaluate(element => {
     const box = element.getBoundingClientRect();
@@ -9324,7 +9324,7 @@ test("undo and redo an Open or New drawing with the view of each drawing", async
   await tool("New drawing");
   await countBonds(0);
   const blankView = await camera();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tool("Undo");
   await status.getByText("Undone", { exact: true }).waitFor();
   await countBonds(2);
@@ -9365,7 +9365,7 @@ test("undo and redo an Open or New drawing with the view of each drawing", async
 test("open different versions of a route without refitting the saved arrow", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const shaft = canvas.locator('path[fill="none"][stroke-width]');
   const condition = canvas.getByText("Hydrogenation", { exact: true });
   const open = async input => {
@@ -9453,7 +9453,7 @@ test("open different versions of a route without refitting the saved arrow", asy
 
 test("copy native geometry only with its complete basis and preserve it on paste", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const caption = canvas.getByText("Ethanol", { exact: true });
   const parse = text => new DOMParser().parseFromString(text, "application/xml");
@@ -9551,7 +9551,7 @@ test("pick either contour of an imported doubled curve and move it as one shape"
   const shape = canvas.locator('[data-shape="2"]');
   const highlight = canvas.locator('[data-shape-highlight="2"]');
   const open = async input => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(1);
@@ -9627,7 +9627,7 @@ test("edit an imported closed shape from its fill and outline", async t => {
   const shape = canvas.locator('[data-shape="4"]');
   const menu = page.getByRole("menu", { name: "Shape options", exact: true });
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function open(source) {
     await file.click();
     await tools.locator('input[type="file"]').setInputFiles(source);
@@ -9720,7 +9720,7 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   const status = page.getByRole("status");
   const menu = page.getByRole("menu", { name: "Shape options", exact: true });
   async function open(source) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(1);
@@ -9893,7 +9893,7 @@ test("round a drawn rectangle directly without moving its frame or reaction", as
   const identity = "c1ccccc1>>C1CCCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -9930,7 +9930,7 @@ test("draw a frame and a circle with live constraints and reopen the artwork", a
     return Math.abs(width - w) < 0.01 && Math.abs(height - h) < 0.01;
   }, [w, h]);
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -10026,7 +10026,7 @@ test("draw a frame and a circle with live constraints and reopen the artwork", a
   assert.equal(tree.getElementsByTagName("curve").length, 1);
   assert.equal(Array.from(tree.getElementsByTagName("graphic")).filter(el => el.getAttribute("GraphicType") === "Rectangle").length, 1);
   for (const { name, buffer } of exports) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -10205,7 +10205,7 @@ test("resize a rotated frame and oval along their own axes", async t => {
   const save = format => saveChainFixture(page, tools, "resized-rotated-shapes", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type=file]').setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -10364,7 +10364,7 @@ test("co-edit shape appearance with drawing commands and continue on the canvas"
   const save = format => saveChainFixture(page, tools, "co-drawn-shapes", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -10390,12 +10390,12 @@ test("import, drag, and recolour ChemDraw frames without changing the molecule",
     return [point.x, point.y];
   }, position);
   async function open(name, buffer) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
   }
   async function save(format, selection = false) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const label = selection ? `Save selection as ${format.toUpperCase()}` : `Save ${format.toUpperCase()}`;
     const [download] = await Promise.all([
@@ -10472,14 +10472,14 @@ test("transfer a free circle near a molecule without changing any bond orders", 
   const circle = canvas.locator('[data-shape="504"]');
   async function open(format, buffer) {
     const name = `safe-circle.${format}`;
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(11);
     await circle.waitFor();
   }
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -10620,10 +10620,10 @@ test("pan with Space during a drag and place a linked intermediate beyond the or
   assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
   for (const format of ["cdxml", "cdx"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await countBonds(17);
     assert.equal(await shafts.count(), 2);
@@ -10732,10 +10732,10 @@ test("pan at the canvas edge while dragging a linked intermediate", async t => {
   const reactions = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(17);
     assert.equal(await shafts.count(), 2);
@@ -10865,7 +10865,7 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   assert.equal((await save("smiles")).buffer.toString().trim(), expected);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(28);
@@ -10974,7 +10974,7 @@ test("scale a selected reaction past the canvas edge with a stationary molecule 
   const expected = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCC2CCCCC2C1\nC1CCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(28);
@@ -11048,7 +11048,7 @@ test("resize a frame past the canvas edge without moving the drawing inside it",
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await saveChainFixture(page, tools, "frame-resized-past-edge", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -11200,7 +11200,7 @@ test("wheel navigation stays in the canvas and leaves a bond drag stable", async
   near(bondLength((await lineGeometry(canvas))[0]), bondLength(original[0]));
 
   const saved = await saveChainFixture(page, tools, "wheel-navigation", "svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);
   await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(1);
@@ -11267,7 +11267,7 @@ test("set point gaps in the inspectors and retain them in both ChemDraw download
   const files = [];
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -11284,10 +11284,10 @@ test("set point gaps in the inspectors and retain them in both ChemDraw download
   assert.ok(bonds.every(bond => !bond.hasAttribute("BondSpacingAbs")));
   assert.equal(xml.getElementsByTagName("objecttag").length, 4);
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(4);
     await check();
@@ -11313,7 +11313,7 @@ test("keep dashed-double artwork and double-bond chemistry through native export
   assert.equal(await dashed.count(), 3);
   await screenshot(page, "dashed-double-drawing.png");
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -11340,7 +11340,7 @@ test("keep dashed-double artwork and double-bond chemistry through native export
   const nativeName = "dashed-double-transfer.cdx";
   const native = await readFile(new URL(`../fixtures/native/${nativeName}`, import.meta.url));
   for (const { name, buffer } of [xml, await save("cdx"), { name: nativeName, buffer: native }]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(2);
@@ -11435,7 +11435,7 @@ test("find and use contextual drawing shortcuts at a narrow viewport", async t =
   assert.ok(await trigger.evaluate(button => button === document.activeElement));
   await screenshot(page, "narrow-shortcut-branch.png");
   const saved = await saveChainFixture(page, tools, "shortcut-branch", "svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);
   await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(3);
@@ -11576,7 +11576,7 @@ test("place a horizontal arrow by clicking and override its angle snap during a 
 
   await screenshot(page, "click-arrow-and-free-angle.png");
   const { buffer } = await saveChainFixture(page, tools, "snapped-arrow-placement", "cdxml");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({
     name: "snapped-arrow-placement.cdxml", mimeType: "application/xml", buffer,
   });
@@ -11663,7 +11663,7 @@ test("snap both reaction arrows while dragging their shared molecule and release
   await screenshot(page, "reaction-arrow-angle-snapping.png");
   for (const format of ["svg", "cdxml", "cdx"]) {
     const { buffer } = await saveChainFixture(page, tools, "snapped-reaction-follow", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({
       name: `snapped-reaction-follow.${format}`, mimeType: "application/octet-stream", buffer,
     });
@@ -11778,7 +11778,7 @@ test("keep a snapped arrow following its molecule when a frame blocks the centre
   const save = format => saveChainFixture(page, tools, "clear-snapped-reaction", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await waitForAngle(15);
@@ -11882,7 +11882,7 @@ test("follow a dragged intermediate around a stationary caption", async t => {
   const save = format => saveChainFixture(page, tools, "reaction-around-caption", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await caption.waitFor();
@@ -12007,7 +12007,7 @@ test("avoid a new crossing when dragging opposite ends of two reactions together
   await canvas.press("ControlOrMeta+z");
   await waitForPaths(original);
   await selectEnds();
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const { revision } = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -12023,7 +12023,7 @@ test("avoid a new crossing when dragging opposite ends of two reactions together
   assert.deepEqual((await save("cdx")).buffer, files[1].buffer);
 
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(23);
@@ -12129,7 +12129,7 @@ test("keep following arrows clear of a stationary shaft while dragging an interm
   const save = format => saveChainFixture(page, tools, "stationary-arrow-clearance", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -12212,7 +12212,7 @@ test("refit both reaction arrows past a condition carried by the shared intermed
   assert.deepEqual(await lineGeometry(canvas), moved);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -12309,7 +12309,7 @@ test("use a neighbouring snapped angle when every lane at the nearest stop is bl
   const save = format => saveChainFixture(page, tools, "reaction-neighbouring-angle", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await angles([30, -30]);
@@ -12444,11 +12444,22 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
     const sizes = await tools.evaluate(nav => [nav.clientWidth, nav.scrollWidth, nav.getBoundingClientRect().height]);
     assert.deepEqual(sizes.slice(0, 2), [width, width]);
     assert.ok(sizes[2] <= height, `toolbar height ${sizes[2]} exceeds ${height} at ${width}px`);
+    const issues = await tools.evaluate(nav => {
+      const controls = nav.querySelectorAll(".toolbox-group > button, .toolbox-split > button, .toolbox-menu > summary");
+      return [...controls].filter(control => control.getClientRects().length).flatMap(control => {
+        const label = control.getAttribute("aria-label");
+        const copy = control.cloneNode(true);
+        for (const graphic of copy.querySelectorAll("svg")) graphic.remove();
+        return label && control.title && !copy.textContent.trim() &&
+          (control.querySelector("svg, .colour-chip") || control.parentElement.classList.contains("tool-variants"))
+          ? [] : [label || control.outerHTML];
+      });
+    });
+    assert.deepEqual(issues, [], `every toolbar control at ${width}px uses a labelled icon`);
   };
-  for (const width of [1221, 1171, 1100, 1051, 1001, 960, 951]) {
+  for (const width of [1680, 1440, 1221, 1171, 1100, 1051, 1001, 960, 951]) {
     await page.setViewportSize({ width, height: 700 });
     await checkToolbar(width, 43);
-    await tools.getByRole("button", { name: "Select", exact: true }).getByText("Select").waitFor();
   }
   await page.setViewportSize({ width: 720, height: 540 });
   await checkToolbar(720, 75);
@@ -12461,6 +12472,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
       `${name} stays in the first toolbar row`);
   }
   assert.equal(await tools.getByRole("button", { name: "Double bond", exact: true }).getAttribute("title"), "Double bond (2)");
+  assert.equal(await tools.getByRole("button", { name: "Select", exact: true }).getAttribute("title"), "Select (V)");
 
   await tools.getByRole("button", { name: "Bond", exact: true }).press("ArrowDown");
   const bondOptions = tools.locator(".bond-picker");
@@ -12625,7 +12637,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await screenshot(page, "compact-toolbar-reaction.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -12640,10 +12652,10 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   assert.ok(step.hasAttribute("ReactionStepObjectsBelowArrow"));
   assert.ok(!step.hasAttribute("ReactionStepObjectsAboveArrow"));
   const buffer = await save("svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "compact-reaction.svg", mimeType: "image/svg+xml", buffer });
   await countBonds(16);
   await caption.waitFor();
@@ -12693,7 +12705,7 @@ test("a widened double bond clears its isotope label", async t => {
   await check(spaced);
   await click(820, 469);
   const save = format => saveChainFixture(page, tools, "isotope-wide-double", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   assert.equal((await save("smiles")).buffer.toString().trim(), "C=[13CH2]");
   await screenshot(page, "isotope-wide-double.png");
   for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
@@ -12751,7 +12763,7 @@ test("native exports match a shared label margin and report mixed margins", asyn
   assert.deepEqual(Array.from(readXML(mixedFile).getElementsByTagName("b"), b => b.getAttribute("MarginWidth")), ["3.25", null]);
 
   await page.mouse.click(...await midpoint(0));
-  await tools.getByText("File", {exact: true}).click();
+  await tools.getByLabel("File", {exact: true}).click();
   const [download] = await Promise.all([page.waitForEvent("download"), tool("Save selection as CDXML")]);
   const selected = new DOMParser().parseFromString(await readFile(await download.path(), "utf8"), "application/xml");
   assert.equal(selected.getElementsByTagName("b").length, 1);
@@ -12775,7 +12787,7 @@ test("native exports match a shared label margin and report mixed margins", asyn
   assert.equal(Number(xml.documentElement.getAttribute("MarginWidth")), 3.25);
   assert.equal(Array.from(xml.getElementsByTagName("objecttag")).filter(tag =>
     tag.getAttribute("Name").startsWith("/molsketch/label-margin/")).length, 2);
-  const file = tools.getByText("File", {exact: true});
+  const file = tools.getByLabel("File", {exact: true});
   for (const [source, geometry] of [...formats.map(source => [source, uniform]), [mixedFile, mixed]]) {
     await file.click();
     await tool("New drawing");
@@ -12854,7 +12866,7 @@ test("a widened crossed double bond clears its isotope label", async t => {
   assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
     bondSelector: "[data-bond]:has(line:nth-of-type(2))", labelText: "13CH",
   }), 0, "The two strokes clear the label ink in the actual SVG download");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const input of [await save("cdxml"), await save("cdx"), svg]) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(input);
@@ -12927,7 +12939,7 @@ test("a wide wavy bond clears both labels in the editor's exported drawing", asy
   }
 
   for (const source of [svg, await save("cdx"), await save("cdxml")]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(1);
@@ -13005,7 +13017,7 @@ test("a widened hollow wedge clears the isotope ink and retains its stereochemis
   assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
     bondSelector: '[data-bond]:has(polygon[fill="none"])', labelText: "18OH",
   }), 0, "The hollow outline clears the isotope ink in the SVG download");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const input of [await save("cdxml"), await save("cdx"), svg]) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(input);
@@ -13050,7 +13062,7 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
 
 test("resize a stereochemical reaction bond without distorting either branch", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const bonds = canvas.locator("[data-bond]");
   const dialogue = page.getByRole("dialog", { name: "Edit bond", exact: true });
   const length = dialogue.getByRole("textbox", { name: "Length (pt)", exact: true });
@@ -13171,7 +13183,7 @@ test("resize a stereochemical reaction bond without distorting either branch", a
   await canvas.press("Control+z");
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d,
     originalShaft);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…", exact: true }).click();
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
@@ -13220,12 +13232,12 @@ test("resize a stereochemical reaction bond without distorting either branch", a
 
 test("make a stereocentre's hydrogen explicit and collapse it without changing configuration", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const deuterium = canvas.getByText("D", { exact: true });
   const status = page.getByRole("status");
   const preview = mode => page.getByRole("region", { name: mode + " explicit hydrogens preview" });
   async function start(mode, ready = true) {
-    await tools.getByText("Tools", { exact: true }).click();
+    await tools.getByLabel("Tools", { exact: true }).click();
     await tools.getByRole("button", { name: mode + " explicit hydrogens…", exact: true }).click();
     const box = preview(mode);
     if (ready) await box.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
@@ -13338,7 +13350,7 @@ test("make a stereocentre's hydrogen explicit and collapse it without changing c
   }
   await save("cdxml", "collapsed-hydrogen");
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…", exact: true }).click();
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = () => commands.getByLabel("Drawing snapshot").inputValue().then(JSON.parse);
@@ -13565,7 +13577,7 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
 
   const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -13575,10 +13587,10 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
     files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(12);
     await colourCount("#E54438", 6);
@@ -13592,7 +13604,7 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
 test("recolour a bond without opening a notch at the carbon junction", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const joined = canvas.locator("[data-joined-bond]:not([data-bond-highlight] *)");
   const save = format => saveChainFixture(page, tools, "split-colour-bond-join", format);
   await tool("Bond");
@@ -13723,7 +13735,7 @@ test("keep an offset double bond connected to a differently coloured bond", asyn
   const save = format => saveChainFixture(page, tools, "split-colour-double-join", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(2);
@@ -13790,7 +13802,7 @@ test("preview a ring’s replacement fill and clearing beneath its bonds", async
   await fill(straw).waitFor();
   await tool("Select");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "fused-fill-preview", format);
     await file.click();
@@ -13875,7 +13887,7 @@ test("pick a custom ring fill from the canvas and count only changed faces", asy
   const save = format => saveChainFixture(page, tools, "sampled-indane-fills", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exportFile = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(exportFile);
     await status.getByText(`Opened ${exportFile.name}`, { exact: false }).waitFor();
     await countBonds(10);
@@ -13987,10 +13999,10 @@ test("keep ring colours while drawing and removing an internal link", async t =>
   await screenshot(page, "painted-norbornane.png");
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await check(8, [blue, sage]);
     assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
@@ -14082,7 +14094,7 @@ test("open molecule actions from a ring through the transparent part of foregrou
   const identity = ["c1ccccc1", "c1ccc2c(c1)CCC2"].sort();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -14167,7 +14179,7 @@ test("select and move a fused molecule from an unfilled ring interior", async t 
   await canvas.press("ControlOrMeta+z");
   await caption.waitFor({ state: "detached" });
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "drag-unfilled-fused-ring", format);
     await file.click();
@@ -14286,7 +14298,7 @@ test("select and move a filled fused molecule from its painted interior", async 
   assert.deepEqual(await colours(), [blue, straw]);
   await screenshot(page, "drag-painted-fused-ring.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdx", "cdxml", "svg"]) {
     const saved = await saveChainFixture(page, tools, "drag-painted-fused-ring", format);
     await file.click();
@@ -14347,7 +14359,7 @@ test("a fast ring-fill stroke catches the corners of two rings in one edit", asy
   await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
   await screenshot(page, "grazed-ring-fills.png");
 
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   await fileMenu.click();
   await tools.getByLabel("Export format").selectOption("cdx");
   const [download] = await Promise.all([
@@ -14423,7 +14435,7 @@ test("paint only exposed ring interiors through a fast stroke", async t => {
   await fillCount(3);
   await screenshot(page, "ring-fill-on-backdrop.png");
   assert.deepEqual(await lineGeometry(canvas), bonds);
-  const menu = tools.getByText("File", { exact: true });
+  const menu = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "ring-fill-backdrop", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
@@ -14493,7 +14505,7 @@ test("click and sweep through transparent gaps in imported SVG artwork", async t
 
   const save = format => saveChainFixture(page, tools, "ring-fill-through-svg-windows", format);
   const svg = await save("svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(svg);
   await page.getByRole("status").getByText(`Opened ${svg.name}`, { exact: false }).waitFor();
   await countBonds(18);
@@ -14554,7 +14566,7 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   const copied = await lineGeometry(canvas);
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
 
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await countBonds(11);
   assert.deepEqual(await lineGeometry(canvas), original);
@@ -14569,16 +14581,16 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "option-copy-filled-rings.png");
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save editable drawing" }).click(),
   ]);
   const saved = await readFile(await download.path());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "filled-rings.molsketch", mimeType: "application/json", buffer: saved });
   await countBonds(22);
   assert.deepEqual(await lineGeometry(canvas), copied);
@@ -14621,7 +14633,7 @@ test("making butane's middle bond double preserves the backbone by default", asy
   await canvas.press("Escape");
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "butane-offset-double.png");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -14711,7 +14723,7 @@ test("making butane's middle bond double preserves the backbone by default", asy
     reopens.push([{ name, mimeType: "application/octet-stream", buffer }, 0.01]);
   }
   for (const [source, tolerance] of reopens) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(3);
@@ -14728,7 +14740,7 @@ test("making butane's middle bond double preserves the backbone by default", asy
 test("a double bond keeps a straight backbone connected by default", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const strokes = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond =>
     [...bond.querySelectorAll("line")].map(line => ["x1", "y1", "x2", "y2"].map(key => Number(line.getAttribute(key))))));
   await tool("Bond");
@@ -14891,7 +14903,7 @@ test("terminal ethyl bonds follow the drawn axis with both clicks and shortcuts"
   await tool("Select");
   await canvas.press("Escape");
   await screenshot(page, "terminal-ethyl.png");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -14970,7 +14982,7 @@ test("a rotated terminal bond snaps to the local zigzag and joins the snapped at
   await click(750, 350);
   await screenshot(page, "local-bond-snap.png");
 
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await fileMenu.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -15145,7 +15157,7 @@ test("keep the lasso preview and its selection in sync when a trace doubles back
   assert.equal(await selected.locator("[data-bond]").count(), 6);
   assert.deepEqual(await lineGeometry(canvas), bonds);
   const saved = await saveChainFixture(page, tools, "doubled-back-lasso", "cdxml");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tool("New drawing");
   await countBonds(0);
@@ -15259,7 +15271,7 @@ test("lasso the painted frame of a shape without filling its transparent centre"
   for (const format of ["svg", "cdx", "cdxml"]) {
     const source = await saveChainFixture(page, tools, "lasso-painted-frame", format);
     if (format === "cdxml") assert.equal((source.buffer.toString().match(/<step\b/g) ?? []).length, 2);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -15345,7 +15357,7 @@ test("subtract a grouped control from a reaction with the rectangle and lasso", 
   await groups.nth(1).waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "subtract-control-from-reaction", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await groups.nth(1).waitFor();
@@ -15360,7 +15372,7 @@ test("subtract a grouped control from a reaction with the rectangle and lasso", 
 test("copy and duplicate just the picked bonds of a fused ring", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await tool("Ring");
   await click(400, 350);
   await tool("5-ring");
@@ -15522,16 +15534,16 @@ test("lasso a mechanism arrow closely, add a molecule with Shift and move them t
   await page.waitForFunction(d => document.querySelector('[data-group-id] path[fill="none"]').getAttribute("d") === d,
     movedPath);
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save editable drawing" }).click(),
   ]);
   const saved = await readFile(await download.path());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({name: "lasso-group.molsketch", mimeType: "application/json", buffer: saved});
   await countBonds(12);
   assert.equal(await group.locator("[data-bond]").count(), 6);
@@ -15619,7 +15631,7 @@ test("lasso a sparse SVG diagram without selecting the chemistry in its transpar
   await displaced();
   assert.equal(await art.getAttribute("transform"), moved);
   const saved = await saveChainFixture(page, tools, "lasso-painted-svg", "svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);
   await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(12);
@@ -15652,7 +15664,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   const ringEdge = await lineEnd(canvas, 0, 1);
   const begin = async () => {
     await caption.click();
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection", { exact: true }).selectOption("align-to");
     await controls.waitFor();
   };
@@ -15696,7 +15708,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   await page.waitForFunction(x => Number(document.querySelector("svg.canvas text").getAttribute("x")) === x, alignedX);
 
   await click(975, 400);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -15710,10 +15722,10 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   const name = "aligned-caption.cdxml";
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await download.saveAs(resolve(folder, name));
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer: source });
   await countBonds(6);
   await caption.waitFor();
@@ -15762,7 +15774,7 @@ test("align a wedge to the painted edge of a padded graphic beside a linked reac
   const guide = canvas.locator("[data-alignment-guide]");
   const begin = async () => {
     await page.mouse.dblclick(original[0] + original[2] / 2, original[1] + original[3] / 2);
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection").selectOption("align-to");
     await controls.getByLabel("Align by").selectOption("left");
   };
@@ -15801,7 +15813,7 @@ test("align a wedge to the painted edge of a padded graphic beside a linked reac
   await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
   near((await box(wedge))[0], panelBox[0], 0.15);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "aligned-painted-edges", format);
   const wedgeGeometry = () => wedge.evaluate(mark => mark.getAttribute("points").split(/[\s,]+/).map(Number));
   const finalGeometry = await wedgeGeometry();
@@ -15866,7 +15878,7 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
     const tip = await head.evaluate(path => path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x);
     return tip - (box.x + box.width);
   };
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = (format, name = "aligned-mechanism") => saveChainFixture(page, tools, name, format);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "unaligned-mechanism");
 
@@ -15878,7 +15890,7 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
   const guide = canvas.locator("[data-alignment-guide]");
   async function begin() {
     await page.mouse.dblclick(...await point(carbon));
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection", { exact: true }).selectOption("align-to");
     await controls.waitFor();
     await page.mouse.move(...leftRing);
@@ -15945,7 +15957,7 @@ test("space and align linked arrows with their own conditions", async t => {
   const captionY = label => canvas.getByText(label, { exact: true }).evaluate(text => text.y.baseVal.getItem(0).value);
   const positions = async () => Promise.all([middle(0, false), middle(1, false), captionY("Pd/C"), captionY("Heat")]);
   const choose = async action => {
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection", { exact: true }).selectOption(action);
   };
   for (const [name, x] of [["Benzene", 200], ["Ring", 560], ["5-ring", 920]]) {
@@ -15970,7 +15982,7 @@ test("space and align linked arrows with their own conditions", async t => {
   await tool("Select");
   const before = await positions();
   const molecules = await lineGeometry(canvas);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format, prefix = "arranged-reaction-captions") {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -16060,7 +16072,7 @@ test("space and align linked arrows with their own conditions", async t => {
 test("align specific atoms in a linked reaction while keeping both molecules rigid", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const controls = page.getByRole("group", { name: "Align by atom" });
   const guide = canvas.locator("[data-alignment-guide]");
   const source = canvas.locator("[data-atom-alignment-source]");
@@ -16141,7 +16153,7 @@ test("align specific atoms in a linked reaction while keeping both molecules rig
   const save = format => saveChainFixture(page, tools, "reaction-aligned-by-atom", format);
   await saveChainFixture(page, tools, "reaction-before-atom-alignment", "cdx");
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -16266,7 +16278,7 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
 
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -16283,7 +16295,7 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   await commands.getByRole("button", { name: "Close drawing commands" }).click();
   assert.deepEqual(await geometry(), fitted);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const data = await save(format);
     await file.click();
@@ -16374,7 +16386,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await batch.waitFor({ state: "detached" });
   assert.deepEqual(await measure(), before);
 
-  const editMenu = tools.getByText("Edit", { exact: true });
+  const editMenu = tools.getByLabel("Edit", { exact: true });
   await editMenu.click();
   await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
   await width.fill("1.45");
@@ -16412,7 +16424,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await page.waitForFunction(id => Number(document.querySelector(`svg.canvas [data-bond="${id}"] line`)
     .getAttribute("stroke-width")) === 1.25, targetIds[0]);
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…", exact: true }).click();
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -16431,7 +16443,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
     if (format !== "svg") await status.getByText(/point gaps fall outside ChemDraw/).waitFor();
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -16546,7 +16558,7 @@ test("place the second strokes of several selected bonds in one edit", async t =
         .map(bond => [bond.getAttribute("id"), bond.getAttribute("DoublePosition")]));
       assert.deepEqual(targets.slice(0, 2).map(id => doubleSides.get(id)), ["Left", "Left"]);
     }
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     const reopened = await read();
@@ -16562,7 +16574,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const bonds = canvas.locator("[data-bond]");
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "matched-bond-stroke", format);
   const controls = page.getByRole("group", { name: "Match bond stroke" });
   const markedSample = canvas.locator("[data-bond-style-reference]");
@@ -16662,7 +16674,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   await click(910, 520);
   await saveChainFixture(page, tools, "before-bond-stroke-match", "cdx");
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = async () => JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -16712,7 +16724,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
 
 test("orient a chiral reactant by a bond while its product stays fixed", async t => {
   const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const bonds = canvas.locator("[data-bond]");
   const controls = page.getByRole("group", { name: "Orient by bond" });
   const guide = canvas.locator("[data-alignment-guide]");
@@ -16970,10 +16982,10 @@ test("drag an unequal ring into equal visible gaps between stationary molecules"
     saved.push(await saveChainFixture(page, tools, "drag-equal-gaps", format));
   }
   for (const input of saved) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await countBonds(18);
     const lines = await lineGeometry(canvas);
@@ -17030,7 +17042,7 @@ test("snap and distribute by the painted edges of differently weighted bonds", a
   assert.deepEqual((await lineBoxes()).slice(0, 2), original.slice(0, 2));
 
   await canvas.press("ControlOrMeta+a");
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("space-x");
   const spacing = page.getByRole("dialog", { name: "Space horizontally", exact: true });
   await spacing.getByRole("spinbutton", { name: "Gap (pt)" }).fill("24");
@@ -17061,7 +17073,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await tool("Select");
   await canvas.press("Control+a");
   const choose = async name => {
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption(name);
   };
   const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
@@ -17122,7 +17134,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await screenshot(page, "spaced-molecules.png");
 
   async function save(format, artifact) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -17132,10 +17144,10 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   }
   const files = [["cdxml", await save("cdxml", "spaced-molecules")], ["cdx", await save("cdx", "spaced-molecules")]];
   for (const [format, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `spaced-molecules.${format}`,
       mimeType: "application/octet-stream", buffer });
     await countBonds(17);
@@ -17146,7 +17158,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
 
   const reopened = await lineGeometry(canvas);
   await canvas.press("Control+a");
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot" });
@@ -17188,7 +17200,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await page.keyboard.up("Shift");
   }
   await pickInterior(0, 1);
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Repeat unit…", exact: true }).click();
   await brackets.nth(1).waitFor();
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
@@ -17254,7 +17266,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
 
   const files = new Map();
   for (const format of ["cdxml", "cdx", "svg"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -17283,10 +17295,10 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   files.set("native.cdxml", await readFile(new URL("../fixtures/native/repeat-units-roundtrip.cdxml", import.meta.url)));
   files.set("native-annotated.cdxml", await readFile(new URL("../fixtures/native/annotated-repeat-unit.cdxml", import.meta.url)));
   for (const [format, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `repeat-units.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(8);
     await brackets.nth(3).waitFor();
@@ -17308,7 +17320,7 @@ test("define a named R-group from a drawn query and two detached alternatives", 
   const pick = page.getByRole("region", { name: "Define R-group" });
   const define = pick.getByRole("button", { name: "Define R-group", exact: true });
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const end = (index, number) => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate((line, n) => {
     const {x, y} = new DOMPoint(line[`x${n}`].baseVal.value, line[`y${n}`].baseVal.value).matrixTransform(line.getScreenCTM());
     return [x, y];
@@ -17419,7 +17431,7 @@ test("rank both attachments on an R-group query and its drawn alternatives", asy
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const picker = page.getByRole("region", { name: "Define R-group" });
   const apply = picker.getByRole("button", { name: "Define R-group", exact: true });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const frame = canvas.locator("[data-alternative-frame]");
   const queryRanks = canvas.locator("[data-query-attachment-rank]");
@@ -17534,7 +17546,7 @@ test("rank both attachments on an R-group query and its drawn alternatives", asy
 
 test("a selected ChemDraw query carries its R-group definition through copy and drop", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const original = await readFile(new URL("../fixtures/native/named-r-group.cdxml", import.meta.url));
   const open = async (name, buffer) => {
     await file.click();
@@ -17645,7 +17657,7 @@ test("a selected ChemDraw query carries its R-group definition through copy and 
 
 test("drag a visible R-group frame without moving its query molecule", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const name = "named-r-group.cdxml";
   await file.click();
   await tools.locator('input[type=file]').setInputFiles({ name, mimeType: "application/xml",
@@ -17753,7 +17765,7 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
     await picker.waitFor();
   }
   async function save(format, selection = false) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -17924,7 +17936,7 @@ test("match the style of a pasted reaction from its placement preview", async t 
   assert.equal(caption.getAttribute("WordWrapWidth"), "70");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -17943,7 +17955,7 @@ test("paste and place a copied ring onto a drawn seam", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t,
     { permissions: ["clipboard-read", "clipboard-write"] });
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "pasted-ring-fusion", format);
   const ghost = canvas.locator("[data-template-free-preview]");
   const fusion = status.getByText(/^Click or press Enter to fuse/);
@@ -18066,7 +18078,7 @@ test("paste placement falls back to a normal clipboard event when direct reading
 
 test("shift-drop opens a join preview at the pointed atom or bond", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const picker = page.getByRole("button", { name: "Choose join site…", exact: true });
   const bondGroups = canvas.locator("[data-bond]");
@@ -18304,7 +18316,7 @@ test("block a crowded decalin template and fuse its clear outside edge", async t
   assert.equal(identity, "C1CCC2CC3CCCCC3CC2C1");
   for (const format of ["cdxml", "cdx"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -18430,7 +18442,7 @@ test("reverse a fused template on the same side of an asymmetric host bond", asy
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -18506,7 +18518,7 @@ test("fuse a decalin template clear of a foreground graphic", async t => {
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "template-foreground-fused", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -18570,7 +18582,7 @@ test("aim a template attachment past a foreground panel in the same drag", async
   await screenshot(page, "template-attachment-clear.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "template-attachment-clear", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(8);
@@ -18658,7 +18670,7 @@ test("aim an attached template clear of a nearby atom label", async t => {
   await verify();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(8);
@@ -18672,7 +18684,7 @@ test("aim an attached template clear of a nearby atom label", async t => {
 
 test("join two native molecules with one bond and save one editable connection table", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format, prefix = "joined-native-rings") {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -18760,7 +18772,7 @@ test("repeat the same template attachment at two sites with Shift", async t => {
   const choose = page.getByRole("button", { name: "Choose join site…" });
   const search = picker.getByRole("searchbox", { name: "Search templates" });
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await tool("Benzene");
   await click(265, 260);
   await click(715, 260);
@@ -18925,7 +18937,7 @@ test("find heterocycle templates and join quinoline through a written amine", as
   await screenshot(page, "template-quinoline-amine.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -18946,10 +18958,10 @@ test("find heterocycle templates and join quinoline through a written amine", as
   assert.ok(atoms.some(atom => atom.getAttribute("Element") === "7" && atom.getAttribute("NumHydrogens") === "1"));
   assert.equal((await save("smiles")).buffer.toString("utf8").trim(), identity);
   for (const file of [xml, cdx]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(23);
     assert.equal((await save("smiles")).buffer.toString("utf8").trim(), identity);
@@ -18984,7 +18996,7 @@ test("draw a substituted ring as a chair from its context menu", async t => {
   const original = await fill.getAttribute("points");
   const colour = await fill.getAttribute("fill");
   await tool("Select");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "draw-as-chair", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const expected = await identity();
@@ -19153,7 +19165,7 @@ test("choose a clear chair projection beside artwork in a drawn reaction", async
   const identity = "O[C@@H]1CCC[C@H](O)C1>>C1CCCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(14);
@@ -19252,7 +19264,7 @@ test("assemble three chairs without overlapping neighbouring rings", async t => 
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "three-chair-attachment.png");
 
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await fileMenu.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -19304,7 +19316,7 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const status = page.getByRole("status");
   async function snapshot() {
-    await tools.getByText("Tools", { exact: true }).click();
+    await tools.getByLabel("Tools", { exact: true }).click();
     await tool("Commands…");
     const result = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
     await commands.getByRole("button", { name: "Close drawing commands" }).click();
@@ -19386,7 +19398,7 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
   await screenshot(page, "kanamycin-assembled.png");
 
   const name = "browser-kanamycin";
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await fileMenu.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -19417,7 +19429,7 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
 
 test("copy an editable ChemDraw route without the neighbouring drawing", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const copied = () => page.evaluate(() => navigator.clipboard.readText());
   const parse = text => new DOMParser().parseFromString(text, "application/xml");
@@ -19480,7 +19492,7 @@ test("copy an editable ChemDraw route without the neighbouring drawing", async t
 
 test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const source = await readFile(new URL("../fixtures/transfer/ordered-stereocentres.cdxml", import.meta.url));
   const identity = "F[C@@](Cl)(Br)I.F[C@H](Cl)Br";
@@ -19576,7 +19588,7 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
 
 test("optionally draw stored stereobonds for ChemDraw in an export copy", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const option = tools.getByRole("checkbox", { name: "Add stereobonds for ChemDraw", exact: true });
   const source = await readFile(new URL("../fixtures/transfer/ordered-stereocentres.cdxml", import.meta.url));
   async function open(name, buffer) {
@@ -19656,7 +19668,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const library = page.getByRole("dialog", { name: "Drawing templates" });
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const share = page.getByRole("button", { name: "Share atom", exact: true });
   const identity = "[H][C@@]12CC[C@]3(O)C[C@@H](O[C@@H]4O[C@@H](C)[C@H](O)[C@@H](O)[C@H]4O)C[C@@H](O)[C@]3(CO)[C@@]1([H])[C@H](O)C[C@]1(C)[C@@H](C3=CC(=O)OC3)CC[C@]21O";
   const pick = async (query, label) => {
@@ -19748,7 +19760,7 @@ test("link three imported rings through two oxygen atoms", async t => {
   const status = page.getByRole("status");
   const preview = canvas.locator("[data-bridge-preview]");
   const bridgeOptions = page.getByRole("group", { name: "Bridge options" });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const oxygenCount = count => page.waitForFunction(n =>
     [...document.querySelectorAll("svg.canvas text")].filter(text => text.textContent === "O").length === n, count);
   const checkSmiles = async () => {
@@ -19968,7 +19980,7 @@ test("place cage templates and attach nortropane through its bridge nitrogen", a
   const identity = (await save("smiles")).buffer.toString().trim();
   assert.equal(identity, "C12C3C4C1C1C2C3C41.C1C2CC3CC1CC(C2)C3.C1CC2CCC1O2.c1ccc(N2C3CCCC2CC3)cc1");
   const openDrawing = async drawing => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(drawing);
     await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
     await countBonds(48);
@@ -20024,7 +20036,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await ghost.waitFor({ state: "detached" });
   await countBonds(8);
   for (const [action, count] of [["Undo", 6], ["Redo", 8]]) {
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByRole("button", { name: action, exact: true }).click();
     await countBonds(count);
   }
@@ -20043,7 +20055,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await page.keyboard.up("Alt");
   const distorted = await lineGeometry(canvas);
   assert.notDeepEqual(distorted, alcohol);
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Clean geometry…");
   const cleanup = page.getByRole("region", { name: "Geometry cleanup preview" });
   const apply = cleanup.getByRole("button", { name: "Apply cleanup", exact: true });
@@ -20064,7 +20076,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   assert.deepEqual(await lineGeometry(canvas), balanced);
   await screenshot(page, "bridged-alcohol.png");
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -20100,10 +20112,10 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
 
   const native = await readFile(new URL("../fixtures/native/cleaned-bridged-alcohol.cdxml", import.meta.url));
   for (const [name, buffer] of [["bridged-alcohol.cdxml", file], ["native-cleaned-bridged-alcohol.cdxml", native]]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
     await countBonds(9);
     await oxygens.nth(1).waitFor();
@@ -20180,7 +20192,7 @@ test("fit a bridge on the clear side of an imported foreground panel", async t =
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "bridge-clear-of-artwork", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(8);
@@ -20245,7 +20257,7 @@ test("bridge two explicit NH labels and retain both nitrogen bridgeheads", async
   await click(660, 350);
   await screenshot(page, "explicit-bridgeheads.png");
 
-  const menu = tools.getByText("File", { exact: true });
+  const menu = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await menu.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -20313,7 +20325,7 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
 
   await tool("Select");
   await click(700, 320);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("smiles");
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 10000 }),
@@ -20325,7 +20337,7 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await countBonds(24);
   await screenshot(page, "linked-and-spiro-rings.png");
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -20340,7 +20352,7 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await panel.getByRole("button", { name: "Apply commands" }).click();
   await countBonds(31);
   await panel.getByRole("button", { name: "Close drawing commands" }).click();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await countBonds(24);
 });
@@ -20415,7 +20427,7 @@ test("click a crowded junction to place a ring at the first clear angle", async 
   await screenshot(page, "crowded-spiro-placed.png");
 
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
@@ -20427,10 +20439,10 @@ test("click a crowded junction to place a ring at the first clear angle", async 
   };
   for (const format of ["cdx", "cdxml"]) {
     const buffer = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `crowded-spiro.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(12);
     assert.deepEqual((await save("smiles")).toString().trim().split(".").sort(), ["C1CCC2(CC1)CCCC2", "CC"]);
@@ -20521,7 +20533,7 @@ test("steer an attached ring around an isolated atom during the same drag", asyn
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -20611,7 +20623,7 @@ test("drag a new ring from blank space onto an exposed bond or atom", async t =>
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(14);
@@ -20663,7 +20675,7 @@ test("keep one ring at an occupied outline and fuse on the clear side", async t 
   await screenshot(page, "fused-after-occupied-ring.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -20678,10 +20690,10 @@ test("keep one ring at an occupied outline and fuse on the clear side", async t 
   await verifyIdentity();
   for (const format of ["cdx", "cdxml"]) {
     const buffer = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({
       name: `fused-after-occupied-ring.${format}`, mimeType: "application/octet-stream", buffer,
     });
@@ -20738,7 +20750,7 @@ test("keep different ring sizes off the occupied side of a shared bond", async t
   await screenshot(page, "ring-fusion-clear-side.png");
 
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -20758,7 +20770,7 @@ test("keep different ring sizes off the occupied side of a shared bond", async t
   const expected = aligned(fused);
   const sameSegment = (a, b) => a.every((coordinate, i) => Math.abs(coordinate - b[i]) < 0.001);
   for (const { name, buffer } of formats) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -20831,7 +20843,7 @@ test("warn when a ring crosses existing bonds and recover in the same drag", asy
   await screenshot(page, "ring-crossing-recovered.png");
 
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -20843,10 +20855,10 @@ test("warn when a ring crosses existing bonds and recover in the same drag", asy
   };
   for (const format of ["cdx", "cdxml"]) {
     const buffer = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({
       name: `ring-crossing-recovered.${format}`, mimeType: "application/octet-stream", buffer,
     });
@@ -20933,7 +20945,7 @@ test("fuse rings away from a foreground panel or draw over it as a backdrop", as
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "rings-on-backdrop", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(11);
@@ -21015,7 +21027,7 @@ test("fuse a ring and a template through the clear interior of an SVG frame", as
   const save = format => saveChainFixture(page, tools, "rings-through-svg-frame", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -21077,7 +21089,7 @@ test("preview and sprout a bond into the clear terminal direction", async t => {
   await countBonds(3);
   assert.deepEqual((await lineGeometry(canvas))[2], attached);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -21159,7 +21171,7 @@ test("sprout an ether clear of an adjacent figure without moving either drawing"
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(8);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "ether-beside-figure", format);
   const identity = "COC1CCCCC1";
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
@@ -21221,7 +21233,7 @@ test("sprout a bond clear of a printed atom label from the pointer or keyboard",
   const status = page.getByRole("status");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(2);
@@ -21304,7 +21316,7 @@ test("block click and keyboard sprouts when both exits are covered", async t => 
   const save = format => saveChainFixture(page, tools, "ether-over-backdrop", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(8);
@@ -21395,7 +21407,7 @@ test("cancel a returning bond drag and distinguish an existing connection from a
   const save = format => saveChainFixture(page, tools, "closed-bond-loop", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const source = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -21482,7 +21494,7 @@ test("drag a new bond clear of unrelated atom labels and foreground artwork", as
   const save = format => saveChainFixture(page, tools, "bond-drag-clearance", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const source = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(7);
@@ -21557,7 +21569,7 @@ test("resize a ring and change a bond brush during a drag without committing a s
   await screenshot(page, "ring-and-exocyclic-bond.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -21571,10 +21583,10 @@ test("resize a ring and change a bond brush during a drag without committing a s
   assert.equal((await save("smiles")).toString().trim(), expected);
   for (const format of ["cdx", "cdxml"]) {
     const buffer = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({
       name: `ring-and-exocyclic-bond.${format}`, mimeType: "application/octet-stream", buffer,
     });
@@ -21660,7 +21672,7 @@ test("draw and fuse aromatic heterocycles from the ring drawer", async t => {
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -21745,7 +21757,7 @@ test("draw and edit a custom macrocycle from the ring drawer", async t => {
   await click(...centre);
   const fill = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
   await fill.waitFor();
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "custom-ring-crown", format);
   assert.equal((await save("smiles")).buffer.toString().trim(), "C1COCCOCCOCCOCCOCCO1");
 
@@ -21782,7 +21794,7 @@ test("draw and edit a custom macrocycle from the ring drawer", async t => {
 test("size picker uses its own bond pattern and previews new double strokes", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/condition-linked-route.cdxml", import.meta.url));
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "condition-linked-route.cdxml",
     mimeType: "application/xml", buffer });
   await countBonds(21);
@@ -21822,7 +21834,7 @@ test("size picker uses its own bond pattern and previews new double strokes", as
   await screenshot(page, "ring-picker-native-fusion.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -21942,7 +21954,7 @@ test("preview single and triple bond changes on a drawn fused-ring structure", a
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   for (const format of ["cdxml", "cdx", "svg"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -22005,7 +22017,7 @@ test("edit a label-clipped bond by pointing at the visible shaft at fit scale", 
   await screenshot(page, "clipped-carbonyl-picking.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(7);
@@ -22066,7 +22078,7 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await waitForCentred();
   await countBonds(10);
   await canvas.press("Escape");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -22082,10 +22094,10 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   const binary = await saveChainFixture(page, tools, "zoomed-fusion", "cdx");
   const vector = await saveChainFixture(page, tools, "zoomed-fusion", "svg");
   for (const source of [{ name: "zoomed-fusion.cdxml", mimeType: "application/xml", buffer }, binary, vector]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await countBonds(10);
     await waitForCentred();
@@ -22097,7 +22109,7 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
 test("choose a hidden crossing bond and a caption from the same point", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const popup = page.locator(".item-menu");
   const bondOptions = page.getByRole("menu", { name: "Bond options", exact: true });
   const targetPreview = canvas.locator("[data-menu-item]");
@@ -22211,7 +22223,7 @@ test("swap the visible bond at one crossing and preserve its other crossing", as
   const { page, canvas, tools, tool, point, countBonds, drag } = await drawing(t);
   const popup = page.getByRole("menu", { name: "Bond options" });
   const body = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const c = await point([365, 280]), d = await point([450, 280]);
   await tool("Bond");
   await page.keyboard.down("Alt");
@@ -22341,7 +22353,7 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
   const gap = await signedGap(), side = await barbSide();
   assert.ok(Math.abs(gap) > 2 && side !== 0);
   const save = async (format, name) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [file] = await Promise.all([
       page.waitForEvent("download"),
@@ -22360,7 +22372,7 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
     return x && (x === initialX) === initial;
   }, { seamLine, initialX, initial });
   await canvas.press("Control+a");
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByLabel("Arrange selection").selectOption("flip-x");
   await waitForOriginalPosition(false);
   near(await signedGap(), -gap);
@@ -22383,10 +22395,10 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
   const native = await readFile(new URL("../fixtures/native/reflected-fused-artwork.cdxml", import.meta.url));
   files.push({ name: "native-reflection.cdxml", mimeType: "application/xml", buffer: native });
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(10);
     near(await signedGap(), -gap, 0.003);
@@ -22438,7 +22450,7 @@ test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => 
   const side = Math.sign(pathPoints(before[0])[0][1] - pathPoints(before[1])[0][1]);
   const flip = async expectedSide => {
     await canvas.press("ControlOrMeta+a");
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection").selectOption("flip-y");
     await waitForSide(expectedSide);
   };
@@ -22458,7 +22470,7 @@ test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => 
   await canvas.locator(".transform-grip").first().waitFor({ state: "detached" });
   await screenshot(page, "reflected-equilibrium.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -22498,13 +22510,13 @@ test("warn before chemical export when a native ring circle has single bond orde
   const warning = "Verify the intended chemistry before export.";
   const notification = page.getByRole("status").getByText(warning, { exact: false });
   const open = async (name, buffer) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await notification.waitFor();
     await countBonds(6);
   };
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -22522,7 +22534,7 @@ test("warn before chemical export when a native ring circle has single bond orde
   assert.match((await save("mol")).toString(), /V(?:2000|3000)/);
   for (const format of ["cdx", "cdxml"]) {
     const buffer = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await open(`benzene-circle-review.${format}`, buffer);
@@ -22531,7 +22543,7 @@ test("warn before chemical export when a native ring circle has single bond orde
 
 test("review and restore both rings of a ChemDraw aromatic system", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const review = page.getByRole("button", { name: "Review aromatic bonds…", exact: true });
   const panel = page.getByRole("region", { name: "Review aromatic bonds preview" });
   const nativeInk = canvas.locator("path[data-shape]");
@@ -22671,7 +22683,7 @@ test("retain both aromatic circles when reshaping one face of a fused ring", asy
   const save = format => saveChainFixture(page, tools, "refitted-aromatic-circle", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(11);
@@ -22772,7 +22784,7 @@ test("adjust a single aromatic circle on a fused system from the ring menu", asy
   await preview.getByRole("button", { name: "Cancel" }).click();
   await waitCircle(5.7, 1.25);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "adjust-fused-circle", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exported = await save(format);
@@ -22802,7 +22814,7 @@ test("switch aromatic depiction directly on one connected system", async t => {
     await page.getByRole("menu", { name: "Ring options" }).getByRole("menuitem", { name: "Switch aromatic depiction" }).click();
   };
   const save = async format => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", {
       name: `Save ${format.toUpperCase()}`, exact: true,
@@ -22861,10 +22873,10 @@ test("switch aromatic depiction directly on one connected system", async t => {
   const identity = (await save("smiles")).buffer.toString().trim().split(".").sort();
   assert.deepEqual(identity, ["C1CCCCC1", "c1ccc(-c2ccccc2)cc1", "c1ccc2ccccc2c1"].sort());
   for (const file of [await save("cdxml"), await save("cdx")]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
     await countBonds(30);
     await countCircles(3);
@@ -22874,7 +22886,7 @@ test("switch aromatic depiction directly on one connected system", async t => {
 
 test("open mixed CTfile groups and export the independent abbreviation", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   async function open(source, name) {
     await file.click();
@@ -22916,7 +22928,7 @@ test("open mixed CTfile groups and export the independent abbreviation", async t
 
 test("keep SDF abbreviation attachment vectors after reflecting and reopening a drawing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const { default: initRDKitModule } = await import("@rdkit/rdkit");
   const rdkit = await initRDKitModule();
@@ -22951,7 +22963,7 @@ test("keep SDF abbreviation attachment vectors after reflecting and reopening a 
     ["Boc", [[1.125, -0.875, 0]]], ["OCH2CH2O", [[-2.5, -0.75, 0], [1.25, 0.5, 0.125]]],
   ]);
   await canvas.press("ControlOrMeta+a");
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByLabel("Arrange selection").selectOption("flip-x");
   await canvas.press("Escape");
   const reflected = [
@@ -22976,7 +22988,7 @@ test("keep SDF abbreviation attachment vectors after reflecting and reopening a 
 
 test("edit SDF data from a retained counterion and author a new record", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const data = page.getByRole("dialog", { name: "SDF data", exact: true });
   const title = data.getByRole("textbox", { name: "Record title", exact: true });
   const field = (index, kind) => data.getByRole("textbox", { name: `Field ${index} ${kind}`, exact: true });
@@ -23087,7 +23099,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
 });
 
 async function saveChainFixture(page, tools, name, format, selection = false) {
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption(format);
   const label = format === "drawio" ? "draw.io" : format.toUpperCase();
   const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${label}`, exact: true });
@@ -23102,7 +23114,7 @@ test("join a chain only at a deliberately targeted or closely snapped atom", asy
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const target = canvas.locator("[data-connect-to]");
   const save = format => saveChainFixture(page, tools, "chain-to-ring", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
 
   await tool("Ring");
   await click(321, 303);
@@ -23221,7 +23233,7 @@ test("draw bonds and chains past a covered oxygen without joining it", async t =
   assert.equal(await identity(), "CCCO");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(3);
@@ -23272,7 +23284,7 @@ test("aim a fitted alkyl chain into the open angle at an oxygen", async t => {
   await save("cdx");
   await save("svg");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tool("New drawing");
   await countBonds(0);
@@ -23362,7 +23374,7 @@ test("fit a chain around foreground artwork and preview a deliberate overlap", a
   await screenshot(page, "chain-foreground-clear.png");
 
   const save = format => saveChainFixture(page, tools, "chain-foreground", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
     await file.click();
@@ -23448,7 +23460,7 @@ test("drag an open alkyl chain clear of a foreground figure", async t => {
   assert.deepEqual(await lineGeometry(canvas), routed);
 
   const save = format => saveChainFixture(page, tools, "open-chain-beside-figure", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const identity = "CCCCc1ccccc1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
@@ -23519,7 +23531,7 @@ test("route an attached chain past a printed atom label and keep its first bond"
   const save = format => saveChainFixture(page, tools, "chain-beside-label", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(10);
@@ -23643,7 +23655,7 @@ test("preview paired branches and keep the edit together when one exit is covere
   const identity = "C[O+](C)C1CCCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(9);
@@ -23697,7 +23709,7 @@ test("press 9 to sprout a pair of bonds in one undo step", async t => {
   await branchAt(850, 520);
   assert.equal(await canvas.locator("[data-bond]").count(), 17);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -23776,7 +23788,7 @@ test("keep the chosen aromatic circles while editing a biphenyl substituent", as
   await click(830, 420);
   await screenshot(page, "biphenyl-circle-substitution.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -23805,7 +23817,7 @@ test("keep the chosen aromatic circles while editing a biphenyl substituent", as
 
 test("preserve the circle colour of pasted aromatic artwork and recolour it with its ring", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const circle = canvas.locator("circle[data-delocalized]");
   const strokes = canvas.locator("[data-bond] :is(line,[data-joined-bond])");
   const colours = () => strokes.evaluateAll(shapes =>
@@ -23943,7 +23955,7 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
   await insert([785, 505], "c1ccc2[nH]ccc2c1");
   await countBonds(32);
   await canvas.press("Control+a");
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByLabel("Aromatic bonds", { exact: true }).selectOption("circle");
   await marks.nth(5).waitFor();
   const original = await geometry();
@@ -23953,7 +23965,7 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
 
   const files = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -23967,10 +23979,10 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
   const xml = new DOMParser().parseFromString(files[0].buffer.toString("utf8"), "application/xml");
   assert.equal(Array.from(xml.getElementsByTagName("graphic")).filter(g => g.getAttribute("OvalType") === "Circle").length, 1);
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(32);
     await marks.nth(5).waitFor();
@@ -23987,7 +23999,7 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
 
 test("draw, condense and reopen a chiral linker and a terminal abbreviation", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
-  const edit = tools.getByText("Edit", { exact: true });
+  const edit = tools.getByLabel("Edit", { exact: true });
   const condensed = page.getByRole("dialog", { name: "Condense fragment" });
   const entry = condensed.getByRole("textbox", { name: "Abbreviation", exact: true });
   const accept = condensed.getByRole("button", { name: "Condense", exact: true });
@@ -24017,7 +24029,7 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
     await click(850, 440);
   }
   async function download(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [saved] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
@@ -24113,10 +24125,10 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   }
 
   for (const [format, buffer] of exports) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `custom-abbreviations.${format}`,
       mimeType: "application/octet-stream", buffer });
     await countBonds(5);
@@ -24210,7 +24222,7 @@ test("condense a positioned radical and recover the same dot in editable formats
   await page.mouse.down();
   await page.mouse.move(sites[2][0] + 39, Math.max(...sites.map(p => p[1])) + 40, {steps: 6});
   await page.mouse.up();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tool("Condense fragment…");
   const form = page.getByRole("dialog", { name: "Condense fragment" });
   await form.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Tail");
@@ -24220,7 +24232,7 @@ test("condense a positioned radical and recover the same dot in editable formats
   await countBonds(1);
   await dot.waitFor({ state: "detached" });
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -24259,7 +24271,7 @@ test("condense a positioned radical and recover the same dot in editable formats
 
 test("type, replace and expand terminal functional groups from a blank canvas", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
   const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
   const menu = page.getByRole("menu", { name: "Atom options", exact: true });
@@ -24392,7 +24404,7 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
 
 test("type protecting groups and a pinacol boronate on rings and expand them after reopening", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
   const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
   const save = (format, name = "protecting-group-labels") => saveChainFixture(page, tools, name, format);
@@ -24466,7 +24478,7 @@ test("type and expand condensed chains on either side of hand-drawn rings", asyn
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
   const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text.replace(/[()[\]]/g, "\\$&")}$`) });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = (format, name = "condensed-chains") => saveChainFixture(page, tools, name, format);
   const end = (index, n) => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate((line, n) => {
     const p = new DOMPoint(line[`x${n}`].baseVal.value, line[`y${n}`].baseVal.value).matrixTransform(line.getScreenCTM());
@@ -24549,7 +24561,7 @@ test("type and expand an asymmetric counted linker between two existing bonds", 
   await page.keyboard.up("Alt");
   await countBonds(3);
   const original = await lineGeometry(canvas);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const label = canvas.locator("text").filter({ hasText: /^O\[CH2\]2NH$/ });
   const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
   const status = page.getByRole("status");
@@ -24706,7 +24718,7 @@ test("keep a counted linker's formula and chemistry attached to the correct ends
   const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
     await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
     await reversed.waitFor();
@@ -24733,7 +24745,7 @@ test("keep a counted linker's formula and chemistry attached to the correct ends
 
 test("edit the chemistry of a reflected counted linker and rename its label separately", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const input = page.getByRole("textbox", { name: "Linker formula", exact: true });
   const name = page.getByRole("textbox", { name: "Abbreviation name", exact: true });
@@ -24883,7 +24895,7 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   await canvas.locator("circle").waitFor({ state: "detached" });
   await screenshot(page, "protected-pyrrolidine.png");
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("smiles");
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 10000 }),
@@ -24894,7 +24906,7 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) {
     await download.saveAs(resolve(folder, "protected-pyrrolidine.smi"));
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     const [native] = await Promise.all([
       page.waitForEvent("download"),
       tools.getByRole("button", { name: "Save editable drawing" }).click(),
@@ -24911,7 +24923,7 @@ test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", as
 test("aim a wedge at either end of an existing bond before painting", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "pointed-wedge", format);
   await tool("5-ring");
   await click(360, 240);
@@ -24992,7 +25004,7 @@ test("aim a wedge at either end of an existing bond before painting", async t =>
 test("draw and reverse a hollow wedge, then reopen the chiral structure", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const chooseHollow = async () => {
     await tools.getByLabel("Bond options", { exact: true }).click();
     await tool("Hollow wedge");
@@ -25098,7 +25110,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   };
   const identity = "CC(C)(O)CC[C@@H](O)[C@](C)(O)[C@H]1CC[C@@]2(O)C3=CC(=O)[C@@H]4C[C@@H](O)[C@@H](O)C[C@]4(C)[C@H]3CC[C@]12C";
   async function download(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [file] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
@@ -25207,7 +25219,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const exported = await savePair("standalone-ecdysteroid");
   const descriptors = canvas.locator("[data-cip-label]");
   await canvas.press("ControlOrMeta+a");
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Show stereochemistry", exact: true }).click();
   await descriptors.nth(9).waitFor();
   assert.deepEqual((await descriptors.allTextContents()).sort(), [
@@ -25242,7 +25254,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await waitForArtwork(originalArtwork);
   await assertIdentity();
 
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Invert selected stereocentres…", exact: true }).click();
   await apply.click();
   await page.getByRole("status").getByText("Inverted 10 stereocentres", { exact: true }).waitFor();
@@ -25327,10 +25339,10 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   unknownFiles.push({ name: nativeUnknown, mimeType: "application/octet-stream",
     buffer: await readFile(new URL(`../fixtures/native/${nativeUnknown}`, import.meta.url)) });
   for (const file of [...enantiomerFiles, ...exported, ...unknownFiles, ...epimerFiles]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(37);
     const expectations = { enantiomer, unknown, epimer };
@@ -25444,10 +25456,10 @@ test("draw and edit free lines alongside a linked reaction", async t => {
   for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
   files.push(resolve(import.meta.dirname, "../fixtures/native/graphic-lines-resaved.cdx"));
   for (const input of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await countBonds(12);
     assert.equal(await heads.count(), 1);
@@ -25540,7 +25552,7 @@ test("edit a no-reaction mark and keep it aligned with a curved arrow", async t 
   const outputs = [];
   for (const format of ["svg", "cdx", "cdxml"]) outputs.push(await save(format));
   for (const output of outputs) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(output);
     await page.getByRole("status").getByText("Opened " + output.name, { exact: false }).waitFor();
     await countBonds(6);
@@ -25697,7 +25709,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await handle("bend").waitFor({ state: "detached" });
   await screenshot(page, "arrow-drawer-shallow-bend.png");
   const length = await path.evaluate(p => p.getTotalLength());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -25711,10 +25723,10 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.equal(xml.getElementsByTagName("arrow").length, 1);
   const arc = Number(xml.getElementsByTagName("arrow").item(0).getAttribute("AngularSize"));
   near(arc, 5.7, 0.11);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await path.waitFor({ state: "detached" });
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
   await path.waitFor({ state: "attached" });
   near(await path.evaluate(p => p.getTotalLength()), length, 0.14);
@@ -25803,10 +25815,10 @@ test("draw, reverse and bend retrosynthesis arrows and reopen the native files",
   const chemistry = (await save("smiles")).buffer.toString().trim();
   assert.equal(chemistry, "C1CCCCC1.c1ccccc1");
   for (const input of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await countBonds(12);
     await strokes.nth(5).waitFor({ state: "attached" });
@@ -25917,7 +25929,7 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
   const displays = [...xml.getElementsByTagName("b")].map(bond => bond.getAttribute("Display"));
   assert.deepEqual(displays.filter(display => display !== "Solid"), ["WedgeEnd", "WedgeEnd"]);
   for (const source of [cdxml, await save("cdx"), await save("svg")]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -25987,7 +25999,7 @@ test("sweep the bond brush through three alcohols to draw ketones", async t => {
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   for (const format of ["cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countDoubles(3);
@@ -26058,7 +26070,7 @@ test("protect covered chemistry during fast element and bond brush strokes", asy
   const identity = "CC1CCCCC1.O=C1CCCCC1.O=C1CCCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "sweep-past-foreground", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(21);
@@ -26127,7 +26139,7 @@ test("sweep an element brush across a zigzag in one undoable edit", async t => {
   assert.equal((await save("smiles")).buffer.toString().trim(), "COCOCOCOCOC.c1ccccc1");
   for (const format of ["cdxml", "cdx"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(16);
@@ -26162,7 +26174,7 @@ test("inspect and copy molecular properties from a drawn bond", async t => {
     await panel.waitFor({ state: "detached" });
   };
   const inspectFromEdit = async () => {
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tool("Molecular properties…");
   };
 
@@ -26196,7 +26208,7 @@ test("inspect and copy molecular properties from a drawn bond", async t => {
 
   for (const format of ["cdxml", "cdx"]) {
     const file = await saveChainFixture(page, tools, "molecular-properties-isotope", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(8);
@@ -26221,7 +26233,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   assert.equal(await match.count(), 0);
   await page.keyboard.press("Escape");
   const source = Buffer.from('<CDXML LabelSize="11"><page id="1"><fragment id="2"><n id="3" p="40 40" Element="7"/></fragment><t id="4" p="70 40"><s size="13">Existing caption</s></t></page></CDXML>');
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name: "label-size.cdxml", mimeType: "application/xml", buffer: source });
   const nitrogen = canvas.locator("text").filter({ hasText: "N" }).first();
   await nitrogen.waitFor();
@@ -26277,7 +26289,7 @@ test("resize a bracket pair independently around stationary chemistry", async t 
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const brackets = canvas.locator('[data-repeat-bracket="square"] polyline');
   const grip = canvas.locator('[data-transform-handle="2"]');
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await tool("Benzene");
   await click(400, 294);
   await countBonds(6);
@@ -26366,7 +26378,7 @@ test("turn written amine and alcohol hydrogens into editable radical sites", asy
   const marks = canvas.locator('[data-chemical-symbol="electron"]');
   const inspector = page.getByRole("dialog", { name: "Edit atom" });
   const input = inspector.getByRole("textbox", { name: "Atom or label" });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const [x, label] of [[340, "NH2"], [530, "18OH"]]) {
     await tool("Bond");
     await drag([x - 36, 315], [x, 315]);
@@ -26467,7 +26479,7 @@ test("draw distinct singlet and triplet carbene labels and reopen their spin sta
   const spin = inspector.getByRole("combobox", { name: /^Radical/ });
   const label = value => canvas.getByText(value, { exact: true });
   const save = format => saveChainFixture(page, tools, "triplet-carbene", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const triplet = label("13C");
   const singlet = label("C:");
   const dots = canvas.locator('[data-chemical-symbol="electron"] circle');
@@ -26569,7 +26581,7 @@ test("draw distinct singlet and triplet carbene labels and reopen their spin sta
 
 test("draw a bracketed charged radical annotation from icon drawers", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const marked = canvas.locator('[data-chemical-symbol="circle-plus"]');
   const lonePair = canvas.locator('[data-chemical-symbol="lone-pair"]');
   const radical = canvas.locator('[data-chemical-symbol="electron"]');
@@ -26711,7 +26723,7 @@ test("charge, radical and lone-pair brushes skip an atom covered by artwork", as
   assert.equal(decorated, "[CH2][OH2+]");
   assert.equal(await panel.getAttribute("transform"), position);
   await screenshot(page, "annotations-over-a-backdrop.png");
-  const menu = tools.getByText("File", { exact: true });
+  const menu = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
     await menu.click();
@@ -26728,7 +26740,7 @@ test("place both amide lone pairs and tether attached marks while dragging", asy
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
   const minus = canvas.locator('[data-chemical-symbol="circle-minus"]');
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async (format, name) => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -26904,7 +26916,7 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   assert.deepEqual(await lineGeometry(canvas), bond);
   await screenshot(page, "transition-state-brackets.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const buffers = [];
   for (const format of ["cdx", "cdxml", "svg"]) {
     await file.click();
@@ -27058,7 +27070,7 @@ test("target a curved bracket's ink and annotate immediately after drawing", asy
 
 test("drag imported inline doublet dots without moving the formula or bonds", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const mark = canvas.locator('[data-chemical-symbol="electron"]');
   const inline = canvas.locator("text tspan").filter({ hasText: /^•$/ });
   const localCentre = (item, dot = false) => item.evaluate((element, isDot) => {
@@ -27169,7 +27181,7 @@ test("drag imported inline doublet dots without moving the formula or bonds", as
 
 test("drag fixed inline charges without shifting the labelled ions", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 900, height: 620 } });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const input = new URL("../fixtures/transfer/fixed-inline-charges.cdxml", import.meta.url);
   await file.click();
   await tools.locator("input[type=file]").setInputFiles({
@@ -27431,7 +27443,7 @@ test("drag existing chemical symbols without moving their atoms", async t => {
   const finalBonds = await lineGeometry(canvas);
   finalBonds.forEach((bond, i) => bond.forEach((value, j) => near(value, originalBonds[i][j], 0.2)));
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const marks = [circle, lonePair, radical, plus];
   const relative = async () => {
     const geometry = await lineGeometry(canvas);
@@ -27584,7 +27596,7 @@ test("drag a lone pair around an atom and continue with a command plan", async t
   await screenshot(page, "lone-pair-co-drawing.png");
 
   for (const format of ["cdx", "cdxml", "smiles"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -27596,7 +27608,7 @@ test("drag a lone pair around an atom and continue with a command plan", async t
 
 test("lone pairs stay tangent to the atom and keep their dot directions in native files", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
   const geometry = () => pairs.evaluateAll(marks => marks.map(mark => Array.from(mark.querySelectorAll("circle"), dot =>
     [dot.cx.baseVal.value, dot.cy.baseVal.value, dot.r.baseVal.value])));
@@ -27711,7 +27723,7 @@ test("keep the fishhook barb flush with its shaft after reshaping", async t => {
   await canvas.press("Control+z");
   assert.equal(await verifyStraight(), original);
   await screenshot(page, "joined-fishhook.png");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("svg");
   const [file] = await Promise.all([page.waitForEvent("download"), tools.getByRole("button", { name: "Save SVG", exact: true }).click()]);
   const source = await readFile(await file.path(), "utf8");
@@ -27751,21 +27763,21 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
     assert.equal(native.getElementsByTagName("arrow").length, 0);
   };
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tool("Copy for ChemDraw");
   await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
   checkCDXML(await page.evaluate(() => navigator.clipboard.readText()));
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
     const buffer = await readFile(await download.path());
     if (format === "cdxml") checkCDXML(buffer.toString());
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await shaft.waitFor({ state: "detached" });
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `long-bend.${format}`, mimeType: "application/octet-stream", buffer });
     await shaft.waitFor({ state: "visible" });
     (await size()).forEach((value, index) => near(value, original[index], 0.02));
@@ -27865,7 +27877,7 @@ test("preview changing two selected bonds to carbonyls in a mapped route", async
   assert.equal((smiles.match(/=(?:O|\[O:\d+\])|(?:O|\[O:\d+\])=/g) ?? []).length, 3, smiles);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(19);
@@ -27977,7 +27989,7 @@ test("replace the elements at two selected sites in a mapped route", async t => 
   assert.equal((expected.match(/37Cl/g) ?? []).length, 3);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(19);
@@ -28065,7 +28077,7 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await printed("18OH").waitFor();
   await canvas.press("Escape");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "selected-atom-labels", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exported = await save(format);
@@ -28168,7 +28180,7 @@ test("edit an existing isotope formula directly and keep atom properties in sync
   await ion.waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(1);
@@ -28254,7 +28266,7 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   await isotope.waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const downloaded = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(downloaded);
     await page.getByRole("status").getByText(`Opened ${downloaded.name}`, { exact: false }).waitFor();
     await countBonds(2);
@@ -28282,7 +28294,7 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
 
 test("keep atom properties clear of nearby reaction artwork", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const save = format => saveChainFixture(page, tools, "atom-properties-near-reaction", format);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
@@ -28496,7 +28508,7 @@ test("an attached mechanism arrow clears a label added after drawing", async t =
   await screenshot(page, "mechanism-label-reflow.png");
 
   const files = [];
-  const file = tools.getByText("File", {exact: true});
+  const file = tools.getByLabel("File", {exact: true});
   for (const format of ["cdx", "cdxml"]) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -28610,7 +28622,7 @@ test("keep a mechanism arrow on exposed bond ink after inserting oxygen", async 
   const fitted = await attachment();
   assert.deepEqual(fitted.item, ["bonds", id]);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const downloaded = await save(format);
     if (format === "svg") {
@@ -28726,7 +28738,7 @@ test("keep a mechanism arrow attached while editing a neighbouring atom label", 
   assert.deepEqual(fitted.item, ["bonds", id]);
   assert.ok(fitted.fraction < 0.77);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const downloaded = await save(format);
     if (format === "svg") {
@@ -28748,7 +28760,7 @@ test("keep a mechanism arrow attached while editing a neighbouring atom label", 
 
 test("refit an attached arrow when its stroke or head dimensions change", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const oxygen = [560, 285], carbon = [596, 285];
   const head = canvas.locator('path[stroke-width][fill]:not([fill="none"])');
   const shaft = canvas.locator('path[fill="none"][stroke-width]');
@@ -28849,7 +28861,7 @@ test("refit an attached arrow when its stroke or head dimensions change", async 
 
 test("reverse a mechanism arrow and keep its new head clear of the attached carbonyl", async t => {
   const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const headSelector = 'path[stroke-width][fill]:not([fill="none"])';
   const head = canvas.locator(headSelector);
   const shaft = canvas.locator('path[fill="none"][stroke-width]');
@@ -29039,7 +29051,7 @@ test("keep a mechanism arrow clear when transforming its labelled molecule", asy
   await checkClearance();
   await screenshot(page, "scaled-mechanism-attachment.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "scaled-mechanism-attachment", format);
     await file.click();
@@ -29197,7 +29209,7 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   await waitPath(scaled);
   await screenshot(page, "two-attachments-after-scaling.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await saveChainFixture(page, tools, "scaled-two-attachments", format);
     await file.click();
@@ -29334,7 +29346,7 @@ test("follow a single radical dot with a fishhook through moves and native reope
       buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(3);
@@ -29426,7 +29438,7 @@ test("keep a stationary mechanism attachment clear when moving the other end", a
   const save = format => saveChainFixture(page, tools, "retargeted-mechanism", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(1);
@@ -29533,7 +29545,7 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   await screenshot(page, "lone-pair-arrow-after-move.png");
 
   const saved = [];
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdxml", "cdx"]) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -29656,7 +29668,7 @@ test("attach a mechanism arrow to an exposed dot when artwork covers the lone-pa
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(2);
@@ -29803,7 +29815,7 @@ test("keep the label clear when a mechanism arrow has one attached end", async t
   await awaitPath(refitted);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(1);
@@ -29821,7 +29833,7 @@ test("nudge a selected lone pair while keeping its mechanism arrow attached", as
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
   const shaft = canvas.locator('path[fill="none"][stroke-width]');
   const selected = page.getByRole("button", { name: "Remove lone pair", exact: true });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "nudged-lone-pair", format);
   const centre = (screen = false) => pair.evaluate((mark, screen) => {
     const { x, y, width, height } = mark.getBBox();
@@ -30122,7 +30134,7 @@ test("erase electron marks in a mechanism without erasing their atom or moving t
   await canvas.press("ControlOrMeta+z");
   await charge.waitFor();
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdx", "cdxml"]) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -30394,7 +30406,7 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   const lengths = await shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
   const files = [];
   for (const format of ["cdxml", "cdx", "svg"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -30412,10 +30424,10 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   const chargedOxygen = Array.from(xml.getElementsByTagName("n")).find(node => node.getAttribute("Charge") === "-1");
   const donorPosition = chargedOxygen.getAttribute("p").split(" ").map(Number);
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countShafts(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countShafts(2);
     await countBonds(4);
@@ -30550,7 +30562,7 @@ test("draw a carbonyl mechanism past bonds on both sides of its preferred bend",
   const originalLength = await shafts.first().evaluate(path => path.getTotalLength());
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -30561,7 +30573,7 @@ test("draw a carbonyl mechanism past bonds on both sides of its preferred bend",
 
 test("move an attached molecule past an obstructed mechanism arrow", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const fixture = resolve(import.meta.dirname, "../fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml");
   const status = page.getByRole("status");
   const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
@@ -30684,7 +30696,7 @@ test("move an attached molecule past an obstructed mechanism arrow", async t => 
 
 test("draw after reopening pasted ChemDraw fragments and save both ChemDraw formats", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const source = '<CDXML><page id="1"><fragment id="2"><n id="3" p="45 54"/><n id="4" p="60 54"/>' +
     '<b id="5" B="3" E="4"/></fragment></page></CDXML>';
@@ -30867,7 +30879,7 @@ test("draw and reuse a ring template clear of a stationary mechanism arrow", asy
   const arrowLength = await shaft.evaluate(path => path.getTotalLength());
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(15);
@@ -30938,7 +30950,7 @@ test("draw new bonds and chains clear of a stationary mechanism arrow", async t 
   assert.equal(identity, "CC.CC(C)=O.C[O-]");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(5);
@@ -30955,7 +30967,7 @@ test("draw new bonds and chains clear of a stationary mechanism arrow", async t 
 
 test("drag a spectator clear of a stationary mechanism arrow", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const layer = canvas.locator("[data-canvas-layer]");
   const shaft = layer.locator(':scope > g[shape-rendering] path[fill="none"][stroke-width]');
@@ -31044,7 +31056,7 @@ test("drag a spectator clear of a stationary mechanism arrow", async t => {
 
 test("flip two molecules without carrying a mechanism arrow through a stationary bond", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const layer = canvas.locator("[data-canvas-layer]");
   const shaft = layer.locator('path[fill="none"][stroke-width]');
@@ -31107,7 +31119,7 @@ test("flip two molecules without carrying a mechanism arrow through a stationary
   assert.equal(await shaft.getAttribute("d"), original);
   assert.deepEqual(await lineGeometry(canvas), base);
   await selectMolecules();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByLabel("Arrange selection").selectOption("flip-y");
   await overlap.click();
   await marked.waitFor({ state: "detached" });
@@ -31155,7 +31167,7 @@ test("flip two molecules without carrying a mechanism arrow through a stationary
 
 test("rotate both ends of a mechanism arrow clear of a stationary bond", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const fixture = resolve(import.meta.dirname, "../fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml");
   const status = page.getByRole("status");
   const layer = canvas.locator("[data-canvas-layer]");
@@ -31379,7 +31391,7 @@ test("scale an attached mechanism arrow clear of a stationary bond", async t => 
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
 
   await selectBoth();
-  await tools.getByText("Edit", { exact: true }).click();
+  await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByLabel("Arrange selection").selectOption("transform");
   const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
   const override = transform.getByRole("checkbox", { name: "Allow arrow overlap" });
@@ -31404,7 +31416,7 @@ test("scale an attached mechanism arrow clear of a stationary bond", async t => 
   const length = await shaft.evaluate(path => path.getTotalLength());
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(5);
@@ -31516,7 +31528,7 @@ async function checkMechanismBend(t, obstacle) {
   await click(810, 445);
   await screenshot(page, `${fixture}-clear.png`);
   const save = format => saveChainFixture(page, tools, fixture, format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const identity = (await save("smiles")).buffer.toString().trim();
   assert.equal(identity, labelObstacle ? "CC(C)=O.C[O-].O" : "CC(C)=O.C[O-]");
   const shape = payload => {
@@ -31689,7 +31701,7 @@ test("select and drag a thin arrow beside an isolated label at page fit", async 
     outputs.push(await saveChainFixture(page, tools, "thin-arrow-near-water", format));
   }
   for (const file of outputs) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await shaft.waitFor({ state: "attached" });
@@ -31789,7 +31801,7 @@ test("move a short selected arrow by the visible shaft beside its handle", async
     saved.push(await saveChainFixture(page, tools, "short-arrow-handle-and-shaft", format));
   }
   for (const source of saved) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -31899,7 +31911,7 @@ test("change the style of a curved linked reaction arrow in place", async t => {
   const expected = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -31980,7 +31992,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   await screenshot(page, "curved-equilibrium.png");
 
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -31995,10 +32007,10 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
       assert.equal(xml.getElementsByTagName("curve").length, 4);
       assert.equal(xml.getElementsByTagName("arrow").length, 0);
     }
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await shafts.first().waitFor({ state: "detached" });
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `curved-equilibrium.${format}`, mimeType: "application/octet-stream", buffer });
     await shafts.nth(1).waitFor();
     await waitForJoins();
@@ -32015,7 +32027,7 @@ test("reopen hollow, open, and right-barbed Bézier arrows with their controls",
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
   const handles = canvas.locator('[data-arrow-handle^="[:beziers"]');
   const outline = canvas.locator('path[stroke-dasharray]');
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const properties = [
     ["full", "solid", "solid"],
     ["full", "hollow", "dash"],
@@ -32108,7 +32120,7 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const controls = canvas.locator('[data-arrow-handle^="[:beziers"]');
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
 
   await arrowStyle(tools, "Equilibrium arrows");
@@ -32189,7 +32201,7 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
 
 test("export one mapped step of a drawn route as RXN and reopen it for editing", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const firstShaftPoint = () => shafts.first().evaluate(path => {
@@ -32396,7 +32408,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   assert.deepEqual(mapsIn(xml), corrected);
   const binary = await save("cdx");
   const open = async input => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(21);
@@ -32605,7 +32617,7 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   await canvas.press("ControlOrMeta+Shift+z");
   assert.deepEqual(await mappedPositions(), mapped);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdxml", "cdx"]) {
     const saved = await save(format);
     await file.click();
@@ -32711,7 +32723,7 @@ test("fit the active reaction step without leaving atom mapping", async t => {
   assert.deepEqual(await mapLengths(), [0, 2]);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     assert.deepEqual(await mapLengths(), [0, 2]);
@@ -32825,7 +32837,7 @@ test("map a reaction atom beyond the canvas edge without zooming out", async t =
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const input = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await page.getByRole("status").getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -32853,7 +32865,7 @@ test("remove exactly one imported atom map by picking its ends or using Step act
     first.setAttribute(kind, [...carbonPair, ...legacyPair].join(" "));
   }
 
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   const open = async file => {
     await fileMenu.click();
     await tools.locator("input[type=file]").setInputFiles(file);
@@ -32962,7 +32974,7 @@ test("remove exactly one imported atom map by picking its ends or using Step act
 
 test("save a mapped reaction with both shafts of its Bézier equilibrium arrow", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
   const shaftPoint = () => shafts.first().evaluate(path => {
@@ -33081,7 +33093,7 @@ test("save a mapped reaction with both shafts of its Bézier equilibrium arrow",
 
 test("a curved reaction follows a dragged product after toggling and reopening", async t => {
   const { page, canvas, tools, countBonds, point } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const follow = page.getByRole("button", { name: "Follow molecules", exact: true });
   const shaftSelector = 'path[fill="none"][stroke-width]';
   const shafts = canvas.locator(shaftSelector);
@@ -33204,7 +33216,7 @@ test("bend an imported elliptical equilibrium arrow through straight without los
       ArrowEquilibriumRatio="200" />
     </page></CDXML>`);
   const open = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
   };
   await open({ name: "ellipse.cdxml", mimeType: "application/xml", buffer: source });
@@ -33259,7 +33271,7 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   await screenshot(page, "elliptical-equilibrium-edited.png");
 
   const save = async (format, stem = "elliptical-equilibrium-edited") => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -33286,7 +33298,7 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   };
   await checkAxes();
   for (const file of [cdx, cdxml]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await shafts.first().waitFor({ state: "detached" });
     await open(file);
@@ -33425,7 +33437,7 @@ test("attach a mechanism arrow to the exposed stroke of a partly covered double 
   const outputs = [];
   for (const format of ["svg", "cdxml", "cdx"]) outputs.push(await save(format));
   for (const exported of outputs) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(exported);
     await page.getByRole("status").getByText("Opened " + exported.name, { exact: false }).waitFor();
     await countBonds(1);
@@ -33521,7 +33533,7 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await canvas.press("Control+Shift+z");
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, reshaped);
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -33531,10 +33543,10 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await download.saveAs(resolve(folder, name));
   const buffer = await readFile(await download.path());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await shaft.waitFor({ state: "detached" });
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
   await countBonds(3);
   await shaft.waitFor();
@@ -33673,7 +33685,7 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
 
   await click(800, 450);
   await screenshot(page, "retargeted-mechanism-arrow.png");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -33690,10 +33702,10 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
     "/molsketch/arrow-anchor/to/" + exportedArrow.getAttribute("id"));
   near(Number(exportedArrow.getAttribute("AngularSize")), 87.2, 0.2);
   const beforeReopen = await length();
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await shaft.waitFor({ state: "detached" });
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
   await countBonds(3);
   await shaft.waitFor();
@@ -33772,7 +33784,7 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
   await tools.getByRole("button", { name: "Eraser", exact: true, pressed: false }).waitFor();
   await screenshot(page, "erase-sweep-result.png");
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -33789,10 +33801,10 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
     .getAttribute("Element"), "8");
   assert.equal(xml.getElementsByTagName("arrow").length, 0);
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer: file });
   await countBonds(7);
   assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
@@ -33846,7 +33858,7 @@ test("erase a fast stroke without picking nearby bonds or arrow ink", async t =>
   assert.equal(identity, "C1CCCCC1.CC");
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await saveChainFixture(page, tools, "precision-erase-sweep", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(7);
@@ -33950,7 +33962,7 @@ test("erase an exposed bond through the dash gap of a foreground frame", async t
   for (const format of ["svg", "cdx", "cdxml"]) {
     const source = await saveChainFixture(page, tools, "dashed-frame-erase", format);
     if (format === "cdxml") assert.equal((source.buffer.toString().match(/<step\b/g) ?? []).length, 1);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -34059,7 +34071,7 @@ test("pick arrowhead fill and target a bond through a dashed shaft", async t => 
   assert.equal(await identity(), "C1CCC2CCCCC2C1.CC");
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await saveChainFixture(page, tools, "arrow-ink-picking", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -34132,7 +34144,7 @@ test("clean a distorted branch while keeping its fused scaffold and attachment f
 
   await canvas.press("ControlOrMeta+z");
   await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -34153,7 +34165,7 @@ test("clean a distorted branch while keeping its fused scaffold and attachment f
   for (const format of ["cdx", "cdxml", "svg"]) exports.push(await save(format));
   exports.push(...["cdx", "cdxml"].map(format =>
     resolve(import.meta.dirname, `../fixtures/native/cleaned-branch-resaved.${format}`)));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const art of exports) {
     await file.click();
     await tool("New drawing");
@@ -34265,10 +34277,10 @@ test("clean a molecule beside a crowded reaction without crossing its neighbour"
   assert.equal((await save("smiles")).buffer.toString().trim(), reactions);
   for (const format of ["cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await countBonds(13);
     await heat.waitFor();
@@ -34361,7 +34373,7 @@ test("clean a short reactant beside an embedded panel without moving the panel",
   const identity = "CC>>c1ccccc1\nc1ccccc1>>C1CCCC1";
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -34431,7 +34443,7 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
     await panel.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
   };
   async function save(name) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption("cdxml");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -34471,10 +34483,10 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   const name = "cleanup-mechanism.cdxml";
   const buffer = await save(name);
   const length = await shaft.evaluate(path => path.getTotalLength());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer });
   await countBonds(4);
   await label.waitFor();
@@ -34600,7 +34612,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await click(950, 440);
   await screenshot(page, "standalone-two-step-route.png");
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdxml");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -34705,10 +34717,10 @@ test("draw, move, arrange and reopen a linked retrosynthetic route", async t => 
   await save("svg");
   const binary = await save("cdx");
   for (const file of [xml, binary]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(17);
     await shafts.nth(5).waitFor({ state: "attached" });
@@ -34848,7 +34860,7 @@ test("draw a reaction directly from either molecule before drawing the shared in
   await status.getByText("Redone", { exact: true }).waitFor();
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await save(format, "complete");
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     assert.equal((await save("smiles", `reopened-${format}`)).buffer.toString().trim(), identity);
@@ -34883,7 +34895,7 @@ test("move a draft arrow past a frame while keeping its free tip ready to link",
   const coordinates = () => tip.evaluate(node => [node.cx.baseVal.value, node.cy.baseVal.value]);
   const save = (stage, format) => saveChainFixture(page, tools, `draft-around-frame-${stage}`, format);
   const reopen = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   };
@@ -35062,7 +35074,7 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
   await canvas.getByText("H2O", { exact: true }).waitFor();
   const draftFile = await save("before", "cdx");
   await save("before", "cdxml");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(draftFile);
   await status.getByText(`Opened ${draftFile.name}`, { exact: false }).waitFor();
   await countBonds(21);
@@ -35202,7 +35214,7 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
   const files = [];
   for (const format of ["cdx", "cdxml", "svg"]) files.push(await save("complete", format));
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(21);
@@ -35309,7 +35321,7 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
   assert.equal([...native.getElementsByTagName("arrow")].filter(arrow => arrow.hasAttribute("AngularSize")).length, 2);
 
   for (const source of [cdx, cdxml, svg]) {
-    const file = tools.getByText("File", { exact: true });
+    const file = tools.getByLabel("File", { exact: true });
     await file.click();
     await tool("New drawing");
     await countBonds(0);
@@ -35385,7 +35397,7 @@ test("keep a linked bend clear of a neighbouring molecule", async t => {
   const sources = [];
   for (const format of ["svg", "cdx", "cdxml"]) sources.push(await save(format));
   for (const source of sources) {
-    const file = tools.getByText("File", { exact: true });
+    const file = tools.getByLabel("File", { exact: true });
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
@@ -35444,7 +35456,7 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   await shafts.nth(1).waitFor({ state: "attached" });
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -35463,7 +35475,7 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   assert.ok(steps[1].getAttribute("ReactionStepObjectsAboveArrow"));
   const binary = await save("cdx");
   for (const file of [xml, binary]) {
-    const menu = tools.getByText("File", { exact: true });
+    const menu = tools.getByLabel("File", { exact: true });
     await menu.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
@@ -35577,7 +35589,7 @@ test("pick and preview reaction roles from unfilled ring faces", async t => {
     files.push({ name: `ring-face-chemdraw-resave.${format}`, mimeType: "application/octet-stream", buffer });
   }
   for (const saved of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(23);
@@ -35641,7 +35653,7 @@ test("pick a reaction participant through clear parts of an SVG frame", async t 
 
 test("link a reaction arrow only to exposed participants", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
-  const menu = tools.getByText("File", { exact: true });
+  const menu = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const partners = canvas.locator("[data-arrow-participant]");
   const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
@@ -35800,7 +35812,7 @@ test("link a reaction through an SVG opening and show a painted obstruction", as
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -35873,7 +35885,7 @@ test("drag directly between molecules to create one linked route", async t => {
 
   const files = [];
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -35902,10 +35914,10 @@ test("drag directly between molecules to create one linked route", async t => {
   }
 
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(18);
     const midpoint = await arrows.first().evaluate(path => {
@@ -36016,10 +36028,10 @@ test("a reaction drag cancels on capture loss and commits only from its own poin
   assert.deepEqual(await appearance(), committed);
 
   const saved = await saveChainFixture(page, tools, "reaction-drag-after-capture-loss", "svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tool("New drawing");
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);
   await countBonds(17);
   assert.deepEqual(await appearance(), committed);
@@ -36070,7 +36082,7 @@ test("duplicate an arrow with its own caption and no extra reaction participants
   await screenshot(page, "duplicate-arrow-with-caption.png");
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption("svg");
     const [download] = await Promise.all([page.waitForEvent("download"), tool("Save SVG")]);
     await download.saveAs(resolve(folder, "duplicate-arrow-with-caption.svg"));
@@ -36138,7 +36150,7 @@ test("copy the previewed reaction step or route without applying its edits", asy
   await scheme.waitFor({ state: "detached" });
   assert.deepEqual((await save("cdx")).buffer, before);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const [name, data] of [["draft-step.cdxml", step], ["draft-route.svg", svg]]) {
     await file.click();
     await tool("New drawing");
@@ -36276,7 +36288,7 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
   await newCaption(conditions[1]).waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -36356,7 +36368,7 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   await revised.waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -36372,7 +36384,7 @@ test("preview and apply a condition revision with its owning reaction in view", 
   const save = format => saveChainFixture(page, tools, "command-reaction-condition", format);
   const originalCDX = (await save("cdx")).buffer;
   await page.mouse.click(...await midpoint(1));
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = name => panel.getByRole("textbox", { name, exact: true });
@@ -36431,7 +36443,7 @@ test("preview and apply a condition revision with its owning reaction in view", 
   assert.deepEqual((await save("cdx")).buffer, commandFile.buffer);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -36450,7 +36462,7 @@ test("copy a reaction selection with its chosen captions and both editable steps
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await canvas.press("ControlOrMeta+a");
   await caption("Pd/C").click({ modifiers: ["Shift"] });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tool("Copy for ChemDraw");
   await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
@@ -36559,7 +36571,7 @@ test("select and duplicate a linked route from its arrow", async t => {
   await menu.getByRole("menuitem", { name: "Select reaction step", exact: true }).click();
   await status.getByText("Reaction step selected", { exact: true }).waitFor();
   const save = async (format, selection = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const label = `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`;
     const [download] = await Promise.all([page.waitForEvent("download"),
@@ -36631,7 +36643,7 @@ test("select and duplicate a linked route from its arrow", async t => {
   checkRoutes(xml.buffer);
   const native = await readFile(new URL("../fixtures/native/duplicate-route.cdx", import.meta.url));
   for (const { name, buffer } of [xml, await save("cdx"), { name: "duplicate-route-native.cdx", buffer: native }]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(40);
@@ -36666,7 +36678,7 @@ test("restore a manually moved arrow and reconnect its product in a two-step rou
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async (format, name) => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -36896,7 +36908,7 @@ test("warn about parallel arrows in ChemDraw exports while preserving the two dr
     await status.getByText(/reassign or merge steps with close parallel arrows/).waitFor();
   }
   for (const file of saved) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     const result = await snapshot();
@@ -36933,7 +36945,7 @@ test("add a condition before drawing the molecules and carry it into the linked 
     assert.equal(step.getAttribute("ReactionStepArrows"), xml.getElementsByTagName("arrow")[0].getAttribute("id"));
   }
   async function reopen(file) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await caption.waitFor();
@@ -37014,7 +37026,7 @@ test("add a condition before drawing the molecules and carry it into the linked 
     checkStep((await save("cdxml", `linked-reopened-${format}`)).buffer, true);
   }
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -37072,7 +37084,7 @@ test("link a reaction arrow one end at a time while keeping its condition", asyn
     assert.equal(step.getAttribute("ReactionStepObjectsAboveArrow"), label.getAttribute("id"));
   }
   async function reopen(file) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await condition.waitFor();
@@ -37271,7 +37283,7 @@ test("follow one reaction participant while holding the free arrow tip in place"
   assert.notDeepEqual(await grip("to"), freeTip);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type=file]').setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await text.waitFor();
@@ -37374,7 +37386,7 @@ test("link an existing free arrow by dragging its endpoint", async t => {
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -37398,7 +37410,7 @@ test("link an existing free arrow by dragging its endpoint", async t => {
   const exports = [];
   for (const format of ["cdx", "cdxml", "svg"]) exports.push(await save(format));
   exports.push(resolve(import.meta.dirname, "../fixtures/native/link-existing-arrow-resaved.cdx"));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const art of exports) {
     await file.click();
     await tool("New drawing");
@@ -37515,7 +37527,7 @@ test("insert an existing intermediate into a linked step", async t => {
   await status.getByText("Undone", { exact: true }).waitFor();
   await saveChainFixture(page, tools, "insert-reaction-intermediate-before", "cdxml");
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -37538,7 +37550,7 @@ test("insert an existing intermediate into a linked step", async t => {
   const exports = [];
   for (const format of ["cdx", "cdxml", "svg"]) exports.push(await save(format));
   exports.push(resolve(import.meta.dirname, "../fixtures/native/insert-reaction-intermediate-resaved.cdx"));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const art of exports) {
     await file.click();
     await tool("New drawing");
@@ -37644,7 +37656,7 @@ async function insertCurvedIntermediate(t, style) {
   assert.equal(await chemistry(), identity);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const exported = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(exported);
     await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
     await checkBends();
@@ -37754,7 +37766,7 @@ test("carry a conserved atom map through an intermediate and flag an ambiguous p
   await commands.getByRole("button", { name: "Close drawing commands" }).click();
   await checkedMapping();
   const reopen = async (drawingFile, name) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(drawingFile);
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(21);
@@ -37774,7 +37786,7 @@ test("carry a conserved atom map through an intermediate and flag an ambiguous p
 
 test("unlink a reaction step without moving or deleting its drawing", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const input = tools.locator("input[type=file]");
   const save = format => saveChainFixture(page, tools, "unlinked-reaction-step", format);
@@ -37833,7 +37845,7 @@ test("unlink a reaction step without moving or deleting its drawing", async t =>
     assert.equal(await identity(), oneUnlinked);
   }
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -37966,7 +37978,7 @@ test("replace a shared intermediate from either reaction arrow", async t => {
   await status.getByText("Undone", { exact: true }).waitFor();
   await saveChainFixture(page, tools, "replace-reaction-intermediate-before", "cdxml");
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const current = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -37990,7 +38002,7 @@ test("replace a shared intermediate from either reaction arrow", async t => {
   const files = [];
   for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
   files.push(resolve(import.meta.dirname, "../fixtures/native/replace-reaction-intermediate-resaved.cdx"));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const input of files) {
     await file.click();
     await tool("New drawing");
@@ -38020,7 +38032,7 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   const plus = page.getByRole("button", { name: "Plus sign", exact: true });
   const linked = canvas.locator('[data-plus-link="reactants"]');
   const save = async (format, artifact = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -38089,10 +38101,10 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   files.push({ name: "added-co-reactant-native.cdx", mimeType: "application/octet-stream",
     buffer: await readFile(new URL("../fixtures/native/added-co-reactant.cdx", import.meta.url)) });
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(22);
     assert.deepEqual(await identity(), after);
@@ -38219,10 +38231,10 @@ test("unlink an extra participant directly from a reaction arrow", async t => {
   files.push({ name: "unlinked-co-reactant-native.cdx", mimeType: "application/octet-stream",
     buffer: await readFile(new URL("../fixtures/native/unlinked-co-reactant.cdx", import.meta.url)) });
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(22);
     assert.deepEqual(await identity(), expected);
@@ -38340,7 +38352,7 @@ test("move a co-reactant without hiding its linked plus sign behind artwork", as
 
   const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   for (const file of files) {
     await fileMenu.click();
     await tools.locator("input[type=file]").setInputFiles(file);
@@ -38455,7 +38467,7 @@ test("place and drag plus signs on the two sides of a curved reaction route", as
   assert.deepEqual(await identity(), both);
   await click(1100, 520);
   await screenshot(page, "curved-route-separators.png");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const sources = [await save("cdxml"), await save("cdx"), await save("svg")];
   for (const source of sources) {
     await file.click();
@@ -38476,7 +38488,7 @@ test("place and drag plus signs on the two sides of a curved reaction route", as
 test("transfer a linked plus sign between two steps in one drag", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "transferred-reaction-plus", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim().split("\n");
   const separatorSteps = async () => {
@@ -38581,7 +38593,7 @@ test("transfer a linked plus sign between two steps in one drag", async t => {
 test("link a reaction separator through clear vector artwork and block painted obstructions", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "separator-clear-svg-gap", format);
   const identity = async () => (await save("smiles")).buffer.toString().trim().split("\n");
   const separatorSteps = async () => {
@@ -38771,7 +38783,7 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
     await preview.waitFor();
   };
   const save = async (format, artifact = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -38858,10 +38870,10 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
   await exportedSeparator(true);
 
   const open = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(23);
     assert.deepEqual(await identity(), after);
@@ -38964,7 +38976,7 @@ test("link existing captions and a reagent while drawing a reaction arrow", asyn
   await tool("Select");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -38997,7 +39009,7 @@ test("link existing captions and a reagent while drawing a reaction arrow", asyn
   }));
 
   for (const file of [xml, binary, ...native]) {
-    const menu = tools.getByText("File", { exact: true });
+    const menu = tools.getByLabel("File", { exact: true });
     await menu.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
@@ -39074,7 +39086,7 @@ test("link and move the molecules on both plus-separated sides of a reaction", a
   await click(1050, 460);
   await screenshot(page, "direct-esterification.png");
   async function save(format, name = "direct-esterification") {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -39157,10 +39169,10 @@ test("link and move the molecules on both plus-separated sides of a reaction", a
   const movedXml = await save("cdxml", "moved-esterification");
   const movedBinary = await save("cdx", "moved-esterification");
   for (const [format, buffer] of [["cdxml", xml], ["cdx", binary], ["cdxml", movedXml], ["cdx", movedBinary]]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `direct-esterification.${format}`,
       mimeType: "application/octet-stream", buffer });
     await countBonds(10);
@@ -39268,7 +39280,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   await screenshot(page, "condition-linked-route.png");
 
   async function save(format, artifact = false, selection = false) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -39298,10 +39310,10 @@ test("place a condition directly on each step of a drawn route", async t => {
   assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
   const binary = await save("cdx", true);
   for (const [format, buffer] of [["cdxml", xml], ["cdx", binary]]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `condition-linked-route.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(21);
     checkLinks(await save("cdxml"), "K2CO3");
@@ -39333,10 +39345,10 @@ test("place a condition directly on each step of a drawn route", async t => {
   const imported = new DOMParser().parseFromString(xml.toString(), "application/xml");
   const oldCaption = Array.from(imported.getElementsByTagName("t")).find(t => t.textContent === "Oxidation");
   oldCaption.removeAttribute("InterpretChemically");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({
     name: "native-condition.cdxml", mimeType: "application/xml", buffer: Buffer.from(new XMLSerializer().serializeToString(imported)),
   });
@@ -39428,7 +39440,7 @@ test("place long reaction conditions clear of the neighbouring molecules", async
   await screenshot(page, "long-reaction-condition.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -39442,10 +39454,10 @@ test("place long reaction conditions clear of the neighbouring molecules", async
   assert.deepEqual((await save("smiles")).toString().trim().split(/\r?\n/), expected);
   const native = await readFile(new URL("../fixtures/native/long-reaction-condition.cdx", import.meta.url));
   for (const [name, buffer] of [["browser.cdxml", await save("cdxml")], ["browser.cdx", await save("cdx")], ["native.cdx", native]]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(21);
     const reopened = await caption.boundingBox();
@@ -39543,7 +39555,7 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
 
   await canvas.press("ControlOrMeta+z");
   await short.waitFor();
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
   const commands = page.getByRole("dialog", { name: "Drawing commands", exact: true });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -39561,7 +39573,7 @@ test("edit a linked condition inside an SVG opening and move clear of its painte
   const save = format => saveChainFixture(page, tools, "condition-clearing-svg", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(12);
@@ -39674,7 +39686,7 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type=file]').setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -39756,7 +39768,7 @@ test("expand a caption beside a tall obstruction without sending it to another r
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -39845,7 +39857,7 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   await label.waitFor();
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -39913,7 +39925,7 @@ test("place a condition on a diagonal arrow beside a tall caption without jumpin
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await label.waitFor();
@@ -39971,7 +39983,7 @@ test("keep a temperature together when a reaction condition cannot fit the nearb
   assert.deepEqual(await label.boundingBox(), original);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await label.waitFor();
@@ -40069,7 +40081,7 @@ test("reflow an automatic condition wrap when moving to a clear side", async t =
   for (const format of ["svg", "cdx", "cdxml"]) formats.push(await save(format));
 
   for (const file of formats) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await label.waitFor();
@@ -40190,7 +40202,7 @@ test("reflow a condition as a snapped reaction follows a dragged participant", a
   assert.equal((await save("smiles")).buffer.toString(), smiles);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -40263,7 +40275,7 @@ test("keep a reaction condition near its baseline when its editor needs extra cl
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await saveChainFixture(page, tools, "anchored-condition-field", format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await stored.waitFor();
@@ -40414,7 +40426,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const save = format => saveChainFixture(page, tools, "fit-condition", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -40504,7 +40516,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
   await screenshot(page, "edited-reaction-condition.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -40537,10 +40549,10 @@ test("edit a linked reaction condition in place and keep long text clear", async
   const native = await readFile(new URL("../fixtures/native/edited-reaction-condition.cdxml", import.meta.url));
   const files = [["browser.cdx", await save("cdx")], ["browser.cdxml", await save("cdxml")], ["native.cdxml", native]];
   for (const [name, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(19);
     const reopened = await newCaption.boundingBox();
@@ -40625,7 +40637,7 @@ test("place a reaction condition on the side pointed to with Text", async t => {
   for (const format of ["cdxml", "svg", "cdx"]) {
     const file = await save(format);
     if (format === "cdxml") checkRoles(file.buffer);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(22);
@@ -40738,7 +40750,7 @@ test("place a reaction condition inside the clear space under a neighbouring arr
   for (const format of ["cdxml", "svg", "cdx"]) {
     const file = await saveChainFixture(page, tools, "condition-under-neighbouring-curve", format);
     if (format === "cdxml") checkLink(file.buffer);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(22);
@@ -40826,7 +40838,7 @@ test("move a selection of conditions between reaction steps in one drag", async 
   checkRoles((await save("cdxml")).buffer, true);
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -40943,7 +40955,7 @@ test("drag existing captions onto an empty reaction arrow and transfer the whole
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     checkRoles((await save("cdxml")).buffer, [1, "Below"]);
@@ -40993,7 +41005,7 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
     await page.mouse.move(shaftPoints[index][0], shaftPoints[index][1] + offset, { steps: 8 });
   };
   const save = async (format, artifact = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -41088,10 +41100,10 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   assert.equal((await save("smiles")).toString().trim(), smiles);
   const files = [["cdxml", xml], ["cdx", await save("cdx", true)]];
   for (const [format, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `condition-drop.${format}`,
       mimeType: "application/octet-stream", buffer });
     await countBonds(17);
@@ -41099,7 +41111,7 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
     assert.equal((await save("smiles")).toString().trim(), smiles);
   }
 
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot" });
@@ -41158,7 +41170,7 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   assert.deepEqual(roles(await save("cdxml")), previous);
   await canvas.press("Control+Shift+z");
   const movedCdx = await save("cdx");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({
     name: "wide-condition.cdx", mimeType: "application/octet-stream", buffer: movedCdx,
   });
@@ -41281,7 +41293,7 @@ test("snap a condition to exposed shafts, including a major arc beyond its endpo
   const identity = async () => (await save("smiles")).buffer.toString().trim().split("\n");
   const expected = ["c1ccccc1>CC[18OH]>C1CCCCC1", "C1CCCCC1>>C1CCCC1"];
   assert.deepEqual(await identity(), expected);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
     await file.click();
@@ -41297,7 +41309,7 @@ test("snap a condition to exposed shafts, including a major arc beyond its endpo
 
 test("link and unlink a caption along a curved reaction shaft", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   const heat = canvas.locator("text").filter({ hasText: /^Heat$/ });
   const marker = canvas.locator("[data-condition-drop]");
@@ -41489,7 +41501,7 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
     return [point.x, point.y];
   });
   const arrows = await Promise.all([middle(0), middle(1)]);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = async format => {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -41569,7 +41581,7 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
     await countBonds(23);
     assert.deepEqual(await smiles(), belowSecond);
   }
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -41722,7 +41734,7 @@ test("shift-drop a reagent into either step of a drawn reaction", async t => {
   await page.mouse.move(...await point([980, 550]));
   await screenshot(page, "shift-drop-reagent.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdxml", "cdx"]) {
     const sample = await save(format);
     await file.click();
@@ -41849,7 +41861,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), second);
   assert.deepEqual(await ions(), secondPlacement);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdxml", "cdx"]) {
     const sample = await save(format);
     await file.click();
@@ -41863,7 +41875,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
     const placed = (await ions()).flat();
     placed.forEach((value, i) => near(value, secondPlacement.flat()[i], 0.011));
   }
-  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
   const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
@@ -41985,7 +41997,7 @@ test("transform just the selected reaction arrow and carry its conditions", asyn
   };
   const flip = async () => {
     await selectArrow();
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection").selectOption("flip-y");
     await page.getByText("Selection reflected", { exact: true }).waitFor();
   };
@@ -42044,7 +42056,7 @@ test("transform just the selected reaction arrow and carry its conditions", asyn
   await click(1080, 490);
   await screenshot(page, "flipped-reaction-condition.png");
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -42104,7 +42116,7 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   await tool("Select");
   await canvas.press("Control+a");
   const transform = async () => {
-    await tools.getByText("Edit", { exact: true }).click();
+    await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("transform");
   };
   const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
@@ -42171,7 +42183,7 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   await screenshot(page, "turned-reaction-route.png");
 
   const save = async (format, artifact = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -42193,10 +42205,10 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   assert.deepEqual(roles(xml), expected);
   const files = [["cdxml", xml], ["cdx", await save("cdx", true)]];
   for (const [format, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `transformed-route.${format}`,
       mimeType: "application/octet-stream", buffer });
     await countBonds(17);
@@ -42212,7 +42224,7 @@ test("paste a mapped route with one editable intermediate and reopen its file ex
   const dialog = page.getByRole("dialog", {name: "Insert a structure"});
   const checkbox = dialog.getByRole("checkbox", {name: "Link matching reaction steps"});
   const status = page.getByRole("status");
-  const file = tools.getByText("File", {exact: true});
+  const file = tools.getByLabel("File", {exact: true});
   const frame = canvas.locator("[data-transform-frame]");
   const shafts = () => canvas.locator('path[fill="none"][stroke-width]').evaluateAll(paths =>
     paths.map(path => path.getAttribute("d")));
@@ -42234,7 +42246,7 @@ test("paste a mapped route with one editable intermediate and reopen its file ex
     await dialog.waitFor({state: "detached"});
   }
   async function inspect() {
-    await tools.getByText("Tools", {exact: true}).click();
+    await tools.getByLabel("Tools", {exact: true}).click();
     await tools.getByRole("button", {name: "Commands…", exact: true}).click();
     const panel = page.getByRole("dialog", {name: "Drawing commands"});
     const drawing = JSON.parse(await panel.getByRole("textbox", {name: "Drawing snapshot"}).inputValue());
@@ -42350,7 +42362,7 @@ test("move a selected fused reaction intermediate by its shared bond without str
     await canvas.locator("[data-transform-frame]").waitFor();
   };
   const save = async (format, name) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -42472,10 +42484,10 @@ test("move a selected fused reaction intermediate by its shared bond without str
     files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(22);
     assert.equal((await save("smiles")).toString().trim(), reaction);
@@ -42586,7 +42598,7 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
   assert.deepEqual(await caption.boundingBox(), hovering);
 
   const save = format => saveChainFixture(page, tools, "fused-intermediate-caption", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const sample = await save(format);
     await file.click();
@@ -42681,7 +42693,7 @@ test("route an attached chain after moving the step's caption clear", async t =>
   assert.deepEqual(await lineGeometry(canvas), [...original, ...alternate]);
 
   const save = format => saveChainFixture(page, tools, "chain-clear-of-linked-caption", format);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const sample = await save(format);
     await file.click();
@@ -42792,7 +42804,7 @@ test("grow a reaction intermediate through the space used by its conditions", as
   await screenshot(page, "grown-intermediate-condition.png");
 
   async function save(format, artifact = false) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -42818,10 +42830,10 @@ test("grow a reaction intermediate through the space used by its conditions", as
     files.push([name, await readFile(new URL(`../fixtures/native/${name}`, import.meta.url))]);
   }
   for (const [name, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(22);
     await caption.waitFor();
@@ -42927,7 +42939,7 @@ test("split a linked intermediate with the eraser and move each new participant"
   await screenshot(page, "split-reaction-intermediate.png");
 
   const save = async (format, artifact = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [file] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -42944,10 +42956,10 @@ test("split a linked intermediate with the eraser and move each new participant"
     buffer: await readFile(new URL("../fixtures/native/split-intermediate.cdx", import.meta.url)),
   }];
   const open = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
   };
   for (const file of files) {
@@ -42990,7 +43002,7 @@ test("split a linked intermediate with the eraser and move each new participant"
   await tool("Select");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await canvas.press("ControlOrMeta+a");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tool("Copy vector artwork");
   await page.getByRole("status").getByText(/SVG (artwork|link) copied/).waitFor();
@@ -43120,7 +43132,7 @@ test("erase branches on a shared intermediate without extending a shaft through 
   const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(18);
@@ -43216,7 +43228,7 @@ test("edit an intermediate without drawing through its linked arrow", async t =>
   await screenshot(page, "standalone-intermediate-edit.png");
 
   async function save(format, retain = false) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -43233,10 +43245,10 @@ test("edit an intermediate without drawing through its linked arrow", async t =>
     name: `standalone-intermediate-edit.${format}`, mimeType: "application/octet-stream", buffer: await save(format, true),
   });
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(19);
     await oxygen.waitFor();
@@ -43314,7 +43326,7 @@ test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
   await click(720, 385);
   await screenshot(page, "compact-reaction.png");
 
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByLabel("Export format").selectOption("cdx");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -43324,10 +43336,10 @@ test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
   const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
   if (folder) await download.saveAs(resolve(folder, name));
   const buffer = await readFile(await download.path());
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
   await countBonds(13);
   await label.waitFor();
@@ -43437,7 +43449,7 @@ test("start and branch a linked route without overlapping the existing product",
 
   const files = [];
   for (const format of ["cdxml", "cdx"]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -43456,10 +43468,10 @@ test("start and branch a linked route without overlapping the existing product",
   for (const step of steps) assert.equal(step.getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 12);
 
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(20);
     const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
@@ -43567,7 +43579,7 @@ test("bring the suggested reaction extension into view before placing it", async
   const mapped = "[cH:1]1[cH:2][cH:3][cH:4][c:5]2[c:6]1[CH2:7][CH2:8][CH2:9]2";
   const identity = ["c1ccccc1>>c1ccccc1", "c1ccccc1>>c1ccc2c(c1)CCC2", mapped + ">>" + mapped].join("\n");
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
-  const fileMenu = tools.getByText("File", { exact: true });
+  const fileMenu = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
     const input = await save(format);
     await fileMenu.click();
@@ -43711,7 +43723,7 @@ test("extend a linked reaction through the clear opening in foreground artwork",
   const chemistry = (await save("smiles")).buffer.toString();
   assert.equal(chemistry.trim().split("\n").length, 2);
   for (const source of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(18);
@@ -43796,7 +43808,7 @@ test("add a precursor to a linked route and reopen all its steps", async t => {
   await screenshot(page, "precursor-route.png");
 
   const save = async (format, artifact = false) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click()]);
@@ -43831,10 +43843,10 @@ test("add a precursor to a linked route and reopen all its steps", async t => {
   const files = [["precursor-route.cdxml", xml], ["precursor-route.cdx", await save("cdx", true)],
     ["precursor-native-resave.cdx", native]];
   for (const [name, buffer] of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(28);
     checkSteps(await save("cdxml"));
@@ -43905,7 +43917,7 @@ test("arrange a direct reaction step past its alternate route through an interme
   await checkLayout();
   const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
   for (const file of exports) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(18);
@@ -44037,10 +44049,10 @@ test("arrange crossed parallel branches into a readable fork and join", async t 
   assert.equal((await save("smiles")).buffer.toString().trim(), beforeSmiles);
   for (const format of ["cdx", "cdxml", "svg"]) {
     const saved = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("New drawing");
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await countBonds(34);
     assert.equal(await shafts.count(), 6);
@@ -44204,7 +44216,7 @@ test("preview and reverse a mapped fork in one edit with its curved arrow and co
   const saved = [];
   for (const format of ["svg", "cdx", "cdxml"]) saved.push(await save(format));
   const openFile = async file => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(23);
@@ -44325,7 +44337,7 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   await screenshot(page, "cyclic-reaction-arranged.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -44355,10 +44367,10 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   const expected = ["C1CCC(=[O:1])CC1>>C1CCC([OH:1])CC1", "OC1CCCCC1>>C1=CCCCC1", "C1=CCCCC1>>O=C1CCCCC1"];
   assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), expected);
   for (const file of [xml, binary]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(20);
     checkCycle((await save("cdxml")).buffer);
@@ -44445,7 +44457,7 @@ test("arrange a hand-drawn cycle with an incoming step and a branch", async t =>
   await screenshot(page, "branched-cycle.png");
 
   async function save(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -44480,10 +44492,10 @@ test("arrange a hand-drawn cycle with an incoming step and a branch", async t =>
     "OC1CCCCC1>>C1=CCCCC1", "C1=CCCCC1>>O=C1CCCCC1"]);
   assert.match(identities[4], /\[CH:1\].*>>.*\[CH:1\]/);
   for (const file of [xml, binary]) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(33);
     checkSteps((await save("cdxml")).buffer);
@@ -44559,7 +44571,7 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   await screenshot(page, "reductive-amination.png");
 
   async function exportDrawing(format) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByLabel("Export format").selectOption(format);
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 10000 }),
@@ -44600,10 +44612,10 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     formats.push([format, await readFile(source)]);
   }
   for (const [format, buffer] of formats) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(27);
     if (format !== "svg") {
@@ -44638,10 +44650,10 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
   };
   for (const filename of ["reaction-route.cdxml", "styled-reaction-captions.cdx", "reaction-route.cdx"]) {
     const buffer = await readFile(new URL(`../fixtures/native/${filename}`, import.meta.url));
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: filename,
       mimeType: "application/octet-stream", buffer });
     await countBonds(27);
@@ -44672,7 +44684,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
 test("recover truncated native Unicode conditions, edit them and reopen the reaction", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/reaction-route.cdx", import.meta.url));
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function open(drawing) {
     await file.click();
     await tools.locator('input[type="file"]').setInputFiles(drawing);
@@ -44723,7 +44735,7 @@ test("recover truncated native Unicode conditions, edit them and reopen the reac
 
 test("edit atom lists from their visible labels and reopen the query exports", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const source = await readFile(new URL("../fixtures/transfer/atom-lists.mol", import.meta.url));
   const label = text => canvas.getByText(text, { exact: true });
   const formula = page.getByRole("textbox", { name: "Atom or label", exact: true });
@@ -44799,7 +44811,7 @@ test("edit atom lists from their visible labels and reopen the query exports", a
 
 test("edit legacy MOL aliases in place and keep their underlying atoms on export", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const label = text => canvas.getByText(text, { exact: true });
   const alias = page.getByRole("textbox", { name: "Atom alias", exact: true });
   const source = await readFile(new URL("../fixtures/transfer/legacy-atom-aliases.mol", import.meta.url));
@@ -44947,7 +44959,7 @@ async function stampReferenceBranches(t, example) {
   await click(850, 410);
   await screenshot(page, `copied-${example}-reference.png`);
 
-  const file = tools.getByText("File", {exact: true});
+  const file = tools.getByLabel("File", {exact: true});
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -45075,7 +45087,7 @@ test("move a formyl branch to another site on a hand-drawn benzene", async t => 
   await commands.getByRole("button", { name: "Close drawing commands" }).click();
   assert.deepEqual(await lineGeometry(canvas), after);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   async function save(format) {
     await file.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -45176,7 +45188,7 @@ test("arrange a two-step route around neighbouring artwork", async t => {
     await scheme.getByRole("button",{name:"Arrange reaction",exact:true,pressed:true}).waitFor();
   }
 
-  const fileMenu = tools.getByText("File",{exact:true});
+  const fileMenu = tools.getByLabel("File",{exact:true});
   async function save(format, base = "crowded-route") {
     await fileMenu.click();
     await tools.getByLabel("Export format").selectOption(format);
@@ -45387,7 +45399,7 @@ test("arrange a two-step route with a shared caption and a step-specific conditi
     buffer: await readFile(resolve(import.meta.dirname, "../fixtures/native/shared-route-condition.cdx")),
   });
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await checkIdentity();
@@ -45398,7 +45410,7 @@ test("arrange a two-step route with a shared caption and a step-specific conditi
 test("show an imported shared condition once while editing at page fit", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const fixture = await readFile(new URL("../fixtures/transfer/shared-route-condition.cdxml", import.meta.url));
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator('input[type="file"]').setInputFiles({
     name: "shared-route-condition.cdxml", mimeType: "chemical/x-cdxml", buffer: fixture,
   });
@@ -45457,7 +45469,7 @@ test("show an imported shared condition once while editing at page fit", async t
 test("revise and remove a shared condition without separating its reaction steps", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const fixture = await readFile(new URL("../fixtures/transfer/shared-route-condition.cdxml", import.meta.url));
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator('input[type="file"]').setInputFiles({
     name: "shared-route-condition.cdxml", mimeType: "chemical/x-cdxml", buffer: fixture,
   });
@@ -45532,7 +45544,7 @@ test("remove a saved arrow from its own reaction conditions at page fit", async 
   const conditionRole = "ReactionStepObjectsAboveArrow";
   step.setAttribute(conditionRole, [step.getAttribute(conditionRole), step.getAttribute("ReactionStepArrows")].join(" "));
   const importDrawing = async (name, buffer) => {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
   };
@@ -45680,7 +45692,7 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) files.push(await saveChainFixture(page, tools, "matched-text-size", format));
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(20);
@@ -45774,7 +45786,7 @@ test("match two reaction captions to sampled type without editing their text", a
     files.push(await saveChainFixture(page, tools, "matched-caption-size", format));
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(new RegExp(`Opened ${file.name}`)).waitFor();
     assert.deepEqual(await type(water), matched);
@@ -45934,10 +45946,10 @@ test("arrange a two-step reaction around an embedded plot, image and formula", a
   assert.equal(xml.getElementsByTagName("step").length, 2);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx");
   const svg = await save("svg");
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tool("New drawing");
   await countBonds(0);
-  await tools.getByText("File", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(svg);
   await countBonds(17);
   await artwork.nth(2).waitFor({ state: "attached" });
@@ -46046,7 +46058,7 @@ test("arrange a reaction through a stationary dashed arrow's clear gap", async t
   assert.deepEqual(await artwork(), nominal);
   const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
   for (const file of exports) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -46157,7 +46169,7 @@ test("arrange a route in an SVG window and move only to clear its painted rim", 
   const save = format => saveChainFixture(page, tools, "reaction-inside-svg-window", format);
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -46267,7 +46279,7 @@ test("arrange a route up to the painted edge of a filled circle", async t => {
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(17);
@@ -46379,7 +46391,7 @@ test("arrange a route without crowding a mechanism arrow at its labelled attachm
       tag.getAttribute("Name") === `/molsketch/arrow-anchor/to/${mechanisms[0].getAttribute("id")}`));
   }
   checkRouteAndAttachment((await save("cdxml")).buffer);
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   for (const format of ["cdx", "cdxml", "svg"]) {
     const saved = await save(format);
     await file.click();
@@ -46449,7 +46461,7 @@ test("edit and find ring and chain bonds from a drawn query", async t => {
     files.push(await saveChainFixture(page, tools, "bond-topology", format));
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
     await countBonds(8);
@@ -46552,7 +46564,7 @@ test("distinguish ring, fused and spiro atoms with an editable ring-bond query",
     files.push(await saveChainFixture(page, tools, "ring-bond-query", format));
   }
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
     await countBonds(29);
@@ -46642,7 +46654,7 @@ test("number a drawn ring in click order and keep its annotation editable", asyn
   const reopened = format => resolve(import.meta.dirname, "../fixtures/native/", `numbered-ring-chemdraw.${format}`);
   files.push(reopened("cdx"), reopened("cdxml"));
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     const name = typeof file === "string" ? file.split(sep).at(-1) : file.name;
     await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
@@ -46674,7 +46686,7 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
   const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
   const mode = inspector.getByRole("combobox", { name: "Unsaturation (query)" });
   const search = page.getByRole("search", { name: "Find structure" });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const mark = text => marker.filter({ hasText: new RegExp("^" + text + "$") });
   async function edit(value, text, apply) {
@@ -46745,7 +46757,7 @@ test("edit additional hydrogen queries and reopen them in editable formats", asy
   const query = inspector.getByRole("combobox", { name: "Additional hydrogens (query)", exact: true });
   const marker = canvas.locator("[data-atom-hydrogen-query]");
   const status = page.getByRole("status");
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const search = page.getByRole("search", { name: "Find structure" });
   async function edit(value, expected, apply = true) {
     await canvas.press("Enter");
@@ -46821,7 +46833,7 @@ test("edit atom substitution counts and search for their heavy neighbours", asyn
   const marker = canvas.locator("[data-atom-substitution]");
   const markerText = text => marker.filter({ hasText: text });
   const search = page.getByRole("search", { name: "Find structure" });
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   async function edit(value, text, apply = true) {
     await canvas.press("Enter");
@@ -46954,7 +46966,7 @@ test("edit alternative bond orders and find their matching structures", async t 
   }
   files.push(resolve(import.meta.dirname, "../fixtures/native/bond-order-query-resaved.cdx"));
   for (const file of files) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     const name = typeof file === "string" ? file.split(sep).at(-1) : file.name;
     await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
@@ -47068,7 +47080,7 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   }
   downloads.push(resolve(import.meta.dirname, "../fixtures/native/mapped-centres-resaved.cdx"));
   for (const file of downloads) {
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     const name = typeof file === "string" ? file.split(sep).at(-1) : file.name;
     await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
@@ -47166,7 +47178,7 @@ test("review and mark mapped changes across steps with a shared intermediate", a
   files.push(resolve(import.meta.dirname, "../fixtures/native/mapped-route-centres-resaved.cdx"));
   for (const input of files) {
     const name = typeof input === "string" ? input.split(sep).at(-1) : input.name;
-    await tools.getByText("File", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -47312,7 +47324,7 @@ test("transfer a branch across a two-step reaction without breaking its links", 
   const replayed = await snapshot();
   for (const key of ["bonds", "nodes", "objects", "schemes"]) assert.deepEqual(replayed[key], moved[key]);
 
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "transferred-formyl-branch", format);
   await click(936, 483);
   await screenshot(page, "transferred-formyl-branch.png");
@@ -47371,7 +47383,7 @@ test("recover saved reaction steps when a native application rewrites the scheme
   source.schemes[0].appendChild(source.schemes[1].getElementsByTagName("step").item(0));
   const upload = { name: "regrouped-native.cdxml", mimeType: "chemical/x-cdxml",
     buffer: Buffer.from(new XMLSerializer().serializeToString(source.xml)) };
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   const load = async input => {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(input);
@@ -47400,7 +47412,7 @@ test("recover saved reaction steps when a native application rewrites the scheme
 test("invert two pointer-selected centres while leaving the pointed centre alone", async t => {
   const { page, tools, canvas, tool, countBonds } = await drawing(t);
   const structure = "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F";
-  const file = tools.getByText("File", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
   await file.click();
   await tools.locator("input[type=file]").setInputFiles({
     name: "selective-inversion.smi", mimeType: "chemical/x-daylight-smiles", buffer: Buffer.from(structure)

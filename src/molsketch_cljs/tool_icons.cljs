@@ -14,6 +14,7 @@
    :ring "M5 2.8h6l3 5.2-3 5.2H5L2 8Z"
    :benzene "M5 2.8h6l3 5.2-3 5.2H5L2 8ZM6 4.8h4m1.7 3.6-2 3.5m-4.2-.5-2-3.5"
    :bridge "M2 11L5.5 5h5l3.5 6H2m0 0 6-2 6 2"
+   :file "M3.5 1.8h5.8L13 5.5v8.7H3.5ZM9.3 1.8v3.7H13M6 8.4h4.5M6 11h4.5"
    :templates "M3 2h7l3 3v9H3ZM9 2v4h4M5 9l2-2 3 1v3l-3 1-2-2Z"
    :rectangle "M2.5 4.5h11v7h-11Z"
    :oval "M14 8a6 4 0 1 1-12 0 6 4 0 1 1 12 0Z"
@@ -21,6 +22,7 @@
    :circle-charge "M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM5 8h6"
    :text "M3.5 3.6h9M8 3.6v9"
    :edit "M9.4 3.3 12.7 6.6M3 13l.8-4.1 6.9-6.8L14 5.4l-6.9 6.8Z"
+   :keyboard "M2 4h12v8H2ZM4.5 6.8h.5m2.7 0h.5m2.8 0h.5M5.5 9.5h5"
    :math "M13 2.5H3L8 8l-5 5.5h10"
    :square-brackets "M5.5 2.5H3v11h2.5m5-11H13v11h-2.5"
    :round-brackets "M5.5 2.5C2 5 2 11 5.5 13.5m5-11C14 5 14 11 10.5 13.5"
@@ -63,6 +65,12 @@
      :more [:g {:fill "currentColor" :stroke "none"}
             [:circle {:cx 3.5 :cy 8 :r 1.15}] [:circle {:cx 8 :cy 8 :r 1.15}] [:circle {:cx 12.5 :cy 8 :r 1.15}]]
      [:path {:d (outlines kind)}])])
+
+(defn element-icon [element]
+  (let [symbol (name element)]
+    [:svg.tool-icon {:viewBox "0 0 16 16" :aria-hidden true :focusable "false"}
+     [:text {:x 8 :y 12 :text-anchor "middle" :font-size (if (= 1 (count symbol)) 11 10)
+             :font-weight 650 :fill "currentColor"} symbol]]))
 
 (defn ring-icon [size alternating?]
   (let [corners (mapv (fn [i]
