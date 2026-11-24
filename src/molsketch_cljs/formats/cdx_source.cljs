@@ -208,12 +208,14 @@
      :fonts font-ids :colors color-ids}))
 
 (defn remap-text [data fonts colors]
-  (let [n (cdx/integer (subvec data 0 2) false)]
-    (reduce (fn [data i]
-              (reduce (fn [data [offset mapping]]
-                        (let [p (+ 2 (* i 10) offset) old (cdx/integer (subvec data p (+ p 2)) false)]
-                          (into (into (subvec data 0 p) (cdx/bytes (get mapping old old) 2)) (subvec data (+ p 2)))))
-                      data [[2 fonts] [8 colors]])) data (range n))))
+  (let [n (when (<= 2 (count data)) (cdx/integer (subvec data 0 2) false))]
+    (if (and n (<= (+ 2 (* n 10)) (count data)))
+      (reduce (fn [data i]
+                (reduce (fn [data [offset mapping]]
+                          (let [p (+ 2 (* i 10) offset) old (cdx/integer (subvec data p (+ p 2)) false)]
+                            (into (into (subvec data 0 p) (cdx/bytes (get mapping old old) 2)) (subvec data (+ p 2)))))
+                        data [[2 fonts] [8 colors]])) data (range n))
+      data)))
 
 (defn translate [tag data offset]
   (let [point #(cdx/point (mapv + (cdx/read-point %) offset))
@@ -262,7 +264,10 @@
                                          (cond
                                            (reference-property? tag) (map-references tag data #(get ids % %))
                                            (#{0x301 0x302} tag) (cdx/bytes (get colors (cdx/integer data false) 0) 2)
-                                           (#{0x700 0xa2a} tag) (remap-text data fonts colors)
+                                           ;; ChemDraw text objects may carry a second styled string.
+                                           ;; Its byte offsets and encoding can differ from 0x0700.
+                                           (or (#{0x700 0xa2a} tag) (and (= tag 0x709) (= 0x8006 (:tag object))))
+                                           (remap-text data fonts colors)
                                            (= tag 0x447) (cdx/bytes (get stereo-groups [(cdx/integer (get-in object [:properties 0x446] [0]) false)
                                                                                        (cdx/integer data false)] (cdx/integer data false)) 2)
                                            :else (translate tag data offset))))

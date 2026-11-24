@@ -4,6 +4,7 @@
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.emf :as emf]
@@ -68,6 +69,53 @@
       (is (= "After" (get-in reopened [:objects 7 :text])))
       (is (= :Cl (get-in reopened [:nodes 5 :elem])))
       (is (= "Cl" (get-in reopened [:nodes 5 :label]))))))
+
+(deftest copying-binary-text-keeps-both-styled-strings
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/styled-reaction-captions.cdx"))
+        incoming (chemdraw/read tree)
+        path (get-in incoming [:objects 59 :cdx-path])
+        legacy (conj path :properties 0x700)
+        companion (conj path :properties 0x709)
+        ;; Give the middle run a source-only colour in both versions.
+        tree (-> (source/append-colors tree ["#a3432a"])
+                 (assoc-in (conj legacy 20) (count (chemdraw/color-table tree)))
+                 (assoc-in (conj companion 20) (count (chemdraw/color-table tree))))
+        incoming (chemdraw/read tree)
+        host (cdxml/read "<CDXML><fonttable><font id='21' name='Arial'/></fonttable>
+                            <colortable><color r='1' g='1' b='1'/><color r='0' g='0' b='0'/>
+                            <color r='0.2' g='0.6' b='0.4'/></colortable><page id='8'>
+                            <t id='59' p='80 80'><s font='21'>Destination</s></t></page></CDXML>")
+        [copied selected ids] (m/append-document host incoming [140 80])
+        id (ids [:objects 59])
+        output (cdx/read (chemdraw/write-binary copied))
+        selected-output (cdx/read (chemdraw/write-binary (m/copy-document copied selected)))
+        runs (fn [tree data]
+               (text/read-runs data (chemdraw/font-table tree) (chemdraw/color-table tree) 21))
+        utf8-runs (fn [tree data]
+                    (let [fonts (update-vals (chemdraw/font-table tree) #(assoc % :charset 65001))]
+                      (text/read-runs data fonts (chemdraw/color-table tree) 21)))
+        fields (juxt :text :font :face :size :color)
+        expected (mapv fields (utf8-runs tree (get-in tree companion)))]
+    (is (= [["–H" "Helvetica" 0 9 "#000000"] ["2" "Helvetica" 32 9 "#a3432a"]
+            ["O" "Helvetica" 0 9 "#000000"]] expected))
+    (doseq [export [output selected-output]]
+      (let [caption (first (filter #(= id (:id %)) (tagged export 0x8006)))
+            legacy-runs (runs export (chemdraw/prop caption 0x700))
+            alternate-runs (utf8-runs export (chemdraw/prop caption 0x709))
+            style-ids (juxt :font-id :color-id)]
+        (is (= expected (mapv fields legacy-runs) (mapv fields alternate-runs)))
+        (is (= [0 2 3] (mapv :start legacy-runs)))
+        (is (= [0 4 5] (mapv :start alternate-runs)))
+        (is (= (mapv style-ids legacy-runs) (mapv style-ids alternate-runs)))
+        (let [original (second (utf8-runs tree (get-in tree companion)))
+              relocated (second alternate-runs)]
+          (is (not= (:font-id original) (:font-id relocated)))
+          (is (not= (:color-id original) (:color-id relocated))))))
+    (let [opaque [3 0 0]
+          incoming (chemdraw/read (assoc-in tree companion opaque))
+          [copied _ ids] (m/append-document host incoming [140 80])
+          caption (first (filter #(= (ids [:objects 59]) (:id %)) (tagged (chemdraw/write copied) 0x8006)))]
+      (is (= opaque (chemdraw/prop caption 0x709))))))
 
 (deftest named-alternative-definitions-stay-with-their-query
   (letfn [(older-tree [object]
