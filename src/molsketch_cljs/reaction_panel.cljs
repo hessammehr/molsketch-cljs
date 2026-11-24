@@ -15,7 +15,7 @@
    [:below "Below arrow" "#536876" "Click a caption or molecule below the arrow" :below-arrow]
    [:pluses "Plus signs" "#536876" "Click a plus sign" :formal-plus]
    [:arrows "Arrows" "#355CAB" "Click an arrow to add or remove it from this step" :reaction-arrow]
-   [:atom-map "Atom maps" "#784F86" "Pick one atom per side or drag a pair · M suggests maps" :atom-map]])
+   [:atom-map "Atom maps" "#784F86" "Click or drag a pair · M suggests maps" :atom-map]])
 
 (def shortcuts
   (into {} (map-indexed (fn [i [role]] [(str (inc i)) role]) role-controls)))
@@ -103,42 +103,48 @@
         pairs (when step (reactions/mapped-pairs step))
         mark-count (count (edit/reviewed-centres draft))
         act (fn [action] (fn [event] (action) (when (pos? (.-detail event)) (focus!))))
-        map-drag? (and (= role :atom-map) (:map-dragged? gesture))
+        role-key! (fn [event]
+                    (when-not (or (.-altKey event) (.-ctrlKey event) (.-metaKey event))
+                      (when-let [role (shortcuts (.-key event))]
+                        (.preventDefault event)
+                        (change! edit/choose-role role)
+                        (focus!))))
+        message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft)) attachment-warning)
+        shifted? (and layout-offset (not= [0 0] layout-offset))
         prompt (cond
-                 layout-error layout-error
-                 (= :step (:action role-preview)) (str "Click to select Step " (inc (:index role-preview)))
-                 (:message copy-feedback) (:message copy-feedback)
-                 error error
-                 bond-review (bond-review-message draft)
-                 attachment-warning attachment-warning
+                 message message
                  (= role :new-step) "Click an arrow to add a step"
-                 (= :source (:action map-hover)) (str "Click or drag from this "
-                                                      (if (= :reactants (:side map-hover)) "reactant" "product") " atom")
                  map-start (if (some #(some #{map-start} %) (:reactants step))
                              "Click the corresponding product atom"
                              "Click the corresponding reactant atom")
-                 (and layout-offset (not= [0 0] layout-offset)) "Shifted to clear nearby artwork · Apply scheme to keep it"
-                 role-preview (if (= :move (:action role-preview))
-                                  (case role
-                                    :reactants "Click to make this molecule a reactant"
-                                    :products "Click to make this molecule a product"
-                                    :above "Click to assign this condition above the arrow"
-                                    :below "Click to assign this condition below the arrow")
-                                  (str "Click to " (name (:action role-preview)) " this "
-                                       (case role :reactants "reactant" :products "product" "condition")))
+                 shifted? "Shifted to clear nearby artwork · Apply scheme to keep it"
                  suggestion suggestion
-                 :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
+                 :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))
+        pointer-hint (cond
+                       (and (= role :atom-map) (:map-dragged? gesture)) (map-drag-hint gesture)
+                       layout-error nil
+                       (= :step (:action role-preview)) (str "Click to select Step " (inc (:index role-preview)))
+                       (or message (= role :new-step)) nil
+                       (= :source (:action map-hover)) (str "Click or drag from this "
+                                                           (if (= :reactants (:side map-hover)) "reactant" "product") " atom")
+                       (or map-start shifted?) nil
+                       (= :move (:action role-preview)) (case role
+                                                          :reactants "Click to make this molecule a reactant"
+                                                          :products "Click to make this molecule a product"
+                                                          :above "Click to assign this condition above the arrow"
+                                                          :below "Click to assign this condition below the arrow")
+                       role-preview (str "Click to " (name (:action role-preview)) " this "
+                                         (case role :reactants "reactant" :products "product" "condition")))]
     [:section.reaction-panel.reaction-scheme {:aria-label "Reaction scheme editor"}
      [:div.reaction-row
       [:div.scheme-steps
        [:select {:aria-label "Reaction step" :value (if step (str active) "") :disabled (empty? steps)
                  :title "Use Left and Right on the canvas to switch steps"
+                 :on-key-down role-key!
                  :on-change #(change! edit/choose-step (js/parseInt (.-value (.-target %))))}
         (when-not step [:option {:value ""} "No step"])
         (for [i (range (count steps))]
-          ^{:key i} [:option {:value (str i)} (str "Step " (inc i))])]
-       [tool-button :add-reaction-step "Add step" "Add step · Click its arrow"
-        (act #(change! edit/choose-role :new-step)) (pressed (= role :new-step))]]
+          ^{:key i} [:option {:value (str i)} (str "Step " (inc i))])]]
       (when step
         [:div.reaction-roles {:role "group" :aria-label "Assign reaction roles"}
          (for [[index [slot label colour hint icon]] (map-indexed vector role-controls)
@@ -149,8 +155,12 @@
             (act #(change! edit/choose-role slot))
             (assoc (pressed (= role slot)) :aria-keyshortcuts shortcut :style {:--role-colour colour})])])
       [:div.reaction-actions
+       [tool-button :add-reaction-step "Add step" "Add step · Click its arrow"
+        (act #(change! edit/choose-role :new-step)) (pressed (= role :new-step))]
        (when step
-         [:select {:aria-label "Reaction step actions" :value ""
+         [:div.scheme-action-menu
+          [icons/icon :more]
+          [:select {:aria-label "Reaction step actions" :title "Reaction step actions" :value "" :on-key-down role-key!
                    :on-change (fn [event]
                                 (let [action (.-value (.-target event))]
                                   (case action
@@ -194,7 +204,7 @@
            (when (> (count steps) 1)
              [:<>
               [:option {:value "copy-route-svg"} "Copy route artwork"]
-              [:option {:value "copy-route-cdxml"} "Copy route for ChemDraw"]])]])
+              [:option {:value "copy-route-cdxml"} "Copy route for ChemDraw"]])]]])
        (when step
          [:<>
           (if (= role :atom-map)
@@ -221,11 +231,11 @@
                                :disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                                :on-click #(finish! true)}
          [icons/icon :apply] [:span "Apply"]]]]]
-     (when prompt
+     (when (or prompt pointer-hint)
        [:div.reaction-feedback
         [:p.reaction-prompt {:role "status"}
-         [:span {:aria-hidden (when map-drag? true)} prompt]
-         (when map-drag? [:span.reaction-drag-hint (map-drag-hint gesture)])]
+         [:span {:aria-hidden (when pointer-hint true)} prompt]
+         (when pointer-hint [:span.reaction-pointer-hint {:title pointer-hint} pointer-hint])]
         (when (pos? mark-count)
           [:button {:type "button" :aria-label "Apply scheme and mark bond changes"
                     :title (if (= :scheme (:scope bond-review)) "Apply the scheme and annotate unmarked bonds in the reviewed steps"

@@ -356,25 +356,31 @@
 :where(.molsketch-editor) .reaction-row button { padding: 5px 7px; }
 :where(.molsketch-editor) .reaction-roles { gap: 2px; }
 :where(.molsketch-editor) .reaction-row select { font: inherit; color: inherit; background: white; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }
-:where(.molsketch-editor) .reaction-row select[aria-label="Reaction step actions"] { max-width: 120px; }
 :where(.molsketch-editor) .reaction-scheme { padding-inline: 6px; }
 :where(.molsketch-editor) .reaction-scheme .reaction-row { gap: 4px; }
 :where(.molsketch-editor) .reaction-scheme :is(.scheme-steps, .scheme-finish) { display: flex; align-items: center; gap: 2px; }
 :where(.molsketch-editor) .reaction-scheme :is(button, select) { min-height: 32px; }
 :where(.molsketch-editor) .reaction-scheme select { padding: 4px 3px; }
-:where(.molsketch-editor) .scheme-steps select { width: 72px; }
+:where(.molsketch-editor) .scheme-steps { position: relative; }
+:where(.molsketch-editor) .scheme-steps select { appearance: none; width: 72px; height: 32px; padding-inline: 5px 17px; }
+:where(.molsketch-editor) .scheme-steps::after { content: ""; position: absolute; inset-inline-end: 8px; top: calc(50% - 4px); width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); pointer-events: none; }
 :where(.molsketch-editor) .reaction-scheme .reaction-actions { gap: 3px; }
-:where(.molsketch-editor) .reaction-scheme .reaction-actions select { width: 88px; }
+:where(.molsketch-editor) .scheme-action-menu { position: relative; display: grid; place-items: center; flex: 0 0 32px; height: 32px; background: white; border: 1px solid #cdd6d2; border-radius: 5px; }
+:where(.molsketch-editor) .scheme-action-menu:hover { background: #edf3ef; border-color: #8da9a1; }
+:where(.molsketch-editor) .scheme-action-menu:focus-within { outline: 2px solid #367d80; outline-offset: 2px; }
+:where(.molsketch-editor) .scheme-action-menu select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 :where(.molsketch-editor) .reaction-scheme button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 32px; padding: 4px; }
+:where(.molsketch-editor) .reaction-scheme .reaction-row button:not(.scheme-apply) { width: 32px; }
 :where(.molsketch-editor) .reaction-scheme .reaction-roles button:not(.active) { color: var(--role-colour); }
 :where(.molsketch-editor) .reaction-scheme .scheme-apply { background: #345e5c; color: white; border-color: #345e5c; padding-inline: 6px; }
 :where(.molsketch-editor) .reaction-scheme .scheme-apply:hover:enabled { background: #284d4b; }
 @container (max-width: 400px) {
+  :where(.molsketch-editor) .reaction-scheme .reaction-actions { flex-basis: 100%; justify-content: flex-end; }
+  :where(.molsketch-editor) .reaction-scheme .scheme-apply { width: 32px; }
   :where(.molsketch-editor) .reaction-scheme .scheme-apply span { display: none; }
 }
 @container (max-width: 335px) {
-  :where(.molsketch-editor) .reaction-scheme .reaction-actions { gap: 1px; }
-  :where(.molsketch-editor) .reaction-scheme .reaction-actions select { width: 72px; }
+  :where(.molsketch-editor) .reaction-scheme :is(.reaction-roles, .reaction-actions) { gap: 1px; }
 }
 :where(.molsketch-editor) .spacing-gap { display: flex; align-items: center; gap: 5px; }
 :where(.molsketch-editor) .spacing-gap input { box-sizing: border-box; font: inherit; width: 62px; min-height: 27px; border: 1px solid #cdd6d2; border-radius: 4px; padding: 3px; }
@@ -388,9 +394,9 @@
 :where(.molsketch-editor) .reaction-panel p { margin: 5px 0 0; font-size: 13px; color: #52605c; }
 :where(.molsketch-editor) .reaction-feedback { display: flex; align-items: center; gap: 8px; }
 :where(.molsketch-editor) .reaction-feedback button { flex: none; margin-top: 5px; padding-inline: 8px; }
-:where(.molsketch-editor) .reaction-prompt { position: relative; }
+:where(.molsketch-editor) .reaction-prompt { position: relative; flex: 1; min-width: 0; min-height: 16px; line-height: 16px; }
 :where(.molsketch-editor) .reaction-prompt > [aria-hidden="true"] { visibility: hidden; }
-:where(.molsketch-editor) .reaction-drag-hint { position: absolute; inset: 0; }
+:where(.molsketch-editor) .reaction-pointer-hint { position: absolute; inset: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.molsketch-editor) .canvas.reaction-pick { cursor: crosshair; }
 
 :where(.molsketch-editor) .transform-grip { pointer-events: all; }
