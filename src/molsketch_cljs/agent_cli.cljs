@@ -117,6 +117,7 @@
                    (-> (js/Promise.all (into-array (map encode-output write)))
                        (.then (fn [contents]
                                 (let [files (array-seq contents)
+                                      notices (if-let [message (m/import-notice document)] (into [message] notices) notices)
                                       snapshot (cond-> (assoc (agent/inspect document selection) :ids ids
                                                               :exports (mapv #(dissoc % :content) files))
                                                  molecular-properties (assoc :molecular-properties molecular-properties)

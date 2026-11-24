@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
+import { deflateRawSync } from "node:zlib";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { chromium } from "playwright";
 
@@ -1397,7 +1398,7 @@ test("preserve a sliced image crop when saving and copying an editable SVG", asy
   await nested.locator("image[clip-path]").waitFor();
 });
 
-test("copy and save a reaction as a draw.io vector image cell", async t => {
+test("round-trip a reaction through draw.io vector image cells", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
@@ -1459,19 +1460,74 @@ test("copy and save a reaction as a draw.io vector image cell", async t => {
 
   await drag([100, 235], [605, 398]);
   const selectedSVG = (await save("svg", true)).buffer;
-  const selected = parse(await copy()).documentElement;
+  const copied = await copy();
+  const selected = parse(copied).documentElement;
   assert.ok(embeddedSVG(selected).equals(selectedSVG), "clipboard retains the selected SVG");
-  const selectedFile = parse((await save("drawio", true)).buffer).documentElement;
+  const download = await save("drawio", true);
+  const selectedFile = parse(download.buffer).documentElement;
   assert.ok(embeddedSVG(selectedFile).equals(selectedSVG), "download retains the selected SVG");
   assert.ok(!selectedSVG.equals(fullSVG));
   await file.click();
-  await tools.locator("input[type=file]").setInputFiles({
-    name: "from-drawio.svg", mimeType: "image/svg+xml", buffer: embeddedSVG(selectedFile),
-  });
-  await status.getByText("Opened from-drawio.svg", { exact: true }).waitFor();
+  await tools.locator("input[type=file]").setInputFiles(download);
+  await status.getByText(`Opened ${download.name}`, { exact: false }).waitFor({ timeout: 5000 });
   await countBonds(12);
   await canvas.locator("[data-ring-fill]").waitFor();
+  await canvas.getByText("H₂O", { exact: true }).waitFor();
+  const original = await lineGeometry(canvas);
   assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+
+  for (const clipboard of [copied, encodeURIComponent(copied)]) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await page.evaluate(source => navigator.clipboard.writeText(source), clipboard);
+    await canvas.press("ControlOrMeta+v");
+    await countBonds(12);
+    await canvas.locator("[data-ring-fill]").waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+  }
+
+  // A drawing positioned beside a separate SVG in a draw.io group.
+  const cells = selected.getElementsByTagName("root")[0];
+  const art = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="24" viewBox="0 0 40 24"><path fill="#366d77" d="M0 0H40V24H0Z"/></svg>');
+  const extras = parse(`<root>
+    <mxCell id="3" parent="1" vertex="1" style="group;">
+      <mxGeometry as="geometry" x="720" y="30" width="50" height="50"/>
+    </mxCell>
+    <UserObject id="4">
+      <mxCell parent="3" vertex="1" style="shape=image;image=data:image/svg+xml,${art};">
+        <mxGeometry as="geometry" x="12" y="0" width="40" height="24"/>
+      </mxCell>
+    </UserObject>
+    <mxCell id="5" parent="1" vertex="1" value="draw.io annotation">
+      <mxGeometry as="geometry" x="40" y="0" width="120" height="24"/>
+    </mxCell>
+  </root>`);
+  for (const element of Array.from(extras.documentElement.childNodes).filter(node => node.nodeType === 1)) {
+    cells.appendChild(selected.ownerDocument.importNode(element, true));
+  }
+  const compressed = deflateRawSync(encodeURIComponent(new XMLSerializer().serializeToString(selected))).toString("base64");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "compressed.drawio", mimeType: "application/vnd.jgraph.mxfile",
+    buffer: Buffer.from(`<mxfile compressed="true"><diagram>${compressed}</diagram></mxfile>`),
+  });
+  await status.getByText("Opened compressed.drawio", { exact: false }).waitFor();
+  await status.getByText("Skipped 1 diagram item", { exact: false }).waitFor();
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  const importedArt = canvas.locator("[data-svg-artwork] path[fill='#366d77']");
+  await importedArt.waitFor();
+  const relativePosition = await importedArt.evaluate(shape => {
+    const canvas = shape.closest("svg.canvas");
+    const layer = canvas.querySelector("[data-canvas-layer]");
+    const box = shape.getBBox();
+    const ink = [...layer.querySelectorAll("[data-bond] line")];
+    const width = Math.max(...ink.flatMap(line => [line.x1.baseVal.value, line.x2.baseVal.value]));
+    const p = new DOMPoint(box.x, box.y).matrixTransform(layer.getScreenCTM().inverse().multiply(shape.getScreenCTM()));
+    return p.x - width;
+  });
+  assert.ok(relativePosition > 100, "the SVG cell should retain the offset from its draw.io group");
 });
 
 test("place PDF pages as vector artwork beside editable chemistry", async t => {

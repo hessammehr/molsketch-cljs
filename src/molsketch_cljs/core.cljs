@@ -204,8 +204,7 @@
           (reset! app-state (assoc state :message failure))
           (do (reset! app-state
                       (assoc (editor/replace-document (measure-viewport state @svg-element) document)
-                             :message (str "Opened " filename (when-let [warning (first (:warnings document))]
-                                                               (str " · " (:message warning))))))
+                             :message (editor/import-message (str "Opened " filename) document)))
               (fit! session)))))))
 
 (defn load-file! [{:keys [app-state svg-element] :as session} file]
@@ -3151,7 +3150,7 @@
       [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
       [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
       [:input {:type "file" :hidden true
-               :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.pdf,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
+               :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.pdf,.drawio,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
                :on-change (fn [event]
                             (let [input (.-target event)
                                   files (vec (array-seq (.-files input)))

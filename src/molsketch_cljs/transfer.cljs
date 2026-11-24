@@ -94,6 +94,7 @@
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
         (raster-artwork/data-url? (str/triml text)) (raster-document (raster-artwork/from-data-url (str/triml text)))
+        (or (str/ends-with? name ".drawio") (drawio/source? text)) (drawio/read-drawing source)
         (cdxml-text? text) (restore-native-aromatic (cdxml/read source))
         (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (js/Promise.resolve (svg/read text))
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
@@ -145,6 +146,7 @@
 
 (defn- clipboard-chemical-text [text]
   (cond
+    (drawio/source? text) {:source text :format "draw.io" :filename "clipboard.drawio"}
     (cdxml-text? text) {:source text :format "CDXML" :filename "clipboard.cdxml"}
     (rxn-text? (str/triml text)) {:source (str/triml text) :format "RXN" :filename "clipboard.rxn"}
     (and (re-find #"(?m)^[0-9 \t]{6,}V(?:2000|3000)[ \t\r]*$" text)

@@ -220,7 +220,7 @@ Choose **PDF**, then **Print / PDF** for the drawing or **Print selection / PDF*
 
 In VectorCraft, use **Copy vector artwork** and paste for an editable group. In Inkscape for Mac, use **Save SVG**, then **File → Import** and choose **Include SVG image as editable object(s) in the current file**. You can also open the saved SVG as its own document.
 
-For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Paste** in draw.io. Use **Copy selection** for selected artwork. You can also choose **File → Save → draw.io** and open or import the saved `.drawio` file. **Copy → Vector artwork** provides an SVG URL for **Arrange → Insert → Image…**.
+For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Paste** in draw.io. Use **Copy selection** for selected artwork. You can also choose **File → Save → draw.io** and open or import the saved `.drawio` file. **Copy → Vector artwork** provides an SVG URL for **Arrange → Insert → Image…**. Back in Molsketch, open the `.drawio` file or paste its copied cells to recover editable chemistry and embedded SVG artwork at their original scale. Molsketch reports skipped draw.io shapes and connectors.
 
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
 
