@@ -333,6 +333,14 @@
     (is (false? (:exclude? query)))
     (is (= (disj atoms/element-set :F :Cl :Br :I :At) (set (:elements query))))))
 
+(deftest chemdraw-retains-both-ordinary-element-lists-from-sdf
+  (let [doc (cdxml/read (fs/readFileSync "test/fixtures/native/element-lists-from-sdf.cdxml" "utf8"))]
+    (is (= 8 (count (:nodes doc)) (count (:bonds doc))))
+    (is (= #{{:elements [:N :O :S] :exclude? false}
+             (atoms/element-list (remove #{:F :Cl :Br} (rest atoms/elements)) false)}
+           (lists doc)))
+    (is (not-any? #(= :unsupported-chemistry (:kind %)) (:warnings doc)))))
+
 (deftest mol-and-sdf-export-single-and-mixed-generic-classes
   (async done
     (let [document (fn [label properties]
@@ -365,5 +373,66 @@
                         (.then #(is false (str "An unrepresentable list was exported: " (:text %)))
                                #(is (= kind (:kind (ex-data %)))))))]
       (-> (js/Promise.all (into-array (concat variants rejects)))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
+
+(deftest sdf-chooses-the-connection-table-format-per-record
+  (async done
+    (let [query (assoc (chemistry/read-mol (fixture)) :properties {"Sample" "Query"})
+          alias (assoc m/blank :name "Alias" :properties {"Sample" "Alias"}
+                      :nodes {1 {:elem :O :pos [0 0] :mol-alias "site B"}})
+          drawing (chemistry/combine-records [query alias])]
+      (-> (chemistry/export-ctfile drawing :sdf)
+          (.then (fn [{:keys [text warnings]}]
+                   (let [[query alias :as records] (molfile/sdf-records text)]
+                     (is (= ["Query" "Alias"] (mapv #(get-in % [:properties "Sample"]) records)))
+                     (is (str/includes? (get-in query [:mol-source :text]) "V3000"))
+                     (is (str/includes? (get-in alias [:mol-source :text]) "V2000"))
+                     (is (= "site B" (get-in alias [:nodes 1 :mol-alias])))
+                     (is (not-any? #(str/includes? % "ChemDraw 18 may display") warnings)))))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
+
+(deftest export-element-lists-with-their-queries-and-isotopes
+  (async done
+    (let [source (fixture)
+          original (chemistry/read-mol source)
+          edited (-> original
+                     (assoc-in [:nodes 1 :mass-difference] 1)
+                     (assoc-in [:nodes 8 :hydrogen-query] 0))
+          expected #{{:elements [:F :Cl :Br] :exclude? false}
+                     (atoms/element-list (remove #{:N :O} (rest atoms/elements)) false)}
+          alias (assoc-in edited [:nodes 2 :mol-alias] "site B")
+          outcomes (for [format [:mol :sdf]]
+                     (-> (chemistry/export-ctfile edited format)
+                         (.then (fn [{:keys [text warnings]}]
+                                  (let [mol (first (str/split text #"\$\$\$\$"))
+                                        doc (molfile/read mol)]
+                                    (is (str/includes? text "V3000"))
+                                    (is (= expected (lists doc)))
+                                    (is (= 8 (count (:bonds doc))))
+                                    (is (= 13 (get-in doc [:nodes 1 :isotope])))
+                                    (is (= 0 (get-in doc [:nodes 8 :hydrogen-query])))
+                                    (is (some #(str/includes? % "equivalent lists of allowed elements") warnings))
+                                    (chemistry/with-molecule mol
+                                      (fn [^js molecule]
+                                        (is (str/includes? (.get_smarts molecule) "[#9,#17,#35]")))))))))]
+      (-> (js/Promise.all
+           (into-array
+            (concat outcomes
+                    [(-> (chemistry/export-ctfile original :mol)
+                         (.then #(is (= source (:text %)))))
+                     (-> (chemistry/export-ctfile alias :mol)
+                         (.then (fn [{:keys [text warnings]}]
+                                  (let [doc (molfile/read text)]
+                                    (is (str/includes? text "V2000"))
+                                    (is (= (lists edited) (lists doc)))
+                                    (is (= "site B" (get-in doc [:nodes 2 :mol-alias])))
+                                    (is (some #(str/includes? % "ChemDraw 18 may display") warnings))))))
+                     (-> (chemistry/export-ctfile
+                          (assoc-in edited [:nodes 8 :element-list] (atoms/element-list (rest atoms/elements) true))
+                          :mol)
+                         (.then #(is false (str "An empty list was exported: " (:text %)))
+                                #(is (= :empty-atom-list (:kind (ex-data %))))))])))
           (.catch (fn [error] (is false (str error))))
           (.finally done)))))

@@ -44887,17 +44887,27 @@ test("edit atom lists from their visible labels and reopen the query exports", a
     const name = `atom-lists-edited.${format}`;
     const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (folder) await download.saveAs(resolve(folder, name));
-    files.push({ name, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) });
+    const buffer = await readFile(await download.path());
+    let expected = "NOT [F,Cl,Br]";
+    if (format === "mol" || format === "sdf") {
+      await page.getByRole("status").getByText(/saved as equivalent lists of allowed elements/).waitFor();
+      const record = buffer.toString().replace(/-\r?\nM  V30 /g, "");
+      expected = record.match(/^M  V30 7 (\[[^\]]+\]) /m)[1];
+      const elements = new Set(expected.slice(1, -1).split(","));
+      assert.equal(elements.size, 115);
+      for (const excluded of ["F", "Cl", "Br"]) assert.equal(elements.has(excluded), false);
+      assert.match(record, /^M  V30 8 \[N,O,S\] /m);
+    }
+    if (format === "cdxml") assert.match(buffer.toString(), /ElementList="NOT 9 17 35"/);
+    files.push([{ name, mimeType: "application/octet-stream", buffer }, expected]);
   }
-  assert.match(files[0].buffer.toString("utf8"), /M  ALS\s+7\s+3 T F\s+Cl\s+Br/);
-  assert.match(files[3].buffer.toString("utf8"), /ElementList="NOT 9 17 35"/);
-  for (const drawingFile of files) {
+  for (const [drawingFile, expected] of files) {
     await file.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
     await open(drawingFile);
     await label("[N,O,S]").waitFor();
-    await label("NOT [F,Cl,Br]").waitFor();
+    await label(expected).waitFor();
   }
 
   await label("NOT [F,Cl,Br]").hover();

@@ -526,11 +526,14 @@
             (vals (:nodes document)))
       (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %)) (sgroups/v3000-vectors? %)) (:mol-sgroups document))))
 
+(defn original-text [document]
+  (when (and (not (contains? document :mol-sgroups))
+             (source-matches? document (get-in document [:mol-source :baseline])))
+    (get-in document [:mol-source :text])))
+
 (defn write [document]
-  (if (and (not (contains? document :mol-sgroups))
-           (source-matches? document (get-in document [:mol-source :baseline])))
-    (get-in document [:mol-source :text])
-    ((if (v3000-required? document) write-v3000 write-v2000) document)))
+  (or (original-text document)
+      ((if (v3000-required? document) write-v3000 write-v2000) document)))
 
 (defn sdf-properties [text]
   (let [finish (fn [result name lines] (if name (assoc result name (str/join "\n" lines)) result))]
