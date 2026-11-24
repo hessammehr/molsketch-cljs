@@ -39502,10 +39502,12 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await freshEntry.fill("NaHCO3");
   await placement.waitFor({ state: "attached" });
   assert.equal(await draft.count(), 0);
-  await freshEntry.press("Enter");
+  const canvasBox = await canvas.boundingBox();
+  await page.mouse.click(canvasBox.x + canvasBox.width - 12, canvasBox.y + canvasBox.height - 12);
   await add.waitFor({ state: "detached" });
   await draft.waitFor();
   assert.equal(await draft.count(), 1);
+  assert.deepEqual(await canvas.locator("text").allTextContents(), ["H2O", "NaHCO3"]);
   await canvas.press("ControlOrMeta+z");
   await draft.waitFor({ state: "detached" });
 

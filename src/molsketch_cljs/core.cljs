@@ -4076,12 +4076,13 @@
         state (assoc state :ring-preview (editor/ring-preview state) :curve-start curve-start :arrow-placement arrow-placement
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
-        document (editor/document state)
+        caption-draft (:text-edit state)
+        ;; The text field paints the draft. The canvas shows its placement guide over the drawing it edits.
+        document (or (:base caption-draft) (editor/document state))
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
-        caption-draft (:text-edit state)
         compact-inline? (and (some state [:text-edit :atom-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
@@ -4215,7 +4216,7 @@
                (when (or ring-document fill-document existing-bond-preview) document))
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :omit-label (when (:preview condensation) (:id condensation))
-                                      :omit-caption (:id caption-draft)
+                                      :omit-caption (when (:existing? caption-draft) (:id caption-draft))
                                       :preview-bond (:bond existing-bond-preview)}]
           (when-let [[[left top] [right bottom]] (:caption-placement caption-input)]
             [:rect {:x left :y top :width (- right left) :height (- bottom top)
