@@ -1085,6 +1085,24 @@
         (is (< shaft-error (if short? 1.16 (+ 0.50 full-shaft-limit))) (str "Native shaft " id " difference " shaft-error " pt"))
         (is (< head-error (if short? 1.25 full-head-limit)) (str "Native head " id " difference " head-error " pt"))))))
 
+(deftest rotating-an-unequal-circular-equilibrium-keeps-its-painted-shafts-and-heads
+  (let [from [0 0]
+        to [80 0]
+        paths #(arrows/painted-paths % (drawing/style m/blank %))]
+    (doseq [rise [-18 18] ratio [0.5 2]
+            :let [arrow (assoc (editor/arrow-draft :equilibrium from to)
+                               :arc (arrows/arc-through from [40 rise] to)
+                               :shaft-spacing 3.02 :equilibrium-ratio ratio)
+                  original (paths arrow)]]
+      (is (= 4 (count original)))
+      (doseq [angle [15 45 90 165]
+              :let [rotate #(v/rotate-degrees % angle)
+                    turned (paths (m/transform-object arrow rotate))]]
+        (is (= (mapv count original) (mapv count turned)))
+        (is (every? #(< % 1e-6)
+                    (map v/distance (map rotate (mapcat #(mapcat identity %) original))
+                         (mapcat #(mapcat identity %) turned))))))))
+
 (deftest browser-drawn-equilibrium-arrow-survives-native-resave
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/drawn-curved-equilibrium.cdxml" "utf8"))
         native (cdxml/read (fs/readFileSync "test/fixtures/native/drawn-curved-equilibrium.cdxml" "utf8"))
