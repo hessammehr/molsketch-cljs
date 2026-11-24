@@ -540,8 +540,17 @@
                                                (reaction-geometry/participant base))]
                     (if (= molecule (:molecule preview)) preview
                       (assoc (edit base target molecule) :molecule molecule))))]
-    (-> state (assoc :cursor point)
-        (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?))))
+    (cond-> (-> state (assoc :cursor point)
+                (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?))
+      (and target (:document preview)) (assoc-in [:reaction-extension :last-pick] {:point point :preview preview})
+      (and target (:molecule preview) (not (:document preview))) (update :reaction-extension dissoc :last-pick))))
+
+(defn hold-extension-preview [state]
+  (if-let [{:keys [last-pick preview]} (:reaction-extension state)]
+    (update state :reaction-extension
+            #(cond-> (assoc % :in-toolbar? true)
+               (and last-pick (nil? preview)) (merge last-pick)))
+    state))
 
 (defn- frame-extension [{:keys [size reaction-extension] :as state}]
   (if-let [artwork (get-in reaction-extension [:preview :artwork])]
@@ -3646,7 +3655,7 @@
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
         (:alignment state) (preview-alignment (update state :alignment dissoc :in-toolbar?) point)
         (:branch-edit state) (preview-branch state point modifiers)
-        (:reaction-extension state) (preview-extension state point modifiers)
+        (:reaction-extension state) (preview-extension (update state :reaction-extension dissoc :in-toolbar?) point modifiers)
         (get-in state [:reaction-edit :destination-choice])
         (let [[candidate & others] (reaction-destinations-at state point)]
           (cond-> (assoc-in state [:reaction-edit :destination-choice :candidate] (when-not (seq others) candidate))
@@ -3732,6 +3741,7 @@
 (defn repoint [state]
   ;; Controls can wrap or change the footer height while a reference is held.
   (if (or (get-in state [:alignment :in-toolbar?])
+          (get-in state [:reaction-extension :in-toolbar?])
           (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point]))))
     state
     (if-let [point (pointer-position state)]

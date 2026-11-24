@@ -224,6 +224,7 @@
 :where(.molsketch-editor) .caption-controls button[type=submit] { color: #23544e; }
 :where(.molsketch-editor) :is(.bond-tools, .arrow-edit-tools, .ring-fill-edit-tools, .circle-edit-tools, .repeat-edit-tools, .exact-transform-tools, .spacing-tools, .alignment-tools, .branch-tools, .linker-preview-tools) { box-sizing: border-box; overscroll-behavior: contain; }
 :where(.molsketch-editor) .alignment-measure { flex: 1; padding-inline: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.molsketch-editor) .reaction-placement-tools { box-sizing: border-box; overscroll-behavior: contain; z-index: 2; }
 :where(.molsketch-editor) .floating-formatting-toolbar { position: sticky; top: 0; z-index: 1; background: #fff; }
 :where(.molsketch-editor) .bond-toolbar button[aria-pressed=mixed] { color: #23544e; background: linear-gradient(135deg, #e1ece6 50%, #fff 50%); }
 :where(.molsketch-editor) :is(.floating-formatting-toolbar, .bond-strokes, .arrow-edit-options) button { display: grid; place-items: center; flex: 0 0 30px; min-height: 30px; padding: 3px; }

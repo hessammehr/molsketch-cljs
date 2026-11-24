@@ -38746,6 +38746,108 @@ test("link an existing free arrow by dragging its endpoint", async t => {
   }
 });
 
+test("insert an intermediate from floating controls while preserving its preview in a narrow pane", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } =
+    await drawing(t, { viewport: { width: 320, height: 520 } });
+  const first = [68, 130], product = [245, 130], intermediate = [155, 266];
+  await tool("Benzene");
+  await click(...first);
+  await tool("Ring");
+  await click(...product);
+  await tool("5-ring");
+  await click(...intermediate);
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(first, product);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const middle = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...await middle());
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await condition.getByRole("textbox", { name: "Reaction condition", exact: true }).fill("Heat");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  const heat = canvas.getByText("Heat", { exact: true });
+  await heat.waitFor();
+  const original = await paths();
+  const initialBonds = await lineGeometry(canvas);
+  const initialView = await canvasMatrix(canvas);
+  const bar = page.getByRole("toolbar", { name: "Insert reaction intermediate", exact: true });
+  const apply = bar.getByRole("button", { name: "Insert intermediate", exact: true });
+  const cancel = bar.getByRole("button", { name: "Cancel", exact: true });
+  const ready = canvas.locator('[data-reaction-placement="ready"]');
+  const aim = async position => page.mouse.move(...await point(position));
+  const blank = [286, 365];
+  const open = async () => {
+    await page.mouse.click(...await middle(), { button: "right" });
+    await page.getByRole("menuitem", { name: "Insert intermediate…", exact: true }).click();
+    await bar.waitFor();
+    assert.equal(await apply.isDisabled(), true);
+  };
+
+  await open();
+  const strip = await bar.boundingBox();
+  assert.ok(strip.height <= 32 && strip.x >= 0 && strip.x + strip.width <= 320);
+  assert.deepEqual(await canvasMatrix(canvas), initialView);
+  await aim(intermediate);
+  await ready.waitFor();
+  const revised = await paths();
+  assert.equal(revised.length, 2);
+  await aim(product);
+  await status.getByText("This molecule already has a role in the step", { exact: true }).waitFor();
+  await aim(blank);
+  await cancel.hover();
+  assert.equal(await apply.isDisabled(), true);
+  assert.deepEqual(await paths(), original);
+  await cancel.click();
+  await bar.waitFor({ state: "detached" });
+
+  await open();
+  await aim(intermediate);
+  await ready.waitFor();
+  const activeStrip = await bar.boundingBox();
+  await aim(blank);
+  await ready.waitFor({ state: "detached" });
+  assert.deepEqual(await bar.boundingBox(), activeStrip);
+  await cancel.hover();
+  await ready.waitFor();
+  assert.deepEqual(await paths(), revised);
+  assert.deepEqual(await lineGeometry(canvas), initialBonds);
+  assert.equal(await heat.count(), 1);
+  await page.setViewportSize({ width: 320, height: 501 });
+  const controls = await bar.locator("..").boundingBox();
+  const label = await heat.boundingBox();
+  assert.ok(label.y + label.height <= controls.y || label.y >= controls.y + controls.height ||
+    label.x + label.width <= controls.x || label.x >= controls.x + controls.width);
+  await screenshot(page, "floating-intermediate-preview.png");
+  await apply.click();
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), revised);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), revised);
+
+  const save = format => saveChainFixture(page, tools, "floating-intermediate", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const input = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await heat.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1");
+  }
+});
+
 test("insert an existing intermediate into a linked step", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

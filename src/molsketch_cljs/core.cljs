@@ -3684,16 +3684,18 @@
        [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
         (tool-icons/icon :apply)]]]]))
 
-(defn- branch-aiming-area [{:keys [view size]} base {:keys [fixed moving]}]
+(defn- aiming-area [{:keys [view size]} from [dx dy]]
   (let [[width height] size
-        from (get-in base [:nodes fixed :pos])
-        to (get-in base [:nodes moving :pos])
         [x y] (screen-ink-box view (into from from))
-        [dx dy] (v/displacement from to)
         margin 24]
     (if (>= (abs dx) (abs dy))
       (if (pos? dx) [(+ x margin) 0 width height] [0 0 (- x margin) height])
       (if (pos? dy) [0 (+ y margin) width height] [0 0 width (- y margin)]))))
+
+(defn- branch-aiming-area [state base {:keys [fixed moving]}]
+  (let [from (get-in base [:nodes fixed :pos])
+        to (get-in base [:nodes moving :pos])]
+    (aiming-area state from (v/displacement from to))))
 
 (defn- branch-controls [{:keys [app-state] :as session}
                         {:keys [base sides side angle operation preview allow-overlap?]}]
@@ -3746,6 +3748,44 @@
        [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply"
                  :disabled (or (nil? preview) (and rotate? (zero? angle)))}
         (tool-icons/icon :apply)]]]]))
+
+(defn- extension-controls [{:keys [app-state] :as session}
+                           {:keys [base target operation side sides source center direction] :as placement}]
+  (let [choices? (> (count sides) 1)
+        targets (if target [[:objects (:id target)]] (map #(vector :nodes %) source))
+        state @app-state
+        comparison (get-in placement [:last-pick :preview :document])
+        style (artwork-formatting-style state base targets (if choices? 134 70) 38 38
+                                       {:avoid (when-not target (aiming-area state center direction))
+                                        :comparison comparison :top-positioned? true
+                                        :ink (delay (into (formatting-ink base)
+                                                          (when comparison (formatting-ink comparison))))})
+        [label action] (case operation
+                         :insert-intermediate ["Insert reaction intermediate" "Insert intermediate"]
+                         :unlink-participant ["Unlink reaction participant" "Unlink participant"]
+                         ["Extend reaction" "Place step"])
+        hold! (fn [_] (swap! app-state editor/hold-extension-preview))
+        finish! (partial finish-extension! session)]
+    [:form.inline-text-tools.reaction-placement-tools
+     {:role "region" :aria-label label :style style
+      :on-pointer-enter hold! :on-focus hold!
+      :on-click #(focus-inline-button! app-state :reaction-extension %)
+      :on-submit #(do (.preventDefault %) (finish! true))
+      :on-key-down #(when (#{"Enter" "Escape"} (.-key %))
+                      (.preventDefault %) (.stopPropagation %) (finish! (= "Enter" (.-key %))))}
+     [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label label}
+      (when choices?
+        (for [choice sides
+              :let [[name icon] (case choice :product ["Product" :products] :precursor ["Precursor" :reactants])]]
+          ^{:key choice}
+          [:button {:type "button" :aria-label name :title (str "Add " (str/lower-case name))
+                    :aria-pressed (= choice side) :on-click #(swap! app-state editor/choose-extension-side choice)}
+           (tool-icons/icon icon)]))
+      [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
+       (tool-icons/icon :cancel)]
+      [:button {:type "submit" :aria-label action :title (str action " · Enter")
+                :disabled (not (editor/extension-ready? placement))}
+       (tool-icons/icon :apply)]]]))
 
 (defn branch-overlay [document {{:keys [fixed moving] candidate :preview} :side :keys [operation obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
@@ -4594,7 +4634,6 @@
                    (merge draft (editor/reaction-pick-preview state)))
         destination-choice (:destination-choice reaction)
         placement (:reaction-extension state)
-        operation (:operation placement)
         picking-participant? (boolean (:target placement))
         spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
         exact-transform? (= :transform (get-in state [:transform-edit :kind]))
@@ -4626,28 +4665,7 @@
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
-       placement
-       [:section.reaction-panel {:aria-label (case operation
-                                             :insert-intermediate "Insert reaction intermediate"
-                                             :unlink-participant "Unlink reaction participant"
-                                             "Extend reaction")}
-        [:div.reaction-row
-         (when (> (count (:sides placement)) 1)
-           [:div.reaction-roles {:role "group" :aria-label "Add to route"}
-            (for [side (:sides placement)]
-              ^{:key side}
-              [:button {:type "button" :aria-pressed (= side (:side placement))
-                        :on-click #(do (swap! app-state editor/choose-extension-side side)
-                                       (some-> @svg-element .focus))}
-               ({:product "Product" :precursor "Precursor"} side)])])
-         [:div.reaction-actions
-          [:button {:type "button" :on-click #(finish-extension! session false)} "Cancel"]
-          [:button {:type "button" :on-click #(finish-extension! session true) :title "Enter"
-                    :aria-label (case operation :insert-intermediate "Insert intermediate"
-                                                :unlink-participant "Unlink participant" "Place step")
-                    :disabled (not (editor/extension-ready? placement))}
-           (case operation :insert-intermediate "Insert" :unlink-participant "Unlink" "Place")]]]]
-       :else [toolbox session state document (or inspector? alignment branch)])
+       :else [toolbox session state document (or inspector? alignment branch placement)])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
                         :on-drop #(drop-caption! session %)}
@@ -4844,6 +4862,7 @@
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when alignment [alignment-controls session alignment])
       (when branch [branch-controls session branch])
+      (when placement [extension-controls session placement])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit compact-inline?)])
