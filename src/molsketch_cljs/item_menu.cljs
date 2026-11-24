@@ -155,8 +155,11 @@
                          #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
                          false))]
     [:<>
+     [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus autofocus?
+               :on-click #(choose! session #{target} edit! true)}
+      "Edit arrow…"]
      (when linked
-       [:button {:type "button" :role "menuitem" :auto-focus autofocus? :title "Space over the arrow"
+       [:button {:type "button" :role "menuitem" :title "Space over the arrow"
                  :on-click #(pick! :step)}
         "Select reaction step"])
      (when (> (count (:steps linked)) 1)
@@ -179,16 +182,13 @@
      (when (and linked (reactions/unlinkable-step document id))
        [:button {:type "button" :role "menuitem" :title "Keep the arrow, molecules, and captions on the canvas"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-reaction-step id)) false)}
-        "Unlink reaction step"])
-     [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (and autofocus? (not linked))
-               :on-click #(choose! session #{target} edit! true)}
-      "Edit arrow…"]]))
+        "Unlink reaction step"])]))
 
-(defn- bond-types [bond options previews multiple? choose]
+(defn- bond-types [bond options previews choose]
   [:div.item-bond-types {:role "group" :aria-label "Bond type"}
-   (for [[i [label properties shortcut]] (map-indexed vector options)]
+   (for [[label properties shortcut] options]
      ^{:key label}
-     [:button {:type "button" :role "menuitem" :auto-focus (and (not multiple?) (zero? i))
+     [:button {:type "button" :role "menuitem"
                :aria-label label :title (cond-> label shortcut (str " · " shortcut))
                :aria-current (when (= properties {:order (:order bond 1) :display (:display bond :solid)}) true)
                :on-click #(choose (fn [state] (editor/set-bond state properties)))}
@@ -261,7 +261,12 @@
         abbreviation (when atom? (:abbreviation entity))
         counted (when abbreviation (abbreviations/counted-linker document (second target)))
         selection (:selection state)
-        selected-bonds (when-not atom? (editor/selected-bond-ids state))
+        selected-edit (if atom?
+                        (when (and (selection target) (< 1 (count (editor/selected-label-atoms state))))
+                          ["Edit selected atoms…" editor/begin-atom-labels])
+                        (let [ids (editor/selected-bond-ids state)]
+                          (when (and (< 1 (count ids)) (contains? ids (second target)))
+                            ["Edit selected bonds…" editor/begin-selected-bond-edit])))
         branch (when-not atom?
                  (let [id (second target)
                        selected (m/selection-nodes document selection)]
@@ -274,43 +279,37 @@
                        stereocentre #{[:nodes stereocentre]}
                        :else #{target})
         condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
-        choose #(choose! session #{target} %1 %2)
-        inspect [:button {:type "button" :role "menuitem" :title (if abbreviation "T" "Enter")
-                           :on-click #(choose edit! true)}
-                 (cond counted "Edit counted linker…"
-                       abbreviation "Rename abbreviation…"
-                       (:element-list entity) "Edit atom list…"
-                       atom? "Edit atom…"
-                       :else "Edit bond…")]]
+        choose #(choose! session #{target} %1 %2)]
     [:<>
-     (when (and atom? (selection target) (< 1 (count (editor/selected-label-atoms state))))
-       [:button {:type "button" :role "menuitem" :title "Enter"
-                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-atom-labels)) true)}
-        "Edit selected atoms…"])
+     (when-let [[label change] selected-edit]
+       [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (not multiple?)
+                 :on-click #(choose! session nil (fn [] (swap! app-state change)) true)}
+        label])
+     [:button {:type "button" :role "menuitem" :title (if abbreviation "T" "Enter")
+               :auto-focus (not (or multiple? selected-edit)) :on-click #(choose edit! true)}
+      (cond counted "Edit counted linker…"
+            abbreviation "Rename abbreviation…"
+            (:element-list entity) "Edit atom list…"
+            atom? "Edit atom…"
+            :else "Edit bond…")]
      (when (and atom? (editor/text-sample-size document target))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-text-size-match)) false)}
         "Match text size…"])
-     (when (and (< 1 (count selected-bonds)) (contains? selected-bonds (second target)))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-selected-bond-edit)) true)}
-        "Edit selected bonds…"])
-     (when multiple? inspect)
      order-actions
      (cond
        (:ports abbreviation) nil
        atom?
        [:div.item-elements {:role "none"}
-        (for [[i [element label]] (map-indexed vector elements)]
+        (for [[element label] elements]
           ^{:key element}
           [:button {:type "button" :role "menuitem" :aria-label label :title label
                     :aria-current (when (= element (:elem entity :C)) true)
-                    :auto-focus (and (not multiple?) (zero? i))
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]
        :else (let [style! (fn [change] (choose #(swap! app-state change) false))]
                [:<>
-                [bond-types entity options previews multiple? style!]
+                [bond-types entity options previews style!]
                 (when (m/positionable-double? entity)
                   [second-stroke-positions app-state document target entity style!])]))
      (when (and atom? (nil? abbreviation) (atoms/simple-label? entity))
@@ -351,10 +350,9 @@
         "Define R-group…"])
      (when abbreviation
        [:<>
-        [:button {:type "button" :role "menuitem" :title "E" :auto-focus (and (not multiple?) (boolean (:ports abbreviation)))
+        [:button {:type "button" :role "menuitem" :title "E"
                   :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
          "Expand abbreviation"]
-        (when-not multiple? inspect)
         (when (and counted (not multiple?))
           [:button {:type "button" :role "menuitem"
                     :on-click #(choose (fn [] (swap! app-state editor/begin-atom-edit (:pos entity) true)) true)}
@@ -417,8 +415,7 @@
      (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (branch-preview! (second target) :flip-alkene)) false)}
-        "Flip alkene geometry…"])
-     (when-not (or multiple? abbreviation) inspect)]))
+        "Flip alkene geometry…"])]))
 
 (defn- item-kind [document [kind :as item]]
   (case kind

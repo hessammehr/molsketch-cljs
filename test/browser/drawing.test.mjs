@@ -13104,6 +13104,83 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   assert.deepEqual((await readFile(await smiles.path(), "utf8")).trim().split(/[.\r\n]+/), ["CC", "CC"]);
 });
 
+test("open the atom, bond and linked arrow editors directly from their short-pane menus", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 280 } });
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(63, 86);
+  await tool("Ring");
+  await click(257, 86);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([63, 86], [257, 86]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const bonds = canvas.locator("[data-bond]");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const midpoint = locator => locator.evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const targets = [["Atom", await lineEnd(canvas, 3, 1), "Edit atom"],
+    ["Bond", await midpoint(bonds.nth(9).locator("line").first()), "Edit bond"],
+    ["Arrow", await midpoint(shaft), "Edit arrow"]];
+  const entry = (menu, edit) => menu.getByRole("menuitem", { name: `${edit}…`, exact: true });
+  const directlyReachable = button => button.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const menu = el.closest("[role=menu]");
+    const clip = menu.getBoundingClientRect();
+    return el === document.activeElement && menu.scrollTop === 0 && box.top >= clip.top && box.bottom <= clip.bottom &&
+      el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  const reachable = [];
+  for (const [kind, at, edit] of targets) {
+    await page.mouse.click(...at, { button: "right" });
+    const menu = page.getByRole("menu", { name: `${kind} options`, exact: true });
+    reachable.push(await directlyReachable(entry(menu, edit)));
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+  }
+  assert.deepEqual(reachable, [true, true, true], "All three editors should open without menu scrolling");
+
+  for (const [kind, at, edit] of targets) {
+    await page.mouse.click(...at, { button: "right" });
+    const menu = page.getByRole("menu", { name: `${kind} options`, exact: true });
+    await entry(menu, edit).waitFor();
+    if (kind === "Arrow") await screenshot(page, "short-pane-arrow-context-menu.png");
+    await entry(menu, edit).click();
+    const dialog = page.getByRole("dialog", { name: edit, exact: true });
+    if (kind === "Atom") await dialog.getByRole("textbox", { name: "Atom or label" }).fill("N");
+    if (kind === "Bond") await dialog.getByRole("button", { name: "Bold", exact: true }).click();
+    if (kind === "Arrow") await selectArrowOption(dialog, "Shaft style", "Shaft styles", "Dashed");
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  }
+  const dashed = shaft.and(canvas.locator("[stroke-dasharray]"));
+  const bold = bonds.nth(9).locator('line[stroke-width="2"]');
+  await dashed.waitFor({ state: "attached" });
+  await bold.waitFor();
+  await canvas.getByText("N", { exact: true }).waitFor();
+  await page.keyboard.press("ControlOrMeta+z");
+  await dashed.waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await dashed.waitFor({ state: "attached" });
+
+  const save = format => saveChainFixture(page, tools, "short-pane-context-edit", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccncc1>>C1CCCCC1");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await dashed.waitFor({ state: "attached" });
+    await bold.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("reach reaction drawing tools and selection exports inside a short embedded pane", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const editor = page.locator(".molsketch-editor");
@@ -37906,7 +37983,7 @@ test("select and duplicate a linked route from its arrow", async t => {
   await status.getByText("Reaction step selected", { exact: true }).waitFor();
   const save = async (format, selection = false) => {
     await tools.getByLabel("File", { exact: true }).click();
-    await openFileSubmenu(tools, "Save");
+    await openFileSubmenu(tools, selection ? "Save selection" : "Save");
     const label = `Save ${selection ? "selection as " : ""}${format.toUpperCase()}`;
     const [download] = await Promise.all([page.waitForEvent("download"),
       tools.getByRole("button", { name: label, exact: true }).click()]);
