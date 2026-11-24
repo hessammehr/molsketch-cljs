@@ -2551,10 +2551,10 @@
     (when-let [button (.closest (.-target event) "button")]
       (.focus button #js {:preventScroll true}))))
 
-(defn- inline-toolbar-navigation! [event & [selector]]
+(defn- inline-toolbar-navigation! [event]
   (when-let [step ({"ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
     (let [target (.-target event)]
-      (when-let [toolbar (.closest target (or selector "[role=toolbar]"))]
+      (when-let [toolbar (.closest target "[role=toolbar], [data-format-options]")]
         (let [buttons (vec (array-seq (.querySelectorAll toolbar "button:not([disabled])")))
               index (first (keep-indexed #(when (identical? %2 target) %1) buttons))]
           (when (some? index)
@@ -2604,26 +2604,30 @@
                               (case panel :settings 126 :strokes (+ toolbar-height 40)
                                     :positions (+ toolbar-height 40) toolbar-height))))
 
-(defn- bond-drawer-navigation! [event open!]
+(defn- toggle-format-drawer! [app-state edit-key drawer & [focus?]]
+  (swap! app-state update edit-key
+         #(assoc % :panel (when (or focus? (not= (:panel %) drawer)) drawer) :focus-drawer? focus?)))
+
+(defn- inline-drawer-navigation! [event open!]
   (let [key (.-key event)
-        target (.-target event)]
-    (when (#{"ArrowDown" "ArrowUp"} key)
-      (when-let [panel (.closest target ".bond-tools")]
-        (case key
-          "ArrowDown"
-          (when-let [drawer (.getAttribute target "data-bond-drawer")]
-            (.preventDefault event)
-            (if-let [options (.querySelector panel (str "[data-bond-options=" drawer "]"))]
-              (some-> (or (.querySelector options "button[aria-pressed=true]")
-                          (.querySelector options "button"))
-                      .focus)
-              (open! (keyword drawer) true))
-            true)
-          "ArrowUp"
-          (when-let [options (.closest target "[data-bond-options]")]
-            (.preventDefault event)
-            (some-> (.querySelector panel (str "[data-bond-drawer=" (.getAttribute options "data-bond-options") "]")) .focus)
-            true))))))
+        target (.-target event)
+        form (.-currentTarget event)]
+    (case key
+      "ArrowDown"
+      (when-let [drawer (.getAttribute target "data-format-drawer")]
+        (.preventDefault event)
+        (if-let [options (.querySelector form (str "[data-format-options=" drawer "]"))]
+          (some-> (or (.querySelector options "button[aria-pressed=true]:not([disabled])")
+                      (.querySelector options "button:not([disabled])"))
+                  .focus)
+          (open! (keyword drawer) true))
+        true)
+      "ArrowUp"
+      (when-let [options (.closest target "[data-format-options]")]
+        (.preventDefault event)
+        (some-> (.querySelector form (str "[data-format-drawer=" (.getAttribute options "data-format-options") "]")) .focus)
+        true)
+      nil)))
 
 (defn- bond-editor-keys! [session change! choose-order! side? toggle-drawer! event]
   (let [key (.-key event)
@@ -2647,8 +2651,8 @@
         (do (.preventDefault event)
             (change! :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
 
-        :else (or (bond-drawer-navigation! event toggle-drawer!)
-                  (inline-toolbar-navigation! event "[role=toolbar], .bond-strokes"))))))
+        :else (or (inline-drawer-navigation! event toggle-drawer!)
+                  (inline-toolbar-navigation! event))))))
 
 (defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field]} displays]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
@@ -2688,7 +2692,7 @@
      [bond-dimension-controls session base dimensions error-field]]))
 
 (defn- bond-editor-positions [side initial-side change! focus-drawer?]
-  [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position" :data-bond-options "positions"}
+  [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position" :data-format-options "positions"}
    (for [[value label shortcut] (cond-> [[nil "Automatic placement" nil] [-1 "Left of bond" "L"]
                                        [0 "Centred on bond" "C"] [1 "Right of bond" "R"]]
                                  (= :mixed initial-side) (conj [:mixed "Restore original positions" nil]))]
@@ -2719,9 +2723,7 @@
                      [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
         change! (if ids #(swap! app-state editor/preview-selected-bonds {%1 %2})
                     #(swap! app-state editor/preview-bond %1 %2))
-        toggle! (fn [drawer & [focus?]]
-                  (swap! app-state update :bond-edit
-                         #(assoc % :panel (when (or focus? (not= (:panel %) drawer)) drawer) :focus-drawer? focus?)))
+        toggle! (partial toggle-format-drawer! app-state :bond-edit)
         choose-order! (fn [order]
                         (change! :order order)
                         (when (and (= panel :positions) (not= 2 order)) (toggle! :positions)))
@@ -2754,12 +2756,12 @@
                      :aria-pressed outline-state :on-click #(change! :wedge-outline? (not (true? outline-state)))}
             (bond-preview-icon {:order 1 :display :hollow})])
          [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles"
-                   :data-bond-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
+                   :data-format-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
           (if (#{:solid :bold} display) (tool-icons/icon :wedge)
             (bond-preview-icon {:order order :display display}))])
        (when side?
          [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
-                   :data-bond-drawer "positions" :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
+                   :data-format-drawer "positions" :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
           (case side
             nil (tool-icons/icon :double)
             :mixed (tool-icons/icon :parallel)
@@ -2772,7 +2774,7 @@
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (or (boolean error) (and ids (nil? preview)))}
         (tool-icons/icon :apply)]]
       (when (= panel :strokes)
-        [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles" :data-bond-options "strokes"}
+        [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles" :data-format-options "strokes"}
          (for [[value label] displays]
            ^{:key value}
            [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
@@ -2843,16 +2845,17 @@
        (when (:head-center fields) [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)])
        (when (:head-width fields) [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)])]])])
 
-(defn- arrow-edit-options [name options current preview-icon change!]
-  [:div.caption-controls.arrow-edit-options {:role "group" :aria-label name}
-   (for [[choice label] options]
-     ^{:key choice}
-     [:button {:type "button" :aria-label label :title label :aria-pressed (= current choice)
-               :on-click #(change! choice)}
-      (preview-icon choice)])])
+(defn- arrow-edit-options [drawer label options current preview-icon change! focus?]
+  (let [focused (when focus? (if (some #(= current (first %)) options) current (ffirst options)))]
+    [:div.caption-controls.arrow-edit-options {:role "group" :aria-label label :data-format-options (some-> drawer name)}
+     (for [[choice text] options]
+       ^{:key choice}
+       [:button {:type "button" :aria-label text :title text :aria-pressed (= current choice)
+                 :auto-focus (= focused choice) :on-click #(change! choice)}
+        (preview-icon choice)])]))
 
 (defn arrow-editor [{:keys [app-state] :as session}
-                    {:keys [id base styled preview fields panel error obstacles allow-overlap? type-options]}]
+                    {:keys [id base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]}]
   (let [state @app-state
         short? (< (second (:size state)) 240)
         document (or preview styled base)
@@ -2872,7 +2875,7 @@
                          69)
         layout (artwork-formatting-style state document [[:objects id]] width height
                                          minimum-height {:gap (when (and short? panel) 4)})
-        toggle! #(swap! app-state update-in [:arrow-edit :panel] (fn [current] (when (not= current %) %)))
+        toggle! (partial toggle-format-drawer! app-state :arrow-edit)
         change! #(swap! app-state editor/preview-arrow %1 %2)
         shaft-icon #(arrow-appearance-icon :none {:line-type %})
         head-icon #(arrow-appearance-icon :normal {:head % :head-type head-type})
@@ -2885,18 +2888,22 @@
                      (case (.-key event)
                        "Escape" (do (.preventDefault event) (finish-arrow! session false))
                        "Enter" (do (.preventDefault event) (finish-arrow! session true))
-                       (inline-toolbar-navigation! event)))}
+                       (or (inline-drawer-navigation! event toggle!)
+                           (inline-toolbar-navigation! event))))}
      [:div.inline-text-tools.arrow-edit-tools
       {:style layout :on-click #(focus-inline-button! app-state :arrow-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.arrow-edit-toolbar {:role "toolbar" :aria-label "Arrow formatting"}
        [:button {:type "button" :aria-label "Arrow style" :title "Arrow style" :aria-expanded (= panel :types)
+                 :data-format-drawer "types"
                  :disabled (not (next type-options)) :auto-focus (boolean (next type-options))
                  :on-click #(toggle! :types)}
         (arrow-appearance-icon arrow-type {})]
        [:button {:type "button" :aria-label "Shaft style" :title "Shaft style" :aria-expanded (= panel :shafts)
+                 :data-format-drawer "shafts"
                  :auto-focus (not (next type-options)) :on-click #(toggle! :shafts)}
         (shaft-icon line-type)]
        [:button {:type "button" :aria-label "Arrowhead options" :title "Arrowhead options" :aria-expanded (= panel :heads)
+                 :data-format-drawer "heads"
                  :disabled (= :retrosynthetic arrow-type) :on-click #(toggle! :heads)}
         (head-icon head)]
        (when barb?
@@ -2918,12 +2925,13 @@
                      :aria-pressed (boolean allow-overlap?) :on-click #(swap! app-state editor/toggle-arrow-overlap)}
             (tool-icons/icon :overlap)])])
       (case panel
-        :types [arrow-edit-options "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
-                #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %)]
-        :shafts [arrow-edit-options "Shaft styles" arrow-shaft-styles line-type shaft-icon #(change! :line-type %)]
-        :heads [:div.arrow-edit-head-options
-                [arrow-edit-options "Arrowhead shapes" arrowheads head head-icon #(change! :head %)]
-                [arrow-edit-options "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %)]]
+        :types [arrow-edit-options :types "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
+                #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %) focus-drawer?]
+        :shafts [arrow-edit-options :shafts "Shaft styles" arrow-shaft-styles line-type shaft-icon
+                 #(change! :line-type %) focus-drawer?]
+        :heads [:div.arrow-edit-head-options {:data-format-options "heads"}
+                [arrow-edit-options nil "Arrowhead shapes" arrowheads head head-icon #(change! :head %) focus-drawer?]
+                [arrow-edit-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]]
         :settings [arrow-editor-settings session arrow-type fields]
         nil)]]))
 
@@ -4727,7 +4735,7 @@
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
-        compact-inline? (and (some state [:text-edit :atom-edit :bond-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
+        compact-inline? (and (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]) (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])

@@ -230,8 +230,8 @@
 :where(.molsketch-editor) :is(.floating-formatting-toolbar, .bond-strokes, .arrow-edit-options) button { display: grid; place-items: center; flex: 0 0 30px; min-height: 30px; padding: 3px; }
 :where(.molsketch-editor) .bond-toolbar button { flex-basis: 27px; min-height: 27px; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[aria-expanded=true] { color: #23544e; background: #e1ece6; }
-:where(.molsketch-editor) .bond-toolbar button[data-bond-drawer] { position: relative; }
-:where(.molsketch-editor) .bond-toolbar button[data-bond-drawer]::after { content: ""; position: absolute; inset-inline-end: 2px; bottom: 6px; width: 4px; height: 4px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
+:where(.molsketch-editor) .floating-formatting-toolbar button[data-format-drawer] { position: relative; }
+:where(.molsketch-editor) .floating-formatting-toolbar button[data-format-drawer]::after { content: ""; position: absolute; inset-inline-end: 2px; bottom: 6px; width: 4px; height: 4px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
 :where(.molsketch-editor) .ring-fill-edit-toolbar button { flex-basis: 27px; }
 :where(.molsketch-editor) .ring-fill-custom { grid-template-columns: 32px minmax(0, 1fr); margin-top: 2px; }
 :where(.molsketch-editor) .ring-fill-custom .atom-error { grid-column: 1 / -1; margin: 0; }

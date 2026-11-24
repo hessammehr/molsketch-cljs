@@ -1254,7 +1254,10 @@
     (is (= 0.66 zoom))
     (is (< (abs (- 310 (+ x (/ 900 (* 2 zoom))))) 1e-8))
     (is (< (abs (- 520 (+ y (/ 740 (* 2 zoom))))) 1e-8)))
-  (is (pos? (:zoom (e/fitted-view [0 0 0 0] [30 30])))))
+  (is (pos? (:zoom (e/fitted-view [0 0 0 0] [30 30]))))
+  (let [{:keys [zoom] :as view} (e/fitted-view [10 20 250 44] [280 36])]
+    (is (< 0.5 zoom 0.6))
+    (is (= [130 32] (e/view-point view [140 18])))))
 
 (deftest changing-the-view-targets-the-artwork-now-under-the-pointer
   (let [doc (-> (assoc m/blank :nodes {1 {:pos [0 10]} 2 {:pos [20 10]}

@@ -7733,13 +7733,23 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
   await edit();
   await page.keyboard.press("ArrowRight");
   assert.equal(await focused(shaftStyle), true);
-  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
   const shafts = dialog.getByRole("group", { name: "Shaft styles", exact: true });
-  await shafts.waitFor();
+  assert.equal(await focused(shafts.getByRole("button", { name: "Solid", exact: true })), true);
   assert.ok(await keepsArrowVisible(), "shaft choices should keep the curve visible");
-  await shafts.getByRole("button", { name: "Dashed", exact: true }).click();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(shafts.getByRole("button", { name: "Dashed", exact: true })), true);
+  await page.keyboard.press("Space");
   await dashed.waitFor({ state: "attached" });
-  await selectArrowOption(dialog, "Arrow style", "Arrow types", "Reaction arrow");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(shaftStyle), true);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowDown");
+  const types = dialog.getByRole("group", { name: "Arrow types", exact: true });
+  assert.equal(await focused(types.getByRole("button", { name: "Fishhook", exact: true })), true);
+  for (let step = 0; step < 4; step++) await page.keyboard.press("ArrowLeft");
+  assert.equal(await focused(types.getByRole("button", { name: "Reaction arrow", exact: true })), true);
+  await page.keyboard.press("Space");
   await bar.getByRole("button", { name: "Flip fishhook barb", exact: true }).waitFor({ state: "detached" });
   assert.ok(await shaft.getAttribute("stroke-dasharray"), "choosing another type should retain the shaft edit");
   await screenshot(page, "floating-arrow-type-preview.png");
@@ -7762,6 +7772,116 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
     assert.equal(await bar.getByRole("button", { name: "Flip fishhook barb", exact: true }).count(), 0);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
+  }
+});
+
+test("fit and edit a two-step route in a shallow pane", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 820, height: 410 } });
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const bar = dialog.getByRole("toolbar", { name: "Arrow formatting", exact: true });
+  const compact = page.locator("[data-compact-inline-edit]");
+  const paths = canvas.locator('path[fill="none"][stroke-width]');
+  const save = format => saveChainFixture(page, tools, "shallow-linked-arrow", format);
+  await tool("Ring");
+  await click(125, 125);
+  await click(650, 125);
+  await tool("Benzene");
+  await click(390, 125);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([125, 125], [390, 125]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([390, 125], [650, 125]);
+  await paths.nth(1).waitFor({ state: "attached" });
+  const geometry = await lineGeometry(canvas);
+  const original = await paths.first().getAttribute("stroke-width");
+  const other = await paths.nth(1).getAttribute("d");
+  const sample = canvas.locator("[data-bond] line").first();
+  const screen = el => {
+    const p = new DOMPoint(el.x1.baseVal.value, el.y1.baseVal.value).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  };
+  await tool("Select");
+  await page.setViewportSize({ width: 280, height: 232 });
+  await page.mouse.move(1, 2);
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 280);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const beforeFit = await layer.getAttribute("transform");
+  await canvas.press("f");
+  await page.waitForFunction(before => document.querySelector("svg.canvas [data-canvas-layer]").getAttribute("transform") !== before, beforeFit);
+  const first = await sample.evaluate(screen);
+  const drawingBox = await layer.boundingBox();
+  const area = await canvas.boundingBox();
+  assert.ok(drawingBox.width >= 92, `the whole route should remain usable after fitting, got ${drawingBox.width}px`);
+  assert.ok(drawingBox.x >= area.x && drawingBox.x + drawingBox.width <= area.x + area.width);
+  const stationary = () => page.waitForFunction(first => {
+    const el = document.querySelector("svg.canvas [data-bond] line");
+    const p = new DOMPoint(el.x1.baseVal.value, el.y1.baseVal.value).matrixTransform(el.getScreenCTM());
+    return Math.abs(p.x - first[0]) < 0.5 && Math.abs(p.y - first[1]) < 0.5;
+  }, first);
+  const routeIsVisible = async () => {
+    const [art, controls] = await Promise.all([layer.boundingBox(), dialog.locator(".arrow-edit-tools").boundingBox()]);
+    assert.ok(controls.y + controls.height <= art.y || art.y + art.height <= controls.y,
+      "the arrow controls should leave the whole route visible");
+  };
+  const edit = async () => {
+    const target = await paths.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...target);
+    await canvas.press("Enter");
+    await bar.waitFor();
+    await compact.waitFor();
+    await stationary();
+  };
+  await edit();
+  const heads = bar.getByRole("button", { name: "Arrowhead options", exact: true });
+  await heads.focus();
+  await page.keyboard.press("ArrowDown");
+  const shapes = dialog.getByRole("group", { name: "Arrowhead shapes", exact: true });
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+  assert.equal(await focused(shapes.getByRole("button", { name: "Full", exact: true })), true);
+  for (let step = 0; step < 4; step++) await page.keyboard.press("ArrowRight");
+  const hollow = dialog.getByRole("group", { name: "Arrowhead fills", exact: true })
+    .getByRole("button", { name: "Hollow", exact: true });
+  assert.equal(await focused(hollow), true);
+  await page.keyboard.press("Space");
+  await hollow.and(dialog.locator('button[aria-pressed="true"]')).waitFor();
+  await routeIsVisible();
+  await screenshot(page, "shallow-linked-arrow-heads.png");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(heads), true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await stationary();
+
+  await edit();
+  await bar.getByRole("button", { name: "Arrow settings", exact: true }).click();
+  await dialog.getByRole("spinbutton", { name: "Line width (pt)", exact: true }).fill("1.3");
+  await canvas.locator('path[fill="none"][stroke-width="1.3"]').waitFor({ state: "attached" });
+  await routeIsVisible();
+  await bar.getByRole("button", { name: "Apply", exact: true }).click();
+  await compact.waitFor({ state: "detached" });
+  await stationary();
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  assert.equal(await paths.nth(1).getAttribute("d"), other);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await paths.first().getAttribute("stroke-width"), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.locator('path[fill="none"][stroke-width="1.3"]').waitFor({ state: "attached" });
+
+  await page.setViewportSize({ width: 820, height: 410 });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    near(Number(await paths.first().getAttribute("stroke-width")), 1.3, 0.001);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCCC1");
   }
 });
 

@@ -45,8 +45,9 @@
   {:zoom zoom :x (- x (/ width (* 2 zoom))) :y (- y (/ height (* 2 zoom)))})
 
 (defn fitted-view [[left top right bottom] [width height :as size]]
-  (let [zoom (min 5 (/ (max 1 (- width 80)) (max 40 (- right left)))
-                   (/ (max 1 (- height 80)) (max 40 (- bottom top))))]
+  (let [available #(max 1 (- % (* 2 (min 40 (/ % 5)))))
+        zoom (min 5 (/ (available width) (max 40 (- right left)))
+                   (/ (available height) (max 40 (- bottom top))))]
     (centered-view [(/ (+ left right) 2) (/ (+ top bottom) 2)] zoom size)))
 
 (defn- reveal-bounds [{:keys [x y zoom] :as view} [width height :as size] [left top right bottom :as box]]
