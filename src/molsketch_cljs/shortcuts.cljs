@@ -32,6 +32,7 @@
      ["Wedge / hashed wedge at the other end" "Shift + W / Shift + H"]
      ["Double bond left / right / centre" "L / R / C"]
      ["Fuse a six-membered ring to a bond" "9"]
+     ["Edit an individual ring’s fill with Select" "Enter over the ring"]
      ["Pick a colour with Ring fill" "Option/Alt + click"]
      ["Switch aromatic ring depiction" "M"]]]
    ["Selection and view"

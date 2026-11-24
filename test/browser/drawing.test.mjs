@@ -14361,6 +14361,129 @@ test("preview a ring’s replacement fill and clearing beneath its bonds", async
   }
 });
 
+test("recolour one fused ring from the floating toolbar", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
+  const benzene = [146, 179], pentagon = [166, 133];
+  const blue = "#E1ECF3", straw = "#F5EDD6", sage = "#E7EEE1", custom = "#DCEBE6";
+  const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  const bar = dialog.getByRole("toolbar", { name: "Ring fill", exact: true });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const clear = bar.getByRole("button", { name: "Clear fill", exact: true });
+  const centreOf = colour => fill(colour).evaluate(polygon => {
+    const points = [...polygon.points];
+    const x = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+    const y = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+    const centre = new DOMPoint(x, y).matrixTransform(polygon.getScreenCTM());
+    return [centre.x, centre.y];
+  });
+  async function editAt(colour) {
+    await page.mouse.move(...await centreOf(colour));
+    await canvas.locator("[data-ring-interior-hover]").waitFor();
+    await canvas.press("Enter");
+    await bar.waitFor();
+  }
+
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([156, 148], [156, 115]);
+  await countBonds(10);
+  await tool("Select");
+  await page.mouse.move(...await point(benzene));
+  await canvas.press("Enter");
+  await bar.getByRole("button", { name: "Clear fill", exact: true, pressed: true }).waitFor();
+  await bar.getByRole("button", { name: blue, exact: true }).click();
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  await fillColour(tools, straw);
+  await click(...pentagon);
+  await tool("Select");
+  await fill(blue).waitFor();
+  await fill(straw).waitFor();
+  const neighbour = await fill(straw).getAttribute("points");
+  const geometry = await lineGeometry(canvas);
+  await editAt(blue);
+  const target = canvas.locator("[data-ring-fill-target]");
+  assert.equal(await target.getAttribute("points"), await fill(blue).getAttribute("points"));
+  const swatch = bar.getByRole("button", { name: blue, exact: true, pressed: true });
+  assert.equal(await swatch.evaluate(item => item === document.activeElement), true);
+  assert.equal(await apply.isDisabled(), true);
+  const [panel, bounds] = await Promise.all([bar.boundingBox(), canvas.boundingBox()]);
+  assert.ok(panel.height <= 34 && panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width);
+  assert.ok(panel.y >= bounds.y && panel.y + panel.height <= bounds.y + bounds.height);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Space");
+  await fill(sage).waitFor();
+  assert.equal(await fill(blue).count(), 0);
+  assert.equal(await fill(straw).getAttribute("points"), neighbour);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await screenshot(page, "floating-ring-fill.png");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await fill(blue).waitFor();
+
+  const atBlue = await centreOf(blue);
+  await fillColour(tools, straw);
+  await page.mouse.click(...atBlue, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Ring options", exact: true });
+  await menu.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).click();
+  await fill(blue).waitFor();
+  await clear.click();
+  await fill(blue).waitFor({ state: "detached" });
+  const customButton = bar.getByRole("button", { name: "Custom colour", exact: true });
+  await customButton.click();
+  const hex = dialog.getByRole("textbox", { name: "Hex colour", exact: true });
+  await hex.fill("nope");
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await hex.press("Enter");
+  await hex.waitFor();
+  await customButton.click();
+  await hex.waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  await customButton.click();
+  await hex.fill("dcebe6");
+  await fill(custom).waitFor();
+  await hex.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await canvas.evaluate(item => item === document.activeElement), true);
+  assert.equal(await fill(straw).getAttribute("points"), neighbour);
+  await tool("Select");
+  await editAt(custom);
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await fill(blue).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fill(custom).waitFor();
+
+  await editAt(straw);
+  await clear.click();
+  await page.mouse.click(...await point([275, 225]));
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await fill(straw).count(), 0);
+  assert.equal(await canvas.evaluate(item => item === document.activeElement), true);
+  await page.keyboard.press("ControlOrMeta+z");
+  await fill(straw).waitFor();
+  const palette = await openColours(tools, "Ring fill colours");
+  await palette.getByRole("button", { name: straw, exact: true, pressed: true }).waitFor();
+  await page.keyboard.press("Escape");
+
+  const save = format => saveChainFixture(page, tools, "floating-ring-fill", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    await fill(custom).waitFor();
+    await fill(straw).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  }
+});
+
 test("pick a custom ring fill from the canvas and count only changed faces", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

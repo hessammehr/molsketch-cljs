@@ -288,18 +288,42 @@
           (preview-structure state revised "Delocalisation circle updated")))
       (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))
 
+(defn begin-ring-fill-edit [state face]
+  (let [base (document state)
+        colour (some-> (get-in base [:ring-fills face]) str/upper-case)]
+    (assoc (cancel state) :hover nil :message nil
+           :structure-preview {:base base :selection (:selection state)
+                               :ring-fill-edit {:face face :colour colour :hex colour}})))
+
+(defn preview-ring-fill [state value]
+  (let [{:keys [base] {:keys [face]} :ring-fill-edit} (:structure-preview state)
+        colour (some-> value ring-fills/hex-colour)
+        state (assoc-in state [:structure-preview :ring-fill-edit :hex] value)]
+    (if (and value (nil? colour))
+      (assoc-in state [:structure-preview :error] "Use a six-digit hex colour.")
+      (update state :structure-preview
+              (fn [draft]
+                (cond-> (-> draft (dissoc :error :preview :summary)
+                            (assoc-in [:ring-fill-edit :colour] colour))
+                  (not (ring-fills/fill-matches? base face colour))
+                  (assoc :preview (ring-fills/set-fill base face colour)
+                         :summary (if colour "Ring fill applied" "Ring fill cleared"))))))))
+
 (defn finish-structure-preview [state apply?]
-  (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap?]} (:structure-preview state)]
+  (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap? ring-fill-edit error]}
+        (:structure-preview state)]
     (cond
       (not apply?) (-> state (assoc :view (view-before-frame state :structure-preview)) (dissoc :structure-preview))
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
       (assoc (finish-structure-preview state false) :message "The drawing or selection changed. Start the edit again.")
+      (and ring-fill-edit error) state
       (and preview (or allow-overlap? (nil? resize-obstacles)))
       (cond-> (assoc (commit state preview) :message summary)
                 insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
                                  :message (str "Inserted " (name (:element insertion))))
                 removal (assoc :selection (m/expand-selection preview #{[:bonds (:bond removal)]})
                                :message "Atom removed and bonds reconnected"))
+      ring-fill-edit (finish-structure-preview state false)
       :else state)))
 
 (defn- blocked-structure-edit [state operation error]
@@ -5169,13 +5193,15 @@
    :math-edit apply-math :condense-edit apply-condensation})
 
 (defn item-edit-key [state]
-  (or (when (:stereo-edit state) :stereo-edit)
+  (or (when (get-in state [:structure-preview :ring-fill-edit]) :structure-preview)
+      (when (:stereo-edit state) :stereo-edit)
       (when (= :reflect (get-in state [:transform-edit :kind])) :transform-edit)
       (some #(when (state %) %) (keys item-edit-appliers))))
 
 (defn dismiss-item-edit [state key]
   (let [{:keys [id error fields initial pending] :as draft} (state key)]
     (cond
+      (= :structure-preview key) (finish-structure-preview state (not error))
       (#{:stereo-edit :transform-edit} key) (dissoc state key)
       (and (= :math-edit key) pending)
       (-> (assoc (dissoc state key) :tool :select :hover nil)

@@ -373,7 +373,8 @@
 
 (defn finish-structure-preview! [{:keys [app-state svg-element]} apply?]
   (swap! app-state editor/finish-structure-preview apply?)
-  (some-> @svg-element .focus))
+  (when-not (get-in @app-state [:structure-preview :ring-fill-edit])
+    (some-> @svg-element .focus)))
 
 (defn run-structure-edit! [{:keys [app-state] :as session} preview?
                            {:keys [pending-label failure-label] :as labels} operation]
@@ -1040,7 +1041,13 @@
             (do (swap! app-state editor/place-bridge) true)
             (and (= key "Enter") (= :template (:tool state)))
             (do (swap! app-state editor/place-template (insert-position session) (drawing-modifiers event)) true)
-            (= key "Enter") (do (edit-item! session) true)
+            (= key "Enter")
+            (do (if-let [face (when (and (= :select (:tool state)) (not (:symbol-hover state)))
+                                (when-let [point (editor/pointer-position state)]
+                                  (:face (editor/ring-interior-at state point (editor/hover-target state point)))))]
+                  (swap! app-state editor/begin-ring-fill-edit face)
+                  (edit-item! session))
+                true)
             (and (= lower "i") (.-shiftKey event) (not (.-altKey event)))
             (do (when-not (.-repeat event)
                   (let [document (editor/document state)
@@ -1502,7 +1509,9 @@
    (when-let [link (get-in state [:gesture :plus-drop])]
      [:g {:opacity 0.65 :data-plus-drop (name (:role link))}
       (separator-highlights document link zoom)])
-   (when-let [points (:points fill-target)]
+   (when-let [points (if-let [face (get-in state [:structure-preview :ring-fill-edit :face])]
+                      (ring-fills/points document face)
+                      (:points fill-target))]
      [:polygon {:points (drawing/points points) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                 :stroke-opacity 0.65 :fill "none" :data-ring-fill-target true}])
    (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
@@ -2899,15 +2908,57 @@
 (defn colour-chip [colour class]
   [:span.colour-chip {:aria-hidden true :class class :style {:background-color colour}}])
 
-(defn hex-colour [value]
-  (let [hex (str/upper-case (str "#" (str/replace (str/trim value) #"^#" "")))]
-    (when (ring-fills/colour? hex) hex)))
+(defn- ring-fill-editor [{:keys [app-state] :as session}
+                         {:keys [base preview error] {:keys [face colour hex custom?]} :ring-fill-edit}]
+  (let [swatches (mapv second ring-fills/palette)
+        custom-colour? (and colour (not (some #{colour} swatches)))
+        finish! (partial finish-structure-preview! session)
+        change! #(swap! app-state editor/preview-ring-fill %)
+        tools-height (if custom? (if error 97 77) 38)
+        style (artwork-formatting-style @app-state base (map #(vector :nodes %) face) 298 tools-height 38)]
+    [:form.inline-text-editor
+     {:role "dialog" :aria-label "Edit ring fill"
+      :on-submit #(do (.preventDefault %) (finish! true))
+      :on-key-down (fn [event]
+                     (.stopPropagation event)
+                     (case (.-key event)
+                       "Enter" (do (.preventDefault event) (finish! true))
+                       "Escape" (do (.preventDefault event) (finish! false))
+                       (inline-toolbar-navigation! event)))}
+     [:div.inline-text-tools.ring-fill-edit-tools
+      {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
+      [:div.caption-controls.floating-formatting-toolbar.ring-fill-edit-toolbar {:role "toolbar" :aria-label "Ring fill"}
+       (for [swatch (conj swatches nil)
+             :let [label (or swatch "Clear fill")]]
+         ^{:key label}
+         [:button {:type "button" :aria-label label :title label :aria-pressed (= colour swatch)
+                   :auto-focus (= colour swatch) :on-click #(change! swatch)}
+          [colour-chip swatch (when-not swatch "clear-colour")]])
+       [:button {:type "button" :aria-label "Custom colour" :title "Custom colour" :aria-expanded (boolean custom?)
+                 :auto-focus (boolean custom-colour?)
+                 :on-click #(swap! app-state
+                                   (fn [state]
+                                     (cond-> (update-in state [:structure-preview :ring-fill-edit :custom?] not)
+                                       (and custom? error) (editor/preview-ring-fill colour))))}
+        (if custom-colour? [colour-chip colour nil] (tool-icons/icon :more))]
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (or (nil? preview) (boolean error))}
+        (tool-icons/icon :apply)]]
+      (when custom?
+        [:div.custom-colour.ring-fill-custom
+         [:input {:type "color" :aria-label "Colour picker" :title "Choose a custom colour"
+                  :value (or colour (first swatches)) :on-input #(change! (.. % -currentTarget -value))}]
+         [:input {:type "text" :aria-label "Hex colour" :placeholder "#RRGGBB" :value (or hex "")
+                  :auto-capitalize "none" :auto-complete "off" :spell-check false :aria-invalid (boolean error)
+                  :on-change #(change! (.. % -currentTarget -value))}]
+         (when error [:small.atom-error {:role "alert"} error])])]]))
 
 (defn colour-menu [{:keys [svg-element]}
                    {:keys [label trigger class colours current recent clear? scope apply!]}]
   (r/with-let [draft (r/atom nil)]
     (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
-          hex (hex-colour value)
+          hex (ring-fills/hex-colour value)
           swatches (distinct (cond-> (vec colours)
                                (ring-fills/colour? current) (conj current)
                                recent (conj recent)
@@ -2918,7 +2969,7 @@
                     (some-> @svg-element .focus))
           submit! (fn [event]
                     (.preventDefault event)
-                    (when-let [colour (hex-colour (or @draft value))]
+                    (when-let [colour (ring-fills/hex-colour (or @draft value))]
                       (choose! event colour true)))]
       [toolbox-menu trigger class
        [:div.toolbox-popover.colour-popover {:role "group" :aria-label label}
@@ -4302,6 +4353,7 @@
                      :caption-condition (editor/caption-condition-hover state))
         caption-draft (:text-edit state)
         document (editor/document state)
+        ring-fill-edit (get-in state [:structure-preview :ring-fill-edit])
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
@@ -4310,7 +4362,7 @@
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
-        fill-target (editor/ring-fill-target state)
+        fill-target (when-not ring-fill-edit (editor/ring-fill-target state))
         state (assoc state :ring-fill-target fill-target)
         fill-document (when-let [face (when-not (editor/ring-fill-sampling? state) (:face fill-target))]
                         (let [colour (editor/ring-fill-colour state)]
@@ -4342,7 +4394,7 @@
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (:structure-search state) [search-panel/panel session (:structure-search state)]
        spacing [spacing-controls session spacing]
-       (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
+       (and (:structure-preview state) (not ring-fill-edit)) [structure-preview-controls session (:structure-preview state)]
        destination-choice [reaction-panel/destination-panel destination-choice (:error reaction)
                            (fn [destination]
                              (swap! app-state editor/finish-reaction-destination destination)
@@ -4402,8 +4454,8 @@
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
-                    :style (when (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit :text-edit :math-edit
-                                             :condense-edit :stereo-edit])
+                    :style (when (or ring-fill-edit (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
+                                                                :text-edit :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-context-menu #(if (:structure-search @app-state) (.preventDefault %)
@@ -4530,7 +4582,7 @@
                                        (when-not before?
                                          (cond insertion [:nodes (:atom insertion)]
                                                removal [:bonds (:bond removal)]))))
-                              (or (get-in state [:structure-preview :circle-edit])
+                              (or ring-fill-edit (get-in state [:structure-preview :circle-edit])
                                   (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
                       fill-target])
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
@@ -4559,6 +4611,7 @@
       (when stereo [stereo-editor session stereo (stereo-editor-layout state stereo)])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
+      (when ring-fill-edit [ring-fill-editor session (:structure-preview state)])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when-let [draft (:transform-edit state)]
@@ -4663,9 +4716,9 @@
              (get-in state [:gesture :drag-hint])
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
              (when-let [{:keys [preview summary pending-label layout-scheme]} (:structure-preview state)]
-               (if layout-scheme
-                 (if preview "Enter applies · Esc cancels" "Esc closes the layout preview")
-                 (if preview summary pending-label)))
+               (cond ring-fill-edit "Choose a fill · Enter applies · Esc cancels"
+                     layout-scheme (if preview "Enter applies · Esc cancels" "Esc closes the layout preview")
+                     :else (if preview summary pending-label)))
              (when (get-in state [:gesture :connect-to])
                (if (= :chain (get-in state [:gesture :mode]))
                  "Release to join · Shift flips · Alt allows overlap · Esc cancels"
@@ -4683,7 +4736,7 @@
                  "Typesetting formula…"
                  "Enter applies · Shift+Enter adds a line · Esc cancels"))
              (when (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
-               "Click to select the molecule · Drag to move it")
+               "Drag to move · Enter edits ring fill")
              (tool-hint state))]
         (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
           [:button.review-aromatic {:type "button" :on-click #(review-aromatic! session)}

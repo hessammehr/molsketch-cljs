@@ -578,6 +578,9 @@
                 [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
                           :on-click #(do (close! session) (aromatic! ring))}
                  "Switch aromatic depiction"])
+              [:button {:type "button" :role "menuitem" :title "Enter over the ring"
+                        :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-ring-fill-edit ring)) true)}
+               "Edit ring fill…"]
               [molecule-actions session document [:nodes (first ring)] clean! properties!
                (not (or chair-bond aromatic-option?))]]
        :bracket [bracket-actions session target repeat? (not multiple?)]

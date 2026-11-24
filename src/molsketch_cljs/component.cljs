@@ -166,14 +166,17 @@
 
 (defn listen-for-edit-dismissal! [{:keys [app-state svg-element]}]
   (let [dismiss (fn [event]
-                  (when (and (= 0 (.-button event)) @svg-element)
+                  (when-let [canvas (when (= 0 (.-button event)) @svg-element)]
                     (when-let [key (editor/item-edit-key @app-state)]
                       (let [target (.-target event)
                             form (when (instance? js/Element target)
                                    (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
-                            root (.closest @svg-element ".molsketch-editor")]
+                            root (.closest canvas ".molsketch-editor")]
                         (when-not (and form root (.contains root form))
-                          (swap! app-state editor/dismiss-item-edit key))))))]
+                          (swap! app-state editor/dismiss-item-edit key)
+                          (when (and (= :structure-preview key) (identical? target (.-parentElement canvas)))
+                            (.preventDefault event)
+                            (.focus canvas #js {:preventScroll true})))))))]
     (.addEventListener js/document "pointerdown" dismiss true)
     #(.removeEventListener js/document "pointerdown" dismiss true)))
 

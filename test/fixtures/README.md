@@ -86,6 +86,8 @@ The CTfile repeat sheet starts from independently assembled V2000 and V3000 reco
 
 The pastel ring-fill sheet records all six approved swatches on benzene, a coloured 18-membered crown ether, and individually filled faces of quinoline. It captures layering under bond strokes, atom labels, and delocalisation circles. Focused tests cover face selection in spiro systems, history, motion, topology changes, and EMF paths. The synthetic closed-curve CDXML control checks a straight-sided fill with implicit closing and identifies its owner when two pages share atom coordinates.
 
+The floating ring-fill fixture records a custom colour on one indane face and the original pastel on its neighbour. The ChemDraw 18 SVG shows both curves behind the shared bond. ChemDraw's native files retain both exact colours, and its SVG renderer differs by at most one level per RGB channel.
+
 The aldehyde sheet checks two orientations of lactaldehyde alongside propanal and benzaldehyde. The specimen uses an upright formyl carbonyl and an angled backbone. All four preserve the outer carbonyl join and their chemical identities.
 
 The branched alkene sheet checks automatic stroke placement and explicit centring across E/Z geometries. The alkyl-chain fixture compares its continuous zigzag backbone and inset stroke against an independent ChemDraw SVG. The acyclic geometry sheet covers zero to four substituents. The angle matrix also checks axial continuity, separation, reflection, and endpoint reversal across 1,369 layouts. The private native SVG supplies 15 independent offset examples and 36 centred carbonyl controls.

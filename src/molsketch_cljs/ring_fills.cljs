@@ -12,6 +12,10 @@
 (defn colour? [value]
   (and (string? value) (boolean (re-matches #"(?i)#[0-9a-f]{6}" value))))
 
+(defn hex-colour [value]
+  (let [hex (str/upper-case (str "#" (str/replace (str/trim value) #"^#" "")))]
+    (when (colour? hex) hex)))
+
 (defn boundary [ids]
   (when (and (vector? ids) (>= (count ids) 3) (every? some? ids) (apply distinct? ids))
     (aromatic/simple-cycle (aromatic/edges ids))))
