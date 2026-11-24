@@ -321,6 +321,39 @@
           (is (= "Cool down." (:text changed-value)))
           (is (nil? (:auto-wrap? changed-value))))))))
 
+(deftest a-diagonal-condition-lane-clears-the-outside-corner-of-a-tall-caption
+  (let [caption {:kind :text :text "20 °C" :text-anchor "middle"}
+        note {:kind :text :pos [-30 -57] :text (str/join "\n" (repeat 14 "Note"))}]
+    (doseq [[from to] [[[0 0] [60 60]] [[60 60] [0 0]]]
+            :let [arrow {:kind :arrow :from from :to to}
+                  clear (assoc-in m/blank [:objects 1] arrow)
+                  document (assoc-in clear [:objects 2] note)
+                  original (geometry/place-condition clear 1 :above caption nil)
+                  placed (geometry/place-condition document 1 :above caption nil)]]
+      (is (< (v/distance (:pos original) (:pos placed)) 1e-8)))))
+
+(deftest following-a-shaft-checks-the-ink-within-a-molecular-box
+  (let [arrow {:kind :arrow :from [30 80] :to [70 80]}
+        caption {:kind :text :pos [50 74] :text "rt" :text-anchor "middle"}
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [35 95]} 2 {:pos [110 95]} 3 {:pos [110 18]}
+                                4 {:pos [65 18]} 5 {:pos [65 61] :elem :O}}
+                        :objects {10 arrow 11 caption})
+                 (connected 6 [[1 2] [2 3] [3 4] [4 5]]))
+        [document] (reactions/save-scheme base nil [{:arrows [10] :above [{:object 11}]}])
+        moved (geometry/update-arrow document 10 (assoc arrow :from [45 70] :to [85 70]) true)
+        label-box (drawing/bounds document [5] [])
+        unadjusted-box (drawing/bounds (assoc-in document [:objects 11 :pos] [65 64]) [] [11])
+        condition-box (drawing/bounds moved [] [11])
+        [_ _ _ bottom] condition-box]
+    (is (v/boxes-intersect? label-box unadjusted-box))
+    (is (not (v/boxes-intersect? label-box condition-box)))
+    (is (not-any? #(drawing/ink-contact? {:box condition-box} %)
+                  (mapcat #(drawing/bond-paint-regions moved %) (keys (:bonds moved)))))
+    (is (< 0 (- 70 bottom) 14.4))
+    (is (= (:nodes document) (:nodes moved)))
+    (is (= (:schemes document) (:schemes moved)))))
+
 (deftest an-automatic-condition-does-not-break-a-single-temperature-across-lines
   (let [panel (fn [from to] (assoc (shapes/from-corners :rectangle from to) :filled? true))
         document (assoc m/blank :objects {1 {:kind :arrow :from [0 0] :to [31 0]}

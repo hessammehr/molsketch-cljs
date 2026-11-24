@@ -301,24 +301,33 @@
   (v/points-box (or (typography/caption-corners style caption (:runs caption [{:text (:text caption)}]) position)
                     (typography/caption-corners style caption [{:text "Ag"}] position))))
 
+(defn- box-offset-range [bounds [l t r b] center direction]
+  ;; Expand the obstacle by the caption footprint, then clip its actual lane.
+  (let [expanded (mapv - bounds [r b l t])
+        height (v/inner-product direction (v/displacement center (v/box-center expanded)))
+        radius (box-radius expanded direction)
+        near (- height radius)
+        span (* 2 radius)
+        from (v/translate center (v/scale direction near))
+        to (v/translate from (v/scale direction span))]
+    (when-let [interval (v/segment-box-interval from to expanded)]
+      (mapv #(+ near (* span %)) interval))))
+
 (defn- condition-offset [{:keys [origin axis normal] :as frame} side regions box center gap]
   (let [outward (v/scale normal side)
         height (v/inner-product outward (v/displacement origin center))
-        along-radius (box-radius box axis)
         across-radius (box-radius box outward)
         footprint (v/offset-box (padded-box box gap) (v/invert (v/box-center box)))
+        paint-gap (box-radius footprint axis)
         obstacles (for [{bounds :box :keys [contours]} regions
-                        :let [offset (v/displacement center (v/box-center bounds))
-                              paint-gap (if contours (box-radius footprint axis) (+ along-radius gap))]
-                        :when (< (abs (v/inner-product axis offset)) (+ paint-gap (box-radius bounds axis)))]
-                    (if contours
-                      (map #(mapv + [height height] %) (polygon/offset-ranges-along contours footprint center outward))
-                      (let [across (+ height (v/inner-product outward offset))
-                            radius (box-radius bounds outward)
-                            pad (+ across-radius gap)]
-                        [[(- across radius pad) (+ across radius pad)]])))
+                        :let [offset (v/displacement center (v/box-center bounds))]
+                        :when (< (abs (v/inner-product axis offset)) (+ paint-gap (box-radius bounds axis)))
+                        interval (if contours
+                                   (polygon/offset-ranges-along contours footprint center outward)
+                                   (when-let [hit (box-offset-range bounds footprint center outward)] [hit]))]
+                    (mapv + [height height] interval))
         minimum (max height (+ (shaft-edge frame side) gap across-radius))
-        distance (open-condition-row minimum (mapcat identity obstacles))]
+        distance (open-condition-row minimum obstacles)]
     (v/scale outward (- distance height))))
 
 (defn- condition-row [document arrow-id role excluded moving-atoms]
@@ -965,7 +974,16 @@
                          layout (fn [frame box obstacles]
                                   {:frame frame :box box :obstacles obstacles
                                    :side (:side (projected-box frame box))})
-                         fitted (fit-followed-caption (layout old-frame old previous) (layout frame box current) style entry)
+                         former (layout old-frame old previous)
+                         proposed (layout frame box current)
+                         ;; A caption can sit inside a molecular box without touching the drawing.
+                         ;; Compare the ink on both sides before allowing a new overlap.
+                         detailed? (some #(and (:atoms %) (v/boxes-intersect? box (:box %))) current)
+                         unit (:bond-length style)
+                         fitted (if detailed?
+                                  (fit-followed-caption (detailed-condition-row before former unit)
+                                                        (detailed-condition-row document proposed unit) style entry)
+                                  (fit-followed-caption former proposed style entry))
                          changed? (not= entry fitted)]
                      {:document (cond-> document changed? (assoc-in item fitted))
                       :previous (conj previous {:box old})

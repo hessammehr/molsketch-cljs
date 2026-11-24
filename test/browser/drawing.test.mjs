@@ -38688,6 +38688,71 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   }
 });
 
+test("place a condition on a diagonal arrow beside a tall caption without jumping outward", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "diagonal-condition", format);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const endpoints = () => shaft.evaluate(path => [0, path.getTotalLength()].map(distance => {
+    const p = path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const gap = async ({ x, y, width, height }) => {
+    const [[u, v], [p, q]] = await endpoints();
+    const length = Math.hypot(p - u, q - v);
+    return Math.min(...[[x, y], [x + width, y], [x, y + height], [x + width, y + height]]
+      .map(([a, b]) => ((q - v) * (a - u) - (p - u) * (b - v)) / length));
+  };
+  const note = Array(13).fill("Note").join("\n");
+  await tool("Arrow");
+  await drag([360, 330], [510, 480]);
+  await tool("Text");
+  await click(289, 181);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  await field.fill(note);
+  await field.press("ControlOrMeta+Enter");
+  const tall = canvas.locator("text").filter({ hasText: /Note.*Note/s });
+  await tall.waitFor();
+  const tallBefore = await tall.boundingBox();
+  const arrowBefore = await shaft.getAttribute("d");
+  await tool("Select");
+  const [from, to] = await endpoints();
+  await page.mouse.click(...from.map((n, i) => (n + to[i]) / 2));
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const label = canvas.getByText("20 °C", { exact: true });
+  await condition.fill("20 °C");
+  const guide = canvas.locator("[data-caption-placement-preview]");
+  await guide.waitFor({ state: "attached" });
+  assert.equal(await condition.textContent(), "20 °C");
+  assert.equal(await label.count(), 0, "Only the input paints the draft condition");
+  const planned = await gap(await guide.boundingBox());
+  assert.ok(planned > 4 && planned < 24, `Expected a close diagonal preview, saw ${planned} px`);
+  await condition.press("Enter");
+  await condition.waitFor({ state: "detached" });
+  await label.waitFor();
+  assert.equal(await label.count(), 1);
+  const placed = await gap(await label.boundingBox());
+  assert.ok(placed > 1 && placed < 24, `Expected a close diagonal caption, saw ${placed} px`);
+  assert.deepEqual(await tall.boundingBox(), tallBefore);
+  assert.equal(await shaft.getAttribute("d"), arrowBefore);
+  await screenshot(page, "diagonal-temperature-clearance.png");
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+  near(await gap(await label.boundingBox()), placed, 0.1);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    const scale = await shaft.evaluate(path => path.getScreenCTM().a);
+    near((await gap(await label.boundingBox())) / scale, placed / 2.5, 0.3);
+  }
+});
+
 test("keep a temperature together when a reaction condition cannot fit the nearby gap", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const save = format => saveChainFixture(page, tools, "unbroken-temperature", format);
