@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.transfer :as transfer]
+            [molsketch-cljs.util :as v]
             [molsketch-cljs.emf-test :refer [records]]
             ["fs" :as fs]))
 
@@ -24,6 +25,29 @@
 
 (defn printed-mark [document]
   (drawing/delocalized-shape document (-> document m/current-aromatic first :systems first)))
+
+(deftest circle-placement-finds-clear-space-in-an-uneven-face
+  (let [regular (mapv #(v/rotate-degrees [14.4 0] %) (range 0 360 60))
+        squeezed (assoc regular 3 [-3.6 0])
+        placement #(aromatic/circle %1 4.15 2 %2 %3 [0.53 0.36])
+        {centre :center radius :radius} (placement squeezed [] nil)
+        turn #(v/translate [20 65] (v/rotate-degrees % 27))
+        rotated (placement (mapv turn squeezed) [] nil)
+        box [[-8 -1] [-4 1]]
+        labelled (placement regular [box] nil)
+        requested (placement squeezed [] 4.5)]
+    (is (= (aromatic/center regular) (:center (placement regular [] nil))))
+    (is (< 3 radius 6.6))
+    (is (> (v/distance centre (aromatic/center squeezed)) 1))
+    (is (v/inside-polygon? (aromatic/paired squeezed) centre))
+    (doseq [[a b] (aromatic/paired squeezed)]
+      (is (>= (v/distance-line-section a b centre) (- (+ radius 4.15) 1e-8))))
+    (is (< (v/distance (turn centre) (:center rotated)) 1e-8))
+    (is (< (abs (- radius (:radius rotated))) 1e-8))
+    (is (> (first (:center labelled)) 1))
+    (is (>= (aromatic/box-distance (:center labelled) box) (+ (:radius labelled) 2)))
+    (is (= 4.5 (:radius requested)))
+    (is (nil? (placement regular [[[-18 -18] [18 18]]] nil)))))
 
 (deftest benzene-switches-appearance-while-keeping-its-chemical-graph
   (async done

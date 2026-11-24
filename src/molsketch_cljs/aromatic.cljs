@@ -87,11 +87,28 @@
 
 (defn circle [points inset label-gap boxes preferred-radius [proportion minimum-proportion]]
   (when-let [inward (normals points)]
-    (let [center (center points)
-          clearance (apply min (map #(v/inner-product %1 (v/displacement %2 center)) inward points))
-          ;; Native circles carry their own radius. Reserve space around both
-          ;; authored and imported strokes as ring coordinates are edited.
-          ring-radius (if preferred-radius (min preferred-radius (- clearance label-gap))
-                          (min (- clearance inset) (* proportion clearance)))
-          radius (reduce (fn [r box] (min r (- (box-distance center box) label-gap))) ring-radius boxes)]
-      (when (> radius (* minimum-proportion clearance)) {:center center :radius radius}))))
+    (let [centroid (center points)
+          fit (fn [point preferred]
+                (let [clearance (apply min (map #(v/inner-product %1 (v/displacement %2 point)) inward points))
+                      ;; Reserve space even when imported artwork supplies its own radius.
+                      ring-radius (if preferred (min preferred (- clearance label-gap))
+                                      (min (- clearance inset) (* proportion clearance)))
+                      radius (reduce (fn [r box] (min r (- (box-distance point box) label-gap))) ring-radius boxes)]
+                  (when (> radius (max 0 (* minimum-proportion clearance)))
+                    {:center point :radius radius})))
+          full-size? (fn [mark]
+                       (and mark (or (nil? preferred-radius) (>= (:radius mark) (- preferred-radius 0.001)))))
+          centred (fit centroid preferred-radius)]
+      ;; Preserve the centre of an otherwise clear face when a saved radius is clipped.
+      (if (or (full-size? centred) (and centred (fit centroid nil)))
+        centred
+        ;; A local edit can crowd the centroid of just one fused face.
+        ;; Search nearby in the face's own frame and check every candidate
+        ;; against the same ring edges and labels as the original centre.
+        (let [[a b] (apply max-key #(apply v/distance %) (paired points))
+              step (v/normalize (v/displacement a b) (* 0.08 (mean-edge-length points)))
+              positions (for [distance [1 2 3 4] angle (range 0 360 15)]
+                          (v/translate centroid (v/rotate-degrees (v/scale step distance) angle)))
+              alternative (first (sort-by (fn [{:keys [center radius]}] [(- radius) (v/distance centroid center)])
+                                            (keep #(fit % preferred-radius) positions)))]
+          (if (full-size? alternative) alternative (or centred alternative)))))))

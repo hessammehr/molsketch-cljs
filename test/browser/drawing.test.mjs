@@ -20789,6 +20789,82 @@ test("review and restore both rings of a ChemDraw aromatic system", async t => {
   }
 });
 
+test("retain both aromatic circles when reshaping one face of a fused ring", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const centre = [480, 300];
+  await tool("Benzene");
+  await click(...centre);
+  await countBonds(6);
+  await click(507, 316);
+  await countBonds(11);
+  await tool("Select");
+  await page.mouse.move(...await point(centre));
+  await canvas.press("m");
+  const circles = canvas.locator("[data-delocalized] circle");
+  await circles.nth(1).waitFor();
+  const geometry = () => circles.evaluateAll(marks => marks.map(circle => [
+    circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value,
+  ]).sort(([a], [b]) => a - b));
+  const before = await geometry();
+  const beforeBonds = await lineGeometry(canvas);
+  const status = page.getByRole("status");
+  await page.keyboard.down("Alt");
+  await drag([444, 300], [471, 300]);
+  await page.keyboard.up("Alt");
+  await countBonds(11);
+  const after = await geometry();
+  assert.equal(after.length, 2, "One reshaped face should not switch the entire system back to double strokes");
+  assert.deepEqual(after[1], before[1], "The other face keeps its circle");
+  assert.ok(after[0][0] > before[0][0] + 2, "The left circle moves off its face centroid to clear the bond");
+  assert.ok(after[0][2] > 3 && after[0][2] < before[0][2]);
+  const adjustedBonds = await lineGeometry(canvas);
+  assert.notDeepEqual(adjustedBonds, beforeBonds);
+  for (const [x, y, radius] of after) {
+    const clearances = adjustedBonds.map(([a, b, c, d]) => {
+      const dx = c - a, dy = d - b;
+      const t = Math.min(1, Math.max(0, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy)));
+      return Math.hypot(x - a - t * dx, y - b - t * dy);
+    });
+    assert.ok(Math.min(...clearances) > radius + 0.91);
+  }
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  assert.deepEqual(await lineGeometry(canvas), beforeBonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), after);
+  assert.deepEqual(await lineGeometry(canvas), adjustedBonds);
+  await click(725, 490);
+  await canvas.press("f");
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a > 3);
+  await screenshot(page, "refitted-aromatic-circle.png");
+
+  const save = format => saveChainFixture(page, tools, "refitted-aromatic-circle", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    await circles.nth(1).waitFor();
+    const reopened = await geometry();
+    reopened.forEach((circle, i) => circle.forEach((value, axis) => near(value, after[i][axis], 0.0001)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
+  }
+  const leftCircle = await circles.evaluateAll(marks => {
+    const left = marks.reduce((a, b) => a.cx.baseVal.value < b.cx.baseVal.value ? a : b);
+    const p = new DOMPoint(left.cx.baseVal.value, left.cy.baseVal.value).matrixTransform(left.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...leftCircle, { button: "right" });
+  await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
+  const inspector = page.getByRole("region", { name: "Delocalisation circle preview" });
+  await inspector.getByRole("spinbutton", { name: "Radius (pt)" }).fill((after[0][2] - 0.1).toFixed(3));
+  await inspector.getByRole("button", { name: "Apply", exact: true }).and(inspector.locator("button:enabled")).waitFor();
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
 test("adjust a single aromatic circle on a fused system from the ring menu", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const centre = [480, 300];
