@@ -393,8 +393,8 @@
    "rotate-branch" [:bond :fixed :angle :allow-overlap]
    "reflect-branch" [:bond :fixed :allow-overlap]
    "resize-bond" [:bond :fixed :length]
-   "insert-bond-atom" [:bond :element :fixed :bend :id]
-   "remove-linker" [:atom :fixed :id]
+   "insert-bond-atom" [:bond :element :fixed :bend :id :allow-overlap]
+   "remove-linker" [:atom :fixed :id :allow-overlap]
    "flip-alkene" [:bond :fixed :allow-overlap]
    "transform" [:items :at :angle :factor :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
@@ -583,13 +583,13 @@
                                element (choice (:element command "C") (set arrange/insertion-elements) "inserted element")
                                fixed (when-let [endpoint (:fixed command)] (reference context :nodes endpoint))
                                bend (when-let [bend (:bend command)] (choice bend #{:left :right} "bend"))
-                               {:keys [document atom]} (arrange/insert-atom-into-bond document bond {:element element :fixed fixed :bend bend})]
-                           (-> context (assoc :document document :selection #{[:nodes atom]})
+                               {:keys [document atom ring-size]} (arrange/insert-atom-into-bond document bond {:element element :fixed fixed :bend bend})]
+                           (-> context (assoc :document document :selection #{[:nodes atom]} :ring-resize? (some? ring-size))
                                (bind-id id :nodes atom)))
       "remove-linker" (let [atom (reference context :nodes (:atom command))
                             fixed (when-let [endpoint (:fixed command)] (reference context :nodes endpoint))
-                            {:keys [document bond]} (arrange/remove-linker document atom fixed)]
-                        (-> context (assoc :document document :selection #{[:bonds bond]})
+                            {:keys [document bond ring-size]} (arrange/remove-linker document atom fixed)]
+                        (-> context (assoc :document document :selection #{[:bonds bond]} :ring-resize? (some? ring-size))
                             (bind-id id :bonds bond)))
       "draw-as-chair" (-> (chemistry/draw-as-chair document (reference context :bonds id))
                           (.then #(assoc context :document %)))
@@ -1168,7 +1168,15 @@
                                                                        previous document
                                                                        {:require-bond-clearance? (#{"set-atom" "set-atom-labels" "replace-group"} (:op command))})
                                                              document (reaction-geometry/follow-edited-participants reaction-base document)]
-                                                         (cond-> (assoc result :document document)
+                                                         (when (:ring-resize? result)
+                                                           (let [allow? (:allow-overlap command false)]
+                                                             (require! (boolean? allow?) "allow-overlap must be true or false")
+                                                             (when-not allow?
+                                                               (when-let [obstacle (arrange/branch-obstruction
+                                                                                    (arrange/ring-resize-obstacles previous document))]
+                                                                 (throw (ex-info (str "Ring resize would overlap " obstacle ". Set allow-overlap to true to proceed.")
+                                                                                 {:feature :ring-resize-clearance}))))))
+                                                         (cond-> (assoc (dissoc result :ring-resize?) :document document)
                                                            bonds-changed?
                                                            (update :selection #(m/expand-selection document %))))))
                                               (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))

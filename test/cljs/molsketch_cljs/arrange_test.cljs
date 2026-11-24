@@ -262,6 +262,32 @@
     (is (nil? (arrange/linker-site (assoc-in document [:objects 30]
                                           {:kind :arrow :anchors {:from {:item [:nodes atom]}}}) atom)))))
 
+(deftest a-ring-resize-checks-new-label-ink-and-foreground-layers
+  (let [{:keys [document bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        {expanded :document inserted :atom} (arrange/insert-atom-into-bond document (first bonds) {:element :O})
+        [x y] (get-in expanded [:nodes inserted :pos])
+        panel-id (m/next-id expanded)
+        tiny-panel (assoc (shapes/from-corners :rectangle [(- x 2) (- y 2)] [(+ x 2) (+ y 2)]) :filled? true)
+        foreground #(assoc-in % [:objects panel-id] tiny-panel)
+        backdrop #(assoc-in % [:objects panel-id] (assoc tiny-panel :layer -1))
+        foreground-result (arrange/ring-resize-obstacles (foreground document) (foreground expanded))
+        water-id (inc panel-id)
+        water #(assoc-in % [:nodes water-id] {:pos [x y] :elem :O})
+        label-result (arrange/ring-resize-obstacles (water document) (water expanded))]
+    (is (= #{panel-id} (:objects foreground-result)))
+    (is (= #{water-id} (:nodes label-result)))
+    (is (nil? (arrange/ring-resize-obstacles (backdrop document) (backdrop expanded))))))
+
+(deftest a-contracted-ring-checks-a-new-chord-between-stationary-atoms
+  (let [panel {:layer 0 :filled? true}
+        document (-> m/blank
+                     (assoc :nodes {1 {:pos [107 100]} 2 {:pos [123 100]} 3 {:pos [115 112]}})
+                     (m/connect 1 3) (m/connect 3 2)
+                     (assoc-in [:objects 8] (merge (shapes/from-corners :rectangle [114 99] [116 101]) panel)))
+        contracted (-> document (m/delete-selection #{[:nodes 3]}) (m/connect 1 2))]
+    (is (= (:nodes contracted) (dissoc (:nodes document) 3)))
+    (is (= #{8} (:objects (arrange/ring-resize-obstacles document contracted))))))
+
 (deftest contracting-a-ring-keeps-the-old-chord-midpoint-and-fill
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         [a b] (m/ends (get-in document [:bonds (first bonds)]))

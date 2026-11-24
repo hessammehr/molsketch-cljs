@@ -4370,6 +4370,101 @@ test("expand a filled cyclohexanone to a substituted lactone from a ring bond", 
   }
 });
 
+test("highlight a foreground panel that would cover an expanded ring", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(420, 300);
+  await countBonds(6);
+  await tool("Select");
+  const status = page.getByRole("status");
+  const preview = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  const apply = preview.getByRole("button", { name: "Insert", exact: true });
+  const oxygen = canvas.getByText("O", { exact: true });
+  const edge = { x: 420, y: 331 };
+  const insert = async () => {
+    await canvas.click({ button: "right", position: edge });
+    await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+    await canvas.press("o");
+    await oxygen.waitFor();
+  };
+  await insert();
+  const field = await oxygen.boundingBox();
+  const canvasBox = await canvas.boundingBox();
+  const obstructionPoint = [field.x + field.width / 2 - canvasBox.x, field.y + field.height / 2 - canvasBox.y];
+  await canvas.press("Escape");
+  await countBonds(6);
+  const panel = await dropTemplatePanel(page, canvas, await point(obstructionPoint), 8, 4, false);
+  const before = await lineGeometry(canvas);
+  const save = format => saveChainFixture(page, tools, "ring-resize-background-panel", format);
+  const start = (await saveChainFixture(page, tools, "ring-resize-foreground-start", "cdx")).buffer;
+  await saveChainFixture(page, tools, "ring-resize-foreground-start", "svg");
+  await insert();
+  assert.equal(await apply.isEnabled(), false, "A new collision must stop an accidental insertion");
+  const obstruction = canvas.locator("[data-ring-resize-artwork]");
+  await obstruction.waitFor();
+  await status.getByText("Ring resize would overlap foreground artwork", { exact: true }).waitFor();
+  await screenshot(page, "ring-resize-foreground-preview.png");
+  await canvas.press("Enter");
+  assert.equal(await preview.isVisible(), true);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await countBonds(6);
+  await obstruction.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await obstruction.waitFor();
+  const allow = preview.getByRole("button", { name: "Allow overlap", exact: true });
+  await allow.click();
+  await preview.getByRole("button", { name: "Allow overlap", exact: true, pressed: true }).waitFor();
+  assert.equal(await apply.isEnabled(), true);
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(7);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual((await save("cdx")).buffer, start);
+
+  await canvas.click({ position: edge });
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const [, bond] = snapshot.selection.find(([kind]) => kind === "bonds");
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "insert-bond-atom", bond, element: "O" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByText(/Ring resize would overlap foreground artwork/).waitFor();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await panel.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await insert();
+  assert.equal(await obstruction.count(), 0);
+  assert.equal(await apply.isEnabled(), true);
+  await canvas.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  await countBonds(7);
+  const geometry = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await click(850, 490);
+  await screenshot(page, "ring-resize-background-panel.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    await oxygen.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCOCC1");
+  }
+});
+
 test("contract a filled seven-membered lactone and keep its nearby wedge", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");

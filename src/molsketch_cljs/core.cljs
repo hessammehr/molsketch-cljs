@@ -4032,7 +4032,7 @@
 
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
-                                          atom-labels circle-edit error hint]}]
+                                          atom-labels circle-edit error hint resize-obstacles allow-overlap?]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
@@ -4066,8 +4066,14 @@
     (when (some? inspection-aromatic)
       [:button {:type "button" :aria-pressed (boolean inspecting?)
                 :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
+    (when resize-obstacles
+      [:button {:type "button" :aria-pressed (boolean allow-overlap?)
+                :on-click #(do (swap! app-state update-in [:structure-preview :allow-overlap?] not)
+                               (some-> @svg-element .focus))}
+       "Allow overlap"])
     [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
-    [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter" :disabled (nil? preview)} apply-label]]
+    [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter"
+              :disabled (or (nil? preview) (and resize-obstacles (not allow-overlap?)))} apply-label]]
    (when (and error (not (or atom-labels circle-edit))) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
@@ -4326,6 +4332,9 @@
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
                      (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])
+          (when-let [obstacles (when-not (get-in state [:structure-preview :before?])
+                                 (get-in state [:structure-preview :resize-obstacles]))]
+            (obstruction-overlay document obstacles :data-ring-resize-label :data-ring-resize-artwork zoom))
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]
       (when arrow-placement

@@ -287,12 +287,13 @@
       (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))
 
 (defn finish-structure-preview [state apply?]
-  (let [{:keys [base selection preview summary insertion removal]} (:structure-preview state)]
+  (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap?]} (:structure-preview state)]
     (cond
       (not apply?) (-> state (assoc :view (view-before-frame state :structure-preview)) (dissoc :structure-preview))
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
       (assoc (finish-structure-preview state false) :message "The drawing or selection changed. Start the edit again.")
-      preview (cond-> (assoc (commit state preview) :message summary)
+      (and preview (or allow-overlap? (nil? resize-obstacles)))
+      (cond-> (assoc (commit state preview) :message summary)
                 insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
                                  :message (str "Inserted " (name (:element insertion))))
                 removal (assoc :selection (m/expand-selection preview #{[:bonds (:bond removal)]})
@@ -304,7 +305,8 @@
     (if (or ring-size (= :mechanism-clearance feature))
       (-> state
           (update-in [:structure-preview operation] merge (select-keys details [:ring-size :fixed :bend]))
-          (update :structure-preview assoc :before? true :preview nil :pending-label (ex-message error)))
+          (update :structure-preview #(-> % (dissoc :resize-obstacles :allow-overlap?)
+                                          (assoc :before? true :preview nil :pending-label (ex-message error)))))
       (throw error))))
 
 (defn- ring-resize-summary [{:keys [ring-size shared-edge shared-edges shared-atom shared-atoms]} action]
@@ -319,6 +321,14 @@
            shared-atom "Shared atom stays fixed"
            :else (str "Click " action " or press Enter")))))
 
+(defn- preview-resize [state document summary ring-size]
+  (let [state (preview-structure state document summary)
+        {:keys [base preview]} (:structure-preview state)
+        obstacles (when ring-size (arrange/ring-resize-obstacles base preview))]
+    (cond-> (update state :structure-preview dissoc :pending-label :resize-obstacles :allow-overlap?)
+      obstacles (update :structure-preview assoc :resize-obstacles obstacles
+                        :summary (str "Ring resize would overlap " (arrange/branch-obstruction obstacles))))))
+
 (defn preview-bond-insertion [state changes]
   (let [{:keys [base insertion]} (:structure-preview state)
         {:keys [bond element] :as options} (merge insertion changes)]
@@ -329,7 +339,7 @@
         (-> state
             (update :structure-preview assoc :before? false
                     :insertion (assoc options :fixed fixed :bend bend :atom atom :ring-size ring-size))
-            (preview-structure document summary)))
+            (preview-resize document summary ring-size)))
       (catch cljs.core.ExceptionInfo error (blocked-structure-edit state :insertion error)))))
 
 (defn begin-bond-insertion [state bond]
@@ -360,7 +370,7 @@
         (-> state
             (update :structure-preview assoc :before? false
                     :removal (assoc removal :bond bond :fixed fixed :ring-size ring-size))
-            (preview-structure document summary)))
+            (preview-resize document summary ring-size)))
       (catch cljs.core.ExceptionInfo error (blocked-structure-edit state :removal error)))))
 
 (defn begin-linker-removal [state atom]

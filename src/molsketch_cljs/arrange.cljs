@@ -570,6 +570,39 @@
         crossings (count (set/difference (crossing-pairs moved) previous-crossings))]
     (+ crossings (if crowded? 1 0))))
 
+(defn ring-resize-obstacles [before after]
+  (let [position (fn [document id] (get-in document [:nodes id :pos]))
+        moved (into #{} (keep (fn [[id node]]
+                                 (when (not= (:pos node) (position before id)) id)))
+                    (:nodes after))
+        stationary-atoms (remove moved (keys (:nodes after)))
+        ink (fn [candidate [kind id]]
+              (when (get-in candidate [kind id])
+                (if (= :bonds kind)
+                  (drawing/bond-paint-regions candidate id)
+                  (let [{:keys [runs box]} (drawing/label-layout candidate id)]
+                    (when (seq runs) [{:box (into (first box) (second box))}])))))
+        contacts (fn [candidate item]
+                   (when-let [paint (seq (ink candidate item))]
+                     {:nodes (drawing/atom-label-contact before paint moved stationary-atoms)
+                      :objects (drawing/foreground-artwork-contact before paint)}))
+        items (concat (map #(vector :nodes %) moved)
+                      (keep (fn [[id bond]]
+                              (when (or (some moved (:nodes bond)) (not= bond (get-in before [:bonds id])))
+                                [:bonds id]))
+                            (:bonds after)))
+        {:keys [nodes objects]}
+        (reduce (fn [result item]
+                  (let [proposed (contacts after item)]
+                    (if (some seq (vals proposed))
+                      (let [existing (contacts before item)]
+                        (merge-with set/union result (merge-with set/difference proposed existing)))
+                      result)))
+                {} items)
+        stationary (into #{} (filter #(= (get-in before [:objects %]) (get-in after [:objects %]))) objects)]
+    (when (or (seq nodes) (seq stationary))
+      {:nodes nodes :objects stationary})))
+
 (defn- insert-on-side [document id element {:keys [fixed moving atoms]} bend previous-crossings]
   (let [a (get-in document [:nodes fixed :pos])
         joint (get-in document [:nodes moving :pos])
