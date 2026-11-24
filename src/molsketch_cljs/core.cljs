@@ -3713,6 +3713,9 @@
                     (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state)))
                "Drag the shaft to move · Use the centre handle to bend"
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
+               (:partial? reaction-link) (str "Release to link the "
+                                             (if (seq (get-in reaction-link [:roles :reactants])) "reactant" "product")
+                                             " · Alt draws freely")
                (some #(seq (get-in reaction-link [:roles %])) [:above :below])
                "Release to link the step and its conditions · Alt draws freely"
                (seq (get-in reaction-link [:roles :pluses])) "Release to link the molecules and plus signs · Alt draws freely"
@@ -3724,15 +3727,15 @@
                (and (not (editor/curved-arrow-tool? state)) (= :retrosynthetic (:arrow-style state)))
                "Drag from target to precursor · Alt draws freely"
                reaction-source (if (editor/curved-arrow-tool? state)
-                                 "Drag to another ring interior to link a step · Alt draws freely"
-                                 "Drag to another molecule to link a step · Alt draws freely")
+                                 "Drag from this ring to link its end · Alt draws freely"
+                                 "Drag from this molecule to link its end · Alt draws freely")
                (and (:arrow-placement state) (editor/curved-arrow-tool? state))
                "Click to place the curve · Drag to set its reach"
                (and (editor/curved-arrow-tool? state) (reactions/participant-arrow-types (:arrow-style state)))
-               "Drag between ring interiors to link a step · Point at an atom or bond to snap"
+               "Drag from or to a ring interior to link · Point at an atom or bond for a mechanism arrow"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
-               "Click for a horizontal arrow · Drag between molecules to link · Alt draws freely"
+               "Click for a horizontal arrow · Drag from or to a molecule to link · Alt draws freely"
                (#{:none :wavy} (:arrow-style state)) "Drag to draw a line"
                :else "Click for a horizontal arrow · Drag to aim · Alt frees the angle"))
     :plus (let [{:keys [error link]} (:plus-preview state)

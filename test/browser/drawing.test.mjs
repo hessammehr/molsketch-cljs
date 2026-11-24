@@ -32745,6 +32745,142 @@ test("draw, move, arrange and reopen a linked retrosynthetic route", async t => 
   await screenshot(page, "linked-retrosynthetic-route.png");
 });
 
+test("draw a reaction directly from either molecule before drawing the shared intermediate", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const reactant = canvas.locator('[data-arrow-participant="reactant"]');
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const save = (format, label) => saveChainFixture(page, tools, `direct-draft-${label}`, format);
+  const centre = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const handle = end => canvas.locator(`[data-arrow-handle=":${end}"]`).evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const locate = async (x, y) => page.mouse.move(...await point([x, y]), { steps: 6 });
+  const begin = async (x, y) => {
+    await locate(x, y);
+    await page.mouse.down();
+  };
+  const check = ([hasLeft, hasRight], step) => assert.deepEqual(
+    ["Reactants", "Products"].map(role => Boolean(step.getAttribute(`ReactionStep${role}`))), [hasLeft, hasRight]);
+  const tree = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const roleTable = buffer => Array.from(tree(buffer).getElementsByTagName("step"));
+  await tool("Benzene");
+  await click(168, 320);
+  await tool("5-ring");
+  await click(992, 320);
+  await countBonds(11);
+
+  await arrowStyle(tools, "Straight arrow");
+  await begin(168, 320);
+  await locate(434, 320);
+  await reactant.waitFor();
+  assert.equal(await product.count(), 0);
+  await page.keyboard.down("Alt");
+  await reactant.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await reactant.waitFor();
+  await canvas.press("Escape");
+  await reactant.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.equal(await shafts.count(), 0);
+
+  await begin(169, 318);
+  await locate(434, 320);
+  await reactant.waitFor();
+  await page.mouse.up();
+  await status.getByText(/Reactant linked/).waitFor();
+  await tool("Select");
+  await page.mouse.click(...await centre(0));
+  await page.getByRole("button", { name: "Follow molecules", pressed: true }).waitFor();
+  const tip = await handle("to");
+  const [tipX, tipY] = await point([434, 318]);
+  near(tip[0], tipX, 0.1);
+  near(tip[1], tipY, 0.1);
+  await page.mouse.move(...await centre(0));
+  await canvas.press("t");
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await condition.pressSequentially("H2O");
+  await canvas.locator("[data-caption-placement-preview]").waitFor({ state: "attached" });
+  assert.equal(await canvas.getByText("H2O", { exact: true }).count(), 0);
+  assert.equal(await condition.textContent(), "H2O");
+  await condition.press("Enter");
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+
+  await arrowStyle(tools, "Curved arrow");
+  const freeStart = await point([668, 320]);
+  await begin(668, 320);
+  await locate(992, 320);
+  await product.waitFor();
+  assert.equal(await reactant.count(), 0);
+  await screenshot(page, "direct-product-draft-preview.png");
+  await page.mouse.up();
+  await status.getByText(/Product linked/).waitFor();
+  await tool("Select");
+  await page.mouse.click(...await centre(1));
+  const tail = await handle("from");
+  near(tail[0], freeStart[0], 0.1);
+  near(tail[1], freeStart[1], 0.1);
+  await page.getByRole("button", { name: "Follow molecules", pressed: true }).waitFor();
+  const draftXml = await save("cdxml", "unassigned");
+  let [left, right] = roleTable(draftXml.buffer);
+  check([true, false], left);
+  check([false, true], right);
+  await save("cdx", "unassigned");
+  await save("svg", "unassigned");
+
+  await tool("Ring");
+  await click(558, 320);
+  await countBonds(17);
+  const bonds = await lineGeometry(canvas);
+  await tool("Select");
+  async function complete(index, end) {
+    await click(558, 510);
+    await canvas.locator("[data-arrow-handle]").first().waitFor({ state: "detached" });
+    await page.mouse.click(...await centre(index));
+    const start = await handle(end);
+    await page.keyboard.down("Control");
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await locate(558, 320);
+    await reactant.waitFor();
+    await product.waitFor();
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+  await complete(0, "to");
+  await complete(1, "from");
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles", "complete")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  [left, right] = roleTable((await save("cdxml", "undo")).buffer);
+  check([true, true], left);
+  check([false, true], right);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const file = await save(format, "complete");
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    assert.equal((await save("smiles", `reopened-${format}`)).buffer.toString().trim(), identity);
+    const xml = tree((await save("cdxml", `reopened-${format}`)).buffer);
+    assert.equal(xml.getElementsByTagName("scheme").length, 1);
+    const [a, b] = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(a.getAttribute("ReactionStepProducts"), b.getAttribute("ReactionStepReactants"));
+    const note = a.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(Array.from(xml.getElementsByTagName("t")).some(node => node.getAttribute("id") === note && node.textContent === "H2O"));
+    assert.equal(Array.from(xml.getElementsByTagName("arrow")).filter(node => node.hasAttribute("AngularSize")).length, 1);
+  }
+});
+
 test("draw a two-step curved reaction by dragging between ring interiors", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

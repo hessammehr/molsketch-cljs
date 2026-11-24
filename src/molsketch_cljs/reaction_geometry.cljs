@@ -1123,7 +1123,7 @@
                   (v/translate corner (v/scale normal (- lane (height corner)))))))
           boxes [second first] [-1 1])))
 
-(defn- arrow-around-free-tip [document boxes arrow source product snap-angle?]
+(defn fit-open-reaction-arrow [document boxes arrow source product snap-angle?]
   (let [[from to :as points] (participant-endpoints boxes arrow [source product])
         fixed (if source to from)
         axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
@@ -1142,7 +1142,7 @@
         participants (mapv boxes [source product])]
     (cond
       (not (and source product))
-      (arrow-around-free-tip document boxes arrow source product snap-angle?)
+      (fit-open-reaction-arrow document boxes arrow source product snap-angle?)
 
       (every? #(< (v/distance-squared offset %) 1e-16) (rest offsets))
       (let [updated (m/transform-object arrow #(v/translate % offset))]

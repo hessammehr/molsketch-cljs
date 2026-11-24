@@ -1691,7 +1691,7 @@
 (defn arm-shape [state shape]
   (assoc (cancel state) :tool :shape :shape-brush shape :selection #{} :hover nil :message nil))
 
-(declare pointer-move set-element begin-text-at begin-math-at curve-reaction-participant)
+(declare pointer-move set-element begin-text-at begin-math-at curve-contact curve-reaction-participant)
 
 (defn template-fusion-available? [{:keys [can-fuse?] :as template}]
   (and can-fuse? (not (#{:nodes :share} (template-join-mode template)))))
@@ -1837,7 +1837,10 @@
                             (if curved?
                               (curve-reaction-participant doc point zoom arrow-type)
                               (reaction-geometry/participant doc (reaction-target doc point zoom)))))
-        reaction-drag? (and participant-arrow? (or (not curved?) reaction-source))
+        reaction-drag? (and participant-arrow?
+                            (or (not curved?) reaction-source
+                                (not (and (= :normal arrow-type)
+                                          (curve-contact doc point (get-in state [:view :zoom]) arrow-type)))))
         reaction-end (when (= mode :arrow-handle)
                        (reaction-geometry/reaction-end doc (first handle) (second handle)))
         link-existing? (and (= mode :arrow-handle)
@@ -3033,19 +3036,26 @@
         curved? (curved-arrow-tool? state)
         bezier? (bezier-brush? state modifiers)
         bend (curve-bend state)
+        zoom (:zoom view)
         {:keys [dragged? reaction-source reaction-context]} (:gesture state)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
         link (when (and dragging? reaction-context (not free?))
-               (let [context @reaction-context
-                     source (or reaction-source (inferred-participant base context start end))
-                     product (when source
-                               (if curved?
-                                 (curve-reaction-participant base end (:zoom view) arrow-type)
-                                 (or (reaction-geometry/participant base (reaction-target base end (:zoom view)))
-                                     (inferred-participant base context end start))))]
-                 (when (and product (not= source product))
-                   (let [shaped (shape-arrow-brush state arrow bezier?)]
-                     (reaction-edit/preview-direct-link base context id shaped source product)))))
+               (let [picked-product (if curved?
+                                      (curve-reaction-participant base end zoom arrow-type)
+                                      (reaction-geometry/participant base (reaction-target base end zoom)))
+                     source (or reaction-source (when-not curved? (inferred-participant base @reaction-context start end)))
+                     product (or picked-product (when (and source (not curved?))
+                                                  (inferred-participant base @reaction-context end start)))
+                     complete? (and source product)
+                     mechanism-end? (and source curved? (= :normal arrow-type) (nil? picked-product)
+                                         (curve-contact base end zoom arrow-type))]
+                 ;; A single assignment requires an explicit pick. Preserve the existing inference for a complete step.
+                 (when (and (not= source product) (or complete? reaction-source picked-product)
+                            (not mechanism-end?))
+                   (let [span (cond-> arrow (and source (not product)) (assoc :to drawn-end))
+                         shaped (shape-arrow-brush state span bezier?)]
+                     (reaction-edit/preview-direct-link base @reaction-context id shaped source product
+                                                      {:snap-angle? (not (:align modifiers))})))))
         snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow (:zoom view) bend bezier?))
         error (:error snapped)
@@ -3693,7 +3703,7 @@
                  :else (let [curved? (curved-arrow-tool? state)
                              placed (if reaction-link (commit-reaction-arrow state doc id reaction-link) (commit state doc))]
                          (repoint (cond-> placed
-                                    curved? (assoc :selection #{[:objects id]})
+                                    (or curved? (:partial? reaction-link)) (assoc :selection #{[:objects id]})
                                     (and curved? (not reaction-link)) (dissoc :message))))))
       :arrow-handle (let [[id end] (:handle gesture)
                           {:keys [from to] :as arrow} (get-in doc [:objects id])

@@ -214,8 +214,11 @@
      :reading (delay (suggestions/direct-context document boxes))
      :conditions (delay (geometry/new-arrow-condition-context document boxes))}))
 
-(defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head & [previous]]
-  (let [link (geometry/arrow-between document boxes tail head arrow)
+(defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head & [{:keys [previous snap-angle?]}]]
+  (let [partial? (not (and tail head))
+        link (if partial?
+               (geometry/fit-open-reaction-arrow document boxes arrow tail head snap-angle?)
+               (geometry/arrow-between document boxes tail head arrow))
         reading @reading
         roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head previous)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
@@ -227,7 +230,8 @@
                  (geometry/new-arrow-conditions document @conditions (:arrow link) roles))
         highlights (for [{:keys [role entry box]} nearby]
                      {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
-    (assoc link :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
+    (assoc link :partial? partial?
+           :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
            :highlights (into (vec participants) (concat separators highlights)))))
 
 (defn preview-existing-link [document {:keys [boxes] :as context} id tail head]
@@ -251,7 +255,7 @@
       :else
       (let [points (geometry/participant-endpoints boxes original ends)
             arrow (m/fit-arrow-ends original points)
-            {:keys [arrow error] :as link} (preview-direct-link document context id arrow tail head step)]
+            {:keys [arrow error] :as link} (preview-direct-link document context id arrow tail head {:previous step})]
         (if error
           link
           (let [updated (geometry/update-arrow document id arrow true)
