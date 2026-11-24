@@ -24129,20 +24129,33 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await tool("Select");
   await canvas.press("Escape");
   const seam = canvas.locator('[data-bond="11"] line');
-  const midpoint = index => seam.nth(index).evaluate(line => {
+  const contact = (index, fraction = 0.5) => seam.nth(index).evaluate((line, fraction) => {
     const start = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
     const end = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
-    return [(start.x + end.x) / 2, (start.y + end.y) / 2, Math.hypot(end.x - start.x, end.y - start.y)];
-  });
-  let [x, y] = await midpoint(0);
+    return [start.x + fraction * (end.x - start.x), start.y + fraction * (end.y - start.y),
+      Math.hypot(end.x - start.x, end.y - start.y)];
+  }, fraction);
+  let [x, y] = await contact(0);
   await page.mouse.move(x, y);
   await page.mouse.wheel(0, 1400);
   await page.waitForFunction(() => document.querySelector('[data-canvas-layer]')?.getScreenCTM().a < 0.7);
-  const [innerX, innerY] = await midpoint(1);
-  const [, , scale] = await midpoint(0);
+  const [junctionX, junctionY] = await contact(0, 0);
+  await page.mouse.move(junctionX, junctionY);
+  await canvas.locator("[data-atom-highlight]").waitFor();
+  const [innerX, innerY] = await contact(1, 0.12);
+  const [, , scale] = await contact(0);
   assert.ok(scale < 10);
   await page.mouse.move(innerX, innerY);
-  await canvas.locator('[data-bond-highlight="11"]').waitFor();
+  const highlighted = canvas.locator('[data-bond-highlight="11"]');
+  await highlighted.waitFor();
+  await page.mouse.click(innerX, innerY);
+  const area = await canvas.boundingBox();
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await edit.getByRole("toolbar", { name: "Bond formatting", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await edit.waitFor({ state: "detached" });
   await page.mouse.click(innerX, innerY, { button: "right" });
   const menu = page.getByRole("menu", { name: "Bond options", exact: true });
   await menu.getByRole("menuitem", { name: "Single", exact: true }).click();
@@ -24152,7 +24165,7 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await canvas.press("Control+z");
   await seam.nth(1).waitFor({ state: "attached" });
   const axisY = await seam.first().evaluate(line => line.y1.baseVal.value);
-  [x, y] = await midpoint(0);
+  [x, y] = await contact(0);
   await page.mouse.move(x, y);
   await canvas.locator('[data-bond-highlight="11"]').waitFor();
   await page.mouse.click(x, y, { button: "right" });

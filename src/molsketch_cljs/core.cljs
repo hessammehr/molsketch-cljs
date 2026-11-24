@@ -4330,6 +4330,9 @@
    500))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
+  (when (= 2 (.-button event))
+    (when-let [position (point session event)]
+      (swap! app-state editor/track-pointer position (modifiers session event))))
   (when (#{0 1} (.-button event))
     (.preventDefault event)
     (when (some @app-state [:molecular-properties :sdf-edit])
@@ -4382,11 +4385,17 @@
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
-  (let [native (.-nativeEvent event)]
-    (when-not (or (:touch @app-state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents)
-                  (get-in @app-state [:reaction-edit :destination-choice]))
-      (when-let [at (point session event)]
-        (open-item-menu! app-state at)))))
+  (let [native (.-nativeEvent event)
+        state @app-state]
+    (when-not (or (:touch state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents)
+                  (get-in state [:reaction-edit :destination-choice]))
+      ;; A mouse contextmenu can truncate the fractional coordinates from pointerdown.
+      (let [client (get-in state [:pointer-modifiers :client])
+            at (or (when (and (= 2 (.-button event)) client
+                              (< (v/distance-squared client [(.-clientX event) (.-clientY event)]) 2))
+                     (editor/pointer-position state))
+                   (point session event))]
+        (when at (open-item-menu! app-state at))))))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]

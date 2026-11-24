@@ -1126,16 +1126,43 @@
 (defn- visible-bond-at [document point radius]
   (second (visible-bond-hit document point radius)))
 
+(defn- closer-than-label? [document point atom distance]
+  (every? #(< distance (glyph-distance point %)) (drawing/label-glyphs document atom nil)))
+
 (defn- arrow-near-atom [document point atom zoom]
   (let [[distance arrow] (selection/object-ink-hit document point (/ 1 zoom))]
     ;; Fit-scale clicks can land just outside a thin shaft. Compete against the
     ;; actual label, junction and bond ink before falling back to the atom's reach.
     (when (and arrow (= :arrow (get-in document [:objects arrow :kind]))
                (< distance (v/distance point (get-in document [:nodes atom :pos])))
-               (every? #(< distance (glyph-distance point %)) (drawing/label-glyphs document atom nil)))
+               (closer-than-label? document point atom distance))
       (if-let [bond (visible-bond-at document point (+ distance 1e-8))]
         [:bonds bond]
         [:objects arrow]))))
+
+(defn- off-axis-contact? [document bond atom ink]
+  (or (not (contains? (:nodes bond) atom))
+      (let [[from to] (map #(get-in document [:nodes % :pos]) (m/ends bond))
+            half-width (/ (:line-width (drawing/style document bond)) 2)]
+        (> (v/distance-line-section from to ink) (+ half-width 1e-8)))))
+
+(defn- bond-near-atom [document point atom zoom]
+  (let [centre (get-in document [:nodes atom :pos])
+        core (/ (atom-pick-radius document atom centre (/ 4 zoom)) 2)]
+    ;; Keep the junction and its ordinary axial stroke available for atom
+    ;; drags. An offset stroke or wedge flank can compete with the rest of
+    ;; the atom's hit area when the pointer directly meets that ink.
+    (when (> (v/distance point centre) core)
+      (let [flank? #(off-axis-contact? document (get-in document [:bonds %1]) atom %2)
+            [distance id ink] (selection/bond-hit document point (/ 0.75 zoom)
+                                (fn [id ink]
+                                  ;; Rounded pixels between strokes can still reach
+                                  ;; the flank. Actual ink on the axis keeps priority.
+                                  (and (or (= point ink) (flank? id ink))
+                                       (exposed-bond-contact? document point id ink))))]
+        (when (and id (flank? id ink)
+                   (closer-than-label? document point atom distance))
+          [:bonds id])))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
@@ -1192,6 +1219,8 @@
                                     (hit doc point radius (when painted-svg-only? (complement selection/painted-svg-outline))))]
            (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
                  (arrow-near-atom doc point id (:zoom view)))
+               (when (and (= :nodes kind) picking?)
+                 (bond-near-atom doc point id (:zoom view)))
                item))
          (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
