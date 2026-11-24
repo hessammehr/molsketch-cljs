@@ -159,7 +159,8 @@
                                     "maps" (change! edit/suggest-maps)
                                     "all-maps" (change! edit/suggest-all-maps)
                                     "all-bond-changes" (review! :scheme)
-                                    "fit" (fit!)
+                                    "fit-route" (fit! :route)
+                                    "fit" (fit! :drawing)
                                     (when-let [[_ index] (re-matches #"remove-map-(\d+)" action)]
                                       (when-let [pair (get pairs (js/parseInt index 10))]
                                         (change! edit/remove-map pair))))))}
@@ -179,6 +180,7 @@
              (for [[index [a b :as pair]] (map-indexed vector pairs)]
                ^{:key pair} [:option {:value (str "remove-map-" index)}
                              (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))])])
+          (when (> (count steps) 1) [:option {:value "fit-route"} "Fit route"])
           [:option {:value "fit"} "Fit drawing"]])
        (when step
          [:<>
@@ -190,7 +192,9 @@
              {:disabled (not-any? edit/unassigned? steps) :aria-keyshortcuts "G"}])
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
            (act #(review! :step))
-           (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]])
+           (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]
+          [tool-button :fit-step "Fit step" "Fit the active reaction step (Shift+F)"
+           (act #(fit! :step)) {:aria-keyshortcuts "Shift+F"}]])
        (when (seq steps)
          [tool-button :arrange-reaction "Arrange reaction" "Preview an arrangement of the reaction (L)"
           (act #(change! edit/toggle-layout)) (assoc (pressed (boolean layout?)) :aria-keyshortcuts "L")])
@@ -200,7 +204,7 @@
                                :aria-keyshortcuts "Enter"
                                :disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                                :on-click #(finish! true)}
-         [icons/icon :apply] "Apply"]]]]
+         [icons/icon :apply] [:span "Apply"]]]]]
      (when prompt
        [:div.reaction-feedback
         [:p.reaction-prompt {:role "status"}

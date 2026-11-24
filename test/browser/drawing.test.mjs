@@ -31363,6 +31363,106 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   }
 });
 
+test("fit the active reaction step without leaving atom mapping", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const centers = [[170, 240], [510, 240], [850, 240]];
+  await tool("Ring");
+  for (const site of [...centers, [1090, 570]]) await click(...site);
+  await countBonds(24);
+  await tool("Arrow");
+  for (let i = 0; i < 2; i++) await drag(centers[i], centers[i + 1]);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = index => shafts.nth(index).evaluate(shaft => {
+    const p = shaft.getPointAtLength(shaft.getTotalLength() / 2).matrixTransform(shaft.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...await midpoint(0));
+  const caption = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await caption.fill("H2O");
+  await caption.press("Enter");
+  await caption.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = panel.getByRole("combobox", { name: "Reaction step", exact: true });
+  const actions = panel.getByRole("combobox", { name: "Reaction step actions" });
+  const fitStep = panel.getByRole("button", { name: "Fit step", exact: true });
+  const zoom = () => layer.evaluate(el => el.getScreenCTM().a);
+  const geometry = await lineGeometry(canvas);
+  const fitChanged = async action => {
+    const before = await layer.getAttribute("transform");
+    await action();
+    await page.waitForFunction(transform =>
+      document.querySelector("[data-canvas-layer]").getAttribute("transform") !== transform, before);
+    return zoom();
+  };
+  const contained = async locator => {
+    await locator.first().waitFor({ state: "attached" });
+    const frame = await canvas.boundingBox();
+    for (const box of await locator.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()))) {
+      assert.ok(box.x >= frame.x && box.x + box.width <= frame.x + frame.width);
+      assert.ok(box.y >= frame.y && box.y + box.height <= frame.y + frame.height);
+    }
+  };
+  await page.setViewportSize({ width: 360, height: 620 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 360);
+  const pageZoom = await fitChanged(() => canvas.press("f"));
+  const routeZoom = await fitChanged(() => actions.selectOption("fit-route"));
+  assert.ok(routeZoom > pageZoom);
+  await contained(shafts);
+  const stepZoom = await fitChanged(() => fitStep.click());
+  assert.ok(stepZoom > routeZoom * 1.4);
+  await contained(canvas.locator("[data-reaction-role]"));
+  await contained(canvas.locator("text").filter({ hasText: /^H2O$/ }));
+  assert.ok((await panel.boundingBox()).height <= 120);
+  await screenshot(page, "fit-active-reaction-step.png");
+  await step.selectOption("1");
+  await fitChanged(() => canvas.press("Shift+f"));
+  await contained(canvas.locator("[data-reaction-role]"));
+  await panel.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+
+  const edgePoint = index => canvas.locator("[data-bond] line").nth(index).evaluate(line => {
+    const point = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  for (const index of [8, 14]) {
+    await page.mouse.move(...await edgePoint(index));
+    await canvas.locator(`[data-map-target="${index === 8 ? "source" : "add"}"]`).waitFor();
+    await page.mouse.click(...await edgePoint(index));
+    if (index === 8) {
+      await fitChanged(() => actions.selectOption("fit-route"));
+      await fitChanged(() => canvas.press("Shift+f"));
+      await canvas.locator("[data-map-source]").waitFor();
+    }
+  }
+  await canvas.locator("[data-atom-map]").nth(1).waitFor();
+  assert.equal(await fitChanged(() => canvas.press("f")), pageZoom);
+  await panel.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  const save = format => saveChainFixture(page, tools, "fit-reaction-step", format);
+  const mapLengths = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("step")].map(node =>
+      (node.getAttribute("ReactionStepAtomMapManual") ?? "").trim().split(/\s+/).filter(Boolean).length);
+  };
+  assert.deepEqual(await mapLengths(), [0, 2]);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await mapLengths(), [0, 0]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await mapLengths(), [0, 2]);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    assert.deepEqual(await mapLengths(), [0, 2]);
+  }
+});
+
 test("map a reaction atom beyond the canvas edge without zooming out", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const y = 330;

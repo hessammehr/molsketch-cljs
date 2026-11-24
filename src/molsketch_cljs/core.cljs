@@ -135,14 +135,27 @@
 (defn- history! [{:keys [app-state svg-element]} step]
   (swap! app-state #(step (measure-viewport % @svg-element))))
 
-(defn fit! [{:keys [app-state svg-element] :as session} & [selection?]]
+(defn- fit-items! [{:keys [app-state svg-element]} state items]
+  (let [size (canvas-size @svg-element (:size state))
+        bounds (arrange/bounds (editor/document state) items)]
+    (swap! app-state update-viewport @svg-element (editor/fitted-view bounds size) size)))
+
+(defn fit! [{:keys [app-state] :as session} & [selection?]]
   (let [state @app-state
-        document (editor/document state)
-        selection (when selection? (m/expand-selection document (:selection state)))
-        size (canvas-size @svg-element (:size state))]
+        selection (when selection? (m/expand-selection (editor/document state) (:selection state)))]
     (if (and selection? (empty? selection))
       (message! session "Select artwork to fit")
-      (swap! app-state update-viewport @svg-element (editor/fitted-view (arrange/bounds document selection) size) size))))
+      (fit-items! session state selection))))
+
+(defn- fit-reaction! [{:keys [app-state] :as session} scope]
+  (if (= scope :drawing)
+    (fit! session)
+    (let [{draft :reaction-edit :as state} @app-state
+          steps (if (= scope :step)
+                  (when-let [step (reaction-edit/current-step draft)] [step])
+                  (:steps draft))]
+      (when-let [items (not-empty (into #{} (mapcat reactions/step-items) steps))]
+        (fit-items! session state items)))))
 
 (defn point [{:keys [svg-element]} event]
   (events/svg-point (events/canvas-layer @svg-element) event))
@@ -778,7 +791,7 @@
       command false
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
-      (= lower "f") (do (fit! session) true)
+      (= lower "f") (do (fit-reaction! session (if (.-shiftKey event) :step :drawing)) true)
       (:destination-choice draft)
       (when-let [direction (#{"ArrowLeft" "ArrowRight"} key)]
         (when (canvas-key? session event)
@@ -4064,7 +4077,7 @@
        reaction
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
-         :finish! (partial finish-reaction! session) :fit! #(fit! session)
+         :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        placement
        [:section.reaction-panel {:aria-label (case operation

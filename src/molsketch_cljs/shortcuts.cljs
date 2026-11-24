@@ -75,6 +75,7 @@
      ["Extend reaction toward a product or precursor" "Alt + R"]
      ["Suggest roles in the step editor" "G"]
      ["Suggest atom maps in the step editor" "M / Shift + M"]
+     ["Fit the active step in the reaction editor" "Shift + F"]
      ["Preview layout for a selected reaction" "Shift + L"]
      ["Arrange route in the step editor" "L"]]]
    ["Files and commands"
