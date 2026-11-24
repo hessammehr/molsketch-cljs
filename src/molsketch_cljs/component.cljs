@@ -164,7 +164,7 @@
                             (when @svg-element (swap! app-state editor/place-ready-import)))))))
     #(remove-watch app-state :place-imports)))
 
-(defn listen-for-edit-dismissal! [{:keys [app-state svg-element]}]
+(defn listen-for-edit-dismissal! [{:keys [app-state svg-element caption-element]}]
   (let [dismiss (fn [event]
                   (when-let [canvas (when (= 0 (.-button event)) @svg-element)]
                     (let [state @app-state]
@@ -177,8 +177,10 @@
                                                   (editor/linker-preview? (:structure-preview state))
                                                   (instance? js/Node target) (.contains canvas target))]
                           (when-not (or linker-canvas? (and form root (.contains root form)))
+                            ;; Let the browser finish composing before applying the caption draft.
+                            (when (= key :text-edit) (some-> @caption-element .blur))
                             (swap! app-state editor/dismiss-item-edit key)
-                            (when (and (#{:structure-preview :repeat-edit :transform-edit} key)
+                            (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
                                        (identical? target (.-parentElement canvas)))
                               (.preventDefault event)
                               (.focus canvas #js {:preventScroll true}))))))))]

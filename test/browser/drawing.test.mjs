@@ -8386,6 +8386,90 @@ test("format formulas and type superscripts directly in the caption", async t =>
   await caption.press("Escape");
 });
 
+test("retain style and undo the original range after composing text in a condition", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 740, height: 520 } });
+  await tool("Ring");
+  await click(155, 245);
+  await tool("Benzene");
+  await click(561, 245);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([155, 245], [561, 245]);
+  await tool("Text");
+  await click(358, 245);
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const italic = field.locator('[data-text-face="2"]');
+  const water = field.locator('[data-text-face="32"]');
+  await field.fill("éé, H2O");
+  await water.waitFor();
+  await field.press("Home");
+  await field.press("Shift+ArrowRight");
+  await field.press("ControlOrMeta+i");
+  await italic.filter({ hasText: /^é$/ }).waitFor();
+
+  const client = await page.context().newCDPSession(page);
+  const compose = text => client.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  await compose("e");
+  await field.dispatchEvent("keydown", { key: "Enter", isComposing: false, cancelable: true });
+  await compose("éé");
+  await client.send("Input.insertText", { text: "éé" });
+  await italic.filter({ hasText: /^éé$/ }).waitFor();
+  assert.equal(await field.innerText(), "ééé, H2O");
+  assert.equal(await water.innerText(), "2");
+
+  await field.press("ControlOrMeta+z");
+  await italic.filter({ hasText: /^é$/ }).waitFor();
+  assert.equal(await field.innerText(), "éé, H2O");
+  const selected = await field.evaluate(input => {
+    const selection = document.getSelection();
+    const prefix = document.createRange();
+    prefix.selectNodeContents(input);
+    prefix.setEnd(selection.anchorNode, selection.anchorOffset);
+    return [prefix.toString().length, selection.toString()];
+  });
+  assert.deepEqual(selected, [0, "é"]);
+  await field.press("ControlOrMeta+Shift+z");
+  await italic.filter({ hasText: /^éé$/ }).waitFor();
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+
+  const committed = canvas.getByText("ééé, H2O", { exact: true });
+  await committed.click();
+  const reopened = page.getByRole("textbox", { name: "Caption", exact: true });
+  await reopened.press("Home");
+  await reopened.press("Shift+ArrowRight");
+  await reopened.press("Shift+ArrowRight");
+  await compose("êê");
+  await page.mouse.click(...await point([692, 405]));
+  await reopened.waitFor({ state: "detached" });
+  const caption = canvas.getByText("êêé, H2O", { exact: true });
+  await caption.waitFor();
+  assert.ok(await canvas.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("ControlOrMeta+z");
+  await committed.waitFor();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await caption.waitFor();
+  await screenshot(page, "composed-reaction-condition.png");
+  const save = format => saveChainFixture(page, tools, "composed-reaction-condition", format);
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await caption.waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [step] = xml.getElementsByTagName("step");
+    const id = step.getAttribute("ReactionStepObjectsAboveArrow");
+    const condition = [...xml.getElementsByTagName("t")].find(node => node.getAttribute("id") === id);
+    assert.equal(condition?.textContent, "êêé, H2O");
+    const runs = [...condition.getElementsByTagName("s")];
+    assert.ok(runs.some(run => run.textContent === "êê" && (Number(run.getAttribute("face")) & 2) === 2));
+    assert.ok(runs.some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 96) === 32));
+  }
+});
+
 test("drop formula text at the pointer inside a linked reaction caption", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Ring");

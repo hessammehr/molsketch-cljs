@@ -4467,10 +4467,11 @@
         (preview-caption runs (get-in state [:text-edit :anchor])))))
 
 (defn change-caption-text [state value & [edit]]
-  (let [{:keys [runs initial-runs formula? typing-face]} (:text-edit state)
-        runs (if-let [style (when (empty? runs) (first initial-runs))]
-               [(assoc style :text "")] runs)]
-    (change-caption-runs state (captions/change-text runs value typing-face edit) formula? edit)))
+  (if-let [{:keys [runs initial-runs formula? typing-face]} (:text-edit state)]
+    (let [runs (if-let [style (when (empty? runs) (first initial-runs))]
+                 [(assoc style :text "")] runs)]
+      (change-caption-runs state (captions/change-text runs value typing-face edit) formula? edit))
+    state))
 
 (defn- apply-caption-runs [state runs before after]
   (-> state

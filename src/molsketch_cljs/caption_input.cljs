@@ -160,7 +160,8 @@
     (react/useLayoutEffect
      (fn []
        (let [input @element
-             capture #(set! (.-current before) (selection input))]
+             capture #(when-not (.-current composing)
+                        (set! (.-current before) (selection input)))]
          (.focus input #js {:preventScroll true})
          (.addEventListener input "beforeinput" capture)
          #(.removeEventListener input "beforeinput" capture)))
@@ -183,9 +184,13 @@
      #js {:className "inline-entry caption-input" :ref ref! :role "textbox" :aria-multiline true
           :aria-label (.-label props) :style (.-entryStyle props)
           :contentEditable "plaintext-only" :spellCheck false :autoCapitalize "off"
-          :onSelect #(when-let [range (selection (.-currentTarget %))] (on-selection range))
+          :onSelect #(when-not (.-current composing)
+                       (when-let [range (selection (.-currentTarget %))] (on-selection range)))
           :onPointerDown on-navigate
-          :onCompositionStart #(set! (.-current composing) true)
+          :onCompositionStart (fn [event]
+                                ;; The IME updates its own range as it replaces provisional text.
+                                (set! (.-current before) (selection (.-currentTarget event)))
+                                (set! (.-current composing) true))
           :onCompositionEnd #(do (set! (.-current composing) false) (read-input! (.-currentTarget %)))
           :onInput #(when-not (.-current composing) (read-input! (.-currentTarget %)))
           :onDragStart (fn [event]
@@ -222,7 +227,8 @@
                          styled (do (.preventDefault event) (on-replace range styled))
                          text (do (.preventDefault event) (insert! input text)))))
           :onKeyDown (fn [^js event]
-                       (when-not (.-isComposing (.-nativeEvent event))
+                       (if (or (.-current composing) (.-isComposing (.-nativeEvent event)))
+                         (.stopPropagation event)
                          (let [key (.-key event)]
                            (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
                              (on-navigate event))
