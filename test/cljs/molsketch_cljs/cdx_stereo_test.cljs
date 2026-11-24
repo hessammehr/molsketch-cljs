@@ -17,6 +17,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.stereo-labels :as labels]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.emf-test :refer [records record-text]]
@@ -24,6 +25,75 @@
 
 (defn binary-reopen [document]
   (-> document chemdraw/write cdx/write cdx/read chemdraw/read))
+
+(deftest decorative-bold-strokes-transfer-without-native-stereochemical-display
+  (let [document (-> m/blank
+                     (assoc :nodes {1 {:pos [45 57]} 2 {:pos [59 57]} 3 {:pos [73 60]}} :last-id 3)
+                     (m/connect 1 2 {:display :bold :style {:line-width 1.25}})
+                     (m/connect 2 3 {:order 2 :display :bold}))
+        [single double] (sort (keys (:bonds document)))
+        bond-record (fn [tree id] (some #(when (and (= 0x8005 (:tag %)) (= id (:id %))) %)
+                                        (source/objects tree)))
+        transfer-tree #(chemdraw/write-for-transfer %)
+        raw (-> document chemdraw/write-binary cdx/read)
+        original (bond-record raw single)
+        restored (chemdraw/read raw)
+        xml (cdxml/write-for-transfer document)
+        read-xml (cdxml/read xml)
+        edited (assoc-in restored [:style :bold-width] 2.65)
+        changed (bond-record (transfer-tree edited) single)
+        plain (bond-record (transfer-tree (m/edit-bond restored single {:display :solid})) single)
+        manual (cdxml/read (str/replace-first xml #"LineWidth=\"2\"" "LineWidth=\"2.003\""))
+        fine-width (cdx/read-coordinate (cdx/coordinate 2.617))
+        fine-tree (transfer-tree (assoc-in document [:style :bold-width] fine-width))
+        round-width (fn [object tag] (assoc-in object [:properties tag] (cdx/coordinate 2.62)))
+        round-tree (fn round-tree [object]
+                     (cond-> object
+                       (= 0x8000 (:tag object)) (round-width 0x806)
+                       (= single (:id object)) (round-width 0x807)
+                       (seq (:children object)) (update :children #(mapv round-tree %))))
+        rounded (chemdraw/read (round-tree fine-tree))
+        native (cdxml/read (cdxml/write document))]
+    (is (= [0 0] (get-in original [:properties 0x601])))
+    (is (= (cdx/coordinate 2) (get-in original [:properties 0x807])))
+    (is (= [5 0] (get-in (bond-record raw double) [:properties 0x601])))
+    (doseq [copy [restored read-xml rounded]]
+      (is (= :bold (get-in copy [:bonds single :display])))
+      (is (= 1.25 (get-in copy [:bonds single :style :line-width])))
+      (is (= :bold (get-in copy [:bonds double :display]))))
+    (is (= :solid (get-in manual [:bonds single :display])))
+    (is (= (cdx/read-coordinate (cdx/coordinate 2.003)) (get-in manual [:bonds single :style :line-width])))
+    (is (= (cdx/coordinate 2.65) (get-in changed [:properties 0x807])))
+    (is (= (cdx/coordinate 1.25) (get-in plain [:properties 0x807])))
+    (is (= [0 0] (get-in plain [:properties 0x601])))
+    (is (empty? (:children plain)))
+    (is (= [5 0] (get-in (bond-record (transfer-tree native) single) [:properties 0x601])))
+    (let [picked (m/copy-document restored #{[:bonds single]})
+          [copied _ ids] (m/append-document (assoc-in m/blank [:style :bold-width] 4) picked [100 0])
+          reopened (cdxml/read (cdxml/write-for-transfer copied))
+          bond (get-in reopened [:bonds (ids [:bonds single])])]
+      (is (= :bold (:display bond)))
+      (is (= 1.25 (get-in bond [:style :line-width])))
+      (is (= 2 (:bold-width (drawing/style reopened bond)))))))
+
+(deftest native-bold-fused-route-retains-its-unspecified-stereochemistry
+  (async done
+    (let [fixture "test/fixtures/native/bold-fused-route"
+          binary (-> (fs/readFileSync (str fixture ".cdx")) cdx/read chemdraw/read)
+          markup (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))]
+      (doseq [document [binary markup]]
+        (is (= 21 (count (:nodes document))))
+        (is (= 22 (count (:bonds document))))
+        (is (= 2 (count (mapcat val (:schemes document)))))
+        (is (not-any? :tetrahedral-order (vals (:nodes document))))
+        (let [bold (filter #(= :bold (:display %)) (vals (:bonds document)))]
+          (is (= 10 (count bold)))
+          (is (every? #(= 2 (:bold-width (drawing/style document %))) bold))))
+      (-> (js/Promise.all (into-array (map reaction-smiles/write [binary markup])))
+          (.then (fn [identities]
+                   (is (= (repeat 2 "C1CCC2CCCC2C1>>C1CCCCC1\nC1CCCCC1>>C1CCCCC1") (seq identities)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest native-tetrahedral-orders-survive-copy-and-chemical-export
   (async done

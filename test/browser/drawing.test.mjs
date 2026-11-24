@@ -7564,9 +7564,10 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
     const source = await save(format);
     if (format === "cdxml") {
       const xml = new DOMParser().parseFromString(source.buffer.toString(), "application/xml");
-      const strokes = Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("Display"));
-      assert.deepEqual(strokes.slice(0, 2), ["Bold", "Bold"]);
-      assert.match(strokes[2], /^Wedge/);
+      const strokes = Array.from(xml.getElementsByTagName("b"));
+      assert.deepEqual(strokes.slice(0, 2).map(bond => bond.getAttribute("Display")), ["Solid", "Bold"]);
+      assert.equal(Number(strokes[0].getAttribute("LineWidth")), 2);
+      assert.match(strokes[2].getAttribute("Display"), /^Wedge/);
     }
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(source);
@@ -7657,7 +7658,8 @@ test("format the bonds of a selected fused molecule without leaving the canvas",
   const xml = new DOMParser().parseFromString((await save("cdxml", true)).buffer.toString(), "application/xml");
   assert.equal(xml.getElementsByTagName("b").length, 10);
   assert.equal(xml.getElementsByTagName("n").length, 9);
-  assert.ok(Array.from(xml.getElementsByTagName("b")).every(bond => bond.getAttribute("Display") === "Bold"));
+  assert.ok(Array.from(xml.getElementsByTagName("b")).every(bond =>
+    bond.getAttribute("Display") === "Solid" && Number(bond.getAttribute("LineWidth")) === 2));
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await ink(), original);
@@ -21602,7 +21604,8 @@ test("paint bold bonds on a chair from the Bond drawer and context menu", async 
   const native = async () => {
     const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
     return { atoms: Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p")),
-      display: Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("Display")) };
+      display: Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("Display")),
+      widths: Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("LineWidth")) };
   };
   await tool("Templates…");
   await library.getByRole("searchbox").fill("Cyclohexane chair");
@@ -21625,7 +21628,8 @@ test("paint bold bonds on a chair from the Bond drawer and context menu", async 
     .every((line, index) => Number(line.getAttribute("stroke-width")) === expected[index]), expected);
   const after = await native();
   assert.deepEqual(after.atoms, before.atoms);
-  assert.deepEqual(after.display, before.display.map((display, index) => index === 1 || index === 2 ? "Bold" : display));
+  assert.deepEqual(after.display, before.display);
+  assert.deepEqual(after.widths.map(Number), before.widths.map((width, index) => index === 1 || index === 2 ? 2 : Number(width)));
   await screenshot(page, "bold-chair-bonds.png");
 
   await canvas.press("ControlOrMeta+z");

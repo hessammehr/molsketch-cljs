@@ -654,6 +654,19 @@
     ;; ChemDraw enforces a 2.5× line-width minimum on the painted double-bond gap.
     (is (near? 3.625 (* 0.5 (abs (reduce + (map - outer inner))))))))
 
+(deftest native-projected-bold-strokes-keep-their-painted-width
+  (let [root "test/fixtures/native/bold-fused-route"
+        document (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))
+        bonds (sort-by (comp :z-order val) (:bonds document))
+        polygons (native-polygons (str root ".svg"))]
+    (doseq [[[id bond] polygon] (map vector bonds polygons)]
+      (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))
+            normal (v/normalize (v/rotate-degrees (v/displacement a b) 90) 1)
+            edges (map #(v/inner-product % normal) polygon)
+            native (- (apply max edges) (apply min edges))
+            [{:keys [width]}] (rendered-strokes document id)]
+        (is (< (abs (- native width)) 0.012) (str "Stroke width at bond " id))))))
+
 (deftest private-reference-offset-bonds
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]

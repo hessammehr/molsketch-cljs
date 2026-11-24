@@ -14,6 +14,7 @@
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
+            [molsketch-cljs.formats.cdx-bold-stroke :as bold-stroke]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-double-position :as double-position]
@@ -314,11 +315,12 @@
 (def ^:private reacting-centre-codes (set/map-invert reacting-centres))
 
 (defn object-style [object colors]
-  (not-empty
-   (spacing/restore object
-     (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
-            (relative-bond-spacing object)
-            (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")})))))
+  (let [object (bold-stroke/restore object)]
+    (not-empty
+     (spacing/restore object
+       (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
+              (relative-bond-spacing object)
+              (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")}))))))
 
 (defn bond-end-ids [object]
   [(number-prop object 0x604 0) (number-prop object 0x605 0)])
@@ -327,7 +329,7 @@
   (if-let [data (prop object 0x60f)] (or (empty? data) (pos? (cdx/integer data false))) default))
 
 (defn read-bond-data [object & [document-show-centre?]]
-  (let [object (bond-display/restore object)
+  (let [object (-> object bold-stroke/restore bond-display/restore)
         [a b :as ends] (bond-end-ids object)
         order (number-prop object 0x600 1)
         query-order (query-orders order)
@@ -679,7 +681,7 @@
 
 (defn read [tree]
   (let [{:keys [tree aliases]} (chords/restore tree)
-        tree (stereo/normalize-tree (reactions/redirect-arrows tree aliases))
+        tree (bold-stroke/recognize (stereo/normalize-tree (reactions/redirect-arrows tree aliases)))
         fonts (font-table tree) colors (color-table tree)
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
         fresh-id #(swap! source-id inc)
@@ -1099,6 +1101,9 @@
                                 0x823 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)
                                 0x705 (cdx/bytes (get {:center 2 :right 3 :above 4 :below 5} alignment 1) 1)} :children []}] []))})
 
+(defn- decorative-bold? [bond]
+  (and (= :bold (:display bond)) (m/plain-single-bond? bond)))
+
 (defn bond-tree [resources id bond]
   (let [dative? (m/dative-bond? bond)
         [a b] (if dative? (m/dative-ends bond) (m/ends bond))
@@ -1106,8 +1111,8 @@
                   (if dative? 4096 (get {1 1 2 2 3 4 1.5 128} (:order bond 1) 1)))
         topology (topology-codes (:topology bond))
         centre (reacting-centre-codes (:reaction-center bond))]
-    {:tag 0x8005 :id id :children []
-     :properties (cond-> (merge (geometry-style-properties (:style bond))
+    (cond-> {:tag 0x8005 :id id :children []
+             :properties (cond-> (merge (geometry-style-properties (:style bond))
                                 {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
                                  0x600 (cdx/bytes order 2)
                                  0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
@@ -1116,7 +1121,8 @@
                    centre (assoc 0x607 [centre] 0x60f [(if (:reaction-center-hidden? bond) 0 1)])
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
                    (some? (:double-side bond)) (assoc 0x603 (double-position/explicit-position (:double-side bond)))
-                   (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}))
+                   (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}
+      (decorative-bold? bond) bold-stroke/authored)))
 
 (defn ordered-native-ports [document id {:keys [point port connections]} abbreviation]
   (let [linked (sort-by (comp :index val) connections)]
@@ -1221,10 +1227,13 @@
                   (not= (m/dative-bond? before) (m/dative-bond? after)) (conj 0x600)
                   (not= (= :dative-end (:display before)) (= :dative-end (:display after))) (conj 0x604 0x605)
                   (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))
+        authored? (or (bold-stroke/authored? original) (not (decorative-bold? before)))
+        original (bold-stroke/detach original)
         original (if (some changed [0x600 0x601 0x602]) (bond-display/detach original) original)]
-    (-> (reduce (fn [object tag]
+    (cond-> (-> (reduce (fn [object tag]
                   (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))) original changed)
-        (patch-geometry-style (:style before) (:style after)))))
+                (patch-geometry-style (:style before) (:style after)))
+      (and authored? (decorative-bold? after)) bold-stroke/authored)))
 
 (defn point3 [[x y]] (vec (concat (cdx/coordinate x) (cdx/coordinate y) [0 0 0 0])))
 
@@ -2267,6 +2276,7 @@
                  (decorations/write-triplets document)
                  (circular/write-order-review document)
                  bond-display/project
+                 bold-stroke/project
                  (project-arrow-curves document curves)
                  (project-reaction-chords document)
                  (label-margins/project document))
