@@ -32843,14 +32843,22 @@ test("draw a reaction directly from either molecule before drawing the shared in
     await canvas.locator("[data-arrow-handle]").first().waitFor({ state: "detached" });
     await page.mouse.click(...await centre(index));
     const start = await handle(end);
-    await page.keyboard.down("Control");
     await page.mouse.move(...start);
     await page.mouse.down();
+    await locate(index === 0 ? 504 : 612, 320);
+    await status.getByText("Drag the free end onto a molecule to link · Alt places it freely", { exact: true }).waitFor();
+    assert.equal(await reactant.count(), 0);
+    assert.equal(await product.count(), 0);
     await locate(558, 320);
     await reactant.waitFor();
     await product.waitFor();
+    await page.keyboard.down("Alt");
+    await reactant.waitFor({ state: "detached" });
+    await product.waitFor({ state: "detached" });
+    await page.keyboard.up("Alt");
+    await reactant.waitFor();
+    await product.waitFor();
     await page.mouse.up();
-    await page.keyboard.up("Control");
     await status.getByText("Reaction step linked", { exact: true }).waitFor();
   }
   await complete(0, "to");
@@ -34463,7 +34471,7 @@ test("link a reaction arrow one end at a time while keeping its condition", asyn
     await reopen(draft);
     readStep((await save("cdxml", `reactant-reopened-${draft.name}`)).buffer, [true, false]);
     await page.mouse.click(...(await arrowPoints())[1]);
-    assert.match(await canvas.locator('[data-arrow-handle=":to"] title').textContent(), /links a reaction step/);
+    assert.match(await canvas.locator('[data-arrow-handle=":to"] title').textContent(), /onto a molecule to link/);
   }
 });
 
@@ -34519,7 +34527,7 @@ test("follow one reaction participant while holding the free arrow tip in place"
   const freeTip = await grip("to");
   const originalCaption = await captionPosition();
   const originalBonds = await lineGeometry(canvas);
-  assert.match(await canvas.locator('[data-arrow-handle=":to"] title').textContent(), /links a reaction step/);
+  assert.match(await canvas.locator('[data-arrow-handle=":to"] title').textContent(), /onto a molecule to link/);
 
   async function startMove() {
     await page.mouse.move(...await point([254, 300]));

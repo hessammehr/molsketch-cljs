@@ -208,6 +208,9 @@
         step (:step (open-arrow-step document id))]
     (and role (linkable-arrow? document id) (empty? (get step role)))))
 
+(defn partial-reaction? [document id]
+  (m/step-participants? (:step (open-arrow-step document id))))
+
 (defn direct-link-context [document]
   (let [boxes (geometry/participant-boxes document)]
     {:boxes boxes :unit (:bond-length (drawing/style document {}))

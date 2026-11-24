@@ -1872,6 +1872,8 @@
                                   reaction-drag? (assoc :reaction-source reaction-source)
                                   (or reaction-drag? link-existing?)
                                   (assoc :reaction-context (delay (reaction-edit/direct-link-context doc)))
+                                  (and link-existing? (reaction-edit/partial-reaction? doc (first handle)))
+                                  (assoc :open-reaction-end? true)
                                   (and (= mode :arrow-handle) (not (#{:from :to} (second handle))))
                                   (assoc :bend-clearance (delay (reaction-geometry/bend-clearance doc (first handle))))
                                   reaction-end (assoc :reaction-end reaction-end)
@@ -3101,19 +3103,17 @@
     (or (reaction-geometry/participant base (reaction-target base point zoom))
         (inferred-participant base context point (arrow opposite)))))
 
-(defn- preview-existing-link [base context id end proposed zoom previous]
+(defn- preview-existing-link [base context id end moved zoom previous]
   (let [arrow (get-in base [:objects id])
         fixed ({:to :from :from :to} end)
-        moved (endpoint-participant base context proposed end zoom)
         stationary (when (reaction-edit/linkable-end? base id fixed)
-                     (endpoint-participant base context arrow fixed zoom))]
-    (when moved
-      (let [[tail head :as endpoints] (if (= end :to) [stationary moved] [moved stationary])]
-        (if (= endpoints (:endpoints previous)) previous
-          (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))))
+                     (endpoint-participant base context arrow fixed zoom))
+        [tail head :as endpoints] (if (= end :to) [stationary moved] [moved stationary])]
+    (if (= endpoints (:endpoints previous)) previous
+      (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))
 
 (defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link reaction-context
-                                          bend-clearance carries-conditions?]} pointer delta modifiers]
+                                          open-reaction-end? bend-clearance carries-conditions?]} pointer delta modifiers]
   (let [[id end grip] handle
         arrow (get-in base [:objects id])
         point (v/translate grip delta)
@@ -3151,21 +3151,28 @@
         updated (if (and (seq (:anchors updated)) (not (or (#{:from :to} end) (:align modifiers))))
                   (mechanism-arrows/fit-attached-heads base updated)
                   updated)
+        linking? (and reaction-context (or open-reaction-end? (:align modifiers)) (not (:alt modifiers))
+                      (> (* (:zoom view) (v/len delta)) 3))
+        new-link (when linking?
+                   (let [zoom (:zoom view)
+                         pick (if (:align modifiers)
+                                (endpoint-participant base @reaction-context updated end zoom)
+                                (reaction-geometry/participant base
+                                  (reaction-target base (if (:shift modifiers) (updated end) pointer) zoom)))]
+                     (when pick
+                       (preview-existing-link base @reaction-context id end pick zoom reaction-link))))
+        link-override (if open-reaction-end? " · Alt places the endpoint freely" " · Release ⌘/Ctrl to move freely")
         follow? (not (:alt modifiers))
         bend-obstacles (when-not (:align modifiers)
                          (when-let [blocked (some-> bend-clearance deref)]
                            (blocked updated follow?)))
         obstacles (or (when fixed-label #{fixed-label})
                       bend-obstacles
-                      (when-not (:align modifiers)
+                      (when-not (or new-link (:align modifiers))
                         (mechanism-arrows/new-obstructions base arrow updated)))
         curve-error (cond (and contact (nil? attached)) crowded-curve
                           bend-obstacles (str "The bend would cross " (mechanism-arrows/obstruction-description obstacles))
                           obstacles (str "Arrow would cross " (mechanism-arrows/obstruction-description obstacles)))
-        linking? (and reaction-context (:align modifiers) (not (:alt modifiers))
-                      (> (* (:zoom view) (v/len delta)) 3))
-        new-link (when linking?
-                   (preview-existing-link base @reaction-context id end updated (:zoom view) reaction-link))
         linked (or linked new-link)
         preview (cond
                   (or curve-error (:error new-link)) base
@@ -3178,13 +3185,14 @@
             :drag-hint (cond bend-obstacles (str curve-error " · ⌘/Ctrl allows overlap")
                              (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
+                             (and (:alt modifiers) open-reaction-end?) "Free endpoint · Release Alt to link"
                              (:error linked) (str (:error linked)
-                                                  (cond new-link " · Release ⌘/Ctrl to move freely"
+                                                  (cond new-link link-override
                                                         (= scope :route) " · Release ⌘/Ctrl for this step"
                                                         :else " · Alt places the endpoint freely"))
-                             new-link (if (:partial? new-link)
-                                        "Release to link this end · Release ⌘/Ctrl to move freely"
-                                        "Release to link the existing arrow · Release ⌘/Ctrl to move freely")
+                             new-link (str (if (:partial? new-link)
+                                             "Release to link this end"
+                                             "Release to link the existing arrow") link-override)
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
                              (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
                              (:route-count linked) (str "Release to replace the molecule in " (:route-count linked)
@@ -3199,6 +3207,7 @@
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
+                             open-reaction-end? "Drag the free end onto a molecule to link · Alt places it freely"
                              linking? "Point at a molecule to link this end"
                              (and curve-end? (:align modifiers)) "Free endpoint · Release ⌘/Ctrl to snap"
                              curve-end? (if (= :fishhook (:arrow-type arrow))

@@ -1565,9 +1565,12 @@
       [:title (case role
                 :reactants "Drag onto a molecule to replace the reactant · ⌘/Ctrl for a shared molecule"
                 :products "Drag onto a molecule to replace the product · ⌘/Ctrl for a shared molecule"
-                (if bend? "Drag to change the bend · Hold ⌘/Ctrl to bypass snap"
-                  (str (if (= key :from) "Drag to move the tail" "Drag to move the head")
-                       (when (reaction-edit/linkable-end? document id key) " · ⌘/Ctrl links a reaction step"))))]])
+                (cond
+                  bend? "Drag to change the bend · Hold ⌘/Ctrl to bypass snap"
+                  (and (reaction-edit/linkable-end? document id key) (reaction-edit/partial-reaction? document id))
+                  "Drag the free end onto a molecule to link · Alt places it freely"
+                  :else (str (if (= key :from) "Drag to move the tail" "Drag to move the head")
+                             (when (reaction-edit/linkable-end? document id key) " · ⌘/Ctrl links a reaction step"))))]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        (selection-region :rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))}
@@ -3603,8 +3606,8 @@
                 (when-let [{:keys [roles following?]} (editor/selected-following-step state)]
                   (if (= 1 (count roles))
                     (if following?
-                      "Drag a molecule to move its arrow end · ⌘/Ctrl-drag the free end to link"
-                      "Manual arrow placement · ⌘/Ctrl-drag the free end to link")
+                      "Drag a molecule to move its arrow end · Drag the free end onto a molecule to link"
+                      "Manual arrow placement · Drag the free end onto a molecule to link")
                     "Drag the shaft to move · Drag an end onto a molecule to reconnect"))
                 (cond
                   (editor/selected-arrow state) "Drag the shaft to move · Use the centre handle to bend"
