@@ -109,6 +109,13 @@
     (when-not (some (get-in document [:objects id]) [:arc :control :control2 :beziers])
       id)))
 
+(defn condition-only-arrow [document {:keys [arrows] :as step}]
+  (let [[id] arrows
+        arrow (get-in document [:objects id])]
+    (when (and (= 1 (count arrows)) (m/step-assigned? step) (not (m/step-participants? step))
+               (reaction-shaft? arrow) (not-any? arrow [:anchors :arc :control :control2 :beziers]))
+      id)))
+
 (defn save-scheme [document id steps]
   (let [next-id (m/next-id document)
         scheme-id (or id next-id)

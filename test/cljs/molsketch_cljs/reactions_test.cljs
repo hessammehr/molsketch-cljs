@@ -2462,6 +2462,67 @@
     (is (= 2 (count (:reactants (last (steps mapped))))))
     (is (= [pair] (:manual-map (last (steps mapped)))))))
 
+(deftest condition-only-steps-retain-their-authored-roles
+  (let [drawing (assoc m/blank
+                       :nodes {1 {:elem :O :pos [25 25]} 2 {:elem :N :pos [95 64]} 3 {:elem :O :pos [160 25]}}
+                       :objects {4 {:kind :arrow :from [60 90] :to [130 90]}
+                                 5 {:kind :text :text "Heat" :pos [91 78]}})
+        [document] (reactions/save-scheme drawing nil [{:arrows [4] :above [{:object 5}]}])
+        object-tag-name #(apply str (map char (get-in % [:properties 0x8])))
+        edit (fn edit [object id change]
+               (if (= (:id object) id) (change object)
+                   (update object :children #(mapv (fn [child] (edit child id change)) %))))
+        native (fn [document]
+                 (let [tree (chemdraw/write-for-transfer document)
+                       molecules (:molecules (native-reactions/project tree document))
+                       fragment (fn [atom] (some (fn [[id {:keys [atoms]}]] (when (= [atom] atoms) id)) molecules))
+                       ids (fn [& ids] (into [] (mapcat #(cdx/bytes % 4)) ids))
+                       [raw] (native-steps tree)]
+                   {:step (:id raw) :product (fragment 3)
+                    :tree (edit tree (:id raw)
+                                #(update % :properties merge {0xc01 (ids (fragment 1)) 0xc05 (ids 5 (fragment 2))}))}))
+        {:keys [step product tree]} (native document)
+        read #(chemdraw/read (cdx/read (cdx/write %)))
+        repaired (read tree)
+        strip (fn strip [object]
+                (update object :children #(into [] (comp (remove (fn [child]
+                                                                   (and (= 0x8011 (:tag child))
+                                                                        (str/starts-with? (object-tag-name child)
+                                                                                          native-reactions/unassigned-tag-prefix))))
+                                                         (map strip)) %)))
+        mapped (edit tree step #(update % :properties merge {0xc02 (cdx/bytes product 4)
+                                                               0xc00 [1 0 0 0 3 0 0 0]}))
+        roles (fn [doc] (select-keys (first (reaction-smiles/steps doc)) [:reactants :products :above :below]))]
+    (is (= {:reactants [] :products [] :above [{:object 5}] :below []} (roles repaired) (roles document)))
+    (is (= (:nodes document) (into {} (map (fn [[id atom]] [id (select-keys atom [:pos :elem])])) (:nodes repaired))))
+    (is (some #(= :restored-reaction-roles (:kind %)) (:warnings repaired)))
+    (is (= (roles document) (roles (cdxml/read (cdxml/write-for-transfer repaired)))))
+    (doseq [native [(:tree (native (assoc-in document [:nodes 1 :pos] [25 90])))
+                    (edit tree 1 #(assoc-in % [:properties 0x200] (cdx/point [27 25])))
+                    (strip tree) mapped]]
+      (let [step (roles (read native))]
+        (is (= [[1]] (:reactants step)))
+        (is (= [{:object 5} {:atoms [2]}] (:above step)))))))
+
+(deftest native-resave-with-nearby-molecules-keeps-the-condition-only-step
+  (let [name "condition-only-roundtrip"
+        load-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/" name ".cdxml") "utf8"))
+        before (load-xml "transfer")
+        binary (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)]
+    (doseq [document [binary (load-xml "native")]]
+      (let [[step & others] (reaction-smiles/steps document)
+            [raw] (native-steps (get-in document [:cdx-source :tree]))]
+        (is (empty? others))
+        (is (= 15 (count (:nodes before)) (count (:nodes document))))
+        (is (= (into {} (map (fn [[id bond]] [id (select-keys bond [:ends :order])])) (:bonds before))
+               (into {} (map (fn [[id bond]] [id (select-keys bond [:ends :order])])) (:bonds document))))
+        (is (= 1 (count (native-reactions/native-ids raw :reactants))))
+        (is (= 2 (count (native-reactions/native-ids raw :above))))
+        (is (every? empty? ((juxt :reactants :products :below) step)))
+        (is (= ["Heat"] (mapv #(get-in document [:objects (:object %) :text]) (:above step))))
+        (is (some #(= :restored-reaction-roles (:kind %)) (:warnings document)))
+        (is (str/includes? (cdxml/write-for-transfer document) route-witness/tag-prefix))))))
+
 (deftest chem-draw-resave-preserves-automatic-maps-through-an-intermediate
   (let [fixture "test/fixtures/native/mapped-intermediate-resaved"
         binary (chemdraw/read (cdx/read (fs/readFileSync (str fixture ".cdx"))))

@@ -2270,7 +2270,9 @@
                  (project-arrow-curves document curves)
                  (project-reaction-chords document)
                  (label-margins/project document))
-        tree (if (:xml-original tree) tree (reactions/write-route-witnesses tree document))
+        tree (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree])))
+               tree
+               (reactions/write-route-witnesses tree document))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

@@ -234,18 +234,21 @@
                          [(:id native) repaired])))))
         recorded))
 
+(defn- off-shaft? [document {:keys [from to]} points]
+  (let [[dx dy] (v/normalize (v/displacement from to) 1)
+        offsets (map #(v/inner-product [(- dy) dx] (v/displacement from %)) points)
+        margin (* 2 (get-in document [:style :bond-length]))]
+    (or (every? #(< margin %) offsets) (every? #(> (- margin) %) offsets))))
+
 (defn- distant-from-open-tip? [document {:keys [from to] :as arrow} role atoms]
   (let [[tail-role] (reactions/endpoint-roles arrow)
         [x y :as tip] (if (= role tail-role) from to)
         points (mapv #(get-in document [:nodes % :pos]) atoms)
         [left top right bottom] (v/points-box points)
         nearest [(max left (min x right)) (max top (min y bottom))]
-        [dx dy] (v/normalize (v/displacement from to) 1)
-        offsets (map #(v/inner-product [(- dy) dx] (v/displacement tip %)) points)
-        length (get-in document [:style :bond-length])
-        margin (* 2 length)]
+        length (get-in document [:style :bond-length])]
     (and (> (v/distance tip nearest) (* 6 length))
-         (or (every? #(< margin %) offsets) (every? #(> (- margin) %) offsets)))))
+         (off-shaft? document arrow points))))
 
 (defn- repair-open-ends [document recorded keyed following]
   ;; An unchanged draft can acquire a distant participant off the shaft on a native save.
@@ -263,6 +266,26 @@
                             (= (reactions/molecule-sets saved occupied) (reactions/molecule-sets native occupied))
                             (every? #(distant-from-open-tip? document (get-in document [:objects id]) missing %) additions))]
              [(:id native) (assoc native missing [])])))
+
+(defn- repair-condition-only-steps [document models recorded keyed unassigned]
+  (let [claims (frequencies (mapcat (comp set m/step-atoms) (mapcat val models)))
+        unattached? (fn [atoms] (every? #(and (= 1 (claims %)) (@unassigned %)) atoms))
+        inferred? (fn [{:keys [atoms]}] (and (seq atoms) (unattached? atoms)))]
+    (into {} (for [{saved :step} recorded
+                   :let [id (reactions/condition-only-arrow document saved)
+                         [native & others] (keyed (:arrows saved))
+                         participants (when native (mapcat native m/reaction-molecule-roles))]
+                   ;; An off-shaft assignment plus changed role lists can be a native guess.
+                   ;; Require unchanged, unassigned artwork and the original condition roles.
+                   :when (and id native (empty? others) (seq participants)
+                              (empty? (reactions/mapped-pairs native)) (= (:pluses saved) (:pluses native))
+                              (every? #(off-shaft? document (get-in document [:objects id])
+                                                   (map (fn [atom] (get-in document [:nodes atom :pos])) %)) participants)
+                              (every? unattached? participants))
+                   :let [conditions (into {} (map (fn [role] [role (filterv (complement inferred?) (native role))]))
+                                          m/reaction-condition-roles)]
+                   :when (= conditions (select-keys saved m/reaction-condition-roles))]
+               [(:id native) (merge native conditions (select-keys saved m/reaction-molecule-roles))]))))
 
 (defn restore [document models marks unassigned free-steps & [following]]
   (let [marks (group-by (comp first second) marks)
@@ -307,7 +330,9 @@
             grouped (when (and intact? (seq (:groups document)))
                       (grouped-repairs document keyed recorded unassigned))
             open-ends (when (and intact? (seq following)) (repair-open-ends document recorded keyed following))
-            repairs (merge grouped open-ends)
+            role-repairs (merge grouped open-ends)
+            annotations (when intact? (repair-condition-only-steps document models recorded keyed unassigned))
+            repairs (merge role-repairs annotations)
             apply-repair (fn [step] (get repairs (:id step) step))
             models (if (seq repairs) (update-vals models #(mapv apply-repair %)) models)
             keyed (if (seq repairs) (update-vals keyed #(mapv apply-repair %)) keyed)
@@ -342,5 +367,5 @@
 
           (or repair-step (seq repairs))
           {:schemes (if repair-step (update-vals models #(mapv repair-step %)) models)
-           :restored-arrows (into #{} (mapcat :arrows) (vals repairs))
+           :restored-arrows (into #{} (mapcat :arrows) (vals role-repairs))
            :restored-reagent-atoms restored-reagent-atoms})))))

@@ -137,10 +137,14 @@
   ;; ChemDraw lists the tail participant first even on a retrosynthesis arrow.
   (cond-> step (retro-step? document step) reactions/reverse-step))
 
+(defn- participant-tag-arrow [document step]
+  (or (reactions/single-participant-arrow document step)
+      (reactions/condition-only-arrow document step)))
+
 (defn- tags-for-step [document scheme rank ordered? tag-participants? free-captions?
                       {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
-        arrow (reactions/single-participant-arrow document step)]
+        arrow (participant-tag-arrow document step)]
     (concat (when ordered? (map #(vector % (str step-order-tag-prefix scheme "/" rank)) arrows))
             (when (retro-step? document step) (map #(vector % retro-roles-tag) arrows))
             (when-let [following-arrow (when follow-participants? (reactions/participant-arrow document step))]
@@ -811,9 +815,12 @@
             previous-free-arrows (into #{} (comp (filter :free?) (keep :arrow)) (condition-marks arranged document index))
             roles #(select-keys % m/reaction-molecule-roles)
             participant-steps (into #{} (keep (fn [{:keys [id arrows follow-participants?] :as step}]
-                                                 (when (and (reactions/single-participant-arrow document step)
+                                                 (when (and (participant-tag-arrow document step)
                                                             (or follow-participants? (some previous-participants arrows)
-                                                                (not= (roles step) (roles (previous-steps id)))))
+                                                                (not= (roles step) (roles (previous-steps id)))
+                                                                (and (reactions/condition-only-arrow document step)
+                                                                     (not= (select-keys step m/reaction-condition-roles)
+                                                                           (select-keys (previous-steps id) m/reaction-condition-roles)))))
                                                    id))) (mapcat val schemes))
             ;; An unrelated edit to imported native artwork need not add any order tags.
             ordered (into #{} (keep (fn [[id steps]]

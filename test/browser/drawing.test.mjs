@@ -43013,16 +43013,21 @@ test("open exact transforms from a selection grip in a narrow drawing", async t 
   const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "exact-transform-toolbar", format);
   const identity = (await save("smiles")).buffer.toString().trim();
-  assert.ok(identity.includes("c1ccc2c(c1)CCC2") && identity.includes("C1CCCCC1"));
-  for (const format of ["svg", "cdx", "cdxml"]) {
-    const saved = await save(format);
+  assert.equal(identity, "C1CCCCC1.c1ccc2c(c1)CCC2");
+  async function reopen(saved, tolerance) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(16);
-    near(bondLength((await lineGeometry(canvas))[0]), bondLength(preview[0]), 0.002);
+    near(bondLength((await lineGeometry(canvas))[0]), bondLength(preview[0]), tolerance);
     await caption.waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  for (const format of ["svg", "cdx", "cdxml"]) await reopen(await save(format), 0.002);
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `condition-only-roundtrip.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    await reopen({ name, mimeType: "application/octet-stream", buffer }, 0.012);
   }
 });
 
