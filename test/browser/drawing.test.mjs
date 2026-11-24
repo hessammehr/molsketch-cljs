@@ -28757,6 +28757,105 @@ test("attach a mechanism arrow to one lone pair and move it with the dots", asyn
   }
 });
 
+test("attach a mechanism arrow to an exposed dot when artwork covers the lone-pair centre", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [376, 268], acceptor = [570, 278];
+  const save = format => saveChainFixture(page, tools, "exposed-electron-contact", format);
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await tool("Double bond");
+  await drag(acceptor, [570, 242]);
+  await countBonds(2);
+  await page.mouse.move(...await point([570, 242]));
+  await canvas.press("o");
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(donor, [donor[0], donor[1] - 44]);
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  await pair.waitFor();
+  const dots = await pair.locator("circle").evaluateAll(circles => circles.map(dot => {
+    const matrix = dot.getScreenCTM();
+    const p = new DOMPoint(dot.cx.baseVal.value, dot.cy.baseVal.value).matrixTransform(matrix);
+    return { x: p.x, y: p.y, r: dot.r.baseVal.value * matrix.a, zoom: matrix.a };
+  }).sort((a, b) => a.x - b.x));
+  const [left, right] = dots;
+  const centre = [(left.x + right.x) / 2, (left.y + right.y) / 2];
+  const exposed = [right.x, right.y];
+  const gap = (right.x - left.x - 2 * right.r) / right.zoom;
+  assert.ok(gap > 0.3);
+  await tool("Select");
+  const panel = await dropTemplatePanel(page, canvas, centre, gap * 0.8, 2, false);
+  const patch = await panel.locator("rect[fill]").boundingBox();
+  assert.ok(patch.x < centre[0] && patch.x + patch.width > centre[0]);
+  assert.ok(patch.x + patch.width < right.x - right.r);
+
+  await arrowStyle(tools, "Curved arrow");
+  const ready = canvas.locator('[data-curve-start="lone-pair"]');
+  const contact = canvas.locator("[data-curve-contact]");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const markerPoint = marker => marker.evaluate(dot => {
+    const p = new DOMPoint(dot.cx.baseVal.value, dot.cy.baseVal.value).matrixTransform(dot.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...centre);
+  await ready.waitFor({ state: "detached" });
+  await page.mouse.move(...exposed);
+  await ready.waitFor({ state: "attached" });
+  near((await markerPoint(ready.locator("circle")))[0], right.x, 0.15);
+  const begin = async () => {
+    await page.mouse.move(...exposed);
+    await page.mouse.down();
+    await page.mouse.move(...await point(acceptor), { steps: 6 });
+    await contact.nth(1).waitFor({ state: "attached" });
+    near((await markerPoint(contact.first()))[0], right.x, 0.15);
+    await shaft.waitFor();
+  };
+  const before = await lineGeometry(canvas);
+  await begin();
+  const preview = await shaft.getAttribute("d");
+  const label = await canvas.getByText("OH", { exact: true }).boundingBox();
+  const crossesDonor = await shaft.evaluate((path, { x, y, width, height }) => {
+    const length = path.getTotalLength();
+    for (let d = 0; d <= length; d += 0.25) {
+      const p = path.getPointAtLength(d).matrixTransform(path.getScreenCTM());
+      if (p.x > x + 1 && p.x < x + width - 1 && p.y > y + 1 && p.y < y + height - 1) return true;
+    }
+    return false;
+  }, label);
+  assert.equal(crossesDonor, false, "The curve should clear the atom label beneath its lone pair");
+  await screenshot(page, "exposed-lone-pair-contact.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await shaft.waitFor({ state: "detached" });
+  await begin();
+  await page.mouse.up();
+  await contact.first().waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), preview);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+z");
+  await shaft.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shaft.waitFor();
+  assert.equal(await shaft.getAttribute("d"), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await pair.waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const isAnchor = side => tag => tag.getAttribute("Name")?.startsWith("/molsketch/arrow-anchor/" + side + "/");
+    const pairTag = [...xml.getElementsByTagName("graphic")].find(item => item.getAttribute("SymbolType") === "LonePair");
+    assert.ok([...pairTag.getElementsByTagName("objecttag")].some(isAnchor("from")));
+    assert.ok([...xml.getElementsByTagName("objecttag")].some(isAnchor("to")));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=O.CO");
+  }
+});
+
 test("nudge a selected lone pair while keeping its mechanism arrow attached", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];

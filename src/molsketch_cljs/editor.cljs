@@ -2936,21 +2936,20 @@
   (:curve-bend state default-curve-bend))
 
 (defn- curve-contact [document point zoom type]
-  (let [{site :point {:keys [item]} :anchor :as mark} (mechanism-arrows/mark-at document point zoom (= :fishhook type))]
-    (or (when (and mark (not-any? #(covering-object document % item m/layerable-artwork?) [point site])) mark)
-        (let [{[kind id :as item] :item :keys [ink-point]} (curve-pick document point zoom)]
-          (case kind
-            :nodes (mechanism-arrows/atom-contact document item)
-            :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
-                         axis (v/displacement a b)
-                         length (v/len-squared axis)]
-                     (when (> length 1e-8)
-                       (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
-                         (when (< 0 fraction 1)
-                           (when-let [contact (mechanism-arrows/bond-contact document item ends fraction point)]
-                             (cond-> contact
-                               (covering-object document (:point contact) item) (assoc :visible-point ink-point)))))))
-            nil)))))
+  (or (mechanism-arrows/mark-at document point zoom (= :fishhook type))
+      (let [{[kind id :as item] :item :keys [ink-point]} (curve-pick document point zoom)]
+        (case kind
+          :nodes (mechanism-arrows/atom-contact document item)
+          :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
+                       axis (v/displacement a b)
+                       length (v/len-squared axis)]
+                   (when (> length 1e-8)
+                     (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
+                       (when (< 0 fraction 1)
+                         (when-let [contact (mechanism-arrows/bond-contact document item ends fraction point)]
+                           (cond-> contact
+                             (covering-object document (:point contact) item) (assoc :visible-point ink-point)))))))
+          nil))))
 
 (defn curve-contact-point [contact]
   (or (:visible-point contact) (:point contact)))

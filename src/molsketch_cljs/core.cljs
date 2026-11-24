@@ -1540,10 +1540,10 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
-   (when-let [{:keys [atom mark dots radius]} curve-start]
+   (when-let [{:keys [atom mark dots radius visible-point]} curve-start]
      [:g {:data-curve-start (cond mark (name (:symbol mark)) atom "atom" :else "bond") :aria-hidden true}
       (cond
-        mark (text-highlight (v/segment-box [(first dots) (peek dots)] radius) zoom nil "#367d80")
+        (and mark (nil? visible-point)) (text-highlight (v/segment-box [(first dots) (peek dots)] radius) zoom nil "#367d80")
         atom (item-highlight document [:nodes atom] zoom false)
         :else (let [[x y] (editor/curve-contact-point curve-start)]
                 [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}]))])

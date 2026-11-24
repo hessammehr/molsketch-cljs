@@ -33,6 +33,29 @@
                  (symbols/electron-radius (drawing/style document mark)))
      :anchor (assoc (select-keys mark [:pair-id :electron-id]) :item [:nodes id])}))
 
+(defn- mark-distance [point [a b]]
+  (if b (v/distance-line-section a b point) (v/distance a point)))
+
+(defn- dot-contact [point dot radius]
+  (let [offset (v/displacement dot point)]
+    (if (<= (v/len-squared offset) (* radius radius))
+      point
+      (v/translate dot (v/normalize offset radius)))))
+
+(defn- exposed-mark [document pointer padding {site :point :keys [dots radius anchor] :as contact}]
+  (let [reach (+ radius padding)
+        covered? #(selection/covering-object document % (:item anchor) m/layerable-artwork?)]
+    (when (and (<= (mark-distance pointer dots) reach) (not (covered? pointer)))
+      (let [exposed (into [] (keep (fn [dot]
+                                    (let [ink (dot-contact pointer dot radius)]
+                                      (when-not (covered? ink) [dot ink])))) dots)]
+        (when (seq exposed)
+          (let [distance (mark-distance pointer (map first exposed))]
+            (when (<= distance reach)
+              [distance (cond-> contact
+                          (or (< (count exposed) (count dots)) (covered? site))
+                          (assoc :visible-point (second (apply min-key #(v/distance pointer (second %)) exposed))))])))))))
+
 (defn mark-at [document point zoom fishhook?]
   (let [padding (min 1.25 (/ 3 zoom))
         eligible? #(or (:pair-id %) (and fishhook? (= :electron (:symbol %))))
@@ -41,10 +64,9 @@
                          :let [numbered (if fishhook? (symbols/identify-electrons node) node)]
                          [raw painted] (map vector (symbols/marks numbered) (drawing/atom-symbols document id))
                          :when (eligible? raw)
-                         :let [{[a b] :dots :keys [radius] :as contact}
-                               (mark-contact document id (merge painted (select-keys raw [:electron-id])))
-                               distance (if b (v/distance-line-section a b point) (v/distance a point))]
-                         :when (<= distance (+ radius padding))]
+                         :let [contact (mark-contact document id (merge painted (select-keys raw [:electron-id])))
+                               [distance contact] (exposed-mark document point padding contact)]
+                         :when contact]
                      [distance id contact])]
     (some-> (first (sort-by #(subvec % 0 2) candidates)) peek)))
 
@@ -255,8 +277,10 @@
      (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
            atoms (if candidates (:nodes candidates) (keys (:nodes document)))
            bonds (if candidates (:bonds candidates) (keys (:bonds document)))
-           ;; The attached labels are handled at the ends, and participant bonds may be crossed intentionally.
-           attached (into #{} (keep (fn [{[kind id] :item}] (when (= kind :nodes) id))) (vals anchors))
+           ;; Direct atom contacts clip against their labels. Electron contacts clear the dots first.
+           attached (into #{} (keep (fn [{[kind id] :item :keys [pair-id electron-id]}]
+                                     (when (and (= kind :nodes) (not (or pair-id electron-id))) id)))
+                          (vals anchors))
            participants (when (seq bonds) (drawing/arrow-participant-atoms document anchors))
            objects (if candidates
                      (artwork-obstructions document paint (:objects candidates))
@@ -312,9 +336,10 @@
 
 (defn crosses-contact-label? [document arrow contacts]
   (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))]
-    (some (fn [{:keys [atom]}]
-            (when-let [box (atom-label-box document atom)]
-              (some #(drawing/ink-contact? % {:box box}) paint)))
+    (some (fn [{:keys [anchor]}]
+            (let [[kind id] (:item anchor)]
+              (when-let [box (when (= :nodes kind) (atom-label-box document id))]
+                (some #(drawing/ink-contact? % {:box box}) paint))))
           contacts)))
 
 (defn- clearance-style [document arrow]

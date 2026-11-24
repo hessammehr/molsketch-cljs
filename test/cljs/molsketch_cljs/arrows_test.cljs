@@ -21,11 +21,28 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
 (defn near? [a b] (< (abs (- a b)) 0.001))
 (defn near-point? [a b] (< (v/distance a b) 0.001))
+
+(deftest pick-visible-radical-ink-and-skip-a-hidden-nearer-candidate
+  (let [radical (fn [pos electron]
+                  {:pos pos :radical 2 :chemical-symbols [{:symbol :electron :offset [0 -8] :electron-id electron}]})
+        panel (assoc (shapes/from-corners :rectangle [9.85 9.8] [10.35 10.69]) :filled? true)
+        base (assoc m/blank :nodes {1 (radical [10 18] 7) 2 (radical [11.2 18] 8)})
+        covered (assoc-in base [:objects 3] panel)
+        pointed [10.2 10.75]
+        rim [9.5 10]
+        anchor #(select-keys (:anchor %) [:item :electron-id])]
+    (is (= {:item [:nodes 1] :electron-id 7} (anchor (mechanism-arrows/mark-at base pointed 2.5 true))))
+    (is (= {:item [:nodes 2] :electron-id 8} (anchor (mechanism-arrows/mark-at covered pointed 2.5 true))))
+    (is (= {:item [:nodes 1] :electron-id 7} (anchor (mechanism-arrows/mark-at covered rim 2.5 true))))
+    (is (= rim (:visible-point (mechanism-arrows/mark-at covered rim 2.5 true))))
+    (is (nil? (mechanism-arrows/mark-at covered [10 10] 2.5 true)))
+    (is (nil? (mechanism-arrows/mark-at covered rim 2.5 false)))))
 
 (deftest arrow-presets-keep-chemical-direction-when-changing-to-retrosynthesis
   (let [arrow (assoc (editor/arrow-draft :normal [72 80] [170 80])
