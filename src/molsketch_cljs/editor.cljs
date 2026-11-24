@@ -5095,7 +5095,7 @@
         (assoc state :bond-edit (assoc draft :error (.-message error) :error-field (:field (ex-data error))))))))
 
 (defn preview-bond [state field value]
-  (let [{:keys [id base initial fields]} (:bond-edit state)
+  (let [{:keys [id base initial fields] :as draft} (:bond-edit state)
         fields (if (= field :order)
                  (if (m/bond-order-queries value)
                    (cond-> (assoc fields :order 1 :query-order value :display2 nil :double-side nil)
@@ -5106,7 +5106,7 @@
                  (assoc fields field value))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
                          (select-keys fields edited-bond-keys))
-        edit {:id id :base base :initial initial :fields fields}]
+        edit (-> draft (assoc :fields fields) (dissoc :preview :error :error-field :reaction-spacing-message))]
     (try
       (let [resized (if (= (:length fields) (:length initial)) base
                       (arrange/resize-bond base id (second (read-dimension :length (:length fields))) (:fixed fields)))

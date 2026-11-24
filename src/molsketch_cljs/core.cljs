@@ -1386,7 +1386,7 @@
         region-colour (if (get-in state [:gesture :subtract-selection?]) "#B53D36" "#367d80")
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
-        editing-bonds (get-in state [:bond-edit :ids])
+        editing-bonds (or (get-in state [:bond-edit :ids]) (some-> (get-in state [:bond-edit :id]) vector))
         editing-arrow (get-in state [:arrow-edit :id])
         selected (cond
                    editing-arrow #{[:objects editing-arrow]}
@@ -2560,61 +2560,142 @@
       [:button {:type "button" :title "Esc" :on-click #(finish-bond! session false)} "Cancel"]
       [:button {:type "submit" :title "Enter" :disabled (nil? preview)} "Apply"]]]))
 
-(defn bond-editor [{:keys [app-state id-prefix] :as session} {:keys [id base preview fields error error-field]}]
+(defn- bond-preview-icon [properties]
+  (let [document (assoc m/blank :nodes {1 {:pos [2 6]} 2 {:pos [20 6]}}
+                        :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2])})]
+    [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
+
+(defn- bond-toolbar-style [{:keys [view size]} {:keys [id base preview panel error]}]
+  (let [[width height] size
+        screen (partial screen-ink-box view)
+        document (or preview base)
+        [left _ right bottom :as target] (screen (arrange/bounds document [[:bonds id]]))
+        toolbar-width (min (if (= panel :settings) 318 266) (max 0 (- width 12)))
+        toolbar-height (if (< toolbar-width 264) 72 40)
+        panel-height (min (max 0 (- height 12))
+                          (+ toolbar-height (case panel :settings 250 :strokes 78 0) (if error 52 0)))
+        preferred {:left (max 6 (min (/ (- (+ left right) toolbar-width) 2) (- width toolbar-width 6)))
+                   :top (max 6 (min (+ bottom 7) (- height panel-height 6)))
+                   :max-height panel-height}
+        layout (clear-inline-controls size preferred [toolbar-width panel-height] target
+                                      (mapv screen (inline-control-boxes document nil))
+                                      {:minimum-height (case panel :settings 126 :strokes 90 toolbar-height)})]
+    (assoc layout :width (:max-width layout toolbar-width))))
+
+(defn- bond-editor-keys! [session fields event]
+  (let [{:keys [app-state]} session
+        key (.-key event)
+        target (.-target event)
+        form (.-currentTarget event)
+        typing? (#{"INPUT" "SELECT"} (.-tagName target))
+        command? (or (.-ctrlKey event) (.-metaKey event) (.-altKey event))]
+    (.stopPropagation event)
+    (cond
+      (= key "Escape") (do (.preventDefault event) (finish-bond! session false))
+      (= key "Enter") (do (.preventDefault event) (finish-bond! session true))
+      (and (not typing?) (not command?))
+      (cond
+        (#{"1" "2" "3"} key)
+        (do (.preventDefault event) (swap! app-state editor/preview-bond :order (js/Number key)))
+
+        (and (m/positionable-double? fields) (#{"l" "c" "r"} (str/lower-case key)))
+        (do (.preventDefault event)
+            (swap! app-state editor/preview-bond :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
+
+        (and (#{"ArrowLeft" "ArrowRight"} key) (.closest target ".bond-toolbar"))
+        (let [buttons (vec (array-seq (.querySelectorAll form ".bond-toolbar button:not([disabled])")))
+              index (first (keep-indexed #(when (identical? %2 target) %1) buttons))]
+          (when (some? index)
+            (.preventDefault event)
+            (.focus (buttons (mod (+ index (if (= key "ArrowLeft") -1 1)) (count buttons))))))))))
+
+(defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field]} displays]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
                 dimensions length fixed]} fields
         [a-id b-id] (m/ends (get-in base [:bonds id]))
         ring-length-help (str id-prefix "-ring-length-help")
+        crossed? (m/crossed-double? fields)]
+    [:div.atom-label-settings.bond-settings
+     [:div.atom-properties
+      [bond-choice session :order "Order" (or query-order order) bond-order-options]
+      [bond-choice session :display "Stroke" display displays]
+      [bond-choice session :topology "Query topology" topology
+       [[nil "Unspecified"] [:ring "Ring"] [:chain "Chain"] [:ring-or-chain "Ring or chain"]]]
+      [bond-choice session :reaction-center "Reacting centre" reaction-center
+       [[nil "Unmarked"] [:centre "Centre"] [:made-or-broken "Made or broken"] [:order-changed "Order changes"]
+        [:made-or-changed "Made, broken, or changes order"] [:not-centre "Outside centre"]
+        [:unchanged "Unchanged"] [:unmapped "Unmapped"]]]
+      (when (m/marked-reacting-centres reaction-center)
+        [:label
+         [:span "Show reacting-centre mark"]
+         [:input {:type "checkbox" :checked (not reaction-center-hidden?)
+                  :on-change #(swap! app-state editor/preview-bond :reaction-center-hidden? (not (.. % -target -checked)))}]])
+      (when (and (#{1.5 2} order) (not crossed?))
+        [bond-choice session :double-side "Second stroke position" double-side
+         [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
+      (when (and (= 2 order) (not crossed?))
+        [bond-choice session :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])
+      (when (some? length)
+        [:<>
+         [:label [:span "Length (pt)"]
+          [:input {:type "text" :auto-complete "off" :input-mode "decimal" :value length
+                   :aria-invalid (= :length error-field) :aria-describedby (when-not fixed ring-length-help)
+                   :on-change #(swap! app-state editor/preview-bond :length (.-value (.-target %)))}]]
+         (if fixed
+           [bond-choice session :fixed "Keep fixed" fixed [[a-id "End 1"] [b-id "End 2"]]]
+           [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
+     [bond-dimension-controls session base dimensions error-field]]))
+
+(defn bond-editor [{:keys [app-state] :as session} {:keys [fields panel error] :as edit}]
+  (let [{:keys [order query-order display]} fields
         displays (cond query-order (filter (comp m/query-bond-displays first) bond-display-options)
                        (= 1 order) bond-display-options
                        :else
                    (for [[type label] bond-display-options
                          :when (or (= display type) ((editor/multiple-bond-displays order) type))]
                      [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
-        crossed? (m/crossed-double? fields)]
-    [:form.atom-editor.bond-editor.artwork-inspector
-     {:role "dialog" :aria-label "Edit bond" :style (inspector-style @app-state base preview [[:bonds id]])
+        change! #(swap! app-state editor/preview-bond %1 %2)
+        toggle! #(swap! app-state update-in [:bond-edit :panel] (fn [current] (when (not= current %) %)))]
+    [:form.inline-text-editor.bond-editor
+     {:role "dialog" :aria-label "Edit bond"
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
-      :on-key-down #(case (.-key %)
-                      "Escape" (do (.preventDefault %) (.stopPropagation %) (finish-bond! session false))
-                      "Enter" (when (= "SELECT" (.-tagName (.-target %)))
-                                (.preventDefault %) (.stopPropagation %) (finish-bond! session true))
-                      nil)}
-     [:div.atom-editor-heading [:strong "Edit bond"]]
-     [:div.inspector-fields
-      [:div.atom-properties
-       [bond-choice session :order "Order" (or query-order order) bond-order-options]
-       [bond-choice session :display "Stroke" display displays]
-       [bond-choice session :topology "Query topology" topology
-        [[nil "Unspecified"] [:ring "Ring"] [:chain "Chain"] [:ring-or-chain "Ring or chain"]]]
-       [bond-choice session :reaction-center "Reacting centre" reaction-center
-        [[nil "Unmarked"] [:centre "Centre"] [:made-or-broken "Made or broken"] [:order-changed "Order changes"]
-         [:made-or-changed "Made, broken, or changes order"] [:not-centre "Outside centre"]
-         [:unchanged "Unchanged"] [:unmapped "Unmapped"]]]
-       (when (m/marked-reacting-centres reaction-center)
-         [:label
-          [:span "Show reacting-centre mark"]
-          [:input {:type "checkbox" :checked (not reaction-center-hidden?)
-                   :on-change #(swap! app-state editor/preview-bond :reaction-center-hidden? (not (.. % -target -checked)))}]])
-       (when (and (#{1.5 2} order) (not crossed?))
-         [bond-choice session :double-side "Second stroke position" double-side
-          [[nil "Automatic"] [-1 "Left of 1 → 2"] [0 "Centred"] [1 "Right of 1 → 2"]]])
-       (when (and (= 2 order) (not crossed?))
-         [bond-choice session :display2 "Second stroke" display2 [[nil "Inherit"] [:solid "Solid"] [:dash "Dashed"]]])
-       (when (some? length)
-         [:<>
-          [:label [:span "Length (pt)"]
-           [:input {:type "text" :auto-complete "off" :input-mode "decimal" :value length
-                    :aria-invalid (= :length error-field) :aria-describedby (when-not fixed ring-length-help)
-                    :on-change #(swap! app-state editor/preview-bond :length (.-value (.-target %)))}]]
-          (if fixed
-            [bond-choice session :fixed "Keep fixed" fixed [[a-id "End 1"] [b-id "End 2"]]]
-            [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
-      [bond-dimension-controls session base dimensions error-field]
-      (when error [:p.atom-error {:role "alert"} error])]
-     [:div.atom-actions
-      [:button {:type "button" :title "Esc" :on-click #(finish-bond! session false)} "Cancel"]
-      [:button {:type "submit" :title "Enter" :disabled (boolean error)} "Apply"]]]))
+      :on-key-down #(bond-editor-keys! session fields %)}
+     [:div.inline-text-tools.bond-tools
+      {:style (bond-toolbar-style @app-state edit)
+       :on-click (fn [event]
+                   ;; WebKit can leave focus outside the form after a button click.
+                   (when (:bond-edit @app-state)
+                     (when-let [button (.closest (.-target event) "button")]
+                       (.focus button #js {:preventScroll true}))))}
+      [:div.caption-controls.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
+       (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
+         ^{:key n}
+         [:button {:type "button" :aria-label label :title (str label " · " n)
+                   :aria-pressed (and (nil? query-order) (= n order)) :auto-focus (= n (if (#{2 3} order) order 1))
+                   :on-click #(change! :order n)}
+          (bond-preview-icon {:order n :display :solid})])
+       [:button {:type "button" :aria-label "Bold" :title "Bold stroke" :aria-pressed (= display :bold)
+                 :on-click #(change! :display (if (= display :bold) :solid :bold))}
+        (bond-preview-icon {:order 1 :display :bold})]
+       [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles" :aria-expanded (= panel :strokes)
+                 :on-click #(toggle! :strokes)}
+        (tool-icons/icon :wedge)]
+       [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
+                 :on-click #(toggle! :settings)}
+        (tool-icons/icon :more)]
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish-bond! session false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (boolean error)}
+        (tool-icons/icon :apply)]]
+      (when (= panel :strokes)
+        [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles"}
+         (for [[value label] displays]
+           ^{:key value}
+           [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
+                     :on-click #(change! :display value)}
+            (bond-preview-icon {:order order :display value})])])
+      (when (= panel :settings) [bond-editor-settings session edit displays])
+      (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn finish-arrow! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-arrow) (swap! app-state dissoc :arrow-edit))
@@ -2976,11 +3057,8 @@
 
 (def brush-previews
   (into {}
-        (for [[label properties] brush-options
-              :let [drawing (assoc m/blank :nodes {1 {:pos [2 6]} 2 {:pos [20 6]}}
-                                   :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2])})]]
-          [label [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true}
-                  (drawing/bond drawing 3)]])))
+        (map (fn [[label properties]] [label (bond-preview-icon properties)]))
+        brush-options))
 
 (defn bond-tool [session state icon properties options]
   [toolbar-button session icon nil
@@ -4355,8 +4433,8 @@
                            :height (+ (- b t) (* 2 pad)) :rx pad :fill "none"
                            :stroke "#367d80" :opacity 0.6 :stroke-width (/ 1.5 zoom)
                            :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-removable-participant true}])]))
-            (get-in state [:bond-edit :id]) [bond-end-labels document (get-in state [:bond-edit :id])
-                                (get-in state [:bond-edit :fields :fixed]) zoom]
+            (get-in state [:bond-edit :panel]) [bond-end-labels document (get-in state [:bond-edit :id])
+                                                (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
                    (when-not condensation
                      [overlay (or (:document branch-placement) ring-document document)

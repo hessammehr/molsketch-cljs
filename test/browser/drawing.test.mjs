@@ -139,6 +139,11 @@ async function textSettings(scope) {
   if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
 }
 
+async function openBondSettings(dialog) {
+  const settings = dialog.getByRole("button", { name: "Bond settings", exact: true });
+  if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
+}
+
 async function conditionPreviewBounds(canvas) {
   return canvas.locator("[data-caption-placement-preview]").evaluate(guide => guide.getBoundingClientRect().toJSON());
 }
@@ -6113,6 +6118,7 @@ test("draw and reverse a coordinate bond and preserve the donor through chemistr
   await canvas.press("Enter");
   const inspector = page.getByRole("dialog", { name: "Edit bond" });
   await inspector.waitFor();
+  await openBondSettings(inspector);
   await inspector.getByLabel("Stroke", { exact: true }).selectOption({ label: "Coordinate 2 → 1" });
   await waitForDirection(false);
   await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -6724,6 +6730,95 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   }
 });
 
+test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
+  const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const single = bar.getByRole("button", { name: "Single bond", exact: true });
+  const double = bar.getByRole("button", { name: "Double bond", exact: true });
+  const bold = bar.getByRole("button", { name: "Bold", exact: true });
+  const panel = dialog.locator(".bond-tools");
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(140, 139);
+  await countBonds(6);
+  const ring = canvas.locator("[data-bond]");
+  const edge = ring.first();
+  const id = await edge.getAttribute("data-bond");
+  const original = await lineGeometry(canvas);
+  const atEdge = () => edge.locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  await page.mouse.click(...await atEdge());
+  const edit = async () => {
+    await page.mouse.move(...await atEdge());
+    await canvas.press("Enter");
+    await bar.waitFor();
+  };
+  const focused = control => control.evaluate(el => el === document.activeElement);
+  await edit();
+  assert.equal(await focused(single), true);
+  assert.equal(await dialog.getByRole("combobox").count(), 0);
+  assert.equal(await bar.getByRole("button").count(), await bar.locator("button > svg").count());
+  const [[x, y], placed, area] = await Promise.all([atEdge(), panel.boundingBox(), canvas.boundingBox()]);
+  assert.ok(placed.height <= 40, "the default controls use one row");
+  assert.ok(placed.x >= area.x && placed.x + placed.width <= area.x + area.width);
+  assert.ok(placed.y >= area.y && placed.y + placed.height <= area.y + area.height);
+  assert.ok(x < placed.x || x > placed.x + placed.width || y < placed.y || y > placed.y + placed.height);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(double), true);
+  await page.keyboard.press("Space");
+  await edge.locator("line").nth(1).waitFor();
+  await page.keyboard.press("c");
+  await bold.click();
+  await edge.locator('line[stroke-width="2"]').first().waitFor();
+  await screenshot(page, "floating-bond-toolbar-narrow.png");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await focused(canvas), true);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await edit();
+  await bar.getByRole("button", { name: "Stroke styles", exact: true }).click();
+  const styles = dialog.getByRole("group", { name: "Stroke styles", exact: true });
+  await styles.getByRole("button", { name: "Dashed", exact: true }).click();
+  await edge.locator("[stroke-dasharray]").first().waitFor();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await edit();
+  await bold.click();
+  await edge.locator('line[stroke-width="2"]').waitFor();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await focused(canvas), true);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await edge.locator('line[stroke-width="2"]').waitFor();
+
+  await edit();
+  await openBondSettings(dialog);
+  await dialog.getByText("Dimensions", { exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Bold width (pt)", exact: true }).fill("2.6");
+  await edge.locator('line[stroke-width="2.6"]').waitFor();
+  await page.mouse.click(...await point([318, 296]));
+  await dialog.waitFor({ state: "detached" });
+  await edge.locator('line[stroke-width="2.6"]').waitFor();
+  const file = await saveChainFixture(page, tools, "floating-bond-toolbar", "cdxml");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles(file);
+  await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  const restored = await canvas.locator(`[data-bond="${id}"] line`).first().getAttribute("stroke-width");
+  near(Number(restored), 2.6, 0.001);
+});
+
 test("edit bonds and shafts without covering neighbouring reactions", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -6766,15 +6861,17 @@ test("edit bonds and shafts without covering neighbouring reactions", async t =>
   await page.mouse.move(...await point([261, 369]));
   await canvas.press("Enter");
   const bond = page.getByRole("dialog", { name: "Edit bond", exact: true });
-  const order = bond.getByRole("combobox", { name: "Order", exact: true });
-  await order.waitFor();
-  assert.ok(await panelClear(bond), "opening an inspector should keep the neighbouring reaction visible");
-  await order.selectOption("2");
+  const toolbar = bond.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const controls = bond.locator(".bond-tools");
+  await toolbar.waitFor();
+  assert.ok(await panelClear(controls), "the floating toolbar should keep the neighbouring reaction visible");
+  await toolbar.getByRole("button", { name: "Double bond", exact: true }).click();
+  await openBondSettings(bond);
   await canvas.getByText("O", { exact: true }).waitFor();
   await bond.getByText("Dimensions", { exact: true }).click();
   await bond.getByLabel("Line width (pt)", { exact: true }).fill("1.2");
   await page.waitForFunction(() => document.querySelector('svg.canvas [data-bond] line[stroke-width="1.2"]'));
-  assert.ok(await panelClear(bond));
+  assert.ok(await panelClear(controls));
   assert.ok(await hitButton(bond.getByRole("button", { name: "Apply", exact: true })));
   await screenshot(page, "bond-inspector-beside-reactions.png");
   await bond.getByRole("button", { name: "Apply", exact: true }).click();
@@ -11286,6 +11383,7 @@ test("set point gaps in the inspectors and retain them in both ChemDraw download
     await page.mouse.move(...await point([425, row]));
     await canvas.press("Enter");
     const edit = page.getByRole("dialog", { name: "Edit bond" });
+    await openBondSettings(edit);
     await edit.getByText("Dimensions", { exact: true }).click();
     await setGaps(edit, "0.75", "2.25 pt");
   }
@@ -11347,6 +11445,7 @@ test("keep dashed-double artwork and double-bond chemistry through native export
     await tool("Select");
     await page.mouse.move(...await point([318, y]));
     await canvas.press("Enter");
+    await openBondSettings(inspector);
     await inspector.getByLabel(field, { exact: true }).selectOption({ label: "Dashed" });
     await inspector.getByRole("button", { name: "Apply", exact: true }).click();
     await inspector.waitFor({ state: "detached" });
@@ -12933,6 +13032,7 @@ test("a widened double bond clears its isotope label", async t => {
   await page.mouse.move(...await point([510, 277]));
   await canvas.press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(edit);
   await edit.getByText("Dimensions", { exact: true }).click();
   await edit.getByLabel("Stroke spacing (pt or %)", { exact: true }).fill("6.2 pt");
   await edit.getByRole("button", { name: "Apply", exact: true }).click();
@@ -12993,6 +13093,7 @@ test("native exports match a shared label margin and report mixed margins", asyn
   const margin = async (i, value, apply = true) => {
     await page.mouse.move(...await midpoint(i));
     await canvas.press("Enter");
+    await openBondSettings(editor);
     await editor.getByText("Dimensions", {exact: true}).click();
     await editor.getByLabel("Label margin (pt)", {exact: true}).fill(value);
     await editor.getByRole("button", {name: apply ? "Apply" : "Cancel", exact: true}).click();
@@ -13078,6 +13179,7 @@ test("a widened crossed double bond clears its isotope label", async t => {
   await page.mouse.move(...await point([515, 274]));
   await canvas.press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(edit);
   await edit.getByLabel("Stroke", { exact: true }).selectOption({ label: "Crossed (unknown E/Z)" });
   await edit.getByText("Dimensions", { exact: true }).click();
   await edit.getByLabel("Stroke spacing (pt or %)", { exact: true }).fill("6.2 pt");
@@ -13163,6 +13265,7 @@ test("a wide wavy bond clears both labels in the editor's exported drawing", asy
   await canvas.press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit bond" });
   const wave = canvas.locator('[data-bond] path[fill="none"]');
+  await openBondSettings(edit);
   await edit.getByText("Dimensions", { exact: true }).click();
   await edit.getByLabel("Length (pt)", { exact: true }).fill("14.4");
   await edit.getByLabel("Label margin (pt)", { exact: true }).fill("0.75");
@@ -13230,6 +13333,7 @@ test("a widened hollow wedge clears the isotope ink and retains its stereochemis
   const edit = page.getByRole("dialog", { name: "Edit bond" });
   const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
   const outline = () => wedge.evaluate(polygon => Array.from(polygon.points, ({ x, y }) => [x, y]).flat());
+  await openBondSettings(edit);
   await edit.getByLabel("Stroke", { exact: true }).selectOption({ label: "Hollow wedge from 1" });
   const standard = await outline();
   await edit.getByText("Dimensions", { exact: true }).click();
@@ -13386,6 +13490,7 @@ test("resize a stereochemical reaction bond without distorting either branch", a
   const open = async () => {
     await page.mouse.move(...await midBond(main));
     await canvas.press("Enter");
+    await openBondSettings(dialogue);
     await length.waitFor();
   };
 
@@ -13466,6 +13571,7 @@ test("resize a stereochemical reaction bond without distorting either branch", a
   const beforeRing = await ringLength();
   await page.mouse.move(...await midBond(ring));
   await canvas.press("Enter");
+  await openBondSettings(dialogue);
   await dialogue.getByText("Scales the whole molecule around this bond.").waitFor();
   assert.equal(await fixed.count(), 0);
   await length.fill("19");
@@ -16589,6 +16695,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await page.mouse.move(...await middle(byId(targetIds[0])));
   await canvas.press("Enter");
   const single = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await openBondSettings(single);
   await single.getByText("Dimensions", { exact: true }).click();
   await single.getByLabel(widthLabel, { exact: true }).fill("1.25");
   await single.getByRole("button", { name: "Apply", exact: true }).click();
@@ -16859,6 +16966,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   await page.mouse.move(...await middle(sample));
   await canvas.press("Enter");
   const inspector = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(inspector);
   await inspector.getByText("Dimensions", { exact: true }).click();
   for (const [label, value] of [["Line width (pt)", "1.6"], ["Bold width (pt)", "3.2"],
     ["Label margin (pt)", "2.75"], ["Stroke spacing (pt or %)", "9%"]]) {
@@ -17259,6 +17367,7 @@ test("snap and distribute by the painted edges of differently weighted bonds", a
   await page.mouse.move(...await midpoint(0));
   await canvas.press("Enter");
   const bond = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(bond);
   await bond.getByText("Dimensions", { exact: true }).click();
   await bond.getByLabel("Line width (pt)", { exact: true }).fill("5.5");
   await bond.getByRole("button", { name: "Apply", exact: true }).click();
@@ -47230,6 +47339,7 @@ test("edit and find ring and chain bonds from a drawn query", async t => {
   const edit = async () => {
     await page.mouse.move(...await point([288, 300]));
     await canvas.press("Enter");
+    await openBondSettings(inspector);
   };
   const find = async expected => {
     await canvas.press("ControlOrMeta+f");
@@ -47711,6 +47821,7 @@ test("edit alternative bond orders and find their matching structures", async t 
   const edit = async () => {
     await page.mouse.move(...await point([238, 290]));
     await canvas.press("Enter");
+    await openBondSettings(inspector);
   };
   const find = async count => {
     await canvas.press("ControlOrMeta+f");
@@ -47761,6 +47872,7 @@ test("edit alternative bond orders and find their matching structures", async t 
     await inspector.waitFor({ state: "detached" });
     await page.mouse.click(...centre);
     await canvas.press("Enter");
+    await openBondSettings(inspector);
     await order.selectOption({ label: alternatives[index][0] });
     await inspector.getByRole("button", { name: "Apply", exact: true }).click();
     await inspector.waitFor({ state: "detached" });
@@ -47862,6 +47974,7 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   const inspector = page.getByRole("dialog", { name: "Edit bond" });
   await page.mouse.click(...await midpoint(0), { button: "right" });
   await page.getByRole("menuitem", { name: "Edit bond…", exact: true }).click();
+  await openBondSettings(inspector);
   const centre = inspector.getByRole("combobox", { name: "Reacting centre" });
   await centre.waitFor();
   assert.equal(await centre.inputValue(), ":order-changed");
