@@ -86,17 +86,6 @@
           (map #(record :line-to (project %)) (rest points))
           (when closed? [(record :close-figure [])])))
 
-(defn cubic-records [{:keys [project bounds]} path]
-  ;; Arrow artwork uses one move, followed by absolute cubic segments.
-  (let [[_ x y & segments] (str/split path #"\s+")
-        point (fn [[x y]] (project [(js/parseFloat x) (js/parseFloat y)]))]
-    (cons (record :move-to (point [x y]))
-          (for [[command & coords] (partition-all 7 segments)]
-            (case command
-              "Z" (record :close-figure [])
-              "C" (record :bezier-to (concat bounds [3] (mapcat point (partition 2 coords))))
-              (throw (ex-info "Unsupported path command in EMF export" {:command command})))))))
-
 (defn font-record [size family bold? italic? underline?]
   (let [[bytes view] (packet :font 104)]
     (dwords! view 8 [3 (- (units size)) 0 0 0 (if bold? 700 400)])
@@ -240,7 +229,7 @@
         (:polygon :polyline)
         (let [points (partition 2 (map js/parseFloat (str/split (:points attrs) #"[,\s]+")))]
           (artwork-path frame attrs (polyline-records (:project frame) points (= tag :polygon))))
-        :path (artwork-path frame attrs (cubic-records frame (:d attrs)))
+        :path (artwork-path frame attrs (segment-records frame (embedded-svg/path-segments (:d attrs))))
         (throw (ex-info "Unsupported artwork in the EMF export" {:element tag}))))
     (mapcat #(artwork-records frame %) node)))
 

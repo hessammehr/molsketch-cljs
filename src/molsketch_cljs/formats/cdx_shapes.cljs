@@ -77,30 +77,36 @@
                  4 :hatched
                  3 :shaded
                  (when (pos? (bit-and flags 256)) :shaded))
-        filled? (or effect (= fill 2) (pos? (bit-and flags 128)))]
+        filled? (or effect (= fill 2) (pos? (bit-and flags 128)))
+        doubled? (pos? (bit-and flags 512))
+        spacing (properties 0xa38)]
     (when (and (seq beziers)
-               (<= fill 4) (zero? (bit-and flags (bit-not 0x187)))
+               (<= fill 4) (zero? (bit-and flags (bit-not 0x387)))
                (#{0 1 2} (field 0xa01)))
       (let [axes (oval-from-cubics beziers)]
         (cond-> (merge axes {:kind :shape :shape (if axes :oval :closed-curve)
                              :beziers beziers :outer-controls outer-controls})
           filled? (assoc :filled? true)
           effect (assoc :fill-effect effect)
+          doubled? (assoc :doubled? true)
+          (and doubled? (= 2 (count spacing))) (assoc :native-curve-spacing (cdx/integer spacing false))
           (or (= line-type :dash) (pos? (bit-and flags 2))) (assoc :dashed? true)
           (or (= line-type :bold) (pos? (bit-and flags 4))) (assoc :bold? true))))))
 
-(defn curve-properties [{:keys [beziers outer-controls filled? fill-effect dashed? bold?] :as object} style color-id]
+(defn curve-properties [{:keys [beziers outer-controls filled? fill-effect dashed? bold? doubled? native-curve-spacing]
+                         :as object} style color-id]
   (let [path (or beziers (shapes/path object style))
         start (ffirst path) end (peek (peek path))
         points (concat [(:from outer-controls start) start]
                        (mapcat rest path) [(:to outer-controls end)])
         fill-flag (when filled? (case fill-effect :shaded 256 :hatched 0 128))
-        flags (bit-or 1 (or fill-flag 0) (if dashed? 2 0) (if bold? 4 0))]
+        flags (bit-or 1 (or fill-flag 0) (if dashed? 2 0) (if bold? 4 0) (if doubled? 512 0))]
     (cond-> {0xa08 (cdx/bytes flags 2)
              0xa23 (into (cdx/bytes (count points) 2) (mapcat cdx/point) points)
              0x301 (cdx/bytes color-id 2)}
       ;; ChemDraw uses the foreground colour for both paint operations.
-      filled? (assoc 0xa37 [(case fill-effect :shaded 3 :hatched 4 2) 0]))))
+      filled? (assoc 0xa37 [(case fill-effect :shaded 3 :hatched 4 2) 0])
+      (and doubled? (some? native-curve-spacing)) (assoc 0xa38 (cdx/bytes native-curve-spacing 2)))))
 
 (defn preserve-curve-fill [properties source]
   ;; Preserve the fill bits and optional FillType independently.

@@ -9074,6 +9074,83 @@ test("copy native geometry only with its complete basis and preserve it on paste
   completeCopies(parse((await save("cdxml")).buffer.toString()), 2);
 });
 
+test("pick either contour of an imported doubled curve and move it as one shape", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shape = canvas.locator('[data-shape="2"]');
+  const highlight = canvas.locator('[data-shape-highlight="2"]');
+  const open = async input => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await shape.waitFor();
+  };
+  const name = "doubled-closed-curve.cdxml";
+  await open({ name, mimeType: "application/xml",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/transfer", name)) });
+  const starts = () => shape.evaluate(path => [...path.getAttribute("d").matchAll(/M (\S+) (\S+)/g)]
+    .map(([, x, y]) => [Number(x), Number(y)]));
+  const toScreen = point => shape.evaluate((path, [x, y]) => {
+    const result = new DOMPoint(x, y).matrixTransform(path.getScreenCTM());
+    return [result.x, result.y];
+  }, point);
+  const original = await starts();
+  const bonds = await lineGeometry(canvas);
+  assert.equal(original.length, 2);
+  near(Math.hypot(original[0][0] - original[1][0], original[0][1] - original[1][1]), 5, 0.001);
+  for (const start of original) {
+    await page.mouse.move(...await toScreen(start));
+    await highlight.waitFor({ state: "attached" });
+    assert.equal((await highlight.getAttribute("d")).match(/M /g).length, 2);
+  }
+  const [x, y] = await toScreen(original[1]);
+  const drag = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 26, y + 102, { steps: 4 });
+    await page.waitForFunction(before => document.querySelector('[data-shape="2"]').getAttribute("d") !== before,
+      originalPath);
+  };
+  const originalPath = await shape.getAttribute("d");
+  await drag();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(before => document.querySelector('[data-shape="2"]').getAttribute("d") === before,
+    originalPath);
+  await page.mouse.up();
+  assert.deepEqual(await starts(), original);
+
+  await drag();
+  await page.mouse.up();
+  const moved = await starts();
+  assert.notDeepEqual(moved, original);
+  near(moved[0][0] - original[0][0], moved[1][0] - original[1][0], 0.001);
+  near(moved[0][1] - original[0][1], moved[1][1] - original[1][1], 0.001);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "doubled-closed-curve-moved.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await starts(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await starts(), moved);
+
+  const save = format => saveChainFixture(page, tools, "doubled-closed-curve-moved", format);
+  const metafile = emfRecords((await save("emf")).buffer);
+  assert.equal(metafile.filter(record => record.kind === 61).length, 2, "EMF keeps two closed vector figures");
+  for (const source of [await save("cdxml"), await save("cdx"), await save("svg")]) {
+    await open(source);
+    (await starts()).forEach((point, i) => point.forEach((value, axis) => near(value, moved[i][axis], 0.007)));
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const curve = xml.getElementsByTagName("curve")[0];
+    const flags = Number(curve.getAttribute("CurveType"));
+    assert.ok(flags & 512);
+    assert.ok((flags & 1) || curve.getAttribute("Closed") === "yes");
+    assert.equal(curve.getAttribute("CurveSpacing"), "275");
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C=O");
+});
+
 test("edit an imported closed shape from its fill and outline", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const shape = canvas.locator('[data-shape="4"]');

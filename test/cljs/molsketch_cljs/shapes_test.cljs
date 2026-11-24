@@ -254,10 +254,30 @@
       (doseq [restored (reopens (editor/document toggled))]
         (is (= (artwork (editor/document toggled) id) (artwork restored id)))))
     (let [doubled (cdxml/read (str/replace input "CurveType=\"135\"" "CurveType=\"513\""))]
-      (is (= :arrow (get-in doubled (conj target :kind))))
+      (is (= :shape (get-in doubled (conj target :kind))))
+      (is (true? (get-in doubled (conj target :doubled?))))
       (is (= [1 2] (get-in (source-record doubled id) [:properties 0xa08])))
       (is (seq (drawing/artwork-warnings doubled)))
-      (is (str/includes? (cdxml/write doubled) "CurveType=\"513\"")))))
+      (is (str/includes? (cdxml/write doubled) "CurveType=\"513\"")))
+    (let [unknown (cdxml/read (str/replace input "CurveType=\"135\"" "CurveType=\"1025\""))]
+      (is (= :arrow (get-in unknown (conj target :kind))))
+      (is (= :unsupported-curve-style (:kind (first (:warnings unknown))))))))
+
+(deftest doubled-closed-curves-preserve-both-meanings-of-the-spacing-tag
+  (let [input (fs/readFileSync "test/fixtures/transfer/doubled-closed-curve.cdxml" "utf8")
+        document (cdxml/read input)
+        moved (m/transform-selection document #{[:objects 2]} #(v/translate % [0 6]))
+        binary (-> moved chemdraw/write-binary cdx/read chemdraw/read)
+        xml (cdxml/write-for-transfer binary)
+        roundtrip (cdxml/read xml)
+        settings (juxt :kind :doubled? :native-curve-spacing)]
+    (is (= input (cdxml/write document)))
+    (is (str/includes? xml "CurveSpacing=\"275\""))
+    (doseq [drawing [document moved binary roundtrip]]
+      (is (= [:shape true 275] (settings (get-in drawing [:objects 2]))))
+      (is (= [1 2] (get-in (source-record drawing 2) [:properties 0xa08])))
+      (is (= [19 1] (get-in (source-record drawing 2) [:properties 0xa38])))
+      (is (some #(str/includes? % "approximates doubled ChemDraw curves") (drawing/artwork-warnings drawing))))))
 
 (deftest shaded-curves-follow-the-native-highlight-contours
   (let [source "test/fixtures/native/shaded-closed-curve"

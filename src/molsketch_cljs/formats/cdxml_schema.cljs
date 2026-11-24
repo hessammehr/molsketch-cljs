@@ -99,7 +99,8 @@
    [0xa30 "ArrowheadCenterSize" :u16] [0xa31 "ArrowheadWidth" :u16] [0xa33 "ArrowShaftSpacing" :u16]
    [0xa34 "ArrowEquilibriumRatio" :u16] [0xa35 "ArrowheadHead" :enum heads] [0xa36 "ArrowheadTail" :enum heads]
    [0xa37 "FillType" :enum {0 "Unspecified" 1 "None" 2 "Solid" 3 "Shaded" 4 "Hatched"}]
-   [0xa38 "Closed" :bool] [0xa3b "NoGo" :enum8 {0 "Unspecified" 1 "None" 2 "Cross" 3 "Hash"}]
+   [0xa38 "CurveSpacing" :u16] [0xa38 "Closed" :bool]
+   [0xa3b "NoGo" :enum8 {0 "Unspecified" 1 "None" 2 "Cross" 3 "Hash"}]
    [0xa3c "CornerRadius" :i16]
    [0xb00 "TextFrame" :rectangle] [0xb01 "GroupFrame" :rectangle] [0xb02 "Valence" :i16]
    [0xb80 "GeometricFeature" :enum8 {0 "Undefined" 1 "PointFromPointPointDistance" 2 "PointFromPointPointPercentage"

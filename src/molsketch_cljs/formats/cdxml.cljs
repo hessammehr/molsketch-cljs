@@ -110,7 +110,8 @@
                         (swap! ids conj id))
                     properties (reduce-kv
                                 (fn [props name value]
-                                  (if-let [entry (get schema/by-name name)]
+                                  (if-let [entry (when-not (and (= "Closed" name) (= "curve" (:name node)) (contains? attrs "CurveSpacing"))
+                                                   (get schema/by-name name))]
                                     (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
                                                                   (or (#{"enhancedstereo" "stereo"} value)
                                                                       (chemdraw/native-repeat-tag-names value)
@@ -146,6 +147,9 @@
                     represented (represented-properties node)
                     properties (cond-> properties
                                  (seq represented) (assoc 0xe represented)
+                                 (and (= "curve" (:name node)) (contains? attrs "CurveSpacing")
+                                      (= [1] (schema/encode (get schema/by-name "Closed") (get attrs "Closed" "no"))))
+                                 (update 0xa08 #(cdx/bytes (bit-or 1 (cdx/integer (or % [0]) false)) 2))
                                  (= "CDXML" (:name node)) (assoc 0x100 (font-data node) 0x300 (color-data node)
                                                                  0x80a (style-data attrs "Label") 0x80b (style-data attrs "Caption"))
                                  (= "t" (:name node)) (assoc 0x700 (text-data node defaults (= parent "n"))))
@@ -227,7 +231,10 @@
                                         (concat (keys properties) (keys (:properties source))))) (set (keys properties)))
         charset (:charset (get (chemdraw/font-table tree) (first (sort (keys (chemdraw/font-table tree))))))
         attrs (reduce (fn [attrs tag]
-                        (if-let [[_ name :as entry] (get schema/by-tag tag)]
+                        (if-let [[_ name :as entry] (if (and (= tag 0xa38) (= 0x8008 (:tag object))
+                                                          (= 2 (count (get properties tag))))
+                                                   (get schema/by-name "CurveSpacing")
+                                                   (get schema/by-tag tag))]
                           (if-let [data (get properties tag)]
                             (assoc attrs name (cond
                                                 (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))

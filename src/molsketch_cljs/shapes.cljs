@@ -1,5 +1,6 @@
 (ns molsketch-cljs.shapes
   (:require ["colord" :as colour]
+            [clojure.string :as str]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.util :as v]))
 
@@ -58,16 +59,28 @@
                           (cons (peek arcs) arcs) arcs)))
       (mapv curves/line vertices following))))
 
+(defn- close-path [beziers]
+  (let [start (ffirst beziers) end (peek (peek beziers))]
+    (cond-> beziers (not= start end) (conj (curves/line end start)))))
+
 (defn path [{:keys [shape major beziers] :as object} style]
   (if (seq beziers)
-    (let [start (ffirst beziers) end (peek (peek beziers))]
-      (cond-> beziers (not= start end) (conj (curves/line end start))))
+    (close-path beziers)
     (case shape
       :rectangle (rectangle-path (corners object) (corner-radius-points object style))
       :oval (curves/ellipse major major (assoc object :angle 360)))))
 
+(defn contours [object style]
+  (let [outline (path object style)]
+    (if (:doubled? object)
+      ;; BoldWidth is the documented default separation. Keep any native
+      ;; CurveSpacing value for transfer until its units can be verified.
+      (let [half-gap (/ (:bold-width style) 2)]
+        (mapv #(close-path (curves/offset-path outline %)) [(- half-gap) half-gap]))
+      [outline])))
+
 (defn bounds-points [object style]
-  (let [outline (curves/bounds-points (path object style))
+  (let [outline (mapcat curves/bounds-points (contours object style))
         r (/ (stroke-width object style) 2)]
     (mapcat #(map (partial v/translate %) [[(- r) (- r)] [r r]]) outline)))
 
@@ -77,7 +90,7 @@
     (.toHex (colour/colord #js {:r (channel (.-r rgb)) :g (channel (.-g rgb)) :b (channel (.-b rgb))}))))
 
 (defn artwork [object {:keys [color hash-spacing] :as style}]
-  [:path (cond-> {:d (str (curves/data (path object style)) " Z")
+  [:path (cond-> {:d (str/join " " (map #(str (curves/data %) " Z") (contours object style)))
                   :fill (if (:filled? object)
                           (if (= :hatched (:fill-effect object)) (tint color 0.06) color)
                           "none")

@@ -1709,7 +1709,7 @@
       (= :arrow kind) (arrow-ink-boxes object s)
       (artwork/embedded? object) (frame-ink-boxes object)
       (and (= :shape kind) (not filled?))
-      (path-ink-boxes (shapes/path object s) (/ (shapes/stroke-width object s) 2))
+      (mapcat #(path-ink-boxes % (/ (shapes/stroke-width object s) 2)) (shapes/contours object s))
       (#{:shape :text :plus :bracket} kind) [(bounds document [] [id])])))
 
 (defn- paint-region [points]
@@ -1737,15 +1737,17 @@
         cached (.get shape-ink-cache shape)]
     (if (= s (:style cached))
       (:regions cached)
-      (let [path (shapes/path shape s)
-            points (if (and (= :rectangle (:shape shape)) (empty? (:beziers shape))
-                            (not (pos? (:corner-radius shape 0))))
-                     (mapv first path)
-                     (vec (dedupe (butlast (curves/samples path)))))
-            [_ attrs] (shapes/artwork shape s)
-            paint {:points points :closed? true :attrs attrs
-                   :dash-length (when (:dashed? shape) (:hash-spacing s))}
-            regions (mapv paint-region (stroke/paint-polygons paint))]
+      (let [[_ attrs] (shapes/artwork shape s)
+            paint {:closed? true :attrs attrs :dash-length (when (:dashed? shape) (:hash-spacing s))}
+            regions (into []
+                          (comp (mapcat (fn [path]
+                                          (let [points (if (and (= :rectangle (:shape shape)) (empty? (:beziers shape))
+                                                                (not (pos? (:corner-radius shape 0))))
+                                                         (mapv first path)
+                                                         (vec (dedupe (butlast (curves/samples path)))))]
+                                            (stroke/paint-polygons (assoc paint :points points)))))
+                                (map paint-region))
+                          (shapes/contours shape s))]
         (.set shape-ink-cache shape {:style s :regions regions})
         regions))))
 
@@ -1975,5 +1977,7 @@
       (conj "The vector artwork omits unsupported graphics retained in the ChemDraw source.")
       (some #(= :hatched (:fill-effect %)) (vals (:objects document)))
       (conj "Vector artwork approximates hatched ChemDraw fills. CDX and CDXML preserve the hatch setting.")
+      (some :doubled? (vals (:objects document)))
+      (conj "Vector artwork approximates doubled ChemDraw curves using the bold width. CDX and CDXML preserve the curve settings.")
       (some #(= :unsupported-curve-style (:kind %)) (:warnings document))
       (conj "The vector artwork approximates some native closed-curve styles. CDX and CDXML retain the source styling."))))
