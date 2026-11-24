@@ -11936,6 +11936,85 @@ test("recolour a bond without opening a notch at the carbon junction", async t =
   }
 });
 
+test("keep an offset double bond connected to a differently coloured bond", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([400, 350], [368.825, 368]);
+  await drag([400, 350], [431.175, 368]);
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point([416, 359]));
+  await canvas.press("2");
+  const double = canvas.locator("[data-bond]").nth(1);
+  await double.locator("line").nth(1).waitFor({ state: "attached" });
+  const secondary = double.locator("line").last();
+  const endpoints = line => line.evaluate(node => ["x1", "y1", "x2", "y2"].map(key => node[key].baseVal.value));
+  const inset = await endpoints(secondary);
+  const geometry = await lineGeometry(canvas);
+  const apex = geometry[0].slice(0, 2);
+  const width = Number(await secondary.getAttribute("stroke-width"));
+  const green = "#21773F";
+  const joined = canvas.locator("[data-bond] [data-joined-bond]");
+  const selectColour = async () => {
+    await click(385, 359);
+    await (await openColours(tools, "Selection colour")).getByRole("button", { name: green, exact: true }).click();
+  };
+  async function sharedJoin(tolerance) {
+    await joined.nth(1).waitFor({ state: "attached" });
+    const contours = await joined.evaluateAll(shapes => shapes.map(shape => ({
+      points: shape.getAttribute("points").split(/\s+/).map(pair => pair.split(",").map(Number)),
+      color: shape.getAttribute("fill").toUpperCase(),
+    })));
+    assert.deepEqual(contours.map(stroke => stroke.color), [green, "#000000"]);
+    const seam = contours[0].points.filter(point => contours[1].points.some(peer =>
+      Math.hypot(point[0] - peer[0], point[1] - peer[1]) < tolerance)).sort((p, q) => p[1] - q[1]);
+    assert.equal(seam.length, 2);
+    seam.forEach(p => near(p[0], apex[0], tolerance));
+    near(seam[0][1], apex[1] - width / Math.sqrt(3), tolerance);
+    near(seam[1][1], apex[1] + width / Math.sqrt(3), tolerance);
+    return contours;
+  }
+  const status = page.getByRole("status");
+  await selectColour();
+  const contours = await sharedJoin(0.0002);
+  assert.deepEqual(await endpoints(secondary), inset);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await joined.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await sharedJoin(0.0002), contours);
+  await click(416, 359);
+  await canvas.press("c");
+  await joined.first().waitFor({ state: "detached" });
+  await canvas.press("r");
+  assert.deepEqual(await sharedJoin(0.0002), contours);
+  const id = await double.getAttribute("data-bond");
+  const rightX = await secondary.getAttribute("x1");
+  await canvas.press("l");
+  await page.waitForFunction(({ id, rightX }) =>
+    document.querySelector(`svg.canvas [data-bond="${id}"] line`)?.getAttribute("x1") !== rightX, { id, rightX });
+  assert.deepEqual(await sharedJoin(0.0002), contours);
+  await canvas.press("r");
+  await page.waitForFunction(({ id, rightX }) =>
+    document.querySelector(`svg.canvas [data-bond="${id}"] line`)?.getAttribute("x1") === rightX, { id, rightX });
+  await canvas.press("Escape");
+  await canvas.press("f");
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a > 3);
+  await screenshot(page, "split-colour-double-join.png");
+  const save = format => saveChainFixture(page, tools, "split-colour-double-join", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await sharedJoin(0.012);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=CC");
+  }
+});
+
 test("preview a ring’s replacement fill and clearing beneath its bonds", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350];

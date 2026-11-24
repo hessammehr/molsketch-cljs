@@ -711,7 +711,7 @@
                  direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
        [direction
         (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
-        (:color s) visible (bond-draw-order bond)]))))
+        (:color s) visible (bond-draw-order bond) (m/crossed-double? bond)]))))
 
 (defonce ^:private outside-join-cache (js/WeakMap.))
 
@@ -726,9 +726,11 @@
          [a b]))))
 
 (defn- shared-bond-cap [document id normal]
-  (when-let [[[a wa colour axis-a order-a] [b wb other-colour axis-b order-b]] (outside-join-axes document id)]
+  (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
+             (outside-join-axes document id)]
     (let [cross (crossings/cross a b)]
-      (when (and (= 1 order-a order-b) (not= colour other-colour) (> (abs cross) 1e-8))
+      (when (and (#{1 2} order-a) (#{1 2} order-b) (not (or crossed-a? crossed-b?))
+                 (not= colour other-colour) (> (abs cross) 1e-8))
         (let [side (if (neg? cross) 1 -1)
               ea (v/scale (arrows/normal a) (* side wa))
               eb (v/scale (arrows/normal b) (* (- side) wb))
@@ -743,6 +745,17 @@
                   outside (v/translate origin outer)
                   inside (v/displacement outer origin)]
               (if (pos? (v/inner-product outer normal)) [inside outside] [outside inside]))))))))
+
+(defn- axial-stroke [document a z from to normal {:keys [stroke-width stroke] :as attrs}]
+  (let [start (shared-bond-cap document a normal)
+        end (shared-bond-cap document z normal)]
+    (if (or start end)
+      (let [edge (v/scale normal (/ stroke-width 2))
+            cap (fn [p] [(v/displacement edge p) (v/translate p edge)])
+            [a1 a2] (or start (cap from))
+            [b1 b2] (or end (cap to))]
+        [:polygon {:fill stroke :points (points [a1 b1 b2 a2]) :data-joined-bond true}])
+      (line from to attrs))))
 
 (defn outside-bond-join [document id]
   (when-let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color]] (outside-join-axes document id)]
@@ -973,15 +986,7 @@
 
          shaped (:primitives shaped)
          (and (= 1 order) (#{:solid :bold} display))
-         (let [stroke-width (if (= :bold display) (:bold-width s) width)
-               start (shared-bond-cap document a normal)
-               end (shared-bond-cap document z normal)]
-           (if (or start end)
-             (let [half (/ stroke-width 2)
-                   [a1 a2] (or start [(shift p (- half)) (shift p half)])
-                   [b1 b2] (or end [(shift q (- half)) (shift q half)])]
-               [:polygon {:fill color :points (points [a1 b1 b2 a2]) :data-joined-bond true}])
-             (line p q (assoc attrs :stroke-width stroke-width))))
+         (axial-stroke document a z p q normal (assoc attrs :stroke-width (if (= :bold display) (:bold-width s) width)))
          (m/crossed-double? b)
          (let [offset (/ (bond-separation document b) 2)
                start-joins (axial-joins document a z)
@@ -1027,9 +1032,13 @@
                                   [(clear-shifted-label document a start end from stroke-width margin)
                                    (clear-shifted-label document z end start to stroke-width margin)]))]
                 (when (pos? (v/inner-product direction (v/displacement from to)))
-                  (with-meta (line from to (cond-> (assoc attrs :stroke-width stroke-width)
-                               (or (= stroke :dash) (and (= order 1.5) (pos? i)))
-                               (assoc :stroke-dasharray (str width " " (* width 2))))) {:key i})))) offsets))))]
+                  (let [ink (cond-> (assoc attrs :stroke-width stroke-width)
+                              (or (= stroke :dash) (and (= order 1.5) (pos? i)))
+                              (assoc :stroke-dasharray (str width " " (* width 2))))
+                        shape (if (and (= order 2) (not (zero? side)) (zero? i) (#{:solid :bold} stroke))
+                                (axial-stroke document a z from to normal ink)
+                                (line from to ink))]
+                    (with-meta shape {:key i}))))) offsets))))]
       {::axis axis})))
 
 (defn bond-primitives [[_ _ children]]

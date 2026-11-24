@@ -250,6 +250,39 @@
       (is (= expected-corners (count errors)))
       (is (every? #(< % 0.006) errors) (str id " " errors)))))
 
+(deftest offset-double-strokes-share-mixed-colour-junctions
+  (let [joint [64 52]
+        origin (fn [angle] (v/translate joint (v/rotate-degrees [18 0] angle)))
+        parts (fn [document id] (drawing/bond-primitives (drawing/bond document id)))
+        outlines #(keep (fn [[_ attributes :as shape]]
+                          (when (:data-joined-bond attributes) (first (shape-polygons shape)))) %)]
+    (doseq [angle [0 37 154]
+            order [1 2]
+            side [-1 1]
+            display [:solid :bold]
+            :let [left (origin (+ angle 30)) right (origin (+ angle 150))
+                  document (assoc m/blank
+                                  :nodes {1 {:pos joint} 2 {:pos left} 3 {:pos right}}
+                                  :bonds {4 {:ends [2 1] :nodes #{1 2} :order order :double-side side
+                                             :style {:line-width 0.8 :color "#21773F"}}
+                                          5 {:ends [1 3] :nodes #{1 3} :order 2 :double-side side :display display
+                                             :style {:line-width 1.2 :bold-width 2.3}}})
+                  lp (parts document 4) rp (parts document 5)
+                  [a] (outlines lp) [b] (outlines rp)
+                  seam (filter (set b) a)
+                  distance-from-axis (fn [toward point]
+                                       (let [[x y] (v/normalize (v/displacement joint toward) 1)]
+                                         (abs (v/inner-product [(- y) x] (v/displacement joint point)))))]]
+      (is (= 2 (count seam)))
+      (doseq [point seam]
+        (is (< (abs (- 0.4 (distance-from-axis left point))) 1e-8))
+        (is (< (abs (- (if (= display :bold) 1.15 0.6) (distance-from-axis right point))) 1e-8)))
+      (is (= (second rp) (second (parts (assoc-in document [:bonds 4 :style :color] "#000000") 5))))
+      (doseq [changed [(assoc-in document [:bonds 5 :double-side] 0)
+                       (assoc-in document [:bonds 5 :display] :wavy)
+                       (assoc-in document [:bonds 5 :display] :dash)]]
+        (is (empty? (outlines (mapcat #(parts changed %) [4 5]))))))))
+
 (deftest native-lactic-acid-stereobonds
   (doseq [[input target id polygons tolerance]
           [["transfer/reference-style-lactic-acid.cdxml" "native/reference-style-lactic-acid.svg" 7 1 0.001]
@@ -330,9 +363,16 @@
 (defn native-bond-lines [filename] (map :ends (native-bond-strokes filename)))
 
 (defn rendered-strokes [document id]
-  (mapv (fn [[_ {:keys [x1 y1 x2 y2 stroke-width]}]] {:ends [[x1 y1] [x2 y2]] :width stroke-width})
-        (filter #(and (vector? %) (= :line (first %)))
-                (tree-seq coll? seq (drawing/bond document id)))))
+  (into []
+        (keep (fn [[tag {:keys [x1 y1 x2 y2 stroke-width] :as attributes} :as shape]]
+                (cond
+                  (= tag :line) {:ends [[x1 y1] [x2 y2]] :width stroke-width}
+                  (:data-joined-bond attributes)
+                  (let [[p q r s] (first (shape-polygons shape))
+                        [a b :as ends] [(midpoint p s) (midpoint q r)]
+                        [x y] (v/normalize (v/displacement a b) 1)]
+                    {:ends ends :width (abs (v/inner-product [(- y) x] (v/displacement p s)))}))))
+        (drawing/bond-primitives (drawing/bond document id))))
 
 (defn rendered-lines [document id] (mapv :ends (rendered-strokes document id)))
 
@@ -598,6 +638,28 @@
                  "pt;" (count labelled) "labelled; largest" (reduce max 0 (map :error labelled)) "pt")
         (is (every? #(< (:error %) 0.01) plain) (str (filter #(>= (:error %) 0.01) plain)))
         (is (every? #(< (:error %) 0.1) labelled) (str labelled))))))
+
+(deftest private-reference-mixed-colour-double-joins
+  (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
+    (when-let [svg (.-MOLSKETCH_REFERENCE_SVG js/process.env)]
+      (let [document (cdxml/read (fs/readFileSync source "utf8"))
+            outlines (for [[id bond] (:bonds document)
+                           [_ attributes :as shape] (drawing/bond-primitives (drawing/bond document id))
+                           :when (:data-joined-bond attributes)]
+                       {:id id :order (:order bond 1) :colour (:fill attributes) :points (first (shape-polygons shape))})
+            native (memoize (fn [colour]
+                              (vec (native-polygons svg #(= (str/lower-case colour) (str/lower-case (.getAttribute % "fill")))))))
+            measured (vec (for [{:keys [id order colour points]} outlines :when (= 2 order)
+                                :let [peer (into #{} (comp (remove #(= colour (:colour %))) (mapcat :points)) outlines)
+                                      contours (native colour)
+                                      {:keys [path]} (first (polygon-matches [points] contours))]
+                                corner (filter peer points)]
+                            [id (apply min (map #(v/distance corner %) (contours path)))]))
+            largest (reduce max 0 (map second measured))]
+        (println "Reference mixed-colour double joins:" (count measured) "corners; largest difference" largest "pt")
+        (is (= 26 (count measured)))
+        (is (= 13 (count (distinct (map first measured)))))
+        (is (< largest 0.01) (str (filter #(>= (second %) 0.01) measured)))))))
 
 (deftest acyclic-double-placement-follows-visible-branches
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/branched-double-placement.cdxml" "utf8"))
