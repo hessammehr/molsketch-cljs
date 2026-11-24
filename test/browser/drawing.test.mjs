@@ -27041,6 +27041,92 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await preview.getByRole("button", { name: "Cancel" }).click();
 });
 
+test("edit an existing isotope formula directly and keep atom properties in sync", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  const dialog = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Atom or label" });
+  const oxygen = mass => canvas.locator("text").filter({ hasText: new RegExp(`^${mass}OH$`) });
+  const ion = canvas.locator("text").filter({ hasText: /^17O[-−]$/ });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "edit-atom-formula", format);
+  async function editLabel(label) {
+    await label.hover();
+    await canvas.press("t");
+    await entry.waitFor();
+  }
+  async function replaceMass() {
+    await entry.press("Home");
+    await entry.press("ArrowRight");
+    await entry.press("Shift+ArrowRight");
+    await entry.press("7");
+    await oxygen(17).waitFor();
+    assert.equal(await entry.inputValue(), "17OH");
+  }
+  await tool("Bond");
+  await drag([280, 310], [330, 310]);
+  await countBonds(1);
+  const endpoint = await canvas.locator("[data-bond] line").evaluate(line => {
+    const p = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...endpoint);
+  await canvas.press("t");
+  await entry.fill("18OH");
+  await entry.press("Enter");
+  await oxygen(18).waitFor();
+  await tool("Select");
+  await editLabel(oxygen(18));
+  assert.equal(await entry.inputValue(), "18OH");
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await oxygen(18).waitFor();
+  await editLabel(oxygen(18));
+  await replaceMass();
+  await entry.press("Escape");
+  await oxygen(18).waitFor();
+  await editLabel(oxygen(18));
+  await replaceMass();
+  await entry.press("Enter");
+  await oxygen(17).waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C[17OH]");
+
+  await editLabel(oxygen(17));
+  assert.equal(await entry.inputValue(), "17OH");
+  await entry.fill("¹⁷OH");
+  assert.equal(await entry.inputValue(), "¹⁷OH");
+  await dialog.getByRole("button", { name: "Atom properties", exact: true }).click();
+  const mass = dialog.getByRole("textbox", { name: "Isotope mass", exact: true });
+  await mass.fill("17.5");
+  await dialog.getByRole("alert").filter({ hasText: /Isotope mass must be an integer/ }).waitFor();
+  assert.equal(await entry.inputValue(), "17OH");
+  await mass.fill("18");
+  await oxygen(18).waitFor();
+  assert.equal(await entry.inputValue(), "18OH");
+  await mass.fill("17");
+  await dialog.getByRole("textbox", { name: "Charge", exact: true }).fill("-1");
+  await ion.waitFor();
+  assert.equal(await entry.inputValue(), "17OH0-");
+  await screenshot(page, "edit-existing-atom-formula.png");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await oxygen(17).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await ion.waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await ion.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C[17O-]");
+    await editLabel(ion);
+    assert.equal(await entry.inputValue(), "17OH0-");
+    await entry.press("Escape");
+  }
+});
+
 test("inline atom input replaces plain ink and leaves a formatted isotope preview visible", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   await page.setViewportSize({ width: 760, height: 560 });

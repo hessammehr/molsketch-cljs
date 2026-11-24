@@ -138,6 +138,18 @@
                   (and (nil? (:label parsed)) (= elem (:elem parsed))))
                 (catch :default _ false)))))
 
+(defn editable-formula [{:keys [elem isotope hydrogen-count charge radical] :or {elem :C} :as node}]
+  (let [charge (or charge 0)]
+    (when (and node (element-set elem) (simple-label? node)
+               (or (nil? isotope) (<= 1 isotope 65535))
+               (or (nil? hydrogen-count) (<= 0 hydrogen-count 14))
+               (<= -127 charge 127))
+      (str isotope (name elem)
+           (when (some? hydrogen-count) (str "H" (when (not= 1 hydrogen-count) hydrogen-count)))
+           (when-not (zero? charge) (str (if (pos? charge) "+" "-")
+                                         (when (> (abs charge) 1) (abs charge))))
+           (case radical 1 ":" 2 "•" 3 "••" "")))))
+
 (defn fields [node]
   (cond-> {:label (if-let [query (:element-list node)]
             (element-list-text query)

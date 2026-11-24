@@ -1948,7 +1948,7 @@
         [run] runs
         [x y] (or (get-in document [:nodes atom :pos]) position)
         style (or style (drawing/style document {}))
-        value (if (contains? fields :mol-alias) (:mol-alias fields) (:label fields))
+        value (editor/atom-input-value (:atom-edit state) (get-in document [:nodes atom]))
         minimum-size (/ minimum-inline-font-size (get-in state [:view :zoom]))
         in-place? (and (= 1 (count runs)) (= value (:text run)) (not (#{32 64} (bit-and 96 (:face run 0))))
                        (>= (typography/run-size style run) minimum-size))
@@ -1970,14 +1970,14 @@
                                     :control-obstacles (inline-control-boxes document nil)
                                     :entry-clears-artwork? (not in-place?)
                                     :avoid-ink (when-not in-place? box)})]
-    (cond-> layout
+    (cond-> (assoc layout :value value)
       in-place? (assoc :editing-label atom)
       in-place? (update :entry merge {:font-weight (if (:bold? font) "bold" "normal")
                                       :font-style (if (:italic? font) "italic" "normal")
                                       :text-decoration (when (pos? (bit-and 4 (:face run 0))) "underline")
                                       :color (or (:color run) (:color style))}))))
 
-(defn atom-editor [{:keys [app-state] :as session} {:keys [entry controls]}]
+(defn atom-editor [{:keys [app-state] :as session} {:keys [entry controls value]}]
   (let [{:keys [error fields id abbreviation? replacement? counted-linker? edited-fields settings?]} (:atom-edit @app-state)
         alias? (contains? fields :mol-alias)
         label-field (if alias? :mol-alias :label)
@@ -1992,10 +1992,10 @@
      [:input.inline-entry {:type "text" :aria-label (cond counted-linker? "Linker formula"
                                                         replacement? "New group" abbreviation? "Abbreviation name"
                                                         alias? "Atom alias" :else "Atom or label") :style entry
-                           :value (label-field fields) :auto-focus true :on-focus #(.select (.-target %))
+                           :value value :auto-focus true :on-focus #(.select (.-target %))
                            :title (cond counted-linker? "Counted chain such as (CH₂)₄ or O[CH₂]₂NH"
                                         alias? "Delete the alias text to show the source atom."
-                                        (not (or abbreviation? replacement?)) "Element, formula, or atom list such as [F,Cl] or NOT [F,Cl]")
+                                        (not (or abbreviation? replacement?)) "Element, formula such as 18OH, or atom list such as [F,Cl] or NOT [F,Cl]")
                            :placeholder (cond counted-linker? "Linker formula" abbreviation? "Abbreviation"
                                               alias? "Atom alias" :else "Atom label")
                            :on-key-down (fn [^js event]

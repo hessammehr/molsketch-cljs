@@ -4697,6 +4697,14 @@
                                       :preview preview :result-id result-id :abbreviation? abbreviation?
                                       :counted-linker? (boolean counted)}))))
 
+(defn atom-input-value [{:keys [fields abbreviation? replacement? typed-label?]} node]
+  ;; Property edits display the validated formula while the typed label remains the valence input.
+  (if (contains? fields :mol-alias)
+    (:mol-alias fields)
+    (or (when-not (or abbreviation? replacement? typed-label?)
+          (atoms/editable-formula node))
+        (:label fields))))
+
 (defn begin-group-replacement [state id]
   (let [base (document state)]
     (if (abbreviations/replaceable? base id)
@@ -4766,7 +4774,9 @@
         fields (cond-> (assoc fields field value) (= field :label) (dissoc :mol-alias))
         edited-fields (cond-> (conj (or edited-fields #{}) field)
                         (= field :label) (disj :charge :radical :hydrogens))
-        draft (assoc draft :fields fields :edited-fields edited-fields)
+        draft (cond-> (assoc draft :fields fields :edited-fields edited-fields)
+                (= field :label) (assoc :typed-label? true)
+                (#{:isotope :charge :radical :hydrogens} field) (dissoc :typed-label?))
         state (assoc state :atom-edit draft)]
     (try
       (let [fields (if (and (= field :label) (not abbreviation?)) (atoms/label-fields fields value) fields)

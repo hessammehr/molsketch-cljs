@@ -61,6 +61,25 @@
   (is (= 118 (count atoms/element-set)))
   (is (= 118 (atoms/atomic-numbers :Og))))
 
+(deftest editable-formulas-preserve-written-atom-properties
+  (doseq [[source expected] [["¹⁸OH" "18OH"]
+                             ["[15NH3+]" "15NH3+"]
+                             ["NH₃²⁺" "NH3+2"]
+                             ["¹⁷OH₀⁻" "17OH0-"]
+                             ["¹³CH₃•" "13CH3•"]
+                             ["CH2:" "CH2:"]
+                             ["NH••" "NH••"]
+                             ["D" "2H"]
+                             ["O" "O"]]]
+    (let [node (atoms/parse-label source)
+          formula (atoms/editable-formula node)]
+      (is (= expected formula))
+      (is (= node (atoms/parse-label formula)))))
+  (is (nil? (atoms/editable-formula {:elem :C :label "Boc"})))
+  (is (nil? (atoms/editable-formula {:elem :C :label "¹³C" :generic-nickname true})))
+  (is (nil? (atoms/editable-formula {:elem :O :charge -128})))
+  (is (nil? (atoms/editable-formula (atoms/parse-label "[F,Cl]")))))
+
 (deftest isolated-formulas-use-native-order-and-keep-scripts
   (doseq [[properties expected right?]
           [[{:elem :O} ["H" "2" "O"] true]
