@@ -1041,6 +1041,9 @@
             (= lower "t") (do (when-not (or (.-repeat event) (:gesture state))
                                 (swap! app-state editor/text-shortcut)) true)
             (= lower "f") (do (fit! session (.-shiftKey event)) true)
+            (and (= lower "l") (.-shiftKey event) (not alt?)
+                 (reaction-edit/selected-scheme (editor/document state) (:selection state)))
+            (do (when-not (.-repeat event) (swap! app-state editor/begin-reaction-layout)) true)
             (= lower "l") (do (clean! session) true)
             (= lower "m") (do (when-not (.-repeat event)
                                 (depict-aromatic! session :toggle (when (empty? (:selection state)) (pointed-ring state))))
@@ -3529,12 +3532,15 @@
              [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
                        :on-click #(swap! app-state editor/begin-selected-condition)}
               (adaptive-label "Add condition…" "Condition")])
+           (when (and arrow? (reaction-edit/selected-scheme document selection))
+             [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
+              {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
            (when arrow?
              [:button {:type "button" :title "Reaction steps (R)" :aria-label "Reaction steps…"
                        :on-click #(begin-reaction! session true)}
               (adaptive-label "Reaction steps…" "Steps")])
            (when extend?
-             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:compact "Extend"}])]))))
+             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])]))))
     :ring
     [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
      [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
@@ -3968,7 +3974,7 @@
 
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
-                                          atom-labels circle-edit error]}]
+                                          atom-labels circle-edit error hint]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
@@ -4003,7 +4009,9 @@
       [:button {:type "button" :aria-pressed (boolean inspecting?)
                 :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
     [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
-    [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter" :disabled (nil? preview)} apply-label]]])
+    [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter" :disabled (nil? preview)} apply-label]]
+   (when (and error (not (or atom-labels circle-edit))) [:p {:role "alert"} error])
+   (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
 (defn- editor-footer [captured-height & content]
   ;; Keep the canvas edge in place while controls and live hints change.
@@ -4246,7 +4254,8 @@
                                        (when-not before?
                                          (cond insertion [:nodes (:atom insertion)]
                                                removal [:bonds (:bond removal)]))))
-                              (get-in state [:structure-preview :circle-edit]) (assoc :selection #{}))
+                              (or (get-in state [:structure-preview :circle-edit])
+                                  (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
                       fill-target])
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
@@ -4367,8 +4376,10 @@
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
-             (when-let [{:keys [preview summary pending-label]} (:structure-preview state)]
-               (if preview summary pending-label))
+             (when-let [{:keys [preview summary pending-label layout-scheme]} (:structure-preview state)]
+               (if layout-scheme
+                 (if preview "Enter applies · Esc cancels" "Esc closes the layout preview")
+                 (if preview summary pending-label)))
              (when (get-in state [:gesture :connect-to])
                (if (= :chain (get-in state [:gesture :mode]))
                  "Release to join · Shift flips · Alt allows overlap · Esc cancels"

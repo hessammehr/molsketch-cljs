@@ -23,6 +23,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.reaction-suggestions :as reaction-suggestions]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.repeat-units :as repeat-units]
@@ -185,10 +186,9 @@
                                       (drawing-start views history) (view-bookmark state)
                                       (count (:past updated)) nil))))))
 
-(defn- view-before-extension [{:keys [view reaction-extension]}]
-  (if (= view (:framed-view reaction-extension))
-    (:previous-view reaction-extension)
-    view))
+(defn- view-before-frame [{:keys [view] :as state} edit]
+  (let [{:keys [framed-view previous-view]} (state edit)]
+    (if (= view framed-view) previous-view view)))
 
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
@@ -206,7 +206,8 @@
                                            :flip-alkene "Alkene flip cancelled"
                                            :reflect "Branch reflection cancelled"
                                            "Branch rotation cancelled"))
-    (:reaction-extension state) (assoc :view (view-before-extension state) :message "Step placement cancelled")
+    (:reaction-extension state) (assoc :view (view-before-frame state :reaction-extension) :message "Step placement cancelled")
+    (get-in state [:structure-preview :layout-scheme]) (assoc :view (view-before-frame state :structure-preview))
     (= :bond (get-in state [:gesture :mode])) (dissoc :hover)
     (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -284,9 +285,9 @@
 (defn finish-structure-preview [state apply?]
   (let [{:keys [base selection preview summary insertion removal]} (:structure-preview state)]
     (cond
-      (not apply?) (dissoc state :structure-preview)
+      (not apply?) (-> state (assoc :view (view-before-frame state :structure-preview)) (dissoc :structure-preview))
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
-      (assoc (dissoc state :structure-preview) :message "The drawing or selection changed. Start the edit again.")
+      (assoc (finish-structure-preview state false) :message "The drawing or selection changed. Start the edit again.")
       preview (cond-> (assoc (commit state preview) :message summary)
                 insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
                                  :message (str "Inserted " (name (:element insertion))))
@@ -453,6 +454,27 @@
 
 (defn begin-reaction [state & [infer?]] (open-reaction state infer?))
 
+(defn begin-reaction-layout [state]
+  (let [ready (cancel state)
+        base (document ready)
+        selection (:selection ready)]
+    (if-let [[scheme steps] (reaction-edit/selected-scheme base selection)]
+      (let [ready (assoc ready :hover nil :message nil)
+            draft {:base base :selection selection :layout-scheme scheme
+                   :title "Arrange reaction" :apply-label "Apply layout"}]
+        (try
+          (let [{:keys [document offset]} (reaction-layout/preview-reaction base steps scheme)
+                items (into #{} (mapcat reactions/step-items) steps)
+                bounds (v/points-box (mapcat #(v/box-corners (arrange/bounds % items)) [base document]))
+                view (:view ready)
+                framed (reveal-bounds view (:size ready) bounds)]
+            (assoc ready :view framed
+                   :structure-preview (cond-> (assoc draft :preview document :summary "Reaction arranged"
+                                                     :previous-view view :framed-view framed)
+                                        (not= [0 0] offset) (assoc :hint "Shifted to clear nearby artwork"))))
+          (catch :default error (assoc ready :structure-preview (assoc draft :error (.-message error))))))
+      state)))
+
 (defn begin-atom-maps [state id]
   (-> state (assoc :selection #{[:objects id]} :hover nil) begin-reaction
       (update :reaction-edit reaction-edit/choose-role :atom-map)))
@@ -475,7 +497,7 @@
 
 (defn- frame-extension [{:keys [size reaction-extension] :as state}]
   (if-let [artwork (get-in reaction-extension [:preview :artwork])]
-    (let [previous (view-before-extension state)
+    (let [previous (view-before-frame state :reaction-extension)
           bounds (v/points-box (into (v/box-corners (:box reaction-extension))
                                     (v/box-corners (drawing/bounds artwork))))
           framed (reveal-bounds previous size bounds)]
@@ -488,7 +510,7 @@
     (let [plan (cond-> (extension/prepare (document state) selection side)
                  (:drawing-colour state) (assoc-in [:style :color] (:drawing-colour state)))]
       (-> state (dissoc :reaction-edit :template :template-point)
-          (assoc :reaction-extension plan :view (view-before-extension state) :tool :select :hover nil :message nil)
+          (assoc :reaction-extension plan :view (view-before-frame state :reaction-extension) :tool :select :hover nil :message nil)
           (preview-extension nil {})
           frame-extension))
     (catch :default error

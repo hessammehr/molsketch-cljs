@@ -11310,9 +11310,42 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
 
   await checkToolbar(320, 73);
   const reaction = page.locator(".reaction-controls > button");
-  const rows = await reaction.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
-  assert.equal(rows.length, 5);
-  assert.equal(new Set(rows).size, 1);
+  const rows = await reaction.evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width } = button.getBoundingClientRect();
+    return [button.getAttribute("aria-label"), x, y, width];
+  }));
+  assert.equal(rows.length, 6);
+  assert.equal(new Set(rows.map(([, , y]) => y)).size, 1, JSON.stringify(rows));
+  const layer = canvas.locator("[data-canvas-layer]");
+  const view = () => layer.getAttribute("transform");
+  const previousView = await view();
+  await page.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  const layout = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  await layout.waitFor();
+  assert.ok((await layout.boundingBox()).height <= 84);
+  for (const button of await layout.getByRole("button").all()) {
+    const { x, width } = await button.boundingBox();
+    assert.ok(x >= 0 && x + width <= 320);
+  }
+  const framed = await view();
+  assert.notEqual(framed, previousView);
+  async function checkFraming() {
+    const bounds = await layer.boundingBox();
+    const viewport = await canvas.boundingBox();
+    assert.ok(bounds.x >= viewport.x && bounds.x + bounds.width <= viewport.x + viewport.width);
+    assert.ok(bounds.y >= viewport.y && bounds.y + bounds.height <= viewport.y + viewport.height);
+    assert.equal(await view(), framed);
+  }
+  await checkFraming();
+  await layout.getByRole("button", { name: "Before", exact: true }).click();
+  await layout.getByRole("button", { name: "Before", exact: true, pressed: true }).waitFor();
+  await checkFraming();
+  await layout.getByRole("button", { name: "After", exact: true }).click();
+  await layout.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+  await screenshot(page, "arrange-reaction-320px.png");
+  await layout.getByRole("button", { name: "Cancel", exact: true }).click();
+  await layout.waitFor({ state: "detached" });
+  assert.equal(await view(), previousView);
   await tool("Arrow");
   const arrowOptions = page.getByRole("group", { name: "Arrow drawing options" });
   await arrowOptions.getByRole("button", { name: "Follow molecules", exact: true }).waitFor();
@@ -40902,10 +40935,26 @@ test("arrange crossed parallel branches into a readable fork and join", async t 
   await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
   await scheme.waitFor({ state: "detached" });
   assert.deepEqual(await geometry(), before);
-  await open.click();
-  await arrange.click();
-  await apply.click();
-  await scheme.waitFor({ state: "detached" });
+  const quick = page.getByRole("button", { name: "Arrange reaction", exact: true });
+  const preview = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  await quick.click();
+  await preview.waitFor();
+  assert.deepEqual(await geometry(), after);
+  assert.equal(await canvas.locator("[data-transform-frame], [data-arrow-handle]").count(), 0);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await preview.getByRole("button", { name: "Before", exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await geometry(), before);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await preview.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await geometry(), after);
+  await screenshot(page, "arrange-selected-reaction-preview.png");
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+  await canvas.press("Shift+l");
+  await preview.waitFor();
+  await preview.getByRole("button", { name: "Apply layout", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
   assert.deepEqual(await geometry(), after);
   await canvas.press("ControlOrMeta+z");
   await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();

@@ -1436,8 +1436,11 @@
 
 (deftest a-horizontal-preview-preserves-chemistry-and-spacing
   (let [document layout-document
-        editor (-> (editor/create document) (assoc :selection #{[:objects 10]}) editor/begin-reaction)
+        initial (assoc (editor/create document) :selection #{[:objects 10]})
+        editor (editor/begin-reaction initial)
         draft (update editor :reaction-edit edit/change edit/toggle-layout)
+        quick (editor/begin-reaction-layout initial)
+        applied-layout (editor/finish-structure-preview quick true)
         drawing (editor/document draft)
         applied (editor/finish-reaction draft true)
         box #(arrange/bounds drawing %)
@@ -1454,6 +1457,13 @@
         restored (cdxml/read (cdxml/write (editor/document applied)))]
     (is (nil? (get-in draft [:reaction-edit :layout-error])))
     (is (empty? (get-in draft [:history :past])))
+    (is (= drawing (editor/document quick) (editor/document applied-layout)))
+    (is (= document (editor/document (editor/finish-structure-preview quick false))))
+    (is (= (:view initial) (:view (editor/finish-structure-preview quick false))))
+    (is (= (:view initial) (:view (editor/cancel quick))))
+    (is (= document (editor/document (editor/undo applied-layout))))
+    (is (= 1 (count (get-in applied-layout [:history :past]))))
+    (is (= (:schemes document) (:schemes drawing)))
     (is (= document (editor/document (editor/finish-reaction draft false))))
     (is (= document (editor/document (editor/undo applied))))
     (is (= 1 (count (get-in applied [:history :past]))))
@@ -1471,6 +1481,26 @@
     (is (= :equilibrium (get-in restored [:objects 11 :arrow-type])))
     (is (= [[4 5]] (get-in restored [:schemes 16 0 :products]) (get-in restored [:schemes 16 1 :reactants])))
     (is (= [[2 5]] (get-in restored [:schemes 16 0 :manual-map])))))
+
+(deftest an-arrangement-shortcut-requires-one-unambiguous-selected-route
+  (let [document (-> layout-document
+                     (assoc-in [:objects 21] {:kind :arrow :from [45 185] :to [98 185]})
+                     (assoc-in [:objects 22] {:kind :arrow :from [45 220] :to [98 220]})
+                     (assoc-in [:schemes 23] [{:id 24 :reactants [[7]] :products [[3]] :arrows [22]}]))
+        initial (editor/create document)
+        choose #(assoc initial :selection (into #{} (map (partial vector :objects)) %))]
+    (is (= [16 (get-in document [:schemes 16])] (edit/selected-scheme document (:selection (choose [10 11])))))
+    (doseq [ids [[] [21] [10 21] [10 22]]
+            :let [state (choose ids)]]
+      (is (= state (editor/begin-reaction-layout state))))
+    (let [shared (update-in document [:schemes 23 0 :arrows] conj 10)
+          state (assoc (editor/create shared) :selection #{[:objects 10]})]
+      (is (= state (editor/begin-reaction-layout state))))
+    (let [invalid (assoc-in document [:objects 10 :to] (get-in document [:objects 10 :from]))
+          state (assoc (editor/create invalid) :selection #{[:objects 10]})
+          draft (editor/begin-reaction-layout state)]
+      (is (= "Give each arrow a tail and head before arranging the reaction" (get-in draft [:structure-preview :error])))
+      (is (= invalid (editor/document (editor/finish-structure-preview draft true)))))))
 
 (deftest arrangement-leaves-a-reagent-shared-with-another-scheme-in-place
   (let [reagent {:atoms [7]}

@@ -28,6 +28,14 @@
   (sort (keep (fn [[kind id]] (when (and (= :objects kind) (reactions/step-arrow? document id)) id))
               (m/expand-selection document selection))))
 
+(defn selected-scheme [document selection]
+  (when-let [arrows (seq (selected-arrows document selection))]
+    (let [selected (set arrows)
+          [[scheme steps] & others] (filter (fn [[_ steps]] (some selected (mapcat :arrows steps)))
+                                             (:schemes document))]
+      (when (and scheme (empty? others) (every? (set (mapcat :arrows steps)) arrows))
+        [scheme steps]))))
+
 (defn step-arrows [document selection]
   (let [arrows (selected-arrows document selection)]
     (if (next arrows)
