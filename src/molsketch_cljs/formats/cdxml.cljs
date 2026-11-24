@@ -206,8 +206,7 @@
    (str prefix "Size") (str (/ (cdx/integer (subvec data 4 6) false) 20))})
 
 (defn run-elements [tree object]
-  (let [runs (text/read-runs (get-in object [:properties 0x700]) (chemdraw/font-table tree)
-                             (chemdraw/color-table tree) (first (sort (keys (chemdraw/font-table tree)))))
+  (let [runs (text/object-runs object (chemdraw/font-table tree) (chemdraw/color-table tree))
         originals (vec (children (:xml object) "s"))]
     (map-indexed
      (fn [i run]
@@ -270,7 +269,8 @@
                              (let [original (first (filter #(= name (:name %)) children))]
                                (conj (vec (remove #(= name (:name %)) children)) (replacement tree original))) children))
                          children [[0x100 "fonttable" font-element] [0x300 "colortable" color-element]])
-        children (if (and (or (changed 0x700) (:materialize-runs? object)) (get properties 0x700))
+        children (if (and (= 0x8006 (:tag object))
+                          (or (changed 0x700) (changed 0x709) (:materialize-runs? object)))
                    (into (vec (remove #(or (= "s" (:name %)) (and (string? %) (not (str/blank? %))) (:cdata %)) children))
                          (run-elements tree object)) children)
         ;; ChemDraw resolves text resources as it reads the page. Tables must

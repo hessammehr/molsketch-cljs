@@ -71,7 +71,7 @@
   (or (first (for [[id font] (sort-by key fonts) :when (and (= name (:name font)) (= 65001 (:charset font)))] id))
       (throw (ex-info "The text font was not registered for export" {:font name}))))
 
-(defn read-runs [data fonts colors default-font]
+(defn read-runs [data fonts colors default-font & [charset]]
   (let [n (cdx/integer (subvec data 0 2) false)
         raw (subvec data (+ 2 (* n 10)))
         styles (mapv (fn [i]
@@ -84,9 +84,24 @@
                           :size (/ (cdx/integer (subvec data (+ p 6) (+ p 8)) false) 20)
                           :color-id color-id :color (get colors color-id "#000000")})) (range n))]
     (if (zero? n)
-      [{:text (decode raw (:charset (get fonts default-font) 10000))}]
-      (mapv (fn [run end] (assoc run :text (decode (subvec raw (:start run) end) (:charset run))))
+      [{:text (decode raw (or charset (:charset (get fonts default-font) 10000)))}]
+      (mapv (fn [run end] (assoc run :text (decode (subvec raw (:start run) end) (or charset (:charset run)))))
             styles (concat (map :start (rest styles)) [(count raw)])))))
+
+(defn object-runs [{:keys [properties]} fonts colors]
+  (let [legacy (get properties 0x700)
+        alternate (get properties 0x709)
+        default-font (first (sort (keys fonts)))]
+    (or (when (and alternate (not= alternate legacy))
+          ;; Native files can carry a complete UTF-8 string beside a truncated
+          ;; legacy version. Some older saves duplicate the legacy bytes here.
+          (try
+            (let [runs (read-runs alternate fonts colors default-font 65001)]
+              (when (and (zero? (:start (first runs) 0))
+                         (or (nil? legacy) (some (comp seq :text) runs)))
+                runs))
+            (catch :default _ nil)))
+        (when legacy (read-runs legacy fonts colors default-font)))))
 
 (defn write-runs [runs]
   (let [{:keys [styles data]}

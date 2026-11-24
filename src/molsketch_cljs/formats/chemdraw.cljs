@@ -210,9 +210,8 @@
   (source/palette tree))
 
 (defn text-runs [text fonts colors & [charge]]
-  (when-let [data (prop text 0x700)]
-    (let [runs (text/read-runs data fonts colors (first (sort (keys fonts))))]
-      (vec (mapcat
+  (when-let [runs (text/object-runs text fonts colors)]
+    (vec (mapcat
                 (fn [run]
                   (let [text (:text run)
                         run (dissoc run :color-id)]
@@ -229,7 +228,7 @@
                               (re-seq #"[0-9]+|[•:]|[^0-9•:]+" formula))
                          (when charge-text [(assoc run :text charge-text :formula? true :face (bit-or face 64))])))
                       [(assoc run :text text)])))
-                runs)))))
+                runs))))
 
 (defn document-style [tree fonts colors]
   (let [label (prop tree 0x80a)]
@@ -1476,12 +1475,32 @@
         (captions/with-runs object formatted)))
     object))
 
-(defn cdx-caption-warnings [document]
-  (let [captions (filter #(= :text (:kind %)) (vals (:objects document)))]
+(defn- project-binary-captions [document]
+  (let [{:keys [tree baseline]} (:cdx-source document)]
+    (update document :objects
+            (fn [objects]
+              (reduce-kv
+               (fn [objects id caption]
+                 (let [before (get-in baseline [:objects id])
+                       path (:cdx-path before)]
+                   (if (and path (prop (get-in tree path) 0x709)
+                            (= (select-keys before caption-keys) (select-keys caption caption-keys)))
+                     objects
+                     (assoc objects id (binary-caption caption)))))
+               objects objects)))))
+
+(defn cdx-caption-warnings [document tree]
+  (let [retained (into #{} (keep (fn [object]
+                                  (when (and (= 0x8006 (:tag object)) (prop object 0x709))
+                                    (:id object))))
+                       (source/objects tree))
+        captions (for [[id caption] (:objects document) :when (= :text (:kind caption))] [id caption])]
     (cond-> []
-      (some #(re-find #"[−₋⁻]" (:text % "")) captions)
+      (some (fn [[id caption]] (and (not (retained id)) (re-find #"[−₋⁻]" (:text caption "")))) captions)
       (conj "CDX uses an en dash for Unicode minus signs in captions.")
-      (some #(not-every? @mac-roman-characters (:text (binary-caption %))) captions)
+      (some (fn [[id caption]]
+              (let [caption (if (retained id) caption (binary-caption caption))]
+                (not-every? @mac-roman-characters (:text caption)))) captions)
       (conj "ChemDraw 18 on macOS can truncate Unicode captions when re-saving CDX. CDXML preserves the tested captions."))))
 
 (defn stereo-warnings [document tree]
@@ -1532,7 +1551,7 @@
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
                (write-for-transfer document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
-                         (cdx-caption-warnings document) (bond-warnings document tree)
+                         (cdx-caption-warnings document tree) (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (drawing/artwork-placeholder-notice document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
@@ -2002,12 +2021,12 @@
 
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
-  [document & [projected-arrows]]
+  [document & [projected-arrows binary?]]
   (let [document (m/retain-tetrahedral-orders document)
         single-source? (empty? (:cdx-imports document))
         document (cond-> document
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
-        document (imported-sources document)
+        document (cond-> (imported-sources document) binary? project-binary-captions)
         {:keys [tree baseline partial? aromatic-graphics ring-fill-graphics]} (:cdx-source document)
         previous-symbols (into #{} (keep (fn [[id {:keys [atom]}]]
                                            (when (get-in baseline [:nodes atom]) id)))
@@ -2084,7 +2103,7 @@
         (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
-(defn write [document & [projected-arrows]]
+(defn write [document & [projected-arrows binary?]]
   (when (some #(get-in % [:substitution-count :minimum])
               (concat (vals (:nodes document)) (abbreviations/chemical-nodes document)))
     (throw (ex-info "CDX and CDXML cannot require six or more substituents. Use MOL, SDF or editable SVG to retain this query."
@@ -2096,7 +2115,7 @@
                         (= baseline (dissoc document :cdx-source)))
                  (cond-> (stereo/normalize-tree tree)
                    reoriented-reaction-maps? (reactions/write-map-order document))
-                 (write-edited document projected-arrows))]
+                 (write-edited document projected-arrows binary?))]
     (reactions/without-inferred-steps output (into (or ignored-reaction-steps #{}) ignored-mechanism-steps))))
 
 (defn- project-arrow-curves [tree document curves]
@@ -2184,10 +2203,10 @@
 
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
-  [document]
+  [document & [binary?]]
   (let [document (decorations/project-electrons document)
         curves (transferable-arrow-curves document)
-        tree (-> (write document (set (keys curves)))
+        tree (-> (write document (set (keys curves)) binary?)
                  (decorations/write-triplets document)
                  (circular/write-order-review document)
                  bond-display/project
@@ -2294,5 +2313,7 @@
         (visit tree)))))
 
 (defn write-binary [document]
-  (let [document (-> document (update :objects update-vals binary-caption) place-on-page)]
-    (-> document write-for-transfer (binary-closed-shapes document) cdx/write)))
+  (let [copied? (boolean (seq (:cdx-imports document)))
+        document (place-on-page (cond-> document (not copied?) project-binary-captions))]
+    ;; Copied source records become addressable only after the trees are merged.
+    (-> document (write-for-transfer copied?) (binary-closed-shapes document) cdx/write)))

@@ -39608,7 +39608,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await page.mouse.click(...shaft);
     await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   };
-  for (const [format, filename] of [["cdxml", "reaction-route.cdxml"], ["cdx", "styled-reaction-captions.cdx"]]) {
+  for (const filename of ["reaction-route.cdxml", "styled-reaction-captions.cdx", "reaction-route.cdx"]) {
     const buffer = await readFile(new URL(`../fixtures/native/${filename}`, import.meta.url));
     await tools.getByText("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -39618,7 +39618,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
       mimeType: "application/octet-stream", buffer });
     await countBonds(27);
     await plus.waitFor();
-    const captions = format === "cdx" ? ["–H2O", "H2 / Pd"] : ["−H₂O", "H₂ / Pd"];
+    const captions = filename === "styled-reaction-captions.cdx" ? ["–H2O", "H2 / Pd"] : ["−H₂O", "H₂ / Pd"];
     for (const caption of captions) await canvas.locator("text").filter({ hasText: caption }).waitFor();
     await openFirstStep();
     const step = scheme.getByLabel("Reaction step", { exact: true });
@@ -39638,6 +39638,58 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await openFirstStep();
     await role.waitFor();
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
+test("recover truncated native Unicode conditions, edit them and reopen the reaction", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const buffer = await readFile(new URL("../fixtures/native/reaction-route.cdx", import.meta.url));
+  const file = tools.getByText("File", { exact: true });
+  async function open(drawing) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawing);
+    await page.getByRole("status").getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(27);
+  }
+  await open({ name: "reaction-route.cdx", mimeType: "chemical/x-cdx", buffer });
+  const captions = text => canvas.locator("text").filter({ hasText: text });
+  const water = captions(/^−H₂O$/);
+  const catalyst = captions(/^H₂ \/ Pd$/);
+  await water.waitFor();
+  await catalyst.waitFor();
+  await screenshot(page, "recovered-native-conditions.png");
+  await water.hover();
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const input = condition.getByRole("textbox", { name: "Caption", exact: true });
+  assert.equal(await input.textContent(), "−H₂O");
+  await water.waitFor({state: "detached"});
+  await input.press("End");
+  await input.pressSequentially(", 20 °C");
+  await input.press("Enter");
+  await condition.waitFor({state: "detached"});
+  const revised = captions(/^−H₂O, 20 °C$/);
+  await revised.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await water.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+
+  const save = format => saveChainFixture(page, tools, "recovered-native-conditions", format);
+  const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
+  const exports = [];
+  for (const format of ["svg", "cdxml", "cdx"]) exports.push([format, await save(format)]);
+  for (const [format, drawing] of exports) {
+    await open(drawing);
+    await catalyst.waitFor();
+    if (format === "svg") {
+      await revised.waitFor();
+    } else {
+      const script = captions(/^–H2O, 20 °C$/).locator("tspan").filter({ hasText: /^2$/ });
+      await script.waitFor();
+      assert.ok(Number(await script.getAttribute("font-size")) < 9);
+    }
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), expected);
   }
 });
 

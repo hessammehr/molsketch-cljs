@@ -2212,6 +2212,43 @@
     (is (not (re-find #"/molsketch/reaction-separator/" (cdxml/write unlinked))))
     (is (= (:schemes copy) (:schemes reopened)))))
 
+(deftest chem-draw-unicode-conditions-survive-import-and-composition
+  (let [tree (cdx/read (fs/readFileSync "test/fixtures/native/reaction-route.cdx"))
+        origin (chemdraw/read tree)
+        caption-ids [59 60]
+        expected ["−H₂O" "H₂ / Pd"]
+        conditions (fn [doc ids] (mapv #(get-in doc [:objects % :text]) ids))
+        serialize #(cdx/read (chemdraw/write-binary %))
+        record (fn [tree id tag]
+                 (some #(when (and (= 0x8006 (:tag %)) (= id (:id %))) (chemdraw/prop % tag))
+                       (source/objects tree)))
+        original (mapv #(record tree % 0x709) caption-ids)
+        host (cdxml/read "<CDXML><fonttable><font id='21' name='Arial'/></fonttable>
+                           <page id='8'><t id='59' p='80 80'><s font='21'>Host</s></t></page></CDXML>")
+        [copied selection id-map] (m/append-document host origin [260 120])
+        copied-ids (mapv #(id-map [:objects %]) caption-ids)
+        edited (update-in origin [:objects 59] assoc :text "H₂O, 20 °C" :runs [{:text "H₂O, 20 °C"}])]
+    (is (nil? (record tree 59 0x700)))
+    (is (= ["H"] (mapv :text (text/read-runs (record tree 60 0x700) (chemdraw/font-table tree) [] 21))))
+    (is (= expected (conditions origin caption-ids)))
+    (is (= expected (conditions (cdxml/read (cdxml/write origin)) caption-ids)))
+    (is (= expected (conditions (cdxml/read (cdxml/write-for-transfer origin)) caption-ids)))
+    (is (= expected (conditions (svg/read (svg/write origin)) caption-ids)))
+    (is (not-any? #(re-find #"uses an en dash" %) (chemdraw/export-warnings origin)))
+    (let [output (serialize origin)]
+      (is (= original (mapv #(record output % 0x709) caption-ids)))
+      (is (= expected (conditions (chemdraw/read output) caption-ids))))
+    (doseq [document [copied (m/copy-document copied selection)]]
+      (let [output (serialize document)
+            reopened (chemdraw/read output)]
+        (is (= expected (conditions reopened copied-ids)))
+        (is (= expected (conditions (cdxml/read (cdxml/write document)) copied-ids)))
+        (is (= ["Helvetica" "Helvetica"] (mapv #(get-in reopened [:objects % :runs 0 :font]) copied-ids)))
+        (is (= (:schemes document) (:schemes reopened)))))
+    (let [output (serialize edited)]
+      (is (nil? (record output 59 0x709)))
+      (is (= ["H2O, 20 °C" "H₂ / Pd"] (conditions (chemdraw/read output) caption-ids))))))
+
 (deftest reaction-transfer-unwraps-the-hidden-chord
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-reaction-condition.cdxml" "utf8"))
         tree (chemdraw/write-for-transfer input)
