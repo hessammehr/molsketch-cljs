@@ -14719,8 +14719,8 @@ test("lasso a sparse SVG diagram without selecting the chemistry in its transpar
     "c1ccccc1>>C1CCCCC1");
 });
 
-test("align a caption to stationary artwork with a canvas preview", async t => {
-  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+test("align a caption to a stationary ring from its centre or edge", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
   await click(460, 260);
   await countBonds(6);
@@ -14739,7 +14739,8 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   const originalBonds = await lineGeometry(canvas);
   const guide = canvas.locator("[data-alignment-guide]");
   const controls = page.getByRole("group", { name: "Align to artwork" });
-  const ringPoint = await lineEnd(canvas, 0, 1);
+  const ringCentre = await point([460, 260]);
+  const ringEdge = await lineEnd(canvas, 0, 1);
   const begin = async () => {
     await caption.click();
     await tools.getByText("Edit", { exact: true }).click();
@@ -14749,9 +14750,11 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
 
   await begin();
   await controls.getByLabel("Align by").selectOption("left");
-  await page.mouse.move(...ringPoint);
+  await page.mouse.move(...ringCentre);
   await guide.waitFor({ state: "attached" });
   const leftGuide = Number(await guide.getAttribute("x1"));
+  await page.mouse.move(...ringEdge);
+  near(Number(await guide.getAttribute("x1")), leftGuide);
   assert.ok(await captionX() < originalX);
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
   await canvas.press("Escape");
@@ -14765,13 +14768,13 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
   near(await captionX(), originalX);
 
   await begin();
-  await page.mouse.move(...ringPoint);
+  await page.mouse.move(...ringCentre);
   await guide.waitFor({ state: "attached" });
   const centreGuide = Number(await guide.getAttribute("x1"));
   assert.ok(centreGuide > leftGuide);
   const alignedX = await captionX();
   await screenshot(page, "align-caption-preview.png");
-  await page.mouse.click(...ringPoint);
+  await page.mouse.click(...ringCentre);
   await controls.waitFor({ state: "detached" });
   await guide.waitFor({ state: "detached" });
   near(await captionX(), alignedX);
@@ -14810,12 +14813,16 @@ test("align a caption to stationary artwork with a canvas preview", async t => {
 
 test("align a wedge to the painted edge of a padded graphic beside a linked reaction", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const benzene = [320, 234];
   await tool("Benzene");
-  await click(320, 234);
+  await click(...benzene);
   await tool("Ring");
   await click(760, 234);
   await tool("Arrow");
-  await drag([320, 234], [760, 234]);
+  await drag(benzene, [760, 234]);
+  await tool("Ring fill");
+  await click(...benzene);
+  await canvas.locator("[data-ring-fill]").waitFor();
   await tool("Wedge bond");
   await drag([650, 535], [650, 580]);
   await countBonds(13);
@@ -14829,17 +14836,18 @@ test("align a wedge to the painted edge of a padded graphic beside a linked reac
   };
   const original = await box(wedge);
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="60pt" viewBox="0 0 100 60">' +
-    '<rect x="26" y="17" width="40" height="12" fill="#9EB9B2"/></svg>';
+    '<rect x="58" y="24" width="24" height="12" fill="#9EB9B2"/></svg>';
   await canvas.evaluate((element, { svg, at: [clientX, clientY] }) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([svg], "padded-panel.svg", { type: "image/svg+xml" }));
     element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
-  }, { svg, at: await point([395, 423]) });
+  }, { svg, at: await point(benzene) });
   const panel = canvas.locator("[data-svg-artwork] rect[fill]");
   await panel.waitFor();
   const panelBox = await box(panel);
-  const ink = [panelBox[0] + panelBox[2] / 2, panelBox[1] + panelBox[3] / 2];
-  const padding = [panelBox[0] - 25, ink[1]];
+  const ringCentre = await point(benzene);
+  const ink = [panelBox[0] + 4, ringCentre[1]];
+  const padding = await point([290, 300]);
   await tool("Select");
   const controls = page.getByRole("group", { name: "Align to artwork" });
   const guide = canvas.locator("[data-alignment-guide]");
@@ -14850,8 +14858,16 @@ test("align a wedge to the painted edge of a padded graphic beside a linked reac
     await controls.getByLabel("Align by").selectOption("left");
   };
   await begin();
-  await page.mouse.move(...ink);
+  await page.mouse.move(...ringCentre);
   await guide.waitFor({ state: "attached" });
+  const ringEdge = (await box(wedge))[0];
+  assert.ok(ringEdge < ringCentre[0]);
+  await screenshot(page, "align-through-svg-padding-preview.png");
+  await page.mouse.move(...ink);
+  await page.waitForFunction(left => {
+    const guide = document.querySelector("[data-alignment-guide]");
+    return guide && Math.abs(guide.getBoundingClientRect().left - left) < 0.15;
+  }, panelBox[0]);
   near((await box(wedge))[0], panelBox[0], 0.15);
   await page.mouse.move(...padding);
   await guide.waitFor({ state: "detached" });

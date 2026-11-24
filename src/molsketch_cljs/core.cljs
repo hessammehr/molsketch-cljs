@@ -4399,7 +4399,7 @@
                  (#{:horizontal :vertical} (:mode alignment)) "Apply or press Enter to orient the molecule"
                  aligned "Click or press Enter to align · Esc cancels"
                  (:bond alignment) "Point at a stationary bond to preview matching its angle"
-                 :else "Point at stationary artwork to preview alignment"))
+                 :else "Point at a molecule, ring interior or drawing object to preview alignment"))
              (:reaction-spacing-message branch)
              (when branch
                (cond

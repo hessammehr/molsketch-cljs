@@ -1139,6 +1139,11 @@
                                                               (/ (get-in doc [:style :bond-length]) 6))))))
             shape))))))
 
+(defn- artwork-with-ring-interior [state point item]
+  (if-let [[atom] (:face (ring-interior-at state point item))]
+    [:nodes atom]
+    item))
+
 (defn targets-at [state point]
   (let [doc (document state)
         [kind id :as primary] (hover-target state point)
@@ -1230,7 +1235,8 @@
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
                   (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
                   (and captions point) (caption-sample-at base point)
-                  point (hit base point radius (complement selection/painted-svg-outline)))]
+                  point (artwork-with-ring-interior
+                         state point (hit base point radius (complement selection/painted-svg-outline))))]
     (if (= pointed target) state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
         (assoc state :alignment
@@ -2335,12 +2341,9 @@
       next)))
 
 (defn- reaction-role-target [state role point]
-  (let [member? (reaction-edit/member-roles role)
-        item (if member? (target state point true) (target state point))]
-    (if-let [[atom] (when member?
-                      (:face (ring-interior-at state point item)))]
-      [:nodes atom]
-      item)))
+  (if (reaction-edit/member-roles role)
+    (artwork-with-ring-interior state point (target state point true))
+    (target state point)))
 
 (defn reaction-pick-preview [{:keys [gesture reaction-edit] :as state}]
   (let [role (:role reaction-edit)]
