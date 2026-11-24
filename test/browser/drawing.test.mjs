@@ -2743,7 +2743,7 @@ test("preview and flip one alkene while preserving a neighbouring stereocentre",
   const original = "O[C@H](Cl)/C=C/F", flipped = "O[C@H](Cl)/C=C\\F";
   await open("terminal-stereo.cdxml", await readFile(new URL("../fixtures/transfer/terminal-stereo.cdxml", import.meta.url)));
   assert.equal(await identity(), original);
-  const controls = page.getByRole("group", { name: "Flip alkene geometry", exact: true });
+  const controls = page.getByRole("toolbar", { name: "Flip alkene geometry", exact: true });
   const start = async () => {
     const from = await lineEnd(canvas, 0, 1);
     const to = await lineEnd(canvas, 0, 2);
@@ -2833,7 +2833,7 @@ test("flip an alkene toward clear space and preview why its other end is blocked
   await canvas.press("2");
   await page.waitForFunction(() => document.querySelectorAll("svg.canvas [data-bond] line").length === 5);
 
-  const controls = page.getByRole("group", { name: "Flip alkene geometry", exact: true });
+  const controls = page.getByRole("toolbar", { name: "Flip alkene geometry", exact: true });
   const apply = controls.getByRole("button", { name: "Apply", exact: true });
   const switchEnd = controls.getByRole("button", { name: "Switch end" });
   const moving = canvas.locator("[data-branch-moving]");
@@ -2999,7 +2999,7 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
   await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
   await label(bondLabel, "(Z)");
   await canvas.press("Enter");
-  await page.getByRole("group", { name: "Flip alkene geometry" }).waitFor({ state: "detached" });
+  await page.getByRole("toolbar", { name: "Flip alkene geometry" }).waitFor({ state: "detached" });
   const annotation = await atomLabel.boundingBox();
   await page.mouse.click(annotation.x + annotation.width / 2, annotation.y + annotation.height / 2, { button: "right" });
   await page.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).click();
@@ -5557,7 +5557,7 @@ test("reflect a branch across a wedge without changing either stereocentre or th
   const before = read(await saveChainFixture(page, tools, "before-reflecting-stereochemical-branch", "cdxml"));
   const ink = () => canvas.locator("[data-bond]").evaluateAll(groups => groups.map(group => group.innerHTML));
   const start = await ink();
-  const controls = page.getByRole("group", { name: "Reflect branch", exact: true });
+  const controls = page.getByRole("toolbar", { name: "Reflect branch", exact: true });
   const axis = canvas.locator("[data-branch-reflection-axis]");
   const menu = page.getByRole("menu", { name: "Bond options" });
   const begin = async () => {
@@ -5637,7 +5637,7 @@ test("preview branch rotation clear of a neighbouring atom label", async t => {
   await countBonds(8);
   await tool("Select");
   const options = page.getByRole("menu", { name: "Bond options" });
-  const controls = page.getByRole("group", { name: "Rotate branch" });
+  const controls = page.getByRole("toolbar", { name: "Rotate branch" });
   const status = page.getByRole("status");
   const open = async () => {
     await canvas.click({ button: "right", position: { x: 419, y: 250 } });
@@ -5749,7 +5749,7 @@ test("rotate a branch through clear space in a foreground figure", async t => {
   await tool("Select");
   const before = await lineGeometry(canvas);
   const options = page.getByRole("menu", { name: "Bond options" });
-  const controls = page.getByRole("group", { name: "Rotate branch" });
+  const controls = page.getByRole("toolbar", { name: "Rotate branch" });
   const open = async () => {
     await canvas.click({ button: "right", position: { x: 419, y: 250 } });
     await options.getByRole("menuitem", { name: "Rotate branch…" }).click();
@@ -5879,7 +5879,7 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   const before = await lineGeometry(canvas);
   const options = page.getByRole("menu", { name: "Bond options" });
   const rotate = options.getByRole("menuitem", { name: "Rotate branch…" });
-  const controls = page.getByRole("group", { name: "Rotate branch" });
+  const controls = page.getByRole("toolbar", { name: "Rotate branch" });
   const pivot = canvas.locator("[data-branch-pivot]");
   const waitForAngle = (angle, tolerance = 0.001) => page.waitForFunction(([angle, tolerance]) => {
     const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
@@ -5961,6 +5961,126 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
     await countBonds(8);
     (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, j) => near(value, after[i][j], 0.006)));
   }
+});
+
+test("rotate a branch using the floating icons in a narrow canvas", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } =
+    await drawing(t, { viewport: { width: 320, height: 410 } });
+  await tool("Ring");
+  await click(124, 150);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([160, 150], [196, 150]);
+  await drag([196, 150], [227, 132]);
+  await countBonds(8);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const originalView = await view();
+  const bar = page.getByRole("toolbar", { name: "Rotate branch", exact: true });
+  const clockwise = bar.getByRole("button", { name: "Rotate clockwise", exact: true });
+  const anticlockwise = bar.getByRole("button", { name: "Rotate anticlockwise", exact: true });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const originalPivot = await point([160, 150]);
+  async function open() {
+    await page.mouse.click(...await point([178, 150]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
+    await bar.waitFor();
+  }
+  function waitForAngle(degrees) {
+    return page.waitForFunction(degrees => {
+      const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+      const angle = Math.atan2(line.y2.baseVal.value - line.y1.baseVal.value, line.x2.baseVal.value - line.x1.baseVal.value);
+      return Math.abs(angle * 180 / Math.PI - degrees) < 0.002;
+    }, degrees);
+  }
+  await open();
+  const strip = await bar.boundingBox();
+  assert.ok(strip.height <= 32 && strip.width < 175, "the branch controls stay in a single icon row");
+  assert.ok(Math.hypot(strip.x + strip.width / 2 - originalPivot[0], strip.y + strip.height / 2 - originalPivot[1]) < 110);
+  assert.equal(await view(), originalView);
+  await clockwise.click();
+  await waitForAngle(30);
+  await expectToolbarFocus(clockwise);
+  await clockwise.click({ modifiers: ["Alt"] });
+  await waitForAngle(31);
+  await anticlockwise.click({ modifiers: ["Alt"] });
+  await waitForAngle(30);
+  assert.deepEqual(await bar.boundingBox(), strip);
+  await screenshot(page, "floating-branch-rotation.png");
+  await anticlockwise.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await open();
+  await clockwise.click();
+  await waitForAngle(30);
+  const preview = await lineGeometry(canvas);
+  await apply.hover();
+  await expectToolbarFocus(clockwise);
+  await page.keyboard.press("Enter");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(preview.slice(0, 6), before.slice(0, 6));
+  for (let i = 0; i < before.length; i++) near(bondLength(preview[i]), bondLength(before[i]), 0.00004);
+  await canvas.press("ControlOrMeta+z");
+  await waitForAngle(0);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForAngle(30);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "floating-branch-rotation", format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await waitForAngle(30);
+    assert.equal((await saveChainFixture(page, tools, "floating-branch-rotation", "smiles"))
+      .buffer.toString().trim(), "CCC1CCCCC1");
+  }
+  async function expectToolbarFocus(button) {
+    assert.equal(await button.evaluate(node => node === document.activeElement), true);
+  }
+});
+
+test("keep a tightly fitted ecdysteroid visible while rotating its tail", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "ecdysteroid.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url)),
+  });
+  await countBonds(37);
+  await canvas.press("f");
+  const save = format => saveChainFixture(page, tools, "ecdysteroid-branch-toolbar", format);
+  const original = (await save("smiles")).buffer.toString();
+  const placement = canvas.locator('[data-bond="59"] line').first();
+  await page.mouse.click(...await placement.evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }), { button: "right" });
+  await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
+  const toolbar = page.getByRole("toolbar", { name: "Rotate branch", exact: true });
+  const apply = toolbar.getByRole("button", { name: "Apply", exact: true });
+  const pivot = canvas.locator('[data-branch-pivot="54"]');
+  await toolbar.waitFor();
+  if (!await pivot.count()) await toolbar.getByRole("button", { name: "Switch end", exact: true }).click();
+  await pivot.waitFor();
+  await toolbar.getByRole("button", { name: "Rotate clockwise", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true, disabled: false }).waitFor();
+  const controls = await toolbar.locator("..").boundingBox();
+  const painted = await canvas.locator("[data-bond], text").evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().toJSON()));
+  assert.ok(painted.every(box => box.bottom <= controls.y || box.top >= controls.y + controls.height ||
+    box.right <= controls.x || box.left >= controls.x + controls.width), "the toolbar clears bonds and labels");
+  await screenshot(page, "ecdysteroid-branch-toolbar.png");
+  await apply.click();
+  await toolbar.waitFor({ state: "detached" });
+  await countBonds(37);
+  assert.equal((await save("smiles")).buffer.toString(), original);
 });
 
 test("preview and apply a side-chain command plan to a live ecdysteroid", async t => {
@@ -35112,7 +35232,7 @@ test("clean a distorted branch while keeping its fused scaffold and attachment f
   const identity = await chemical();
   assert.equal(identity, "OCCCC1CCC2CCCC2C1");
   await saveChainFixture(page, tools, "distorted-branch", "cdxml");
-  const controls = page.getByRole("group", { name: "Clean up branch", exact: true });
+  const controls = page.getByRole("toolbar", { name: "Clean up branch", exact: true });
   const apply = controls.getByRole("button", { name: "Apply", exact: true });
   const swap = controls.getByRole("button", { name: "Switch end", exact: true });
   const open = async () => {

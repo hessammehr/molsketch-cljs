@@ -2472,7 +2472,7 @@
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
-(defn- artwork-formatting-style [{:keys [view size]} document items width height minimum-height & [gap]]
+(defn- artwork-formatting-style [{:keys [view size]} document items width height minimum-height & [{:keys [gap avoid ink]}]]
   (let [[canvas-width canvas-height] size
         screen (partial screen-ink-box view)
         [left _ right bottom :as target] (screen (arrange/bounds document items))
@@ -2482,9 +2482,17 @@
         preferred {:left (max gap (min (/ (- (+ left right) width) 2) (- canvas-width width gap)))
                    :top (max gap (min (+ bottom (inc gap)) (- canvas-height height gap)))
                    :max-height height}
-        layout (clear-inline-controls size preferred [width height] target
-                                      (mapv screen (inline-control-boxes document nil))
-                                      {:minimum-height minimum-height :gap gap})]
+        artwork (mapv screen (inline-control-boxes document nil))
+        fit (fn [boxes]
+              (let [layout (clear-inline-controls size preferred [width height] target boxes
+                                                  {:minimum-height minimum-height :gap gap})]
+                (when (:max-width layout) layout)))
+        layout (or (when avoid (fit (conj artwork avoid)))
+                   (fit artwork)
+                   (when ink
+                     (let [boxes (mapv screen @ink)]
+                       (or (when avoid (fit (conj boxes avoid))) (fit boxes))))
+                   preferred)]
     (assoc layout :width (:max-width layout width))))
 
 (defn- focus-inline-button! [app-state edit-key event]
@@ -2759,7 +2767,7 @@
                          nil 40
                          69)
         layout (artwork-formatting-style state document [[:objects id]] width height
-                                         minimum-height (when (and short? panel) 4))
+                                         minimum-height {:gap (when (and short? panel) 4)})
         toggle! #(swap! app-state update-in [:arrow-edit :panel] (fn [current] (when (not= current %) %)))
         change! #(swap! app-state editor/preview-arrow %1 %2)
         shaft-icon #(arrow-appearance-icon :none {:line-type %})
@@ -3637,25 +3645,80 @@
                  (when (and hover (<= rank valence) (not (some #{hover} ports))) (str " · next rank " rank))
                  (when (alternatives/ready? valence counts) " · Enter to define")))))
 
-(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides side angle operation preview allow-overlap?]}]
-  [:div.tool-controls {:role "group" :aria-label (case operation :flip-alkene "Flip alkene geometry"
-                                                               :reflect "Reflect branch"
-                                                               :clean "Clean up branch" "Rotate branch")}
-   (when (= 2 (count sides))
-     [:button {:type "button" :title (case operation :flip-alkene "Flip the other end of the double bond (←/→)"
-                                                   :reflect "Reflect the other branch (←/→)"
-                                                   :clean "Clean up the other branch (←/→)"
-                                                   "Rotate the other side of the bond")
-               :on-click #(do (swap! app-state editor/switch-branch-end)
-                              (some-> @svg-element .focus))}
-      "Switch end"])
-   (when (:obstacles side)
-     [:button {:type "button" :aria-pressed (boolean allow-overlap?) :title "Allow a deliberate overlap · ⌘/Ctrl"
-               :on-click #(do (swap! app-state editor/toggle-branch-overlap) (some-> @svg-element .focus))}
-      "Allow overlap"])
-   [:button {:type "button" :title "Enter" :disabled (or (nil? preview) (and (= operation :rotate) (zero? angle)))
-             :on-click #(finish-branch! session true)} "Apply"]
-   [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
+(defonce ^:private branch-ink-cache (js/WeakMap.))
+
+(defn- branch-control-ink [document]
+  (or (.get branch-ink-cache document)
+      (let [strokes (keep #(drawing/bond-ink-box (drawing/bond document %)) (keys (:bonds document)))
+            labels (map #(drawing/bounds document [%] []) (keys (:nodes document)))
+            objects (mapcat #(drawing/object-ink-boxes document %)
+                            (remove #(m/background-artwork? document %) (keys (:objects document))))
+            boxes (into [] cat [strokes labels objects])]
+        (.set branch-ink-cache document boxes)
+        boxes)))
+
+(defn- branch-aiming-area [{:keys [view size]} base {:keys [fixed moving]}]
+  (let [[width height] size
+        from (get-in base [:nodes fixed :pos])
+        to (get-in base [:nodes moving :pos])
+        [x y] (screen-ink-box view (into from from))
+        [dx dy] (v/displacement from to)
+        margin 24]
+    (if (>= (abs dx) (abs dy))
+      (if (pos? dx) [(+ x margin) 0 width height] [0 0 (- x margin) height])
+      (if (pos? dy) [0 (+ y margin) width height] [0 0 width (- y margin)]))))
+
+(defn- branch-controls [{:keys [app-state] :as session}
+                        {:keys [base sides side angle operation preview allow-overlap?]}]
+  (let [rotate? (= operation :rotate)
+        switch? (= 2 (count sides))
+        obstructed? (some? (:obstacles side))
+        width (+ 70 (if switch? 32 0) (if rotate? 64 0) (if obstructed? 32 0))
+        state @app-state
+        height (if (< (first (:size state)) (+ width 12)) 70 38)
+        document (if rotate? base (or preview base))
+        ;; Leave room to aim on the moving side, and keep the controls still during rotation.
+        style (artwork-formatting-style state document
+                                       (when side [[:nodes (:fixed side)] [:nodes (:moving side)]]) width height 38
+                                       {:avoid (when (and rotate? side) (branch-aiming-area state base side))
+                                        :ink (delay (branch-control-ink document))})
+        label (case operation
+                :flip-alkene "Flip alkene geometry"
+                :reflect "Reflect branch"
+                :clean "Clean up branch"
+                "Rotate branch")
+        finish! (partial finish-branch! session)]
+    [:form.inline-text-editor {:on-submit #(do (.preventDefault %) (finish! true))
+                               :on-key-down (fn [event]
+                                              (when (#{"Enter" "Escape"} (.-key event))
+                                                (.preventDefault event)
+                                                (.stopPropagation event)
+                                                (finish! (= "Enter" (.-key event)))))}
+     [:div.inline-text-tools.branch-tools
+      {:style style :on-click #(focus-inline-button! app-state :branch-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label label}
+       (when switch?
+         [:button {:type "button" :aria-label "Switch end"
+                   :title (if rotate? "Rotate the other side of the bond" "Switch end · ← / →")
+                   :on-click #(swap! app-state editor/switch-branch-end)}
+          (tool-icons/icon :reverse-fusion)])
+       (when rotate?
+         (for [[direction icon label key] [[1 :rotate-left "Rotate anticlockwise" "←"]
+                                           [-1 :rotate-right "Rotate clockwise" "→"]]]
+           ^{:key icon}
+           [:button {:type "button" :aria-label label :title (str label " 30° · " key " · Alt/Option for 1°")
+                     :on-click #(swap! app-state editor/step-branch-angle (* direction (if (.-altKey %) 1 30)))}
+            (tool-icons/icon icon)]))
+       (when obstructed?
+         [:button {:type "button" :aria-label "Allow overlap" :aria-pressed (boolean allow-overlap?)
+                   :title "Allow a deliberate overlap · ⌘/Ctrl"
+                   :on-click #(swap! app-state editor/toggle-branch-overlap)}
+          (tool-icons/icon :overlap)])
+       [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply"
+                 :disabled (or (nil? preview) (and rotate? (zero? angle)))}
+        (tool-icons/icon :apply)]]]]))
 
 (defn branch-overlay [document {{:keys [fixed moving] candidate :preview} :side :keys [operation obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
@@ -4720,6 +4783,7 @@
           :reflect [reflection-controls session state draft]
           [transform-editor session draft]))
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
+      (when branch [branch-controls session branch])
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit compact-inline?)])
@@ -4765,8 +4829,7 @@
        [editor-footer (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
         (when-not (or inspector? (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
           (cond alignment [alignment-controls session alignment]
-                branch [branch-controls session branch]
-                :else [active-tool-controls session state]))
+                (not branch) [active-tool-controls session state]))
         [:span {:role "status"}
          (or (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))
@@ -4805,7 +4868,7 @@
                                                        "Checking branch geometry…"))
                  (:on-pivot? branch) "Move away from the pivot to rotate"
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
-                 :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
+                 :else "Point or use ← / → to rotate · Enter applies"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (when (get-in state [:gesture :drag-pan]) "Panning · Release Space to resume the drag")
              (when (get-in state [:gesture :edge-pan :active?])
