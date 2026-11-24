@@ -279,7 +279,8 @@
 
 (defn- condition-obstacles [document excluded & [moving-atoms]]
   (let [molecules (for [[atoms box] (participant-boxes document)
-                        :when (not (and moving-atoms (every? moving-atoms atoms)))] box)
+                        :when (not (and moving-atoms (every? moving-atoms atoms)))]
+                    {:box box :atoms atoms})
         objects (for [[id {:keys [kind] :as object}] (:objects document) :when (not (excluded id))]
                   (case kind
                     (:text :plus) [{:box (drawing/bounds document [] [id])}]
@@ -288,7 +289,7 @@
                     (when-not (m/background-artwork? document id)
                       (drawing/object-ink-regions document id))
                     nil))]
-    (concat (map #(hash-map :box %) molecules) (mapcat identity objects))))
+    (concat molecules (mapcat identity objects))))
 
 (defn- open-condition-row [minimum obstacles]
   ;; Each obstacle forbids an interval of possible caption centres.
@@ -320,25 +321,20 @@
         distance (open-condition-row minimum (mapcat identity obstacles))]
     (v/scale outward (- distance height))))
 
-(defn- place-condition-offset [document arrow-id role box style excluded moving-atoms]
+(defn- condition-row [document arrow-id role excluded moving-atoms]
   (let [{:keys [origin length axis above-side] :as frame} (arrow-frame document (get-in document [:objects arrow-id]))
-        center (v/translate origin (v/scale axis (/ length 2)))
-        side (if (= :above role) above-side (- above-side))
-        boxes (condition-obstacles document (conj excluded arrow-id) moving-atoms)
-        offset (condition-offset frame side boxes box center (condition-gap style))]
-    (v/displacement (v/box-center box) (v/translate center offset))))
-
-(defn place-condition [document arrow-id role caption moving-id]
-  (let [style (drawing/style document caption)
-        box (caption-box style caption [0 0])]
-    (assoc caption :pos (place-condition-offset document arrow-id role box style #{moving-id} nil))))
+        centre (v/translate origin (v/scale axis (/ length 2)))]
+    {:frame frame :centre centre :side (if (= :above role) above-side (- above-side))
+     :obstacles (condition-obstacles document (conj excluded arrow-id) moving-atoms)}))
 
 (defn- condition-artwork [document objects atoms]
   (into (m/molecular-items document (set atoms)) (map #(vector :objects %)) objects))
 
 (defn- place-condition-artwork [document arrow-id role objects atoms]
-  (let [box (drawing/bounds document atoms objects)
-        offset (place-condition-offset document arrow-id role box (:style document) (set objects) atoms)
+  (let [{:keys [frame side centre obstacles]} (condition-row document arrow-id role (set objects) atoms)
+        box (drawing/bounds document atoms objects)
+        outward (condition-offset frame side obstacles box centre (condition-gap (:style document)))
+        offset (v/displacement (v/box-center box) (v/translate centre outward))
         items (condition-artwork document objects atoms)]
     (m/transform-selection document items #(v/translate % offset))))
 
@@ -382,21 +378,68 @@
         (if (< (caption-shaft-gap after compact) unit) compact nearby))
       nearby)))
 
-(defn- wrapped-condition [before after style caption]
+(defn- wrapped-condition [before after style caption position max-gap]
   (let [{:keys [frame side obstacles]} after
-        unit (:bond-length style)
         width (js/Math.floor (:length frame))]
     (when (and (captions/wrap-width? width) (not (or (:wrap-width caption) (:wrap-breaks caption))))
-      (let [wrapped (captions/with-wrap-width caption width)
-            lines (:line-widths (typography/layout style (captions/runs wrapped) wrapped))]
-        (when (= 2 (count lines))
-          (let [box (caption-box style wrapped (:pos wrapped))
-                gap (condition-gap style)
-                outward (condition-offset frame side obstacles box (v/box-center box) gap)
-                after (assoc after :box box)
-                offset (compact-caption-offset before after style outward)]
-            (when (< (caption-shaft-gap after offset) unit)
-              (update wrapped :pos v/translate offset))))))))
+      (let [runs (captions/runs caption)
+            options (for [width (distinct (map #(max 1 (js/Math.floor (* width %))) [1 0.9 0.8 0.7 0.6]))
+                          :let [wrapped (captions/with-wrap-width caption width)
+                                {:keys [line-starts line-widths]} (typography/layout style runs wrapped)]
+                          :when (= 2 (count line-starts))]
+                      [(apply max (vals line-widths)) line-starts wrapped])
+            balanced (sort-by first (map first (partition-by second options)))]
+        (some (fn [[_ _ wrapped]]
+                (let [placed (position wrapped)
+                      box (caption-box style placed (:pos placed))
+                      outward (condition-offset frame side obstacles box (v/box-center box) (condition-gap style))
+                      after (assoc after :box box)
+                      offset (compact-caption-offset before after style outward)]
+                  (when (< (caption-shaft-gap after offset) max-gap)
+                    (update placed :pos v/translate offset))))
+              balanced)))))
+
+(defn- close-condition [row style caption position outward]
+  (let [unit (:bond-length style)
+        gap (caption-shaft-gap row outward)
+        nearby (if (< gap unit) outward (compact-caption-offset row row style outward))]
+    (or (when (< (caption-shaft-gap row nearby) unit)
+          (update (position caption) :pos v/translate nearby))
+        (when (> gap (* 2 unit))
+          (wrapped-condition row row style caption position (min (* 2 unit) (- gap unit)))))))
+
+(defn- detailed-condition-row [document row unit]
+  ;; Empty corners of a molecule's bounds can provide room for a caption.
+  ;; Keep the full footprint for coloured and delocalised rings.
+  (let [area (padded-box (:box row) (* 3 unit))
+        ring-atoms (into #{} cat (concat (keys (:ring-fills document)) (map :atoms (:aromatic document))))]
+    (update row :obstacles
+            (fn [obstacles]
+              (mapcat (fn [{:keys [atoms box] :as obstacle}]
+                        (if (and (seq atoms) (v/boxes-intersect? area box) (not-any? ring-atoms atoms))
+                          (let [bonds (m/bonds-in-selection document (map #(vector :nodes %) atoms))]
+                            (concat (map #(hash-map :box (drawing/bounds document [%] [])) atoms)
+                                    (for [bond bonds region (drawing/bond-paint-regions document bond)]
+                                      (select-keys region [:box]))))
+                          [obstacle]))
+                      obstacles)))))
+
+(defn place-condition [document arrow-id role caption moving-id]
+  (let [{:keys [frame side centre obstacles] :as row} (condition-row document arrow-id role #{moving-id} nil)
+        style (drawing/style document caption)
+        unit (:bond-length style)
+        box (caption-box style caption [0 0])
+        position #(assoc % :pos (v/displacement (v/box-center (caption-box style % [0 0])) centre))
+        after (assoc row :box (v/offset-box box (v/displacement (v/box-center box) centre)))
+        outward (condition-offset frame side obstacles box centre (condition-gap style))
+        gap (caption-shaft-gap after outward)]
+    (or (when (> gap unit)
+          (or (close-condition after style caption position outward)
+              (when (> gap (* 2 unit))
+                (let [detailed (detailed-condition-row document after unit)
+                      offset (condition-offset frame side (:obstacles detailed) box centre (condition-gap style))]
+                  (close-condition detailed style caption position offset)))))
+        (assoc caption :pos (v/displacement (v/box-center box) (v/translate centre outward))))))
 
 (defn refit-caption [document id caption {:keys [arrow frame]}]
   (let [style (drawing/style document caption)
@@ -412,7 +455,7 @@
                      outward)]
         (or (when (and (> (caption-shaft-gap after offset) (* 2 unit))
                        (not= (:text caption) (get-in document [:objects id :text])))
-              (wrapped-condition before after style caption))
+              (wrapped-condition before after style caption identity unit))
             (update caption :pos v/translate offset)))
       caption)))
 
@@ -682,6 +725,7 @@
     (when-let [source (when (or (seq steps) (and captions? (some condition-arrow? (vals (:objects document)))))
                         (movable-condition document steps entry))]
       {:source source :center (v/box-center (drawing/bounds document atoms (if object [object] objects)))
+       :place (memoize (fn [target role] (place-linked-condition document source target role)))
        :destinations (delay (condition-destinations document captions?))})))
 
 (defn- condition-at-point [point {:keys [frame slices] :as target} unit]
@@ -782,7 +826,7 @@
                                          (max (:separation target) (:separation other)))))
       (select-keys target [:path :arrow :role :contact]))))
 
-(defn condition-drop [document {:keys [source center destinations]} offset pointer radius]
+(defn condition-drop [document {:keys [source center destinations place]} offset pointer radius]
   (let [link? (nil? (:path source))
         {:keys [object objects atoms]} (:entry source)
         moving-ids (if object [object] objects)
@@ -801,7 +845,7 @@
     (when (and target (not= [path role] ((juxt :path :role) source)))
       {:arrow arrow :role role :contact contact :link? link? :reagent? (boolean (seq atoms))
        :multiple? (> (count (:entries source)) 1)
-       :document (place-linked-condition document source target role)})))
+       :document (place (select-keys target [:path :arrow]) role)})))
 
 (defn imported-reagent-target [document point]
   (condition-destination-at document (condition-destinations document) point nil {}))

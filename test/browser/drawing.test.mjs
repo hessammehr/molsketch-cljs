@@ -38515,6 +38515,93 @@ test("expand a caption beside a tall obstruction without sending it to another r
   }
 });
 
+test("place or drag a condition into the nearby gap on a crowded side", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, drag, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const text = "Pd/C, H2";
+  const label = caption(text);
+  await caption("Pd/C").hover();
+  await canvas.press("t");
+  const captionInput = edit.getByRole("textbox", { name: "Caption", exact: true });
+  await captionInput.fill(text);
+  await captionInput.press("Enter");
+  await label.waitFor();
+
+  const [x, y] = await midpoint(0);
+  const pane = await canvas.boundingBox();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([x - pane.x + 28, y - pane.y + 8], [x - pane.x + 112, y - pane.y + 198]);
+  await tool("Select");
+  const panel = canvas.locator("[data-shape]");
+  const corner = await panel.evaluate(shape => {
+    const p = shape.getPointAtLength(0).matrixTransform(shape.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...corner, { button: "right" });
+  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  const save = format => saveChainFixture(page, tools, "place-compact-condition", format);
+  const original = (await save("cdx")).buffer;
+  const chemistry = await lineGeometry(canvas);
+  const barrier = await panel.boundingBox();
+  const position = await label.boundingBox();
+  const guide = () => conditionPreviewBounds(canvas);
+  const compact = box => {
+    assert.ok(box.right < barrier.x - 4, "the condition clears the panel on its left");
+    assert.ok(box.top > y && box.top < y + 35, "the condition stays close below the arrow");
+  };
+
+  await tool("Text");
+  await page.mouse.click(x, y + 16);
+  const add = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await add.fill(text);
+  compact(await guide());
+  await add.press("Escape");
+  await add.waitFor({ state: "detached" });
+  await label.hover();
+  await canvas.press("t");
+  await captionInput.waitFor();
+  await textSettings(edit);
+  await edit.getByRole("combobox", { name: "Condition position", exact: true }).selectOption("below");
+  await page.waitForFunction(y => document.querySelector("[data-caption-placement-preview]")?.getBoundingClientRect().top > y, y);
+  const edited = await guide();
+  compact(edited);
+  await screenshot(page, "compact-condition-side-edit.png");
+  await captionInput.press("Escape");
+  await label.waitFor();
+  assert.deepEqual(await label.boundingBox(), position);
+
+  await tool("Select");
+  await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 16, { steps: 6 });
+  await canvas.locator('[data-condition-drop="below"]').waitFor();
+  const box = await label.boundingBox();
+  assert.ok(box.x + box.width < barrier.x - 3 && box.y > y && box.y < y + 36);
+  await page.mouse.up();
+  await page.getByRole("status").getByText("Reaction condition moved", { exact: true }).waitFor();
+  assert.deepEqual(await label.boundingBox(), box);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    const captions = new Map([...xml.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent]));
+    assert.equal(captions.get(first.getAttribute("ReactionStepObjectsBelowArrow")), text);
+    assert.equal(captions.get(second.getAttribute("ReactionStepObjectsAboveArrow")), "Heat");
+  }
+});
+
 test("keep a reaction condition near its baseline when its editor needs extra clearance", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const field = name => page.getByRole("textbox", { name, exact: true });

@@ -29,6 +29,7 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.visual-fixtures :as fixtures]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -278,14 +279,36 @@
           [document] (reactions/save-scheme document nil [{:arrows [1] :below [{:object 2}]}])
           target (geometry/editable-condition document 2)
           fitted (geometry/refit-caption document 2 long target)
+          placed (geometry/place-condition document 1 :below long 2)
+          temperature (geometry/place-condition document 1 :below
+                        (assoc long :text "H2O, 20 °C" :runs [{:text "H"} {:text "2" :face 32} {:text "O, 20 °C"}]) 2)
           [left top right bottom] (drawing/bounds (assoc-in document [:objects 2] fitted) [] [2])
           authored (geometry/refit-caption document 2 (assoc long :wrap-width 80) target)]
       (is (= short (geometry/refit-caption document 2 short target)))
       (is (= "Room temp." (:text fitted)))
       (is (= 36 (:wrap-width fitted)))
+      (is (= 36 (:wrap-width placed)))
+      (is (< 3 (second (:pos placed)) 28))
+      (is (= [0 5] (:line-starts (typography/layout (drawing/style document temperature)
+                                                   (:runs temperature) temperature))))
       (is (< -3 left right 39))
       (is (< 4 top 20 bottom 45))
       (is (= 80 (:wrap-width authored))))))
+
+(deftest a-condition-can-use-the-clear-corner-of-a-molecule
+  (let [arrow {:kind :arrow :from [0 0] :to [36 0]}
+        document (-> m/blank
+                     (assoc :nodes {1 {:pos [-20 3]} 2 {:pos [-20 100]}
+                                    3 {:pos [56 100]} 4 {:pos [56 3]}}
+                            :objects {10 arrow})
+                     (connected 5 [[1 2] [2 3] [3 4]]))
+        caption {:kind :text :text "Room temp." :text-anchor "middle"}
+        placed (geometry/place-condition document 10 :below caption nil)
+        [left top right bottom] (drawing/bounds (assoc-in document [:objects 11] placed) [] [11])]
+    (is (< 0 top bottom 24))
+    (is (< -16 left right 52))
+    (is (= "Room temp." (:text placed)))
+    (is (nil? (:wrap-width placed)))))
 
 (deftest moving-a-curved-reaction-preserves-its-shape-and-condition
   (let [arrow {:kind :arrow :arrow-type :equilibrium :from [52 80] :to [122 80]
