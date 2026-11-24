@@ -34984,6 +34984,16 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
     const box = await placed.boundingBox();
     assert.ok(box.y > (await midpoint(1))[1], "The second step has its own condition below the arrow");
     if (checkTyping) {
+      await placed.hover();
+      await canvas.press("t");
+      const revision = page.getByRole("dialog", { name: "Edit caption", exact: true });
+      const text = revision.getByRole("textbox", { name: "Caption", exact: true });
+      await text.waitFor();
+      assert.equal(await text.textContent(), conditions[1]);
+      await placed.waitFor({ state: "detached" });
+      await text.fill("Slow cooling");
+      await text.press("Escape");
+      await placed.waitFor();
       for (const index of [0, 1]) {
         await actions.selectOption("reverse-route");
         await step.locator(`option[value="${index}"]:checked`).waitFor({ state: "attached" });
@@ -35017,6 +35027,86 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
     await countBonds(17);
     await caption(conditions[1]).waitFor();
     inspect((await save("cdxml")).buffer.toString());
+  }
+});
+
+test("revise a placed condition inside a reaction draft without losing its atom map", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const save = format => saveChainFixture(page, tools, "revised-draft-condition", format);
+  const before = (await save("cdx")).buffer;
+  const original = canvas.locator("text").filter({ hasText: /^Pd\/C$/ });
+  const revised = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const button = name => scheme.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const waiting = scheme.getByText("Click the corresponding product atom", { exact: true });
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await waiting.waitFor();
+
+  const positionBefore = await original.boundingBox();
+  await original.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit condition…", exact: true }).click();
+  await original.waitFor({ state: "detached" });
+  assert.equal(await entry.textContent(), "Pd/C");
+  await entry.fill("Cold");
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await waiting.waitFor();
+  assert.deepEqual(await original.boundingBox(), positionBefore);
+
+  await button("Arrange reaction").click();
+  await original.hover();
+  await canvas.press("t");
+  await entry.fill("H2O");
+  await textSettings(dialog);
+  await dialog.getByRole("combobox", { name: "Condition position", exact: true }).selectOption("below");
+  await canvas.locator("[data-caption-placement-preview]").waitFor({ state: "attached" });
+  assert.equal(await original.count(), 0);
+  assert.equal(await revised.count(), 0);
+  assert.equal(await entry.textContent(), "H2O");
+  await screenshot(page, "revise-draft-condition-inline.png");
+  await page.mouse.click(...await point([1090, 560]));
+  await dialog.waitFor({ state: "detached" });
+  await revised.waitFor();
+  assert.ok((await revised.boundingBox()).y > (await midpoint(0))[1]);
+  await waiting.waitFor();
+  await page.mouse.click(...await lineEnd(canvas, 9, 1));
+
+  await button("Arrange reaction").click();
+  assert.ok((await revised.boundingBox()).y > (await midpoint(0))[1]);
+  await button("Apply scheme").click();
+  await scheme.waitFor({ state: "detached" });
+  const inspect = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    const objects = [...xml.getElementsByTagName("t")];
+    assert.deepEqual(objects.map(t => t.textContent).sort(), ["H2O", "Heat"]);
+    const text = objects.find(t => t.textContent === "H2O");
+    assert.equal(first.getAttribute("ReactionStepObjectsBelowArrow"), text.getAttribute("id"));
+    assert.equal(first.getAttribute("ReactionStepObjectsAboveArrow"), null);
+    assert.equal(second.getAttribute("ReactionStepObjectsAboveArrow"), objects.find(t => t.textContent === "Heat").getAttribute("id"));
+    assert.equal(first.getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length, 2);
+  };
+  await inspect();
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("H2O").waitFor();
+    await inspect();
   }
 });
 
@@ -42038,7 +42128,9 @@ test("preview and reverse a mapped fork in one edit with its curved arrow and co
   const originalRecords = (await save("smiles", "fork-before-reversal")).buffer.toString().trim().split("\n");
   const reversedRecords = originalRecords.reverse().map(record => record.split(">").reverse().join(">")).join("\n");
   async function reverseDraft() {
+    const target = 2 - Number(await activeStep.inputValue());
     await actions.selectOption("reverse-route");
+    await activeStep.locator(`option[value="${target}"]:checked`).waitFor({ state: "attached" });
     await panel.getByRole("status").getByText(/Route reversed/).waitFor();
   }
   await open(0);
@@ -43346,6 +43438,76 @@ test("show an imported shared condition once while editing at page fit", async t
   for (const step of xml.getElementsByTagName("step")) {
     assert.ok(step.getAttribute("ReactionStepObjectsAboveArrow").split(/\s+/).includes(id));
   }
+});
+
+test("revise and remove a shared condition without separating its reaction steps", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const fixture = await readFile(new URL("../fixtures/transfer/shared-route-condition.cdxml", import.meta.url));
+  await tools.getByText("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles({
+    name: "shared-route-condition.cdxml", mimeType: "chemical/x-cdxml", buffer: fixture,
+  });
+  await countBonds(17);
+  const save = format => saveChainFixture(page, tools, "shared-draft-revision", format);
+  const before = (await save("cdx")).buffer;
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const middle = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...middle, { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  await page.setViewportSize({ width: 360, height: 620 });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("combobox", { name: "Reaction step actions" }).selectOption("fit-route");
+  const shared = canvas.locator("text").filter({ hasText: /^Hydrogen atmosphere$/ });
+  const local = canvas.locator("text").filter({ hasText: /^Workup$/ });
+  const revised = canvas.locator("text").filter({ hasText: /^Nitrogen atmosphere$/ });
+  const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  await shared.waitFor();
+  await shared.hover();
+  await canvas.press("t");
+  await shared.waitFor({ state: "detached" });
+  await entry.fill("Nitrogen atmosphere");
+  await textSettings(dialog);
+  assert.equal(await dialog.getByRole("combobox", { name: "Condition position" }).count(), 0);
+  assert.equal(await revised.count(), 0);
+  assert.equal(await local.count(), 1);
+  await screenshot(page, "revise-shared-condition-narrow.png");
+  await entry.press("Enter");
+  await revised.waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const saved = async () => new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const xml = await saved();
+  const text = [...xml.getElementsByTagName("t")].find(t => t.textContent === "Nitrogen atmosphere");
+  const steps = [...xml.getElementsByTagName("step")];
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.ok(step.getAttribute("ReactionStepObjectsAboveArrow").split(/\s+/).includes(text.getAttribute("id")));
+
+  const pt = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...pt, { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  await revised.hover();
+  await canvas.press("t");
+  await entry.fill("");
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await revised.waitFor({ state: "detached" });
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const removed = await saved();
+  assert.equal(removed.getElementsByTagName("step").length, 2);
+  assert.deepEqual([...removed.getElementsByTagName("t")].map(t => t.textContent), ["Workup"]);
+  await canvas.press("ControlOrMeta+z");
+  await revised.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await shared.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
 });
 
 test("remove a saved arrow from its own reaction conditions at page fit", async t => {

@@ -169,19 +169,66 @@
                (geometry/condition-target (preview-artwork draft) arrow))
       {:arrow arrow :side (if (= role :below) :below :above)})))
 
-(defn add-caption [{:keys [base caption-artwork direction-preview layout-preview] :as draft}
-                   id {:keys [arrow side]} caption]
-  (let [path [:objects id]
-        caption (if layout-preview
+(defn condition-caption? [{:keys [steps] :as draft} id]
+  (let [document (preview-artwork draft)
+        caption (get-in document [:objects id])]
+    (and (= :text (:kind caption)) (not (:overall-charge? caption))
+         (not (reactions/plus-sign? caption))
+         (not (m/alternative-definition document [:objects id]))
+         (some #(= id (:object %)) (mapcat #(mapcat % m/reaction-condition-roles) steps)))))
+
+(defn caption-placement [{:keys [scheme steps]} document id]
+  (geometry/editable-condition (reactions/apply-draft document scheme steps) id))
+
+(defn- change-caption-artwork [{:keys [base direction-preview caption-artwork] :as draft} edit]
+  (cond-> (assoc draft :caption-artwork (edit (or caption-artwork base)))
+    direction-preview (update :direction-preview edit)))
+
+(defn add-caption [{:keys [layout-preview] :as draft} id {:keys [arrow side]} caption]
+  (let [caption (if layout-preview
                   (geometry/place-condition (preview-artwork draft) arrow side caption id)
-                  caption)
-        draft (-> draft
-                  (assoc :caption-artwork (assoc-in (or caption-artwork base) path caption))
-                  (update-step update side (fnil conj []) {:object id})
-                  (assoc :suggestion "Condition placed · Apply scheme to keep it")
-                  (dissoc :error))]
-    (cond-> draft
-      direction-preview (assoc :direction-preview (assoc-in direction-preview path caption)))))
+                  caption)]
+    (-> draft
+        (change-caption-artwork #(reactions/replace-caption % id caption))
+        (update-step update side (fnil conj []) {:object id})
+        (assoc :suggestion "Condition placed · Apply scheme to keep it")
+        (dissoc :error))))
+
+(defn update-caption [{:keys [layout-preview] :as draft} id
+                      {:keys [arrow step side original-side entry] :as condition} caption]
+  (let [moved? (and original-side (not= side original-side))
+        document (preview-artwork draft)
+        ;; Arrangement owns the preview positions. Update the authored geometry
+        ;; first so disabling the layout restores the authored route.
+        caption (if layout-preview
+                  (let [original (get-in document [:objects id])
+                        revised (merge (dissoc caption :rotation) (select-keys original [:pos :rotation]))]
+                    (cond
+                      moved? (geometry/place-condition document arrow side revised id)
+                      condition (geometry/refit-caption document id revised (caption-placement draft document id))
+                      :else revised))
+                  caption)]
+    (cond-> (-> draft
+                (change-caption-artwork #(reactions/replace-caption % id caption))
+                (assoc :suggestion "Condition updated · Apply scheme to keep it")
+                (dissoc :error))
+      moved? (-> (update-in [:steps (peek step) original-side] #(filterv (partial not= entry) %))
+                 (update-in [:steps (peek step) side] (fnil conj []) entry)))))
+
+(defn remove-caption [{:keys [steps active] :as draft} id]
+  (let [remove-entry (fn [entries] (filterv #(not= id (:object %)) entries))
+        updated (mapv (fn [step]
+                        (let [next (reduce #(update %1 %2 remove-entry) step m/reaction-condition-roles)]
+                          (when (or (= step next) (m/step-assigned? next)) next)))
+                      steps)
+        steps (into [] (keep identity) updated)
+        next-active (max 0 (min (dec (count steps)) (count (keep identity (subvec updated 0 active)))))]
+    (cond-> (-> draft
+                (change-caption-artwork #(m/delete-selection % #{[:objects id]}))
+                (assoc :steps steps :active next-active :suggestion "Condition removed · Apply scheme to keep it")
+                (dissoc :error))
+      (nil? (get updated active)) (dissoc :map-start)
+      (empty? steps) (assoc :layout? false :role :new-step))))
 
 (defn mappable? [step]
   (and (seq (:reactants step)) (seq (:products step))))
@@ -526,6 +573,7 @@
                         false)
         next (cond-> next review-stale? (dissoc :bond-review))]
     (if (and (= (:layout? draft) (:layout? next)) (not steps-changed?)
+             (identical? (:caption-artwork draft) (:caption-artwork next))
              (= (:reversed-arrows draft) (:reversed-arrows next)))
       next
       (let [next (dissoc next :layout-preview :layout-error :layout-offset)]

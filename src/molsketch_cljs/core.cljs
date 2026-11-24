@@ -826,9 +826,15 @@
           true))
       (= lower "g") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
-      (and (= lower "t") (not (or (.-altKey event) (.-shiftKey event)))
-           (reaction-edit/caption-target draft))
-      (do (when-not (.-repeat event) (swap! app-state editor/begin-reaction-caption)) true)
+      (and (= lower "t") (not (or (.-altKey event) (.-shiftKey event))))
+      (let [at (editor/pointer-position state)]
+        (if-let [id (editor/reaction-caption-at state at)]
+          (do (when-not (.-repeat event) (swap! app-state editor/edit-reaction-caption id at)) true)
+          (when (reaction-edit/caption-target draft)
+            (when-not (.-repeat event) (swap! app-state editor/begin-reaction-caption))
+            true)))
+      (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
+      (item-menu/open-reaction-caption! app-state @(:svg-element session) (editor/pointer-position state) nil)
       (= lower "m") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change
                                 (if (.-shiftKey event) reaction-edit/suggest-all-maps reaction-edit/suggest-maps))) true)
@@ -2202,7 +2208,7 @@
                                     :wrap-to-view? true
                                     :wrapped-ink (when condition
                                                    (delay (let [step (if-let [reaction (:reaction-edit state)]
-                                                                      (reaction-edit/current-step reaction)
+                                                                      (get (:steps reaction) (get-in condition [:step 2] (:active reaction)))
                                                                       (get-in base (:step condition)))]
                                                             (mapv vec (partition 2
                                                               (drawing/bounds base (distinct (m/step-atoms step))
@@ -2324,7 +2330,7 @@
                    :on-change #(let [field (.-target %)]
                                  (swap! app-state editor/change-caption-wrap
                                         (when-not (.. field -validity -badInput) (.-value field))))}]]
-         (when-not (or condition definition)
+         (when-not (or condition-caption? definition)
            (let [chemical-label (editor/interpretable-caption draft)]
              [:button {:type "button" :disabled (nil? chemical-label)
                        :title (if chemical-label "Turn this caption into an editable chemical label"
@@ -3847,7 +3853,9 @@
 (defn- open-item-menu! [app-state canvas point client-point]
   (when (some @app-state [:molecular-properties :sdf-edit])
     (swap! app-state dissoc :molecular-properties :sdf-edit))
-  (item-menu/open! app-state canvas (editor/targets-at @app-state point) client-point point))
+  (if (:reaction-edit @app-state)
+    (item-menu/open-reaction-caption! app-state canvas point client-point)
+    (item-menu/open! app-state canvas (editor/targets-at @app-state point) client-point point)))
 
 (defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id [x y :as start]]
   (js/setTimeout
@@ -4330,10 +4338,12 @@
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
           [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
-        [item-menu/panel session menu brush-options brush-previews
-         #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
-         #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-         #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])
+        (if (:reaction-caption menu)
+          [item-menu/reaction-caption-panel session menu]
+          [item-menu/panel session menu brush-options brush-previews
+           #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
+           #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
+           #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)]))
       (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
         [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
      (when (:template-panel state) [template-panel/panel session])

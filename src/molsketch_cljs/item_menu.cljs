@@ -98,6 +98,13 @@
         (open! state canvas (editor/targets-at snapshot point) (client-position canvas point) point)
         (when target (open! state canvas [target] nil))))))
 
+(defn open-reaction-caption! [state canvas point client-point]
+  (when (and canvas (not-any? @state [:gesture :text-edit]))
+    (when-let [id (editor/reaction-caption-at @state point)]
+      (swap! state assoc :item-menu {:reaction-caption id :point point
+                                    :style (position-style canvas (or client-point (client-position canvas point)))})
+      true)))
+
 (defn- close! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :item-menu)
   (some-> @svg-element .focus))
@@ -502,6 +509,12 @@
      [:button {:type "button" :role "menuitem" :auto-focus (and autofocus? (= flag :filled?))
                :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-shape-style target flag)) false)}
       (if (flag shape) inverse label)])])
+
+(defn reaction-caption-panel [{:keys [app-state] :as session} {:keys [reaction-caption point style]}]
+  [:div.item-menu (menu-attrs session style "Reaction condition options")
+   [:button {:type "button" :role "menuitem" :auto-focus true :title "T"
+             :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
+    "Edit condition…"]])
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring circle-face crossings] :as menu}
              options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]

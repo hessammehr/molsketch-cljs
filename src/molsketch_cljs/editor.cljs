@@ -4170,8 +4170,8 @@
     :else (reaction-geometry/place-condition base arrow side caption id)))
 
 (defn- open-caption [state base position id condition]
-  (let [condition (or condition (when id (reaction-geometry/editable-condition base id)))
-        condition-caption? (or (some? condition) (and id (reactions/condition-caption? base id)))
+  (let [condition-caption? (or (some? condition) (some? (:reaction-edit state))
+                               (and id (reactions/condition-caption? base id)))
         fresh (cond-> {:kind :text :pos position :text ""}
                 condition (assoc :text-anchor "middle"))
         caption (get-in base [:objects id] (with-drawing-colour state fresh))
@@ -4195,14 +4195,30 @@
 (defn begin-caption
   ([state position id] (begin-caption state position id nil))
   ([state position id condition]
-   (let [ready (cancel state)]
-     (open-caption ready (document ready) position id condition))))
+   (let [ready (cancel state)
+         base (document ready)
+         condition (or condition (when id (reaction-geometry/editable-condition base id)))]
+     (open-caption ready base position id condition))))
 
 (defn begin-reaction-caption [state]
   (if-let [condition (reaction-edit/caption-target (:reaction-edit state))]
     (-> (open-caption state (document state) nil nil condition)
         (assoc-in [:text-edit :reaction-caption?] true))
     state))
+
+(defn reaction-caption-at [state point]
+  (when (and point (not (get-in state [:reaction-edit :destination-choice])))
+    (let [[kind id] (target state point true)]
+      (when (and (= :objects kind) (reaction-edit/condition-caption? (:reaction-edit state) id)) id))))
+
+(defn edit-reaction-caption [state id point]
+  (let [draft (:reaction-edit state)]
+    (if (reaction-edit/condition-caption? draft id)
+      (let [base (document state)
+            condition (reaction-edit/caption-placement draft base id)]
+        (-> (open-caption state base point id condition)
+            (assoc-in [:text-edit :reaction-caption?] true)))
+      state)))
 
 (defn begin-selected-condition [state]
   (let [[item & other] (:selection state)]
@@ -4252,7 +4268,7 @@
                   (cond-> (if definition (alternatives/update-title base definition object)
                               (reactions/replace-caption base id object))
                     (and condition (not existing?) (not reaction-caption?)) (reaction-geometry/add-caption-condition condition id)
-                    (and original-side (not= side original-side))
+                    (and original-side (not= side original-side) (not reaction-caption?))
                     (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))
                         (update-in (conj step side) (fnil conj []) entry))))]
     (update state :text-edit assoc :runs runs :anchor anchor :remove? remove?
@@ -4420,8 +4436,8 @@
                                            :range range :restore-range snapshot) (dissoc :typing-face)))
           (preview-caption runs anchor)))))
 
-(defn interpretable-caption [{:keys [base id condition positioned runs error]}]
-  (when-not (or condition error (m/alternative-definition base [:objects id])
+(defn interpretable-caption [{:keys [base id condition-caption? positioned runs error]}]
+  (when-not (or condition-caption? error (m/alternative-definition base [:objects id])
                 (not= (str/trim (captions/text runs)) (captions/text runs)))
     (formula-text/interpreted-label (captions/text runs))))
 
@@ -4451,8 +4467,13 @@
       (not= (if reaction-caption? (get-in state [:reaction-edit :base]) base) committed)
       (assoc (cancel state) :message "The drawing changed. Start the caption again.")
       (or error (and (not remove?) (str/blank? (captions/text runs)))) state
-      reaction-caption? (-> state (dissoc :text-edit)
-                            (change-reaction reaction-edit/add-caption id condition positioned))
+      reaction-caption?
+      (let [ready (dissoc state :text-edit)]
+        (cond
+          remove? (change-reaction ready reaction-edit/remove-caption id)
+          (nil? preview) ready
+          existing? (change-reaction ready reaction-edit/update-caption id condition positioned)
+          :else (change-reaction ready reaction-edit/add-caption id condition positioned)))
       :else
       (let [updated (or preview base)]
         (-> state (commit updated)
