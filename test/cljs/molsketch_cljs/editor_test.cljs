@@ -84,6 +84,32 @@
     (is (= {:margin 1.8} (get-in reset [:bonds 5 :style])))
     (is (= base (e/document (e/undo committed))))))
 
+(deftest selected-bond-weight-preserves-chemical-and-specialised-strokes
+  (let [nodes (into {} (for [i (range 1 11)] [i {:pos [(* 15 i) (* 15 (mod i 2))]}]))
+        base (-> (assoc m/blank :nodes nodes)
+                 (m/connect 1 2 {:display :bold})
+                 (m/connect 3 4 {:order 2 :mol-stereo 3 :display :solid})
+                 (m/connect 5 6 {:display :wedge})
+                 (m/connect 7 8 {:display :dash})
+                 (m/connect 9 10 {:order 3}))
+        ids #{11 12 13 14 15}
+        state (-> (e/create base)
+                  (assoc :selection (into #{} (map #(vector :bonds %)) ids) :hover [:bonds 12])
+                  e/begin-selected-bond-edit)
+        heavier (e/preview-selected-bonds state {:bold? true})
+        heavy-document (get-in heavier [:bond-edit :preview])
+        normal (get-in (e/preview-selected-bonds heavier {:bold? false}) [:bond-edit :preview])
+        committed (e/apply-bond-edit heavier)]
+    (is (= 12 (get-in state [:bond-edit :anchor])))
+    (is (= "mixed" (:bold-state (e/selected-bond-format base ids))))
+    (is (true? (:bold-state (e/selected-bond-format heavy-document ids))))
+    (is (false? (:bold-state (e/selected-bond-format normal ids))))
+    (is (= [:bold :bold :wedge :dash nil] (mapv #(get-in heavy-document [:bonds % :display]) (range 11 16))))
+    (is (= [:solid :solid :wedge :dash nil] (mapv #(get-in normal [:bonds % :display]) (range 11 16))))
+    (is (= 3 (get-in heavy-document [:bonds 12 :mol-stereo])))
+    (is (= (:nodes base) (:nodes (e/document committed))))
+    (is (= base (e/document (e/undo committed))))))
+
 (deftest double-stroke-placement-keeps-other-bonds-and-dimensions
   (let [nodes (into {} (for [i (range 1 11)] [i {:pos [(* 15 i) (* 15 (mod i 2))]}]))
         base (-> (assoc m/blank :nodes nodes)

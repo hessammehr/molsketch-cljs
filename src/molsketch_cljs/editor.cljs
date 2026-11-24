@@ -5058,6 +5058,23 @@
         sides (distinct (map #(get-in document [:bonds % :double-side]) double-ids))]
     {:double-ids double-ids :initial-side (if (next sides) :mixed (first sides))}))
 
+(defn- bold-stroke-ids [document ids]
+  (filterv (fn [id]
+             (let [{:keys [order display] :or {order 1 display :solid}} (get-in document [:bonds id])]
+               (and (#{1 1.5 2} order) (#{:solid :bold} display))))
+           ids))
+
+(defn selected-bond-format [document ids]
+  (let [bonds (:bonds document)
+        orders (distinct (map #(or (:query-order %) (:order % 1)) (map bonds ids)))
+        eligible (bold-stroke-ids document ids)
+        bold-count (count (filter #(= :bold (:display (bonds %))) eligible))]
+    {:shown-order (when-not (next orders) (first orders))
+     :bold-enabled? (boolean (seq eligible))
+     :bold-state (cond (zero? bold-count) false
+                       (= bold-count (count eligible)) true
+                       :else "mixed")}))
+
 (defn begin-selected-bond-edit [state]
   (let [base (document state)
         ids (selected-bond-ids state)]
@@ -5066,9 +5083,11 @@
             common (into {} (for [[key _] bond-dimensions
                                   :let [entries (distinct (map key values))]]
                               [key (if (next entries) :mixed (first entries))]))
-            strokes (selected-bond-strokes base ids)]
+            strokes (selected-bond-strokes base ids)
+            [kind id] (:hover state)
+            anchor (when (and (= :bonds kind) (ids id)) id)]
         (assoc (cancel state) :hover nil :message nil
-               :bond-edit (assoc strokes :ids ids :base base :selection (:selection state) :fields common
+               :bond-edit (assoc strokes :ids ids :anchor anchor :base base :selection (:selection state) :fields common
                                  :changes {} :shown-side (:initial-side strokes))))
       state)))
 
@@ -5076,16 +5095,20 @@
   (let [draft (-> (:bond-edit state) (merge (dissoc fields :dimensions))
                   (update :changes merge dimensions) (update :fields merge dimensions)
                   (dissoc :preview :error :error-field :reaction-spacing-message))
-        {:keys [ids base changes order double-side]} draft]
+        {:keys [ids base changes order double-side bold?]} draft]
     (try
       (let [styled (set-bond-dimensions base ids changes)
             shaped (if (some? order)
                      (construction/change-bonds styled ids (if (m/bond-order-queries order)
                                                              {:query-order order} {:order order}))
                      styled)
-            {:keys [double-ids initial-side] :as strokes} (selected-bond-strokes shaped ids)
+            weighted (if (some? bold?)
+                       (construction/change-bonds shaped (bold-stroke-ids shaped ids)
+                                                  {:display (if bold? :bold :solid)})
+                       shaped)
+            {:keys [double-ids initial-side] :as strokes} (selected-bond-strokes weighted ids)
             chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
-            changed (cond-> shaped
+            changed (cond-> weighted
                       (not= initial-side chosen-side)
                       (construction/change-bonds double-ids {:double-side chosen-side}))
             {:keys [document spacing]} (prepare-edit base changed)]

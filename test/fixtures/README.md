@@ -32,6 +32,8 @@ The aromatic heterocycle sheet renders all eleven named ring templates through t
 
 The exact bond length fixture comes from a blank-canvas walkthrough. Extending the alkene to 27 pt moves its fluorinated branch and refits the linked arrow. The checks compare the hand and command edits, keep the E/Z and tetrahedral configuration through both ChemDraw 18 re-saves, and measure the double-stroke gap in the native SVG.
 
+The selected bond weights fixture comes from a standalone ring drawn from blank. One bold edit changes a single and a double bond next to a wedge. The original chemical identity and all three displays survive both ChemDraw 18 re-saves. The independent SVG captures the native join between the bold double bond and the wedge. The test compares the primary and secondary stroke widths and their centre-to-centre gap within 0.001 pt.
+
 The explicit-hydrogen fixture comes from a blank-canvas chiral alcohol with nearby deuterated methane. Both ChemDraw 18 re-saves retain the bonded hydrogen and absolute configuration. The test collapses the hydrogen after each native save and checks that the deuterium and original configuration survive.
 
 The aryl ether fixture comes from a blank-canvas walkthrough of three independently drawn benzene rings. The two oxygen links follow the ether pattern in the vancomycin reference. The browser verifies both preview sides, cancellation, Undo and Redo, and editable reopens. The native SVG comes from ChemDraw 18. Both native saves retain the molecular graph and the relative atom positions.

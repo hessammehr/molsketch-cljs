@@ -467,6 +467,22 @@
 (defn closest-stroke [native line]
   (apply min-key #(v/distance (apply midpoint line) (apply midpoint (:ends %))) native))
 
+(deftest batch-weighted-double-strokes-match-the-native-widths-and-gap
+  (let [name "selected-bond-weights"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        [_ primary secondary] (native-polygons (str "test/fixtures/native/" name ".svg"))
+        [[_ first-stroke] [_ second-stroke]] (drawing/bond-primitives (drawing/bond document 8))
+        vertical-bounds (fn [polygon]
+                          (let [ys (map second polygon)]
+                            [(apply min ys) (apply max ys)]))
+        [lo1 hi1] (vertical-bounds primary)
+        [lo2 hi2] (vertical-bounds secondary)
+        native-gap (/ (- (+ lo1 hi1) (+ lo2 hi2)) 2)
+        gap (- (:y1 first-stroke) (:y1 second-stroke))]
+    (is (< (abs (- (- hi1 lo1) (:stroke-width first-stroke))) 0.001))
+    (is (< (abs (- (- hi2 lo2) (:stroke-width second-stroke))) 0.001))
+    (is (< (abs (- native-gap gap)) 0.001))))
+
 (deftest a-native-margin-resave-restores-the-default-and-the-bond-overrides
   (let [root "test/fixtures/native/uniform-label-margins"
         document (cdxml/read (fs/readFileSync (str root ".cdxml") "utf8"))

@@ -1076,14 +1076,16 @@
               (cond-> (merge before properties)
                 (and (contains? properties :order) (not (contains? properties :query-order)))
                 (dissoc :query-order)))
-        stereo-keys [:order :display :query-order]
+        stereo (fn [bond]
+                 (-> (select-keys bond [:order :display :query-order])
+                     (update :display #(if (#{nil :solid :bold} %) :solid %))))
         bond (cond-> bond
                (and (contains? properties :reaction-center) (nil? (:reaction-center bond)))
                (dissoc :reaction-center :reaction-center-hidden? :reaction-center-explicit?)
                (and (not= (:reaction-center before) (:reaction-center bond))
                     (not (contains? properties :reaction-center-explicit?)))
                (dissoc :reaction-center-explicit?)
-               (not= (select-keys before stereo-keys) (select-keys bond stereo-keys)) (dissoc :mol-stereo)
+               (not= (stereo before) (stereo bond)) (dissoc :mol-stereo)
                (and (contains? properties :double-side) (nil? (:double-side properties))) (dissoc :double-side)
                (and (contains? properties :topology) (nil? (:topology properties))) (dissoc :topology)
                (and (contains? properties :display2) (nil? (:display2 properties))) (dissoc :display2))]

@@ -2525,20 +2525,14 @@
     (if (:max-width positioned) positioned
       (assoc positioned :max-height (- canvas-height top 6)))))
 
-(defn selected-bond-editor [{:keys [app-state id-prefix] :as session}
-                            {:keys [ids base fields preview error error-field order double-ids initial-side shown-side]}]
+(defn- selected-bond-settings [{:keys [app-state id-prefix] :as session}
+                               {:keys [ids base fields error-field order double-ids initial-side shown-side]}]
   (let [help-id (str id-prefix "-selected-bond-dimensions-help")
         defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))
         defaults (into defaults (keep (fn [[key value]] (when (= :mixed value) [key "Mixed"]))) fields)
         values (update-vals fields #(if (= :mixed %) "" %))]
-    [:form.atom-editor.bond-editor.artwork-inspector
-     {:role "dialog" :aria-label "Edit selected bonds"
-      :style (inspector-style @app-state base preview (map #(vector :bonds %) ids))
-      :on-submit #(do (.preventDefault %) (finish-bond! session true))
-      :on-key-down #(when (= "Escape" (.-key %))
-                      (.preventDefault %) (.stopPropagation %) (finish-bond! session false))}
-     [:div.atom-editor-heading [:strong "Edit selected bonds"] [:span (str (count ids) " bonds")]]
-     [:div.inspector-fields
+    [:div.atom-label-settings.bond-settings
+      [:p.dimension-help (str (count ids) " bonds")]
       [:div.atom-properties.bond-position
        [bond-choice session :order "Order" order (into [[nil "Keep current orders"]] bond-order-options)
         #(swap! app-state editor/preview-selected-bonds {:order %})]]
@@ -2554,37 +2548,33 @@
       [:p.dimension-help {:id help-id} "Dimensions apply to every selected bond. Clear an edited field to inherit."]
       [:button {:type "button"
                 :on-click #(swap! app-state editor/preview-selected-bonds {:dimensions (zipmap (keys fields) (repeat ""))})}
-       "Use drawing defaults"]
-      (when error [:p.atom-error {:role "alert"} error])]
-     [:div.atom-actions
-      [:button {:type "button" :title "Esc" :on-click #(finish-bond! session false)} "Cancel"]
-      [:button {:type "submit" :title "Enter" :disabled (nil? preview)} "Apply"]]]))
+       "Use drawing defaults"]]))
 
 (defn- bond-preview-icon [properties]
   (let [document (assoc m/blank :nodes {1 {:pos [2 6]} 2 {:pos [20 6]}}
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2])})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [view size]} {:keys [id base preview panel error]}]
+(defn- bond-toolbar-style [{:keys [view size]} {:keys [id ids anchor base preview panel error]}]
   (let [[width height] size
         screen (partial screen-ink-box view)
         document (or preview base)
-        [left _ right bottom :as target] (screen (arrange/bounds document [[:bonds id]]))
+        targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
+        [left _ right bottom :as target] (screen (arrange/bounds document targets))
         toolbar-width (min (if (= panel :settings) 318 266) (max 0 (- width 12)))
         toolbar-height (if (< toolbar-width 264) 72 40)
         panel-height (min (max 0 (- height 12))
-                          (+ toolbar-height (case panel :settings 250 :strokes 78 0) (if error 52 0)))
+                          (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0)))
         preferred {:left (max 6 (min (/ (- (+ left right) toolbar-width) 2) (- width toolbar-width 6)))
                    :top (max 6 (min (+ bottom 7) (- height panel-height 6)))
                    :max-height panel-height}
         layout (clear-inline-controls size preferred [toolbar-width panel-height] target
                                       (mapv screen (inline-control-boxes document nil))
-                                      {:minimum-height (case panel :settings 126 :strokes 90 toolbar-height)})]
+                                      {:minimum-height (case panel :settings 126 :strokes 90 :positions 74 toolbar-height)})]
     (assoc layout :width (:max-width layout toolbar-width))))
 
-(defn- bond-editor-keys! [session fields event]
-  (let [{:keys [app-state]} session
-        key (.-key event)
+(defn- bond-editor-keys! [session change! side? event]
+  (let [key (.-key event)
         target (.-target event)
         form (.-currentTarget event)
         typing? (#{"INPUT" "SELECT"} (.-tagName target))
@@ -2596,11 +2586,11 @@
       (and (not typing?) (not command?))
       (cond
         (#{"1" "2" "3"} key)
-        (do (.preventDefault event) (swap! app-state editor/preview-bond :order (js/Number key)))
+        (do (.preventDefault event) (change! :order (js/Number key)))
 
-        (and (m/positionable-double? fields) (#{"l" "c" "r"} (str/lower-case key)))
+        (and side? (#{"l" "c" "r"} (str/lower-case key)))
         (do (.preventDefault event)
-            (swap! app-state editor/preview-bond :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
+            (change! :double-side ({"l" -1 "c" 0 "r" 1} (str/lower-case key))))
 
         (and (#{"ArrowLeft" "ArrowRight"} key) (.closest target ".bond-toolbar"))
         (let [buttons (vec (array-seq (.querySelectorAll form ".bond-toolbar button:not([disabled])")))
@@ -2646,20 +2636,39 @@
            [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
      [bond-dimension-controls session base dimensions error-field]]))
 
-(defn bond-editor [{:keys [app-state] :as session} {:keys [fields panel error] :as edit}]
+(defn- bond-editor-positions [side initial-side change!]
+  [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position"}
+   (for [[value label shortcut] (cond-> [[nil "Automatic placement" nil] [-1 "Left of bond" "L"]
+                                       [0 "Centred on bond" "C"] [1 "Right of bond" "R"]]
+                                 (= :mixed initial-side) (conj [:mixed "Restore original positions" nil]))]
+     ^{:key (str value)}
+     [:button {:type "button" :aria-label label :title (cond-> label shortcut (str " · " shortcut))
+               :aria-pressed (= side value) :on-click #(change! :double-side value)}
+      (case value
+        nil (tool-icons/icon :reset)
+        :mixed (tool-icons/icon :parallel)
+        (item-menu/second-stroke-icon 0 value))])])
+
+(defn bond-editor [{:keys [app-state] :as session}
+                   {:keys [ids base preview double-ids initial-side shown-side fields panel error] :as edit}]
   (let [{:keys [order query-order display]} fields
+        {:keys [shown-order bold-enabled? bold-state]}
+        (if ids (editor/selected-bond-format (or preview base) ids)
+          {:shown-order (or query-order order) :bold-enabled? true :bold-state (= display :bold)})
+        side? (if ids (seq double-ids) (m/positionable-double? fields))
         displays (cond query-order (filter (comp m/query-bond-displays first) bond-display-options)
                        (= 1 order) bond-display-options
                        :else
                    (for [[type label] bond-display-options
                          :when (or (= display type) ((editor/multiple-bond-displays order) type))]
                      [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
-        change! #(swap! app-state editor/preview-bond %1 %2)
+        change! (if ids #(swap! app-state editor/preview-selected-bonds {%1 %2})
+                    #(swap! app-state editor/preview-bond %1 %2))
         toggle! #(swap! app-state update-in [:bond-edit :panel] (fn [current] (when (not= current %) %)))]
     [:form.inline-text-editor.bond-editor
-     {:role "dialog" :aria-label "Edit bond"
+     {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
-      :on-key-down #(bond-editor-keys! session fields %)}
+      :on-key-down #(bond-editor-keys! session change! side? %)}
      [:div.inline-text-tools.bond-tools
       {:style (bond-toolbar-style @app-state edit)
        :on-click (fn [event]
@@ -2671,21 +2680,28 @@
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
          ^{:key n}
          [:button {:type "button" :aria-label label :title (str label " · " n)
-                   :aria-pressed (and (nil? query-order) (= n order)) :auto-focus (= n (if (#{2 3} order) order 1))
+                   :aria-pressed (= n shown-order) :auto-focus (= n (if (#{2 3} shown-order) shown-order 1))
                    :on-click #(change! :order n)}
           (bond-preview-icon {:order n :display :solid})])
-       [:button {:type "button" :aria-label "Bold" :title "Bold stroke" :aria-pressed (= display :bold)
-                 :on-click #(change! :display (if (= display :bold) :solid :bold))}
+       [:button {:type "button" :aria-label "Bold" :title (if ids "Bold stroke on regular bonds" "Bold stroke")
+                 :aria-pressed bold-state :disabled (not bold-enabled?)
+                 :on-click #(if ids
+                              (change! :bold? (not (true? bold-state)))
+                              (change! :display (if (= display :bold) :solid :bold)))}
         (bond-preview-icon {:order 1 :display :bold})]
-       [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles" :aria-expanded (= panel :strokes)
-                 :on-click #(toggle! :strokes)}
-        (tool-icons/icon :wedge)]
+       (if ids
+         [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
+                   :disabled (not side?) :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
+          (tool-icons/icon :double)]
+         [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles" :aria-expanded (= panel :strokes)
+                   :on-click #(toggle! :strokes)}
+          (tool-icons/icon :wedge)])
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish-bond! session false)}
         (tool-icons/icon :cancel)]
-       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (boolean error)}
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (or (boolean error) (and ids (nil? preview)))}
         (tool-icons/icon :apply)]]
       (when (= panel :strokes)
         [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles"}
@@ -2694,7 +2710,10 @@
            [:button {:type "button" :aria-label label :title label :aria-pressed (= display value)
                      :on-click #(change! :display value)}
             (bond-preview-icon {:order order :display value})])])
-      (when (= panel :settings) [bond-editor-settings session edit displays])
+      (when (and side? (= panel (if ids :positions :strokes)))
+        [bond-editor-positions (if ids shown-side (:double-side fields)) initial-side change!])
+      (when (= panel :settings)
+        (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays]))
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn finish-arrow! [{:keys [app-state svg-element]} apply?]
@@ -4433,8 +4452,8 @@
                            :height (+ (- b t) (* 2 pad)) :rx pad :fill "none"
                            :stroke "#367d80" :opacity 0.6 :stroke-width (/ 1.5 zoom)
                            :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-removable-participant true}])]))
-            (get-in state [:bond-edit :panel]) [bond-end-labels document (get-in state [:bond-edit :id])
-                                                (get-in state [:bond-edit :fields :fixed]) zoom]
+            (and (get-in state [:bond-edit :panel]) (get-in state [:bond-edit :id]))
+            [bond-end-labels document (get-in state [:bond-edit :id]) (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
                    (when-not condensation
                      [overlay (or (:document branch-placement) ring-document document)
@@ -4474,7 +4493,7 @@
       (when condensation [condensation-editor session condensation (condensation-input-layout state condensation)])
       (when stereo [stereo-editor session stereo (stereo-editor-layout state stereo)])
       (when-let [draft (:number-edit state)] [number-editor session draft])
-      (when-let [edit (:bond-edit state)] [(if (:ids edit) selected-bond-editor bond-editor) session edit])
+      (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when-let [draft (:transform-edit state)]

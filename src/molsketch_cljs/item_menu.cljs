@@ -198,7 +198,7 @@
                :on-click #(choose (fn [state] (editor/set-bond state properties)))}
       (previews label)])])
 
-(defn- second-stroke-icon [angle position]
+(defn second-stroke-icon [angle position]
   (if (nil? position) "Auto"
     [:svg {:viewBox "0 0 28 24" :width 28 :height 24 :aria-hidden true}
      [:g {:transform (str "rotate(" angle " 14 12)") :stroke "currentColor" :stroke-width 1.6

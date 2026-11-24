@@ -6819,6 +6819,95 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   near(Number(restored), 2.6, 0.001);
 });
 
+test("bold selected ring bonds in the floating editor and leave the wedge intact", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 360, height: 470 } });
+  const dialog = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  const panel = dialog.locator(".bond-tools");
+  const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const bold = bar.getByRole("button", { name: "Bold", exact: true });
+  const status = page.getByRole("status");
+  const bonds = canvas.locator("[data-bond]");
+  const save = format => saveChainFixture(page, tools, "floating-selected-bonds", format);
+  const read = () => bonds.evaluateAll(bonds => bonds.map(bond => bond.innerHTML));
+  await tool("Ring");
+  await click(158, 138);
+  await countBonds(6);
+  const middle = async index => bonds.nth(index).locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [single, double, wedge] = await Promise.all([0, 1, 2].map(middle));
+  await page.mouse.move(...double);
+  await canvas.press("2");
+  await bonds.nth(1).locator("line").nth(1).waitFor({ state: "attached" });
+  await page.mouse.move(...wedge);
+  await canvas.press("w");
+  await bonds.nth(2).locator("polygon").first().waitFor();
+  await tool("Select");
+  const original = await read();
+  const wedgeBase = () => bonds.nth(2).locator("polygon").first().getAttribute("points")
+    .then(points => points.split(" ").slice(0, 2));
+  const originalWedgeBase = await wedgeBase();
+  const identity = (await save("smiles")).buffer.toString().trim();
+  const edit = async () => {
+    await click(328, 312);
+    await page.mouse.click(...single);
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...double);
+    await page.mouse.click(...wedge);
+    await page.keyboard.up("Shift");
+    await canvas.press("Enter");
+    await bar.waitFor();
+  };
+
+  await edit();
+  assert.equal(await bar.getByRole("button", { name: /^(Single|Double|Triple) bond$/ }).count(), 3);
+  assert.equal(await bold.getAttribute("aria-pressed"), "false");
+  const box = await panel.boundingBox();
+  assert.ok(box.height <= 40 && box.x >= 0 && box.x + box.width <= 360);
+  await bold.click();
+  await bonds.nth(0).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
+  await bonds.nth(1).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
+  const preview = await read();
+  assert.deepEqual(preview.slice(3), original.slice(3));
+  assert.deepEqual(await wedgeBase(), originalWedgeBase);
+  await screenshot(page, "floating-selected-bonds.png");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await read(), original);
+
+  await edit();
+  await bold.click();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await read(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await read(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await read(), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(source.buffer.toString(), "application/xml");
+      const strokes = Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("Display"));
+      assert.deepEqual(strokes.slice(0, 2), ["Bold", "Bold"]);
+      assert.match(strokes[2], /^Wedge/);
+    }
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await bonds.nth(0).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
+    await bonds.nth(1).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
+    await bonds.nth(2).locator("polygon").first().waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("edit bonds and shafts without covering neighbouring reactions", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -15761,6 +15850,7 @@ test("copy and duplicate just the picked bonds of a fused ring", async t => {
   await selectBonds();
   await canvas.press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  await openBondSettings(edit);
   await edit.getByText("2 bonds", { exact: true }).waitFor();
   await edit.getByLabel("Line width (pt)", { exact: true }).fill("1.45");
   await edit.getByRole("button", { name: "Apply", exact: true }).click();
@@ -16714,6 +16804,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   const width = batch.getByLabel(widthLabel, { exact: true });
   const spacing = batch.getByLabel("Stroke spacing (pt or %)", { exact: true });
   const apply = batch.getByRole("button", { name: "Apply", exact: true });
+  await openBondSettings(batch);
   await width.waitFor();
   assert.equal(await width.inputValue(), "");
   assert.equal(await width.getAttribute("placeholder"), "Mixed");
@@ -16727,7 +16818,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await width.fill("1.45");
   await spacing.fill("2.4 pt");
   await preview(1.45);
-  const box = await batch.boundingBox();
+  const box = await batch.locator(".bond-tools").boundingBox();
   assert.deepEqual((await canvas.locator("[data-bond-highlight]").evaluateAll(items =>
     items.map(item => item.getAttribute("data-bond-highlight")))).sort(), targetIds.slice().sort());
   for (const id of targetIds) {
@@ -16746,6 +16837,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   const editMenu = tools.getByLabel("Edit", { exact: true });
   await editMenu.click();
   await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await openBondSettings(batch);
   await width.fill("1.45");
   await spacing.fill("2.4 pt");
   await preview(1.45);
@@ -16765,6 +16857,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   });
   near(await gap(), 2.4, 0.001);
   await canvas.press("Enter");
+  await openBondSettings(batch);
   await batch.getByRole("button", { name: "Use drawing defaults", exact: true }).click();
   await preview(before[targetIds[1]][0][0]);
   await apply.click();
@@ -16813,8 +16906,9 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await canvas.press("ControlOrMeta+a");
   await tools.locator('summary[aria-label="Tools"]').click();
   await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await openBondSettings(batch);
   await width.waitFor();
-  const compact = await batch.boundingBox();
+  const compact = await batch.locator(".bond-tools").boundingBox();
   assert.ok(compact.x >= 0 && compact.x + compact.width <= 360);
   await batch.getByRole("button", { name: "Cancel", exact: true }).click();
   await batch.waitFor({ state: "detached" });
@@ -16886,20 +16980,29 @@ test("place the second strokes of several selected bonds in one edit", async t =
   assert.deepEqual(await read(), before);
 
   const batch = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
-  const placement = batch.getByLabel("Second stroke position", { exact: true });
+  const placement = batch.getByRole("group", { name: "Second stroke position", exact: true });
+  const restore = placement.getByRole("button", { name: "Restore original positions", exact: true });
+  const rightButton = placement.getByRole("button", { name: "Right of bond", exact: true });
   await selectTargets();
   await page.mouse.click(...await midpoint(targets[1]), { button: "right" });
   await bondMenu.getByRole("menuitem", { name: "Edit selected bonds…", exact: true }).click();
-  assert.equal(await placement.locator("option:checked").textContent(), "Mixed (as drawn)");
-  await placement.selectOption({ label: "Automatic" });
+  await batch.getByRole("button", { name: "Second stroke position", exact: true }).click();
+  await placement.waitFor();
+  assert.equal(await restore.getAttribute("aria-pressed"), "true");
+  await placement.getByRole("button", { name: "Automatic placement", exact: true }).click();
   assert.deepEqual(await read(), initial);
-  await placement.selectOption({ label: "Right of each bond" });
+  await rightButton.click();
+  assert.deepEqual(await read(), right);
+  await restore.click();
+  assert.deepEqual(await read(), before);
+  await rightButton.click();
   assert.deepEqual(await read(), right);
   await screenshot(page, "selected-double-placement-preview.png");
   await page.keyboard.press("Escape");
   assert.deepEqual(await read(), before);
   await canvas.press("Enter");
-  await placement.selectOption({ label: "Right of each bond" });
+  await batch.getByRole("toolbar", { name: "Bond formatting", exact: true }).waitFor();
+  await page.keyboard.press("r");
   await batch.getByRole("button", { name: "Apply", exact: true }).click();
   assert.deepEqual(await read(), right);
   await canvas.press("ControlOrMeta+z");
@@ -28259,6 +28362,7 @@ test("preview changing two selected bonds to carbonyls in a mapped route", async
   const inspector = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
   const order = inspector.getByRole("combobox", { name: "Order", exact: true });
   const side = inspector.getByRole("combobox", { name: "Second stroke position", exact: true });
+  await openBondSettings(inspector);
   assert.equal(await order.inputValue(), "");
   assert.equal(await order.evaluate(field => field === document.activeElement), true);
   await order.selectOption("2");
@@ -28275,6 +28379,7 @@ test("preview changing two selected bonds to carbonyls in a mapped route", async
   await hydroxyl.nth(1).waitFor();
 
   await canvas.press("Enter");
+  await openBondSettings(inspector);
   await order.selectOption("2");
   await side.selectOption("0");
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
