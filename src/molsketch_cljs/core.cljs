@@ -2303,6 +2303,11 @@
                              (swap! app-state editor/preview-bond field value)))}
     (for [[key text] options] ^{:key (str key)} [:option {:value (str key)} text])]])
 
+(def ^:private bond-order-options
+  [[1 "Single"] [1.5 "Aromatic (1.5)"] [2 "Double"] [3 "Triple"]
+   [:single-or-double "Single or double"] [:single-or-aromatic "Single or aromatic"]
+   [:double-or-aromatic "Double or aromatic"] [:any "Any bond order"]])
+
 (defn finish-bond! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-bond-edit) (swap! app-state dissoc :bond-edit))
   (when-not (:bond-edit @app-state) (some-> @svg-element .focus)))
@@ -2464,7 +2469,7 @@
       (assoc positioned :max-height (- canvas-height top 6)))))
 
 (defn selected-bond-editor [{:keys [app-state id-prefix] :as session}
-                            {:keys [ids base fields preview error error-field double-ids initial-side double-side]}]
+                            {:keys [ids base fields preview error error-field order double-ids initial-side shown-side]}]
   (let [help-id (str id-prefix "-selected-bond-dimensions-help")
         defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))
         defaults (into defaults (keep (fn [[key value]] (when (= :mixed value) [key "Mixed"]))) fields)
@@ -2477,14 +2482,17 @@
                       (.preventDefault %) (.stopPropagation %) (finish-bond! session false))}
      [:div.atom-editor-heading [:strong "Edit selected bonds"] [:span (str (count ids) " bonds")]]
      [:div.inspector-fields
+      [:div.atom-properties.bond-position
+       [bond-choice session :order "Order" order (into [[nil "Keep current orders"]] bond-order-options)
+        #(swap! app-state editor/preview-selected-bonds {:order %})]]
       (when (seq double-ids)
         [:div.bond-position
-         [bond-choice session :double-side "Second stroke position" double-side
+         [bond-choice session :double-side "Second stroke position" shown-side
           (cond-> [[nil "Automatic"] [-1 "Left of each bond"] [0 "Centred"] [1 "Right of each bond"]]
             (= :mixed initial-side) (conj [:mixed "Mixed (as drawn)"]))
           #(swap! app-state editor/preview-selected-bonds {:double-side %})]])
       [dimension-inputs editor/bond-dimensions values
-       {:defaults defaults :error-field error-field :help-id help-id :focus :line-width
+       {:defaults defaults :error-field error-field :help-id help-id
         :change! #(swap! app-state editor/preview-selected-bonds {:dimensions {%1 %2}})}]
       [:p.dimension-help {:id help-id} "Dimensions apply to every selected bond. Clear an edited field to inherit."]
       [:button {:type "button"
@@ -2518,9 +2526,7 @@
      [:div.atom-editor-heading [:strong "Edit bond"]]
      [:div.inspector-fields
       [:div.atom-properties
-       [bond-choice session :order "Order" (or query-order order)
-        [[1 "Single"] [1.5 "Aromatic (1.5)"] [2 "Double"] [3 "Triple"] [:single-or-double "Single or double"]
-         [:single-or-aromatic "Single or aromatic"] [:double-or-aromatic "Double or aromatic"] [:any "Any bond order"]]]
+       [bond-choice session :order "Order" (or query-order order) bond-order-options]
        [bond-choice session :display "Stroke" display displays]
        [bond-choice session :topology "Query topology" topology
         [[nil "Unspecified"] [:ring "Ring"] [:chain "Chain"] [:ring-or-chain "Ring or chain"]]]

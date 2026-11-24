@@ -104,7 +104,7 @@
     (is (= #{11 12} (ids state) (ids (assoc state :hover [:bonds 11]))))
     (is (= #{15} (ids (assoc state :hover [:bonds 15]))))
     (is (empty? (ids (assoc state :hover [:nodes 1]))))
-    (is (= :mixed (get-in opened [:bond-edit :double-side])))
+    (is (= :mixed (get-in opened [:bond-edit :shown-side])))
     (is (= (get-in styled [:bond-edit :preview]) (get-in restored [:bond-edit :preview])))
     (is (= [0 0 nil nil nil] (mapv #(get-in after [:bonds % :double-side]) (range 11 16))))
     (is (= :wavy (get-in after [:bonds 13 :display])))

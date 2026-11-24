@@ -26263,6 +26263,114 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   }
 });
 
+test("preview changing two selected bonds to carbonyls in a mapped route", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Ring", 210], ["Ring", 540], ["5-ring", 880]]) {
+    await tool(name);
+    await click(x, 315);
+  }
+  const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  for (const x of [210, 540]) {
+    await tool("Bond");
+    await drag([x + 36, 315], [x + 72, 315]);
+    await page.mouse.move(...await point([x + 72, 315]));
+    await canvas.press("t");
+    const label = atom.getByRole("textbox", { name: "Atom or label" });
+    await label.fill("OH");
+    await label.press("Enter");
+    await atom.waitFor({ state: "detached" });
+  }
+  await countBonds(19);
+  const hydroxyl = canvas.locator("text").filter({ hasText: /^OH$/ });
+  const oxygen = canvas.locator("text").filter({ hasText: /^O$/ });
+  await hydroxyl.nth(1).waitFor();
+  await tool("Arrow");
+  await drag([210, 315], [540, 315]);
+  await drag([540, 315], [880, 315]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const midpoint = locator => locator.evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  await page.mouse.move(...await midpoint(shaft));
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...await midpoint(shaft));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await hydroxyl.first().click();
+  await hydroxyl.nth(1).click();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  const allBonds = canvas.locator("[data-bond]");
+  const arms = await Promise.all([17, 18].map(index => allBonds.nth(index).getAttribute("data-bond")));
+  const arm = index => canvas.locator(`[data-bond="${arms[index]}"]`);
+  const atArm = index => midpoint(arm(index).locator("line").first());
+  const first = await atArm(0), second = await atArm(1);
+  await click(1130, 445);
+  await page.mouse.click(...first);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...second);
+  await page.keyboard.up("Shift");
+  await page.mouse.click(...second, { button: "right" });
+  await page.getByRole("menuitem", { name: "Edit selected bonds…" }).click();
+  const inspector = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  const order = inspector.getByRole("combobox", { name: "Order", exact: true });
+  const side = inspector.getByRole("combobox", { name: "Second stroke position", exact: true });
+  assert.equal(await order.inputValue(), "");
+  assert.equal(await order.evaluate(field => field === document.activeElement), true);
+  await order.selectOption("2");
+  await oxygen.nth(1).waitFor();
+  await side.selectOption("0");
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Second stroke position"]')?.value === "0");
+  await screenshot(page, "selected-carbonyl-orders.png");
+  await order.selectOption("");
+  await hydroxyl.nth(1).waitFor();
+  await side.waitFor({ state: "detached" });
+  await order.selectOption("2");
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await hydroxyl.nth(1).waitFor();
+
+  await canvas.press("Enter");
+  await order.selectOption("2");
+  await side.selectOption("0");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await oxygen.nth(1).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await hydroxyl.nth(1).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await oxygen.nth(1).waitFor();
+
+  const save = format => saveChainFixture(page, tools, "selected-carbonyl-orders", format);
+  const smiles = (await save("smiles")).buffer.toString().trim();
+  assert.equal(smiles.split("\n").length, 2, smiles);
+  assert.equal((smiles.match(/=(?:O|\[O:\d+\])|(?:O|\[O:\d+\])=/g) ?? []).length, 3, smiles);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(19);
+    await oxygen.nth(1).waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [a, b] = [...xml.getElementsByTagName("step")];
+    assert.ok(a.getAttribute("ReactionStepAtomMapManual"));
+    assert.equal(a.getAttribute("ReactionStepProducts"), b.getAttribute("ReactionStepReactants"));
+    const carbonyls = [...xml.getElementsByTagName("b")].filter(bond => bond.getAttribute("Order") === "2");
+    assert.deepEqual(carbonyls.map(bond => bond.getAttribute("DoublePosition")), ["Center", "Center"]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+  }
+});
+
 test("replace the elements at two selected sites in a mapped route", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 205], ["Ring", 530], ["5-ring", 855]]) {

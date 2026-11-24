@@ -17,6 +17,20 @@
 
 (defn near? [a b] (< (v/distance a b) 1e-8))
 
+(deftest batch-bond-order-uses-each-atoms-final-valence
+  (let [atoms (range 1 7)
+        nodes (into {} (map (fn [id] [id {:pos (v/rotate-degrees [14.4 0] (* 60 id))
+                                          :elem :C :hydrogen-count 1}]) atoms))
+        ring (reduce (fn [document id]
+                       (m/connect document id (inc (mod id 6)) {:order (if (odd? id) 1 2)}))
+                     (assoc m/blank :nodes nodes) atoms)
+        ids (sort (keys (:bonds ring)))
+        aromatic (construction/change-bonds ring (set ids) {:order 1.5})]
+    (is (= aromatic (construction/change-bonds ring (reverse ids) {:order 1.5})))
+    (is (= (repeat 6 1.5) (map (comp :order (:bonds aromatic)) ids)))
+    (is (= (repeat 6 3) (map #(m/bond-order aromatic %) atoms)))
+    (is (= nodes (:nodes aromatic)))))
+
 (deftest ring-drag-reuses-the-drawing-within-a-snap
   (let [base (-> (assoc m/blank :nodes {1 {:pos [30 30]} 2 {:pos [44.4 30]}})
                  (m/connect 1 2))

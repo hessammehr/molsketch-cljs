@@ -4710,14 +4710,11 @@
                 (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
                        :tool (if (= :text (:tool state)) :text :select))))))
 
-(defn- change-bonds [document ids properties]
-  (reduce #(construction/change-bond %1 %2 properties) document ids))
-
 (defn set-bond [state properties & [ids]]
   (let [ids (or ids (keep (fn [[kind id]] (when (= kind :bonds) id)) (active-selection state)))
         base (document state)]
     (try
-      (hold-bond-direction (commit state (change-bonds base ids properties)) base (:hover state))
+      (hold-bond-direction (commit state (construction/change-bonds base ids properties)) base (:hover state))
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn set-crossing-order [state over under]
@@ -4844,6 +4841,11 @@
                  (seq sides) (assoc :fixed (:fixed (first sides))))]
     (assoc state :bond-edit {:id id :base base :initial fields :fields fields})))
 
+(defn- selected-bond-strokes [document ids]
+  (let [double-ids (positionable-bonds document ids)
+        sides (distinct (map #(get-in document [:bonds % :double-side]) double-ids))]
+    {:double-ids double-ids :initial-side (if (next sides) :mixed (first sides))}))
+
 (defn begin-selected-bond-edit [state]
   (let [base (document state)
         ids (selected-bond-ids state)]
@@ -4852,27 +4854,31 @@
             common (into {} (for [[key _] bond-dimensions
                                   :let [entries (distinct (map key values))]]
                               [key (if (next entries) :mixed (first entries))]))
-            double-ids (positionable-bonds base ids)
-            sides (distinct (map #(get-in base [:bonds % :double-side]) double-ids))
-            side (if (next sides) :mixed (first sides))]
+            strokes (selected-bond-strokes base ids)]
         (assoc (cancel state) :hover nil :message nil
-               :bond-edit {:ids ids :base base :selection (:selection state) :fields common :changes {}
-                           :double-ids double-ids :initial-side side :double-side side}))
+               :bond-edit (assoc strokes :ids ids :base base :selection (:selection state) :fields common
+                                 :changes {} :shown-side (:initial-side strokes))))
       state)))
 
 (defn preview-selected-bonds [state {:keys [dimensions] :as fields}]
   (let [draft (-> (:bond-edit state) (merge (dissoc fields :dimensions))
                   (update :changes merge dimensions) (update :fields merge dimensions)
                   (dissoc :preview :error :error-field :reaction-spacing-message))
-        {:keys [ids base changes double-ids initial-side double-side]} draft]
+        {:keys [ids base changes order double-side]} draft]
     (try
-      (let [changed (cond-> (set-bond-dimensions base ids changes)
-                      (not= initial-side double-side)
-                      (change-bonds double-ids {:double-side double-side}))
-            styled (mechanism-arrows/reflow-edited-ink base changed)
-            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base styled)]
+      (let [styled (set-bond-dimensions base ids changes)
+            shaped (if (some? order)
+                     (construction/change-bonds styled ids (if (m/bond-order-queries order)
+                                                             {:query-order order} {:order order}))
+                     styled)
+            {:keys [double-ids initial-side] :as strokes} (selected-bond-strokes shaped ids)
+            chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
+            changed (cond-> shaped
+                      (not= initial-side chosen-side)
+                      (construction/change-bonds double-ids {:double-side chosen-side}))
+            {:keys [document spacing]} (prepare-edit base changed)]
         (assoc state :bond-edit
-               (assoc draft :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
+               (assoc (merge draft strokes) :preview document :shown-side chosen-side :reaction-spacing-message spacing)))
       (catch :default error
         (assoc state :bond-edit (assoc draft :error (.-message error) :error-field (:field (ex-data error))))))))
 

@@ -47,6 +47,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `move-electron` | Atom `id`, `electron` from the mark's `electron-id`, and target `at:[x,y]` in drawing points. Moves that dot and refits its attached fishhook. |
 | `overall-charge` | `pos`, signed integer `charge`, optional `id` alias and `style`. Places an editable charge sign for the artwork. |
 | `set-bond` | `id` numeric/alias, `properties` |
+| `set-bonds` | Optional `items` defaults to the selection. Uses the same `properties` as `set-bond` for selected bonds or bonds between selected atoms. Updates each atom’s hydrogens and formal charge from the final set of bond orders. |
 | `set-bond-dimensions` | Optional `items` defaults to the selection. Bonds and pairs of selected endpoints are targets. Supply `dimensions` with any of `line-width`, `bold-width`, `margin` or `spacing`. Numbers are points. Spacing also accepts a string such as `"18%"`. Use `null` to inherit the drawing value. |
 | `crossing-order` | Bond IDs or aliases `over` and `under`. Read the bond IDs and position `at` in the snapshot's `crossings` array. Moves the gap to the lower bond and preserves the other crossings. A cyclic stack rejects the plan. |
 | `invert-stereocentre` | Atom `id` or alias. Inverts one tetrahedral configuration marked with a wedge or hashed wedge. Verifies the remaining stereochemistry and keeps the atom positions and group memberships. |

@@ -358,7 +358,7 @@
    "number-atoms" [:atoms :start]
    "set-atom" [:id :properties] "set-atom-labels" [:items :properties]
    "set-bond-dimensions" [:items :dimensions]
-   "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties]
+   "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties] "set-bonds" [:items :properties]
    "crossing-order" [:over :under]
    "lone-pair" [:id :toward :enabled :pair] "move-electron" [:id :electron :at]
    "overall-charge" [:id :pos :charge :style]
@@ -564,6 +564,9 @@
                                        (cond-> mark (:style command) (assoc :style (style (:style command)))))
                              (bind-id id :objects object-id)))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
+      "set-bonds" (let [ids (m/bonds-in-selection document (targets context command))]
+                    (require! (seq ids) "Select bonds or both endpoints of a bond")
+                    (assoc context :document (construction/change-bonds document ids (bond-properties properties))))
       "set-bond-dimensions"
       (let [ids (m/bonds-in-selection document (targets context command))
             fields (known-keys! (:dimensions command) (map first editor/bond-dimensions))]

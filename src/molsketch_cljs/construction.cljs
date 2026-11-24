@@ -292,7 +292,7 @@
           first-choice))
       first-choice)))
 
-(defn change-bond [document id properties]
+(defn- change-bond-shape [document id properties]
   (let [before (get-in document [:bonds id])
         old-order (:order before 1)
         order (:order properties old-order)
@@ -300,18 +300,37 @@
         properties (cond-> properties
                      (and (not= old-order order) (> order 1)
                           (or wedge? (m/dative-bond? (merge before properties))))
-                     (assoc :display :solid))
-        changed (m/edit-bond document id properties)
-        after (get-in changed [:bonds id])
-        endpoints (m/ends before)
-        changed (reduce (fn [doc atom]
-                          (let [increase (- (m/bond-valence after atom) (m/bond-valence before atom))]
-                            (cond
-                              (pos? increase) (add-valence document doc atom increase (not (m/dative-bond? after)))
-                              (neg? increase) (restore-hydrogens document doc atom increase)
-                              :else doc))) changed endpoints)]
-    (if (and (= old-order 1) (> (:order after 1) 1))
-      (clear-planar-carbon-stereo document changed endpoints) changed)))
+                     (assoc :display :solid))]
+    (m/edit-bond document id properties)))
+
+(defn change-bonds [document ids properties]
+  (let [ids (distinct (seq ids))
+        changed (reduce #(change-bond-shape %1 %2 properties) document ids)
+        valences (reduce (fn [updates id]
+                           (let [before (get-in document [:bonds id])
+                                 after (get-in changed [:bonds id])]
+                             (reduce (fn [updates atom]
+                                       (let [delta (- (m/bond-valence after atom) (m/bond-valence before atom))]
+                                         (cond-> (update-in updates [atom :delta] (fnil + 0) delta)
+                                           (and (pos? delta) (not (m/dative-bond? after)))
+                                           (assoc-in [atom :covalent?] true))))
+                                     updates (m/ends before))))
+                         {} ids)
+        ;; Adjacent order changes can offset one another. Adjust each atom from the final bond orders.
+        adjusted (reduce-kv (fn [doc atom {:keys [delta covalent?]}]
+                              (cond
+                                (pos? delta) (add-valence document doc atom delta covalent?)
+                                (neg? delta) (restore-hydrogens document doc atom delta)
+                                :else doc))
+                            changed valences)
+        planar (into #{} (mapcat (fn [id]
+                                   (when (and (= 1 (get-in document [:bonds id :order] 1))
+                                              (> (get-in changed [:bonds id :order] 1) 1))
+                                     (m/ends (get-in changed [:bonds id]))))) ids)]
+    (if (seq planar) (clear-planar-carbon-stereo document adjusted planar) adjusted)))
+
+(defn change-bond [document id properties]
+  (change-bonds document [id] properties))
 
 (defn join-identity [node]
   (assoc (select-keys node [:isotope :valence :mass-difference :atom-map])
