@@ -174,7 +174,7 @@
                             root (.closest canvas ".molsketch-editor")]
                         (when-not (and form root (.contains root form))
                           (swap! app-state editor/dismiss-item-edit key)
-                          (when (and (= :structure-preview key) (identical? target (.-parentElement canvas)))
+                          (when (and (#{:structure-preview :repeat-edit} key) (identical? target (.-parentElement canvas)))
                             (.preventDefault event)
                             (.focus canvas #js {:preventScroll true})))))))]
     (.addEventListener js/document "pointerdown" dismiss true)

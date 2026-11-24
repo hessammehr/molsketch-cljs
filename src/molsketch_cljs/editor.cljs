@@ -416,9 +416,12 @@
     (preview-linker-removal state other)))
 
 (defn preview-repeat [state settings]
-  (let [{:keys [base selection] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
+  (let [{:keys [base selection anchor bracket-items] :as draft} (merge (dissoc (:repeat-edit state) :preview :error) settings)]
     (try
-      (assoc state :repeat-edit (assoc draft :preview (repeat-units/save base selection (select-keys draft [:shape :label :connectivity]))))
+      (let [preview (repeat-units/save base selection (select-keys draft [:shape :label :connectivity]))
+            items (or bracket-items (into #{} (comp (remove #(contains? (:objects base) %)) (map #(vector :objects %)))
+                                           (keys (:objects preview))))]
+        (assoc state :repeat-edit (assoc draft :preview preview :bracket-items items :anchor (or anchor preview))))
       (catch :default error (assoc state :repeat-edit (assoc draft :error (.-message error)))))))
 
 (defn begin-repeat [state & [items]]
@@ -428,8 +431,10 @@
     (try
       (let [marks (repeat-units/selected-unit base selection)]
         (-> state
-            (assoc :repeat-edit (assoc (repeat-units/settings marks)
-                                       :base base :selection selection :editing? (boolean (seq marks)))
+            (assoc :repeat-edit (cond-> (assoc (repeat-units/settings marks) :base base :selection selection)
+                                  (seq marks) (assoc :editing? true :anchor base
+                                                     :bracket-items (into #{} (map #(vector :objects %))
+                                                                          (:bracket-peers (first marks)))))
                    :hover nil :message nil)
             (preview-repeat {})))
       (catch :default error (assoc state :message (.-message error))))))
@@ -5195,7 +5200,7 @@
 
 (def item-edit-appliers
   {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow
-   :math-edit apply-math :condense-edit apply-condensation})
+   :math-edit apply-math :condense-edit apply-condensation :repeat-edit apply-repeat})
 
 (defn item-edit-key [state]
   (or (when (get-in state [:structure-preview :floating?]) :structure-preview)

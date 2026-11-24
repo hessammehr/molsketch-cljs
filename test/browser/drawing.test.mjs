@@ -17866,17 +17866,21 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
 });
 
 test("draw linear and branched repeat units and reopen both ChemDraw formats", async t => {
-  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 535 } });
   await tool("Chain");
-  await drag([145, 255], [255, 255]);
+  await drag([92, 106], [202, 106]);
   await countBonds(4);
-  await drag([430, 255], [510, 255]);
+  await drag([92, 244], [172, 244]);
   await countBonds(7);
   await tool("Bond");
   await page.mouse.click(...await lineEnd(canvas, 4, 2));
   await countBonds(8);
 
   const inspector = page.getByRole("dialog", { name: "Repeat unit" });
+  const bar = inspector.getByRole("toolbar", { name: "Repeat unit formatting", exact: true });
+  const label = bar.getByRole("textbox", { name: "Repeat label", exact: true });
+  const connectivity = bar.getByRole("button", { name: "Connectivity", exact: true });
+  const headToHead = inspector.getByRole("button", { name: "Head-to-head", exact: true });
   const brackets = canvas.locator("[data-repeat-bracket]");
   async function pickInterior(first, second) {
     await tool("Select");
@@ -17886,19 +17890,28 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await page.keyboard.up("Shift");
   }
   await pickInterior(0, 1);
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
   await tools.getByRole("button", { name: "Repeat unit…", exact: true }).click();
   await brackets.nth(1).waitFor();
+  await bar.waitFor();
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
 
   await pickInterior(4, 5);
+  const view = () => canvas.locator("[data-canvas-layer]").evaluate(layer => layer.getScreenCTM().toString());
+  const initialView = await view();
   await canvas.press("Shift+p");
-  await inspector.getByLabel("Repeat label").fill("m");
-  await inspector.getByLabel("Bracket shape").selectOption("round");
-  await inspector.getByLabel("Connectivity").selectOption("head-to-head");
+  await label.fill("m");
+  assert.equal(await label.evaluate(input => input === document.activeElement), true);
+  assert.equal(await view(), initialView);
+  const controls = await bar.boundingBox();
+  assert.ok(controls.width <= 300 && controls.height <= 34);
+  await bar.getByRole("button", { name: "Round brackets", exact: true }).click();
+  await connectivity.click();
+  await headToHead.click();
+  await inspector.getByRole("button", { name: "Head-to-head", exact: true, pressed: true }).waitFor();
   await brackets.nth(3).waitFor();
   await screenshot(page, "standalone-repeat-preview.png");
-  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await page.keyboard.press("Enter");
   await inspector.waitFor({ state: "detached" });
   await canvas.press("Control+z");
   await brackets.nth(2).waitFor({ state: "detached" });
@@ -17924,11 +17937,17 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await tool("Select");
   await repeatLabel.hover({ force: true });
   await canvas.press("Enter");
-  await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
-  await inspector.getByLabel("Repeat label").fill("p");
-  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await label.waitFor();
+  assert.equal(await label.inputValue(), "m");
+  await label.fill("");
+  await inspector.getByRole("alert").getByText("Enter a repeat label").waitFor();
+  await label.press("Enter");
+  await label.fill("p");
+  const area = await canvas.boundingBox();
+  await page.mouse.click(area.x + area.width - 8, area.y + area.height - 8);
+  await inspector.waitFor({ state: "detached" });
   await canvas.getByText("p", { exact: true }).waitFor();
-  await canvas.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await repeatLabel.waitFor();
   assert.deepEqual(await lineGeometry(canvas), bondGeometry);
   const repeatStroke = brackets.nth(3).locator("path").first();
@@ -17938,16 +17957,19 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     return [screen.x, screen.y];
   });
   await page.mouse.dblclick(...pointOnBracket);
-  await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
+  await label.waitFor();
+  await label.fill("cancelled");
+  await canvas.getByText("cancelled", { exact: true }).waitFor();
   await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await page.mouse.click(...pointOnBracket, { button: "right" });
   await page.getByRole("menu", { name: "Bracket options" }).getByRole("menuitem", { name: "Edit repeat unit…" }).click();
-  await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
+  await label.waitFor();
+  assert.equal(await label.inputValue(), "m");
   await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
-  await page.mouse.move(750, 450);
+  await page.mouse.move(317, 445);
   await screenshot(page, "standalone-repeat-units.png");
 
   const files = new Map();
@@ -17993,8 +18015,9 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     if (format !== "native.cdxml") await charge.getByText("‡ −", { exact: true }).waitFor();
     await pickInterior(4, 5);
     await canvas.press("Shift+p");
-    await inspector.getByText("Edit repeat unit", { exact: true }).waitFor();
-    assert.equal(await inspector.getByLabel("Connectivity").inputValue(), "head-to-head");
+    await label.waitFor();
+    await connectivity.click();
+    await inspector.getByRole("button", { name: "Head-to-head", exact: true, pressed: true }).waitFor();
     await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
   }
 });

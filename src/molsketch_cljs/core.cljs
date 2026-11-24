@@ -1401,16 +1401,18 @@
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
         editing-bonds (or (get-in state [:bond-edit :ids]) (some-> (get-in state [:bond-edit :id]) vector))
         editing-arrow (get-in state [:arrow-edit :id])
+        editing-repeat (:repeat-edit state)
         selected (cond
                    editing-arrow #{[:objects editing-arrow]}
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
+                   editing-repeat #{}
                    :else
                    (when-not (or bridge? erase? painting-element? painting-bond? menu-target branch-preview? drop-join? (:math-edit state)
                                  placing-template? (#{:ring :ring-fill} (:tool state)))
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
-        frame (when-not (or (seq editing-bonds) editing-arrow (:math-edit state) branch-preview?)
+        frame (when-not (or (seq editing-bonds) editing-arrow editing-repeat (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame state)]
                   (cond-> frame condition-drop (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not (or frame branch-preview?) (editor/active-arrow-handle state))
@@ -1523,6 +1525,13 @@
    (when-let [face (get-in state [:structure-preview :circle-edit :face])]
      [:polygon {:points (drawing/points (ring-fills/points document face))
                 :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :stroke-opacity 0.65 :data-circle-edit-target true}])
+   (for [[_ id :as item] (:bracket-items editing-repeat)
+         :let [bracket (get-in document item)] :when bracket
+         :let [style (drawing/style document bracket)
+               stroke (nth (drawing/bracket-artwork document id bracket style) 2)]]
+     (with-meta (update stroke 1 assoc :stroke "#367d80" :opacity 0.35
+                        :stroke-width (+ (:line-width style) (/ 3 zoom)))
+       {:key id}))
    (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
                        (get-in state [:ring-interior-hover :points]))]
      [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-ring-interior-hover true}])
@@ -2483,34 +2492,6 @@
      [:button {:type "submit" :title "Enter" :disabled (nil? preview)} "Apply"]]]
    (when-let [issue (or error notice)] [:p.atom-error {:role "alert"} issue])])
 
-(defn repeat-editor [{:keys [app-state] :as session} {:keys [shape label connectivity editing? error preview]}]
-  [:form.atom-editor.repeat-unit-editor
-   {:role "dialog" :aria-label "Repeat unit"
-    :on-submit #(do (.preventDefault %) (finish-repeat! session true))
-    :on-key-down #(when (= "Escape" (.-key %)) (.preventDefault %) (.stopPropagation %) (finish-repeat! session false))}
-   [:div.atom-editor-heading [:strong (if editing? "Edit repeat unit" "Repeat unit")] [:span "Enter to apply · Esc to cancel"]]
-   [:div.atom-properties
-    [:label [:span "Repeat label"]
-     [:input {:auto-focus true :value label
-              :on-change #(swap! app-state editor/preview-repeat {:label (.-value (.-target %))})}]]
-    [:label [:span "Bracket shape"]
-     [:select {:value (name shape)
-               :on-change #(swap! app-state editor/preview-repeat {:shape (keyword (.-value (.-target %)))})}
-      (when (= :mixed shape) [:option {:value "mixed"} "Mixed"])
-      [:option {:value "square"} "Square"]
-      [:option {:value "round"} "Round"]
-      [:option {:value "curly"} "Curly"]]]
-    [:label [:span "Connectivity"]
-     [:select {:value (name connectivity)
-               :on-change #(swap! app-state editor/preview-repeat {:connectivity (keyword (.-value (.-target %)))})}
-      [:option {:value "head-to-tail"} "Head-to-tail"]
-      [:option {:value "head-to-head"} "Head-to-head"]
-      [:option {:value "either"} "Either or unknown"]]]]
-   (when error [:p.atom-error {:role "alert"} error])
-   [:div.atom-actions
-    [:button {:type "button" :on-click #(finish-repeat! session false)} "Cancel"]
-    [:button {:type "submit" :disabled (nil? preview)} "Apply"]]])
-
 (defn drawing-style-editor [{:keys [app-state id-prefix] :as session} {:keys [fields error error-field]}]
   [:form.atom-editor.drawing-style-editor
    {:role "dialog" :aria-label "Drawing style"
@@ -2917,14 +2898,14 @@
 (defn colour-chip [colour class]
   [:span.colour-chip {:aria-hidden true :class class :style {:background-color colour}}])
 
-(defn- floating-preview-form [session label]
+(defn- floating-edit-form [label finish!]
   {:role "dialog" :aria-label label :no-validate true
-   :on-submit #(do (.preventDefault %) (finish-structure-preview! session true))
+   :on-submit #(do (.preventDefault %) (finish! true))
    :on-key-down (fn [event]
                   (.stopPropagation event)
                   (case (.-key event)
-                    "Enter" (do (.preventDefault event) (finish-structure-preview! session true))
-                    "Escape" (do (.preventDefault event) (finish-structure-preview! session false))
+                    "Enter" (do (.preventDefault event) (finish! true))
+                    "Escape" (do (.preventDefault event) (finish! false))
                     (inline-toolbar-navigation! event)))})
 
 (defn- ring-fill-editor [{:keys [app-state] :as session}
@@ -2935,7 +2916,7 @@
         change! #(swap! app-state editor/preview-ring-fill %)
         tools-height (if custom? (if error 97 77) 38)
         style (artwork-formatting-style @app-state base (map #(vector :nodes %) face) 298 tools-height 38)]
-    [:form.inline-text-editor (floating-preview-form session "Edit ring fill")
+    [:form.inline-text-editor (floating-edit-form "Edit ring fill" finish!)
      [:div.inline-text-tools.ring-fill-edit-tools
       {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
       [:div.caption-controls.floating-formatting-toolbar.ring-fill-edit-toolbar {:role "toolbar" :aria-label "Ring fill"}
@@ -3399,12 +3380,12 @@
       {:aria-label "Arrow styles" :title "Arrow styles (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
-(def shape-presets
+(def bracket-presets
   [[:square :square-brackets "Square brackets"]
    [:round :round-brackets "Round brackets"]
-   [:curly :curly-brackets "Curly brackets"]
-   [:rectangle :rectangle "Rectangle"]
-   [:oval :oval "Oval"]])
+   [:curly :curly-brackets "Curly brackets"]])
+
+(def shape-presets (into bracket-presets [[:rectangle :rectangle "Rectangle"] [:oval :oval "Oval"]]))
 
 (def bracket-annotation-presets
   [[:overall-plus "Increase bracket charge" "+"]
@@ -3425,6 +3406,10 @@
                  ^{:key shape}
                  [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
                   {:aria-label title :title title :pressed (= shape chosen)}])
+               [^{:key :repeat-unit}
+                [menu-action session [tool-icons/icon :repeat-unit] #(swap! app-state editor/begin-repeat)
+                 {:aria-label "Repeat unit…" :title "Repeat unit · Shift+P"
+                  :disabled (empty? (:selection state)) :dialog? true}]]
                (for [[brush label shortcut] bracket-annotation-presets]
                  ^{:key brush}
                  [menu-action session [tool-icons/icon brush]
@@ -4294,8 +4279,9 @@
                       {:keys [base preview before? error] {:keys [face fields]} :circle-edit}]
   (let [state @app-state
         height (+ (if (< (first (:size state)) 314) 70 38) (if error 42 0))
-        style (artwork-formatting-style state base (map #(vector :nodes %) face) 304 height 38)]
-    [:form.inline-text-editor (floating-preview-form session "Edit delocalisation circle")
+        style (artwork-formatting-style state base (map #(vector :nodes %) face) 304 height 38)
+        finish! (partial finish-structure-preview! session)]
+    [:form.inline-text-editor (floating-edit-form "Edit delocalisation circle" finish!)
      [:div.inline-text-tools.circle-edit-tools
       {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
       [:div.caption-controls.floating-formatting-toolbar.circle-formatting
@@ -4316,10 +4302,53 @@
                  :on-click #(swap! app-state editor/change-circle-edit {:radius "" :line-width ""})}
         (tool-icons/icon :reset)]
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
-                 :on-click #(finish-structure-preview! session false)}
+                 :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}
         (tool-icons/icon :apply)]]
+      (when error [:p.atom-error {:role "alert"} error])]]))
+
+(def repeat-connectivities
+  [[:head-to-tail "Head-to-tail"] [:head-to-head "Head-to-head"] [:either "Either or unknown"]])
+
+(defn- repeat-editor [{:keys [app-state] :as session}
+                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? error preview]}]
+  (let [state @app-state
+        height (+ (if (< (first (:size state)) 280) 70 38)
+                  (if connectivity-open? 36 0) (if error 42 0))
+        style (artwork-formatting-style state (or anchor base) (or (seq bracket-items) selection) 272 height 38)
+        finish! (partial finish-repeat! session)
+        change! #(swap! app-state editor/preview-repeat {%1 %2})]
+    [:form.inline-text-editor (floating-edit-form "Repeat unit" finish!)
+     [:div.inline-text-tools.repeat-edit-tools
+      {:style style :on-click #(focus-inline-button! app-state :repeat-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar
+       {:role "toolbar" :aria-label "Repeat unit formatting"}
+       [:input.repeat-label-input {:type "text" :aria-label "Repeat label" :title "Repeat label" :value label
+                                  :auto-focus true :placeholder "Label" :auto-complete "off" :spell-check false
+                                  :on-focus #(.select (.-target %))
+                                  :on-change #(change! :label (.. % -target -value))}]
+       (for [[choice icon title] bracket-presets]
+         ^{:key choice}
+         [:button {:type "button" :title title :aria-label title :aria-pressed (= shape choice)
+                   :on-click #(change! :shape choice)}
+          (tool-icons/icon icon)])
+       [:button {:type "button" :aria-label "Connectivity" :aria-expanded (boolean connectivity-open?)
+                 :title (str "Connectivity · " (get (into {} repeat-connectivities) connectivity "Choose connectivity"))
+                 :on-click #(swap! app-state update-in [:repeat-edit :connectivity-open?] not)}
+        (tool-icons/icon connectivity)]
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}
+        (tool-icons/icon :apply)]]
+      (when connectivity-open?
+        [:div.caption-controls.floating-formatting-toolbar.repeat-connectivity
+         {:role "toolbar" :aria-label "Repeat connectivity"}
+         (for [[choice title] repeat-connectivities]
+           ^{:key choice}
+           [:button {:type "button" :aria-label title :title title :aria-pressed (= connectivity choice)
+                     :on-click #(change! :connectivity choice)}
+            (tool-icons/icon choice)])])
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn structure-preview-controls [{:keys [app-state svg-element] :as session}
@@ -4408,7 +4437,7 @@
         operation (:operation placement)
         picking-participant? (boolean (:target placement))
         spacing (when (= :spacing (get-in state [:transform-edit :kind])) (:transform-edit state))
-        inspector? (or (:style-edit state) (:repeat-edit state) (:transform-edit state))
+        inspector? (or (:style-edit state) (:transform-edit state))
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
@@ -4762,6 +4791,7 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
+             (when (:repeat-edit state) "Enter applies · Esc cancels")
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)
