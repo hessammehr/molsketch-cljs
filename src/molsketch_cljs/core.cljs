@@ -8,6 +8,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atom-query :as atom-query]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.caption-input :as caption-input]
@@ -3890,24 +3891,38 @@
       (.stopPropagation event)
       (finish-structure-preview! session (= "Enter" key)))))
 
+(def ^:private selected-atom-elements
+  (into [["" "Keep current"]] (map (fn [symbol] [symbol symbol])) (sort (map name (rest atoms/elements)))))
+
+(defn- selected-atom-heading [{:keys [app-state] :as session} {:keys [ids element fields]}]
+  [:div.selected-atom-heading {:on-key-down #(preview-field-keys! session %)}
+   [:strong (str "Edit " (count ids) " atoms")]
+   [:select {:aria-label "Element" :title "Replace selected elements" :value (:elem fields "")
+             :auto-focus (nil? element)
+             :on-change #(swap! app-state editor/change-atom-labels :elem (.. % -target -value))}
+    (for [[value text] selected-atom-elements]
+      ^{:key value} [:option {:value value} text])]])
+
 (defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [ids element mass-hint fields]} error]
   (let [change! #(swap! app-state editor/change-atom-labels %1 %2)
+        replacement (some-> (:elem fields) not-empty keyword)
+        isotope-element (or replacement element)
         field (fn [key]
                 {:value (get fields key "")
                  :on-change #(change! key (.-value (.-target %)))})]
     [:div.preview-fields
      {:role "group" :aria-label (str (count ids) " selected atoms")
       :on-key-down #(preview-field-keys! session %)}
-     (when element
+     (when isotope-element
        [:div.selected-isotope
-        [:label [:span (str (name element) " isotope mass")]
-         [:input (merge (field :isotope) {:type "text" :input-mode "numeric" :auto-focus true
-                                        :placeholder mass-hint :title "Use 0 for natural abundance"})]]
+        [:label [:span (str (name isotope-element) " isotope mass")]
+         [:input (merge (field :isotope) {:type "text" :input-mode "numeric" :auto-focus (not replacement)
+                                        :placeholder (if replacement "Keep current" mass-hint)
+                                        :title "Use 0 for natural abundance"})]]
         [:button {:type "button" :title "Use natural isotopic abundance"
                   :on-click #(change! :isotope "0")} "Natural"]])
      [:label [:span "Label size (pt)"]
-      [:input (merge (field :label-size) {:type "text" :input-mode "decimal"
-                                         :auto-focus (nil? element) :placeholder "Keep current"})]]
+      [:input (merge (field :label-size) {:type "text" :input-mode "decimal" :placeholder "Keep current"})]]
      (label-choices "Label font" (field :label-font) label-fonts)
      (label-choices "Typeface" (field :typeface) label-faces)
      (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))
@@ -3930,7 +3945,7 @@
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label insertion removal
                                           atom-labels circle-edit error]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
-   [:strong (if atom-labels (str "Edit " (count (:ids atom-labels)) " atoms") title)]
+   (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
    (when circle-edit [circle-fields session circle-edit error])
    (when insertion

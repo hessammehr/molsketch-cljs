@@ -30,6 +30,25 @@
     (is (= (:selection initial) (:selection done)))
     (is (nil? (:touch done)))))
 
+(deftest preview-element-replacement-retains-only-compatible-atom-maps
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [20 80] :elem :O :isotope 18}
+                                2 {:pos [150 80] :elem :O}
+                                3 {:pos [20 180] :elem :N}}
+                        :objects {4 (e/arrow-draft :normal [54 80] [130 80])}
+                        :schemes {5 [{:id 6 :reactants [[1]] :products [[2]] :arrows [4]
+                                      :atom-map [[1 2]] :manual-map [[1 2]]}]})
+        preview (fn [a b] (-> (e/create document) (assoc :selection #{[:nodes a] [:nodes b]})
+                              e/begin-atom-labels (e/change-atom-labels :elem "Cl")))
+        both (preview 1 2)
+        one (preview 1 3)]
+    (is (= [:Cl :Cl :N] (mapv :elem (vals (:nodes (e/document both))))))
+    (is (nil? (get-in (e/document both) [:nodes 1 :isotope])))
+    (is (= [[1 2]] (get-in (e/document both) [:schemes 5 0 :manual-map])))
+    (is (empty? (get-in (e/document one) [:schemes 5 0 :atom-map])))
+    (is (re-find #"Removes incompatible atom maps" (get-in one [:structure-preview :summary])))
+    (is (= document (e/document (e/cancel one))))))
+
 (deftest subtracting-an-atom-also-removes-selected-bonds-that-would-carry-it
   (let [selected (m/all-items ethanol)
         grouped (assoc-in ethanol [:groups 6] #{[:nodes 2] [:bonds 5]})

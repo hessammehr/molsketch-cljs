@@ -2549,7 +2549,7 @@
       (check-abbreviation-clearance updated id)
       (reflow-atom-label updated id properties))))
 
-(def atom-label-properties #{:isotope :style :label-face :label-alignment})
+(def atom-label-properties #{:elem :isotope :style :label-face :label-alignment})
 
 (defn- isotope-element [document ids]
   (let [nodes (map (:nodes document) ids)
@@ -2559,17 +2559,23 @@
                              (not-any? % [:abbreviation :mol-alias :attachment-point])) nodes))
       element)))
 
-(defn edit-atom-labels [document ids properties]
+(defn edit-atom-labels [document ids {:keys [elem] :as properties}]
   (when-not (and (seq ids) (every? (:nodes document) ids)
-                 (every? atom-label-properties (keys properties)))
+                 (every? atom-label-properties (keys properties))
+                 (or (not (contains? properties :elem)) (atoms/element-set elem)))
     (throw (ex-info "Select atoms and provide label properties" {})))
-  (when (and (contains? properties :isotope) (not (isotope-element document ids)))
+  (when (and (contains? properties :isotope) (not (or elem (isotope-element document ids))))
     (throw (ex-info "Select atoms of one element to set their isotope mass together" {})))
-  (reduce (fn [result id]
-            (let [node (atoms/update-atom result id properties)]
-              (if (= node (get-in result [:nodes id])) result
-                (edit-atom-label result id node properties))))
-          document (sort ids)))
+  (let [label-properties (dissoc properties :elem)
+        font (get-in document [:style :font])]
+    (reduce (fn [result id]
+              (let [before (get-in result [:nodes id])
+                    replacement (if elem (atoms/choose-element before elem) before)
+                    node (atoms/update-node replacement label-properties font)
+                    edits (if (= before replacement) label-properties properties)]
+                (if (= node before) result
+                  (edit-atom-label result id node edits))))
+            document (sort ids))))
 
 (defn- replace-counted-linker [document id current properties]
   (let [{:keys [label elements] :as formula} (some-> (:label properties) str/trim atoms/linker-formula)
@@ -4552,21 +4558,25 @@
 (defn change-atom-labels [state field value]
   (let [{:keys [base atom-labels]} (:structure-preview state)
         {:keys [ids fields]} atom-labels
-        fields (assoc fields field value)
+        fields (cond-> (assoc fields field value) (= field :elem) (dissoc :isotope))
         state (-> state
                   (assoc-in [:structure-preview :atom-labels :fields] fields)
                   (update :structure-preview dissoc :before? :error :preview :summary :reaction-spacing-message))
-        {:keys [isotope alignment]} fields]
+        {:keys [elem isotope alignment]} fields]
     (try
       (let [mass (when-not (str/blank? isotope) (atoms/integer isotope 0 65535 "Isotope mass"))
             properties (cond-> (atoms/typography-properties fields)
+                         (not (str/blank? elem)) (assoc :elem (keyword elem))
                          (some? mass) (assoc :isotope (when (pos? mass) mass))
                          (not (str/blank? alignment)) (assoc :label-alignment (when-not (= alignment "auto")
                                                                              (keyword alignment))))
-            updated (edit-atom-labels base ids properties)]
-        (if (= base updated) state
-          (preview-structure state (reflow-annotations base updated {:require-bond-clearance? true})
-                             (str "Updated " (count ids) " atoms"))))
+            updated (edit-atom-labels base ids properties)
+            mapped (reactions/retain-compatible-atom-maps updated base)]
+        (if (= base mapped) state
+          (preview-structure state (reflow-annotations base mapped {:require-bond-clearance? true})
+                             (str "Updated " (count ids) " atoms"
+                                  (when (not= (:schemes updated) (:schemes mapped))
+                                    " · Removes incompatible atom maps")))))
       (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))
 
 (defn begin-atom-edit [state position & [rename?]]

@@ -26263,6 +26263,113 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
   }
 });
 
+test("replace the elements at two selected sites in a mapped route", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 205], ["Ring", 530], ["5-ring", 855]]) {
+    await tool(name);
+    await click(x, 315);
+  }
+  await tool("Bond");
+  for (const x of [205, 530]) {
+    await drag([x + 36, 315], [x + 72, 315]);
+    await page.mouse.move(...await point([x + 72, 315]));
+    await canvas.press("o");
+  }
+  await countBonds(19);
+  const original = canvas.locator("text").filter({ hasText: /^OH$/ });
+  await original.nth(1).hover();
+  await canvas.press("t");
+  const single = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await single.getByRole("textbox", { name: "Atom or label" }).fill("17OH");
+  await single.getByRole("textbox", { name: "Atom or label" }).press("Enter");
+  const isotope = canvas.locator("text").filter({ hasText: /^17OH$/ });
+  await isotope.waitFor();
+  await tool("Arrow");
+  await drag([205, 315], [530, 315]);
+  await drag([530, 315], [855, 315]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const middle = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  await page.mouse.move(...await middle());
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...await middle());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await original.click();
+  await isotope.click();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  const bonds = await lineGeometry(canvas);
+
+  await click(1050, 430);
+  await original.click();
+  await isotope.click({ modifiers: ["Shift"] });
+  await isotope.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit selected atoms…" }).click();
+  const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
+  const element = preview.getByRole("combobox", { name: "Element", exact: true });
+  const replacement = canvas.locator("text").filter({ hasText: /^37Cl$/ });
+  const bromine = canvas.locator("text").filter({ hasText: /^Br$/ });
+  await element.selectOption("Br");
+  await bromine.nth(1).waitFor();
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await isotope.waitFor();
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await bromine.nth(1).waitFor();
+  await element.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  await isotope.waitFor();
+
+  await canvas.press("Enter");
+  await element.selectOption("Cl");
+  await preview.getByRole("textbox", { name: "Cl isotope mass", exact: true }).fill("37");
+  await replacement.nth(1).waitFor();
+  await screenshot(page, "selected-elements-preview.png");
+  await preview.getByRole("button", { name: "Apply", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, -2), bonds.slice(0, -2));
+  await canvas.press("ControlOrMeta+z");
+  await isotope.waitFor();
+  assert.equal(await replacement.count(), 0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await replacement.nth(1).waitFor();
+
+  const save = format => saveChainFixture(page, tools, "selected-element-replacement", format);
+  async function checkRoute() {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    assert.ok(steps[0].getAttribute("ReactionStepAtomMapManual"));
+    const conditionId = steps[0].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok([...xml.getElementsByTagName("t")].some(text => text.getAttribute("id") === conditionId &&
+      text.textContent === "H2O"));
+    const atoms = [...xml.getElementsByTagName("n")];
+    assert.equal(atoms.filter(atom => atom.getAttribute("Element") === "17" && atom.getAttribute("Isotope") === "37").length, 2);
+  }
+  const expected = (await save("smiles")).buffer.toString().trim();
+  assert.equal((expected.match(/37Cl/g) ?? []).length, 3);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(19);
+    await replacement.nth(1).waitFor();
+    await checkRoute();
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
 test("update two selected oxygen labels with one isotope and typography preview", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   await tool("Double bond");
