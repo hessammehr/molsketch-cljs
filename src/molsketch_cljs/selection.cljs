@@ -5,6 +5,7 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.stroke :as stroke]
@@ -39,6 +40,7 @@
 
 (defonce ^:private bond-hit-cache (js/WeakMap.))
 (defonce ^:private overlapping-bonds-cache (js/WeakMap.))
+(defonce ^:private bond-pick-bounds (js/WeakMap.))
 
 (defn- bond-outlines [document crossing-gaps?]
   (let [cache (if crossing-gaps? bond-hit-cache overlapping-bonds-cache)]
@@ -70,6 +72,14 @@
   (if (zero? distance) point
     (apply min-key #(v/distance-squared point %) (map #(v/closest-point-on-edge point %) edges))))
 
+(defn- nearby-bond-outlines [document point radius]
+  (let [outlines (bond-outlines document true)
+        bounds (or (.get bond-pick-bounds outlines)
+                   (let [bounds (pick-bounds/index :box outlines)]
+                     (.set bond-pick-bounds outlines bounds)
+                     bounds))]
+    (pick-bounds/nearby bounds point radius)))
+
 (defn bond-hit
   "Return [distance bond ink-point] for the nearest accepted stroke."
   [document point radius & [accept?]]
@@ -81,7 +91,7 @@
                     (let [hit [distance id ink]] (if (zero? distance) (reduced hit) hit))
                     best))
                 best)))
-          [radius nil nil] (bond-outlines document true)))
+          [radius nil nil] (nearby-bond-outlines document point radius)))
 
 (defn bond-at [document point radius]
   (second (bond-hit document point radius)))

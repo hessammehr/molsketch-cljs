@@ -20,6 +20,7 @@
             [molsketch-cljs.math-formula :as math-formula]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
@@ -962,27 +963,38 @@
           radius (m/incident-bonds document id)))
 
 (defonce ^:private label-pick-cache (js/WeakMap.))
+(defonce ^:private atom-pick-cache (js/WeakMap.))
 
-(defn- label-pick-boxes [document]
+(defn- label-pick-bounds [document]
   (or (.get label-pick-cache document)
-      (let [boxes (vec (for [[id {:keys [elem label mol-alias label-runs label-visibility charge isotope radical pos]}] (:nodes document)
-                             :when (or (and elem (not= :C elem)) label mol-alias (seq label-runs)
-                                       (= :show label-visibility) charge isotope radical)
-                             :let [[a b] (:box (drawing/label-layout document id))]]
-                         [id pos (into a b)]))]
+      (let [labels (for [[id {:keys [elem label mol-alias label-runs label-visibility charge isotope radical pos]}] (:nodes document)
+                         :when (or (and elem (not= :C elem)) label mol-alias (seq label-runs)
+                                   (= :show label-visibility) charge isotope radical)
+                         :let [[a b] (:box (drawing/label-layout document id))]
+                         :when a]
+                     [id pos (into a b)])
+            boxes (pick-bounds/index #(nth % 2) labels)]
         (.set label-pick-cache document boxes)
         boxes)))
 
-(defn- atom-centre-hits [document [x y :as point] radius pick?]
-  (for [[id {[a b :as pos] :pos}] (:nodes document)
-        :when (and (< (abs (- x a)) radius) (< (abs (- y b)) radius))
+(defn- atom-pick-bounds [nodes]
+  (when nodes
+    (or (.get atom-pick-cache nodes)
+        (let [bounds (pick-bounds/index (fn [[_ {pos :pos}]]
+                                          (when-let [[x y] pos] [x y x y]))
+                                        nodes)]
+          (.set atom-pick-cache nodes bounds)
+          bounds))))
+
+(defn- atom-centre-hits [document point radius pick?]
+  (for [[id {pos :pos}] (pick-bounds/nearby (atom-pick-bounds (:nodes document)) point radius)
         :let [distance (v/distance point pos)]
         :when (and (< distance radius)
                    (or (not pick?) (< distance (atom-pick-radius document id pos radius))))]
     [distance id]))
 
 (defn- atom-label-hits [document point]
-  (for [[id pos box] (label-pick-boxes document) :when (selection/inside-box? box point)]
+  (for [[id pos] (pick-bounds/nearby (label-pick-bounds document) point 0)]
     [(v/distance point pos) id]))
 
 (defn- glyph-distance [point {[a b] :box :keys [scale pos]}]
@@ -2073,15 +2085,14 @@
         exposed? (selection/sweep-visibility document from to)]
     (into (into #{}
                 (keep (fn [[id {:keys [pos]}]]
-                        (when (and (selection/inside-box? broad pos)
-                                   (exposed? [:nodes id]
-                                             (v/segment-circle-interval from to pos
-                                                                        (atom-pick-radius document id pos radius))))
+                        (when (exposed? [:nodes id]
+                                        (v/segment-circle-interval from to pos
+                                                                   (atom-pick-radius document id pos radius)))
                           id)))
-                (:nodes document))
+                (pick-bounds/overlapping (atom-pick-bounds (:nodes document)) broad))
           (keep (fn [[id _ box]]
                   (when (exposed? [:nodes id] (v/segment-box-interval from to box)) id)))
-          (label-pick-boxes document))))
+          (pick-bounds/overlapping (label-pick-bounds document) (v/segment-box span 0)))))
 
 (def formal-charge-tools
   {:formal-plus [1 false] :formal-minus [-1 false] :circle-plus [1 true] :circle-minus [-1 true]})
