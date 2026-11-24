@@ -16,7 +16,9 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.raster-pixels :as raster-pixels]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.cdxml-test :refer [source]]
@@ -154,6 +156,33 @@
             (raster-artwork/from-data-url
              (str "data:" (if (= mime "image/png") "image/jpeg" "image/png") ";base64," (:base64 asset)))))
       (is (thrown? js/Error (native/read (native/write (assoc-in document [:objects 1 :artwork :pixels] [1 1]))))))))
+
+(deftest raster-ink-keeps-transparent-regions-clear-after-decoding-and-rotation
+  (async done
+    (let [check (fn [extension]
+                  (let [bytes (fs/readFileSync (str "test/fixtures/transfer/transparent-artwork." extension))
+                        image (raster-artwork/from-bytes bytes)
+                        document (assoc m/blank :objects {1 image})
+                        clear [0.375 0.375]
+                        paint [4.125 4.125]
+                        marks [{:box [0.3 0.3 0.45 0.45]}]
+                        exposed? (fn [doc]
+                                   ((selection/sweep-visibility doc [0.25 0.375] [0.5 0.375]) [:bonds 2] [0 1]))]
+                    ;; Read both caches while the renderer only has the image frame.
+                    (is (= #{1} (drawing/foreground-artwork-contact document marks)))
+                    (is (not (exposed? document)))
+                    (-> (raster-ink/prepare-document! document)
+                        (.then (fn [_]
+                                 (let [turn #(v/transform-with-origin (fn [p] (v/rotate-degrees p 35)) % (:center image))
+                                       rotated (update-in document [:objects 1] m/transform-object turn)]
+                                   (is (empty? (drawing/foreground-artwork-contact document marks)))
+                                   (is (exposed? document))
+                                   (is (= #{[:objects 1]} (selection/rectangle document [2 2] [46 29.5])))
+                                   (is (= [0 1] (selection/object-hit rotated (turn paint) 0.1)))
+                                   (is (= [0.1 nil] (selection/object-hit rotated (turn clear) 0.1)))))))))]
+      (-> (js/Promise.all (into-array (map check ["png" "webp"])))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
 
 (deftest plain-svg-retains-a-safe-embedded-image-alongside-vector-paths
   (let [asset (:artwork (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.png")))

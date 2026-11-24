@@ -17,6 +17,7 @@
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.svg-artwork :as svg-artwork]
             [molsketch-cljs.stereo-labels :as stereo-labels]
             [molsketch-cljs.stroke :as stroke]
@@ -1770,12 +1771,20 @@
         (.set shape-ink-cache shape {:style s :regions regions})
         regions))))
 
+(defn painted-artwork-outline [{:keys [kind] :as object}]
+  (case kind
+    (:svg-artwork :math-formula) (svg-artwork/painted-outline object)
+    :raster-artwork (raster-ink/painted-outline object)
+    nil))
+
 (defn object-ink-regions [document id]
   (let [{:keys [kind] :as object} (get-in document [:objects id])]
     (if (= :shape kind)
       (shape-paint-regions document object)
-      (if-some [outline (when (#{:svg-artwork :math-formula} kind) (svg-artwork/painted-outline object))]
-        (when (:box outline) [outline])
+      (if-some [{:keys [box rectangles] :as outline} (painted-artwork-outline object)]
+        (cond
+          (seq rectangles) (mapv #(hash-map :box %) rectangles)
+          box [outline])
         (mapv #(hash-map :box %) (object-ink-boxes document id))))))
 
 (defn plus-paint-regions [document mark]
@@ -1865,13 +1874,16 @@
 (defonce ^:private foreground-ink-cache (js/WeakMap.))
 
 (defn- foreground-ink [document]
-  (or (.get foreground-ink-cache document)
+  (let [revision (raster-ink/revision)
+        cached (.get foreground-ink-cache document)]
+    (if (= revision (:revision cached))
+      (:ink cached)
       (let [ink (into {}
                       (for [[id object] (:objects document)
                             :when (and (m/layerable-artwork? object) (not (m/background-artwork? document id)))]
                         [id (object-ink-regions document id)]))]
-        (.set foreground-ink-cache document ink)
-        ink)))
+        (.set foreground-ink-cache document {:revision revision :ink ink})
+        ink))))
 
 (defn foreground-artwork-contact
   ([document marks] (foreground-artwork-contact document marks (constantly true)))
@@ -1943,9 +1955,8 @@
                                   (bond-shape-regions shape)))]
              id)))))
 
-(defn- painted-artwork-points [{:keys [kind] :as object}]
-  (or (when (#{:svg-artwork :math-formula} kind)
-        (some-> (svg-artwork/painted-outline object) :box v/box-corners))
+(defn- painted-artwork-points [object]
+  (or (some-> (painted-artwork-outline object) :box v/box-corners)
       (shapes/corners object)))
 
 (defn bounds-with-bond-ink

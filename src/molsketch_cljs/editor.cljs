@@ -1198,7 +1198,7 @@
 
 (defn target
   ([state point] (target state point (= :lasso (:tool state))))
-  ([state point painted-svg-only?]
+  ([state point painted-artwork-only?]
    (let [doc (document state) view (:view state)
          picking? (#{:select :lasso} (:tool state))
          radius (pointer-radius view)
@@ -1216,7 +1216,7 @@
                                    (drawing/atom-query-layouts doc)))))]
      (or (when label (or (covering-object doc point label) label))
          (let [[kind id :as item] (or (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
-                                    (hit doc point radius (when painted-svg-only? (complement selection/painted-svg-outline))))]
+                                    (hit doc point radius (when painted-artwork-only? (complement selection/painted-artwork-outline))))]
            (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
                  (arrow-near-atom doc point id (:zoom view)))
                (when (and (= :nodes kind) picking?)
@@ -1388,7 +1388,7 @@
       (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
       (and text-items point) (text-sample-at base point)
       point (artwork-with-ring-interior
-             state point (hit base point radius (complement selection/painted-svg-outline))))))
+             state point (hit base point radius (complement selection/painted-artwork-outline))))))
 
 (defn- preview-alignment-target [state pointed]
   (let [{:keys [base selection mode target bond atom text-items] :as draft} (:alignment state)]
@@ -1876,7 +1876,7 @@
           (when (seq nearby)
             ;; The extra click area is useful in clear space and should leave nearby ink pickable.
             (let [doc (document state)]
-              (when-not (or (hit doc point (/ 0.75 zoom) (complement selection/painted-svg-outline))
+              (when-not (or (hit doc point (/ 0.75 zoom) (complement selection/painted-artwork-outline))
                             (visible-symbol-at doc point zoom))
                 (ffirst nearby))))))))
 
@@ -1904,7 +1904,7 @@
           ;; Let the exposed shaft and nearby artwork take the pointer
           ;; outside the visible circles. Keep the extra reach in clear space.
           padded (when (and (not painted) (seq candidates)
-                            (not (hit doc point (/ 0.75 zoom) (complement selection/painted-svg-outline))))
+                            (not (hit doc point (/ 0.75 zoom) (complement selection/painted-artwork-outline))))
                    (first candidates))]
       (when-let [[distance handle] (or painted padded)]
         (let [{:keys [dots pos dot-radius]}

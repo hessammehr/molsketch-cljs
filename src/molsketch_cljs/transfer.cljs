@@ -14,6 +14,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.chemistry :as chemistry]))
 
 (defn download [content mime filename]
@@ -64,7 +65,8 @@
 
 (defn- raster-document [object]
   (-> (raster-artwork/verify-display object)
-      (.then #(assoc m/blank :objects {1 %}))))
+      (.then #(assoc m/blank :objects {1 %}))
+      (.then raster-ink/prepare-document!)))
 
 (defn read-raster [bytes]
   (-> (js/Promise.resolve bytes)
@@ -86,7 +88,7 @@
 (defn- cdxml-text? [text] (re-find #"<CDXML\b" text))
 (defn- rxn-text? [text] (re-find #"^\uFEFF?\$RXN\b" text))
 
-(defn read-text [text & [filename style {:keys [link-steps?]}]]
+(defn- read-text-document [text filename style {:keys [link-steps?]}]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
@@ -105,6 +107,9 @@
         (read-smiles-input (remove str/blank? (str/split-lines text)) style link-steps?)
         :else (read-smiles-input [text] style link-steps?))
       (catch :default error (js/Promise.reject error)))))
+
+(defn read-text [text & [filename style options]]
+  (.then (read-text-document text filename style options) raster-ink/prepare-document!))
 
 (defn- raster-file? [file]
   (or (raster-artwork/filename? (.-name file)) (raster-artwork/mime? (.-type file))))

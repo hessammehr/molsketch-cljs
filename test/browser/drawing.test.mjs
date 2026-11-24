@@ -17465,6 +17465,118 @@ test("lasso chemistry through a formula's clear space and move the formula by it
   await field.press("Escape");
 });
 
+test("select chemistry through a transparent PNG and move its painted artwork independently", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(450, 335);
+  await tool("Ring");
+  await click(700, 335);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([450, 335], [700, 335]);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const bonds = await lineGeometry(canvas);
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const arrow = await shaft.getAttribute("d");
+  const raster = canvas.locator("[data-raster-artwork]");
+  const transfer = await page.evaluateHandle(async () => {
+    const image = document.createElement("canvas");
+    image.width = 240;
+    image.height = 110;
+    const ctx = image.getContext("2d");
+    ctx.fillStyle = "#46726d";
+    ctx.fillRect(20, 26, 42, 56);
+    const blob = await new Promise(resolve => image.toBlob(resolve, "image/png"));
+    const data = new DataTransfer();
+    data.items.add(new File([blob], "transparent-panel.png", { type: "image/png" }));
+    return data;
+  });
+  const [clientX, clientY] = await point([450, 335]);
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  await raster.waitFor();
+  await tool("Select");
+  await click(1050, 550);
+  const identity = "c1ccccc1>>C1CCCCC1";
+  const save = (format, selection = false) => saveChainFixture(page, tools, "alpha-panel-selection", format, selection);
+  const ink = ([x, y]) => raster.evaluate((element, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  }, [x, y]);
+  const bond = canvas.locator("[data-bond]").first();
+  const midpoint = () => bond.locator("line").first().evaluate(line => {
+    const center = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [center.x, center.y];
+  });
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const throughGap = async () => {
+    await page.mouse.move(...await midpoint());
+    await canvas.press("Enter");
+    await edit.waitFor();
+    await page.keyboard.press("Escape");
+    await edit.waitFor({ state: "detached" });
+  };
+  await throughGap();
+
+  await page.mouse.click(...await ink([40, 48]), { button: "right" });
+  const objectMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
+  await objectMenu.getByRole("menuitem", { name: "Send to back", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await objectMenu.waitFor({ state: "detached" });
+  const transform = await raster.getAttribute("transform");
+  await tool("Lasso");
+  const lasso = [[398, 335], [398, 280], [500, 280], [500, 390], [398, 390], [398, 335]];
+  await page.mouse.move(...await point(lasso[0]));
+  await page.mouse.down();
+  for (const item of lasso.slice(1)) await page.mouse.move(...await point(item), { steps: 4 });
+  const atoms = canvas.locator("[data-atom-highlight]");
+  await atoms.first().waitFor();
+  assert.equal(await atoms.count(), 6);
+  await page.mouse.up();
+  const chosen = (await save("svg", true)).buffer.toString();
+  assert.match(chosen, /data-bond=/);
+  assert.doesNotMatch(chosen, /data:image\/png/);
+  assert.equal(await raster.getAttribute("transform"), transform);
+
+  await canvas.press("Escape");
+  const start = await ink([11, 16]), finish = await ink([71, 92]);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...finish, { steps: 6 });
+  await canvas.locator("path[data-artwork-highlight]").waitFor();
+  await page.mouse.up();
+  const frame = canvas.locator("[data-transform-frame]");
+  await frame.waitFor();
+  const grab = await ink([40, 50]);
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.mouse.move(grab[0] + 36, grab[1] - 42, { steps: 6 });
+  await page.mouse.up();
+  const moved = () => page.waitForFunction(before =>
+    document.querySelector("[data-raster-artwork]")?.getAttribute("transform") !== before, transform);
+  await moved();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(before =>
+    document.querySelector("[data-raster-artwork]")?.getAttribute("transform") === before, transform);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await moved();
+  await canvas.press("Escape");
+  await screenshot(page, "transparent-png-and-reaction.png");
+
+  const saved = await save("svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(12);
+  await raster.waitFor();
+  await throughGap();
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+});
+
 test("change the alignment axis from a floating toolbar while keeping a stationary product reference", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } =
     await drawing(t, { viewport: { width: 320, height: 500 } });

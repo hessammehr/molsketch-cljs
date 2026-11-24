@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.template-panel :as template-panel]
             [molsketch-cljs.touch :as touch]))
@@ -194,6 +195,7 @@
     (react/useEffect
      (fn []
        (when (:standalone? session) (some-> @(:svg-element session) .focus))
+       (raster-ink/prepare-document! (editor/document @(:app-state session)))
        (listen-for-window-blur! session))
      #js [session])
     (react/useEffect

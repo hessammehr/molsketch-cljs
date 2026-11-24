@@ -31,7 +31,7 @@
 (defn- read-pixels [source size-fn from-canvas encoding]
   (-> (js/Promise.resolve nil)
       (.then (fn []
-               (let [{:keys [bytes mime pixels]} (or (raster/read-data-url source)
+               (let [{:keys [bytes mime pixels]} (or (if (map? source) source (raster/read-data-url source))
                                                      (throw (ex-info "Missing embedded raster data" {})))
                      [w h :as size] (size-fn pixels)
                      content (if (or BROWSER_ONLY (exists? js/document))

@@ -7,6 +7,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.polygon-clip :as polygon]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.svg-artwork :as svg-artwork]
@@ -144,10 +145,9 @@
           (.set boxes id box)
           box))))
 
-(defn painted-svg-outline [object]
-  (when (#{:svg-artwork :math-formula} (:kind object))
-    (let [outline (svg-artwork/painted-outline object)]
-      (when (:box outline) outline))))
+(defn painted-artwork-outline [object]
+  (let [outline (drawing/painted-artwork-outline object)]
+    (when (:box outline) outline)))
 
 (def box-corners v/box-corners)
 
@@ -162,7 +162,7 @@
         inside? (partial inside-box? box)]
     (enclosed-items document inside?
       (fn [id object]
-        (every? inside? (box-corners (or (:box (painted-svg-outline object)) (object-box document id))))))))
+        (every? inside? (box-corners (or (:box (painted-artwork-outline object)) (object-box document id))))))))
 
 (defn subtract-items [document selected enclosed]
   ;; Explicitly selected bonds carry both endpoints into copies and transforms.
@@ -241,7 +241,10 @@
 (defn- object-distance [document point limit [id object]]
   (case (:kind object)
     :plus (box-distance (object-box document id) point)
-    (:svg-artwork :raster-artwork :math-formula)
+    :raster-artwork (if-let [ink (raster-ink/painted-outline object)]
+                      (outline-distance ink point limit)
+                      (path-distance (get-in (object-picking document) [id :paths]) point limit 0 true))
+    (:svg-artwork :math-formula)
     (path-distance (get-in (object-picking document) [id :paths]) point limit 0 true)
     :bracket (let [{:keys [paths label-boxes]} (get (object-picking document) id)
                    width (:line-width (drawing/style document object))
@@ -329,21 +332,24 @@
       :bracket (let [stroke {:stroke (:color style) :stroke-width (:line-width style)}]
                  (concat (map (comp outline v/box-corners) label-boxes)
                          (mapcat #(path-sweep-outlines % stroke) paths)))
-      (:svg-artwork :math-formula) (if-let [painted (svg-artwork/painted-outline object)]
-                                    (when (:box painted) [painted])
-                                    [(frame)])
-      (:plus :raster-artwork) [(frame)]
+      (:svg-artwork :math-formula :raster-artwork) (if-let [painted (drawing/painted-artwork-outline object)]
+                                                    (when (:box painted) [painted])
+                                                    [(frame)])
+      :plus [(frame)]
       nil)))
 
 (defn- sweep-artwork [document]
-  (or (.get sweep-artwork-cache document)
+  (let [revision (raster-ink/revision)
+        cached (.get sweep-artwork-cache document)]
+    (if (= revision (:revision cached))
+      (:artwork cached)
       (let [layout (object-picking document)
             artwork (vec (for [[id object] (front-objects document)
                                :when (not (:bracket-members object))
                                outline (object-sweep-outlines document id object (get layout id))]
                            [id outline]))]
-        (.set sweep-artwork-cache document artwork)
-        artwork)))
+        (.set sweep-artwork-cache document {:revision revision :artwork artwork})
+        artwork))))
 
 (defn- first-exposed-contact
   [document from to]
@@ -461,7 +467,7 @@
       (enclosed-items document inside?
                       (fn [id object]
                         (let [{:keys [ink paths]} (layout id)
-                              outline (painted-svg-outline object)]
+                              outline (painted-artwork-outline object)]
                           (cond
                             ink (painted-ink-inside? @ink polygon bounds inside? prepared)
                             outline (painted-outline-inside? outline polygon bounds inside? prepared)

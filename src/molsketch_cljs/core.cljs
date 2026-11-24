@@ -1298,7 +1298,7 @@
               (drawing/line from to {:stroke-dasharray dash})
               (text-highlight box zoom nil amber)))
           (for [id artwork
-                :let [box (or (:box (picking/painted-svg-outline (get-in document [:objects id])))
+                :let [box (or (:box (picking/painted-artwork-outline (get-in document [:objects id])))
                               (picking/object-box document id))]]
             ^{:key id}
             [:g {:data-bridge-artwork id} (text-highlight box zoom id amber)])]))
@@ -1337,7 +1337,7 @@
                    :bracket (text-highlight (picking/object-box document id) zoom id colour)
                    (:svg-artwork :raster-artwork :math-formula)
                    (let [attrs {:stroke colour :stroke-opacity 0.7 :data-artwork-highlight id}]
-                     (if-let [contours (when painted? (:contours (picking/painted-svg-outline object)))]
+                     (if-let [contours (when painted? (:contours (picking/painted-artwork-outline object)))]
                        [:path (assoc attrs :d (str/join " " (map #(str "M" (drawing/points %) "Z") contours)))]
                        [:polygon (assoc attrs :points (drawing/points (shapes/corners object)))]))
                    :shape (let [[tag attrs] (shapes/artwork object (drawing/style document object))]
