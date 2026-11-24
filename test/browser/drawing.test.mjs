@@ -4465,6 +4465,96 @@ test("highlight a foreground panel that would cover an expanded ring", async t =
   }
 });
 
+test("show the bond crossing introduced by a ring expansion before applying it", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(420, 300);
+  await tool("Bond");
+  await drag([381, 279], [381, 315]);
+  await countBonds(7);
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const spectator = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
+  const save = format => saveChainFixture(page, tools, "ring-resize-bond-crossing", format);
+  const baseline = await saveChainFixture(page, tools, "ring-resize-crossing-start", "cdx");
+  const status = page.getByRole("status");
+  const preview = page.getByRole("region", { name: "Insert atom preview", exact: true });
+  const apply = preview.getByRole("button", { name: "Insert", exact: true });
+  const obstacle = canvas.locator("[data-ring-resize-bond]");
+  const oxygen = canvas.getByText("O", { exact: true });
+  const edge = { x: 420, y: 331 };
+  const insert = async () => {
+    await canvas.click({ button: "right", position: edge });
+    await page.getByRole("menuitem", { name: "Insert atom…", exact: true }).click();
+    await canvas.press("o");
+    await oxygen.waitFor();
+  };
+  await insert();
+  await obstacle.waitFor({ state: "attached" });
+  assert.deepEqual(await obstacle.evaluateAll(elements => elements.map(e => e.getAttribute("data-ring-resize-bond"))), [spectator]);
+  assert.ok(await obstacle.locator('[stroke="#A86B00"], [fill="#A86B00"]').count());
+  await status.getByText("Ring resize would overlap another bond", { exact: true }).waitFor();
+  assert.equal(await apply.isEnabled(), false);
+  await screenshot(page, "ring-resize-bond-crossing-preview.png");
+  await canvas.press("Enter");
+  assert.equal(await preview.isVisible(), true);
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await obstacle.waitFor({ state: "detached" });
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await obstacle.waitFor({ state: "attached" });
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, baseline.buffer);
+
+  await canvas.click({ position: edge });
+  await tools.getByText("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const [, bond] = snapshot.selection.find(([kind]) => kind === "bonds");
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "insert-bond-atom", bond, element: "O" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByText(/Ring resize would overlap another bond/).waitFor();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+
+  await insert();
+  await preview.getByRole("button", { name: "Allow overlap", exact: true }).click();
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(8);
+  const deliberate = (await save("cdx")).buffer;
+  const exports = [await save("svg"), await save("cdxml")];
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(8);
+  assert.deepEqual((await save("cdx")).buffer, deliberate);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+
+  await drag([381, 289], [346, 289]);
+  await insert();
+  assert.equal(await apply.isEnabled(), true);
+  assert.equal(await obstacle.count(), 0);
+  await canvas.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  await countBonds(8);
+  await click(800, 500);
+  await screenshot(page, "ring-resize-bond-clear.png");
+  for (const source of [...exports, { ...baseline, name: "ring-resize-bond-crossing.cdx", buffer: deliberate }]) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCOCC1.CC");
+  }
+});
+
 test("contract a filled seven-membered lactone and keep its nearby wedge", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");

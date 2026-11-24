@@ -1770,8 +1770,9 @@
         :when (and paint (not= paint "none") (seq points))]
     (paint-region points)))
 
-(defn bond-paint-regions [document id]
-  (bond-shape-regions (bond document id)))
+(defn bond-paint-regions
+  ([document id] (bond-shape-regions (bond document id)))
+  ([document id base] (bond-shape-regions (get-in (bond-layout document base) [:shapes id]))))
 
 (defn- axes-contact? [[a b :as axis] [c d :as other] reach]
   (or (crossings/crossing-point [axis other])
@@ -1909,7 +1910,9 @@
 (defn bond-ink-contact
   ([document marks excluded-atoms] (bond-ink-contact document marks excluded-atoms (keys (:bonds document)) nil))
   ([document marks excluded-atoms ids base]
-   (let [shapes (delay (:bonds (bond-layout document base)))]
+   (bond-ink-contact document marks excluded-atoms ids base nil))
+  ([document marks excluded-atoms ids base {:keys [ignore-gaps?]}]
+   (let [shapes (delay ((if ignore-gaps? :shapes :bonds) (bond-layout document base)))]
      (into #{}
            (for [id ids
                  :when (not-any? excluded-atoms (get-in document [:bonds id :nodes]))

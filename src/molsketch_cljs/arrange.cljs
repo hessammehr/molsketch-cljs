@@ -570,38 +570,60 @@
         crossings (count (set/difference (crossing-pairs moved) previous-crossings))]
     (+ crossings (if crowded? 1 0))))
 
+(defn- subdivided-bond [whole divided]
+  (when-let [atom (first (remove (:nodes whole) (keys (:nodes divided))))]
+    (let [legs (filter (fn [[_ bond]] ((:nodes bond) atom)) (:bonds divided))
+          ends (disj (into #{} (mapcat (comp :nodes val)) legs) atom)]
+      (when (and (= 2 (count legs)) (= 2 (count ends)))
+        (when-let [edge (some (fn [[id bond]] (when (= ends (:nodes bond)) id)) (:bonds whole))]
+          [edge (mapv key legs)])))))
+
+(defn- ring-bond-sources [before after]
+  (or (when-let [[edge legs] (subdivided-bond before after)]
+        (zipmap legs (repeat [edge])))
+      (when-let [[edge legs] (subdivided-bond after before)]
+        {edge legs})))
+
 (defn ring-resize-obstacles [before after]
   (let [position (fn [document id] (get-in document [:nodes id :pos]))
         moved (into #{} (keep (fn [[id node]]
                                  (when (not= (:pos node) (position before id)) id)))
                     (:nodes after))
         stationary-atoms (remove moved (keys (:nodes after)))
+        sources (ring-bond-sources before after)
+        originals #(get sources % [%])
         ink (fn [candidate [kind id]]
               (when (get-in candidate [kind id])
                 (if (= :bonds kind)
-                  (drawing/bond-paint-regions candidate id)
+                  (drawing/bond-paint-regions candidate id before)
                   (let [{:keys [runs box]} (drawing/label-layout candidate id)]
                     (when (seq runs) [{:box (into (first box) (second box))}])))))
-        contacts (fn [candidate item]
+        contacts (fn [candidate [kind id :as item]]
                    (when-let [paint (seq (ink candidate item))]
                      {:nodes (drawing/atom-label-contact before paint moved stationary-atoms)
+                      ;; Crossing gaps are a display convention. Check the full strokes.
+                      :bonds (drawing/bond-ink-contact candidate paint (if (= :bonds kind) (get-in candidate [:bonds id :nodes]) #{id})
+                                                      (keys (:bonds candidate)) before {:ignore-gaps? true})
                       :objects (drawing/foreground-artwork-contact before paint)}))
         items (concat (map #(vector :nodes %) moved)
                       (keep (fn [[id bond]]
                               (when (or (some moved (:nodes bond)) (not= bond (get-in before [:bonds id])))
                                 [:bonds id]))
                             (:bonds after)))
-        {:keys [nodes objects]}
-        (reduce (fn [result item]
+        {:keys [nodes bonds objects]}
+        (reduce (fn [result [kind id :as item]]
                   (let [proposed (contacts after item)]
                     (if (some seq (vals proposed))
-                      (let [existing (contacts before item)]
-                        (merge-with set/union result (merge-with set/difference proposed existing)))
+                      (let [previous-ids (if (= :bonds kind) (originals id) [id])
+                            existing (apply merge-with set/union (map #(contacts before [kind %]) previous-ids))
+                            new-bonds (into #{} (remove #(some (:bonds existing #{}) (originals %))) (:bonds proposed))
+                            new-contacts (assoc (merge-with set/difference proposed existing) :bonds new-bonds)]
+                        (merge-with set/union result new-contacts))
                       result)))
                 {} items)
         stationary (into #{} (filter #(= (get-in before [:objects %]) (get-in after [:objects %]))) objects)]
-    (when (or (seq nodes) (seq stationary))
-      {:nodes nodes :objects stationary})))
+    (when (or (seq nodes) (seq bonds) (seq stationary))
+      {:nodes nodes :bonds bonds :objects stationary})))
 
 (defn- insert-on-side [document id element {:keys [fixed moving atoms]} bend previous-crossings]
   (let [a (get-in document [:nodes fixed :pos])

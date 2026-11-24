@@ -4334,7 +4334,10 @@
                      (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])
           (when-let [obstacles (when-not (get-in state [:structure-preview :before?])
                                  (get-in state [:structure-preview :resize-obstacles]))]
-            (obstruction-overlay document obstacles :data-ring-resize-label :data-ring-resize-artwork zoom))
+            [:g {:pointer-events "none"}
+             (obstruction-overlay document obstacles :data-ring-resize-label :data-ring-resize-artwork zoom)
+             (for [id (:bonds obstacles)]
+               ^{:key id} [:g {:data-ring-resize-bond id} (bond-highlight document id "#A86B00" true)])])
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]
       (when arrow-placement

@@ -288,6 +288,32 @@
     (is (= (:nodes contracted) (dissoc (:nodes document) 3)))
     (is (= #{8} (:objects (arrange/ring-resize-obstacles document contracted))))))
 
+(deftest a-ring-resize-checks-painted-bonds-without-requiring-a-centreline-crossing
+  (let [before (assoc m/blank
+                      :nodes {1 {:pos [100 100]} 2 {:pos [116 100]} 3 {:pos [100 104]} 4 {:pos [116 104]}}
+                      :bonds {10 {:nodes #{1 2} :ends [1 2] :order 1}
+                              11 {:nodes #{3 4} :ends [3 4] :order 1 :style {:line-width 3}}})
+        move #(m/transform-selection %1 #{[:nodes 1] [:nodes 2]} (fn [point] (v/translate point [0 %2])))
+        clear (move before 1)
+        touching (move before 2.6)]
+    (is (empty? (drawing/bond-crossings touching)))
+    (is (nil? (arrange/ring-resize-obstacles before clear)))
+    (is (= #{11} (:bonds (arrange/ring-resize-obstacles before touching))))
+    (is (nil? (arrange/ring-resize-obstacles touching (move touching 0.1))))))
+
+(deftest split-and-rejoined-ring-bonds-retain-existing-crossings
+  (let [before (assoc m/blank
+                      :nodes {1 {:pos [100 100]} 2 {:pos [140 100]} 3 {:pos [134 90]} 4 {:pos [134 110]}}
+                      :bonds {10 {:nodes #{1 2} :ends [1 2] :order 1}
+                              11 {:nodes #{3 4} :ends [3 4] :order 1}})
+        split (-> before
+                  (assoc-in [:nodes 5] {:pos [115 101]})
+                  (assoc-in [:bonds 10] {:nodes #{1 5} :ends [1 5] :order 1})
+                  (assoc-in [:bonds 12] {:nodes #{5 2} :ends [5 2] :order 1}))]
+    (is (= 1 (count (drawing/bond-crossings before)) (count (drawing/bond-crossings split))))
+    (is (nil? (arrange/ring-resize-obstacles before split)))
+    (is (nil? (arrange/ring-resize-obstacles split before)))))
+
 (deftest contracting-a-ring-keeps-the-old-chord-midpoint-and-fill
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         [a b] (m/ends (get-in document [:bonds (first bonds)]))
