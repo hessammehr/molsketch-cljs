@@ -33247,6 +33247,132 @@ test("draw a reaction directly from either molecule before drawing the shared in
   }
 });
 
+test("move a draft arrow past a frame while keeping its free tip ready to link", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const selector = '[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape])';
+  const shaft = canvas.locator(selector);
+  const angle = expected => page.waitForFunction(({ selector, expected }) => {
+    const path = document.querySelector(selector);
+    if (!path) return false;
+    const from = path.getPointAtLength(0), to = path.getPointAtLength(path.getTotalLength());
+    return Math.abs(Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI - expected) < 0.02;
+  }, { selector, expected });
+  const selectShaft = async () => {
+    await page.mouse.click(...await shaft.evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    }));
+  };
+  const tip = canvas.locator('[data-arrow-handle=":to"]');
+  const coordinates = () => tip.evaluate(node => [node.cx.baseVal.value, node.cy.baseVal.value]);
+  const save = (stage, format) => saveChainFixture(page, tools, `draft-around-frame-${stage}`, format);
+  const reopen = async file => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  };
+
+  await tool("Benzene");
+  await click(250, 300);
+  await tool("Arrow");
+  await drag([250, 300], [450, 300]);
+  await status.getByText(/Reactant linked/).waitFor();
+  await tool("Text");
+  await click(370, 300);
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("H2O");
+  await field.press("Enter");
+  const caption = canvas.getByText("H2O", { exact: true });
+  await caption.waitFor();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([386, 313], [395, 324]);
+  await canvas.locator("[data-shape]").waitFor();
+  await tool("Select");
+  await selectShaft();
+  const originalTip = await coordinates();
+  const originalBonds = await lineGeometry(canvas);
+  const originalCaption = await caption.getAttribute("y");
+  await canvas.press("Escape");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("start", "svg");
+
+  const move = async () => {
+    await page.mouse.move(...await point([250, 300]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([262, 367]), { steps: 6 });
+    await angle(-30);
+  };
+  await move();
+  const movedBonds = await lineGeometry(canvas);
+  movedBonds.forEach((line, i) => line.forEach((value, axis) =>
+    near(value - originalBonds[i][axis], [12, 67][axis % 2] / 2.5, 0.00005)));
+  const movedCaption = await caption.getAttribute("y");
+  assert.notEqual(movedCaption, originalCaption);
+  await page.keyboard.down("Control");
+  await canvas.locator("[data-reaction-arrow-artwork]").waitFor();
+  await angle(0);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await page.keyboard.up("Control");
+  await angle(-30);
+  await screenshot(page, "draft-arrow-around-frame.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await angle(0);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.equal(await caption.getAttribute("y"), originalCaption);
+  await move();
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await angle(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await angle(-30);
+
+  await selectShaft();
+  assert.deepEqual(await coordinates(), originalTip);
+  await page.getByRole("button", { name: "Follow molecules", pressed: true }).waitFor();
+  const partial = await save("partial", "cdxml");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await save("partial", "cdx");
+    await save("partial", "svg");
+  }
+  await tool("5-ring");
+  await click(550, 304);
+  await countBonds(11);
+  await tool("Select");
+  await selectShaft();
+  const tipPoint = await tip.evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...tipPoint);
+  await page.mouse.down();
+  await page.mouse.move(...await point([550, 304]), { steps: 6 });
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await caption.waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await reopen(await save("complete", format));
+    await countBonds(11);
+    await caption.waitFor();
+    assert.equal((await save("identity", "smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCC1");
+  }
+  await reopen(partial);
+  await countBonds(6);
+  await angle(-30);
+  await caption.waitFor();
+  await tool("Select");
+  await selectShaft();
+  (await coordinates()).forEach((value, i) => near(value, originalTip[i], 0.002));
+  const xml = new DOMParser().parseFromString((await save("partial-reopened", "cdxml")).buffer.toString(), "application/xml");
+  const step = xml.getElementsByTagName("step")[0];
+  assert.ok(step.hasAttribute("ReactionStepReactants"));
+  assert.equal(step.hasAttribute("ReactionStepProducts"), false);
+  const condition = step.getAttribute("ReactionStepObjectsAboveArrow");
+  assert.ok([...xml.getElementsByTagName("t")].some(node => node.getAttribute("id") === condition && node.textContent === "H2O"));
+});
+
 test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing commands", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

@@ -422,6 +422,29 @@
       (let [next (arrange/translate restored move [0 -10])]
         (is (not= (get-in restored [:objects 7 :to]) (get-in next [:objects 7 :to])))))))
 
+(deftest a-draft-arrow-keeps-its-free-tip-when-a-neighbouring-ray-fits
+  (let [frame (shapes/from-corners :rectangle [54.4 5.2] [58 9.6])
+        document (assoc-in m/blank [:objects 7] frame)
+        participant #{1}
+        boxes {participant [-9.6 14 19.2 39.6]}
+        tip [80 0]
+        arrow {:kind :arrow :from [21.6 0] :to tip}]
+    (doseq [[draft left right free-end angle]
+            [[arrow participant nil :to 30]
+             [(arrows/reverse-direction arrow) nil participant :from -150]]
+            :let [snapped (geometry/fit-open-reaction-arrow document boxes draft left right true)
+                  free (geometry/fit-open-reaction-arrow document boxes draft left right false)
+                  {:keys [from to] :as fitted} (:arrow snapped)]]
+      (is (:angle-snap? snapped))
+      (is (= tip (fitted free-end)))
+      (is (< (abs (v/signed-angle (- (v/angle (v/displacement from to)) angle))) 1e-8))
+      (is (= #{7} (:artwork free))))
+    (let [remote {participant [-1 25 1 27]}
+          offset-tip [300 0]
+          result (geometry/fit-open-reaction-arrow m/blank remote (assoc arrow :to offset-tip) participant nil true)]
+      (is (nil? (:angle-snap? result)))
+      (is (= offset-tip (get-in result [:arrow :to]))))))
+
 (deftest a-blocked-snapped-arrow-keeps-its-last-pose-and-link
   (let [barrier (assoc (shapes/from-corners :rectangle [112 102] [120 155]) :filled? true)
         arrow {:kind :arrow :from [44 80] :to [143 80]}

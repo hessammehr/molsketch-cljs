@@ -1139,6 +1139,11 @@
                        boxes [second first] [-1 1])]
         (when (every? some? ends) ends)))))
 
+(defn- neighbouring-axes [axis chord]
+  (->> [arrows/angle-step (- arrows/angle-step)]
+       (map #(v/rotate-degrees axis %))
+       (sort-by #(- (v/inner-product chord %)))))
+
 (defn- fit-snapped-reaction-arrow [document boxes arrow source product carried]
   (let [participants (mapv boxes [source product])
         [from to] (mapv v/box-center participants)
@@ -1157,24 +1162,34 @@
         preferred (when (not= from to) (attempt axis true 0))
         alternate (when (and preferred (nil? (:arrow preferred)))
                     (or (clear-lane axis true other-lanes)
-                        (let [adjacent (map #(v/rotate-degrees axis %) [arrows/angle-step (- arrows/angle-step)])
-                              closest-first (sort-by #(- (v/inner-product chord %)) adjacent)]
-                          (some #(clear-lane % false (cons 0 other-lanes)) closest-first))))]
+                        (some #(clear-lane % false (cons 0 other-lanes)) (neighbouring-axes axis chord))))]
     (assoc (or alternate preferred (check-arrow-fit document boxes source product nil carried))
            :angle-snap? true)))
 
 (defn fit-open-reaction-arrow [document boxes arrow source product snap-angle? & [carried]]
   (let [[from to :as points] (participant-endpoints boxes arrow [source product])
         fixed (if source to from)
-        axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
         box (boxes (or source product))
-        clip (fn [gap]
-               (when-let [end (edge-on-axis fixed axis box gap (if source second first))]
-                 (if source [end fixed] [fixed end])))
-        ends (when (and box snap-angle? (not= from to)) (fit-ends document arrow axis clip))]
-    ;; When the nearest snapped ray misses a distant molecule, follow its outline at the free angle.
-    (if ends
-      (assoc (check-arrow-fit document boxes source product (fit-arrow arrow ends) carried) :angle-snap? true)
+        snapped (when (and box snap-angle? (not= from to))
+                  (let [chord (v/displacement from to)
+                        axis (v/normalize (arrows/snap-direction chord) 1)
+                        attempt (fn [axis]
+                                  (let [clip (fn [gap]
+                                               (when-let [end (edge-on-axis fixed axis box gap (if source second first))]
+                                                 (if source [end fixed] [fixed end])))]
+                                    (when-let [ends (fit-ends document arrow axis clip)]
+                                      (check-arrow-fit document boxes source product (fit-arrow arrow ends) carried))))
+                        preferred (attempt axis)]
+                    (if (:arrow preferred)
+                      preferred
+                      (or (some (fn [axis]
+                                  (let [alternate (attempt axis)]
+                                    (when (:arrow alternate) alternate)))
+                                (neighbouring-axes axis chord))
+                          preferred))))]
+    ;; If the nearest ray misses and its neighbours offer no clear fit, follow at the free angle.
+    (if snapped
+      (assoc snapped :angle-snap? true)
       (arrow-between document boxes source product arrow points carried))))
 
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle? carried]
