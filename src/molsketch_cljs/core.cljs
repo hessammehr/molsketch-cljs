@@ -4090,8 +4090,7 @@
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
         caption-draft (:text-edit state)
-        ;; The text field paints the draft. The canvas shows its placement guide over the drawing it edits.
-        document (or (:base caption-draft) (editor/document state))
+        document (editor/document state)
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)

@@ -86,12 +86,14 @@
     (view-point view pointer-offset)))
 
 (defn document [state]
-  (or (when-let [{:keys [preview before? inspecting? inspection-aromatic]} (:structure-preview state)]
+  ;; The inline field paints caption drafts. Their placement and prospective edits stay in :text-edit.
+  (or (get-in state [:text-edit :base])
+      (when-let [{:keys [preview before? inspecting? inspection-aromatic]} (:structure-preview state)]
         (when-not before?
           (cond-> preview inspecting? (assoc :aromatic inspection-aromatic))))
       (get-in state [:branch-edit :preview])
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
-      (get-in state [:style-edit :preview]) (get-in state [:text-edit :preview]) (get-in state [:math-edit :preview])
+      (get-in state [:style-edit :preview]) (get-in state [:math-edit :preview])
       (get-in state [:repeat-edit :preview])
       (get-in state [:number-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
@@ -4451,7 +4453,7 @@
                       (cond-> (captions/replace-range runs range [])
                         formula? formula-text/format-runs))
         edited (preview-caption state remaining anchor)
-        doc (document edited)
+        doc (or (get-in edited [:text-edit :preview]) base)
         caption (get-in doc [:objects destination])
         inserted (map (partial keep-run-style (drawing/style base positioned) (drawing/style doc caption)) selected)
         in-range (captions/replace-range (captions/editing-runs caption) [offset offset] inserted)

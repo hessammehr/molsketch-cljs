@@ -147,7 +147,8 @@
         {:keys [text-anchor runs pos]} (get-in result [:objects 2])]
     (is (= document (editor/document (editor/cancel preview))))
     (is (empty? (get-in preview [:history :past])))
-    (is (= result (editor/document preview)))
+    (is (= document (editor/document preview)))
+    (is (= result (get-in preview [:text-edit :preview])))
     (is (= document (editor/document (editor/apply-caption start))))
     (is (= "middle" text-anchor))
     (is (= [62.5 46] pos))
@@ -191,10 +192,11 @@
         retyped (editor/change-caption-text cleared "Cool")
         removed (editor/apply-caption cleared)
         blank (-> state (editor/begin-caption [40 50] nil) (editor/change-caption-text "   "))]
-    (is (nil? (get-in (editor/document cleared) [:objects 1])))
+    (is (= document (editor/document cleared)))
+    (is (nil? (get-in cleared [:text-edit :preview :objects 1])))
     (is (= document (editor/document (editor/cancel cleared))))
     (is (= [{:text "Cool" :font "Arial" :size 9 :face 2}]
-           (get-in (editor/document retyped) [:objects 1 :runs])))
+           (get-in retyped [:text-edit :positioned :runs])))
     (is (empty? (:objects (editor/document removed))))
     (is (empty? (:selection removed)))
     (is (= document (editor/document (editor/undo removed))))
