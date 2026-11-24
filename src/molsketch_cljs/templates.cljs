@@ -270,9 +270,9 @@
         object-style (fn [object]
                        (let [styled (text-entity object :runs)]
                          (case (:kind object)
-                           :text (if-let [width (:wrap-width object)]
-                                   (captions/with-wrap-width styled (captions/scaled-wrap-width width font-ratio))
-                                   styled)
+                           :text (cond-> styled
+                                   (:wrap-width object) (-> (dissoc :wrap-breaks)
+                                                            (update :wrap-width captions/scaled-wrap-width font-ratio)))
                            :arrow (let [original (drawing/style fragment object)
                                         width (:line-width original)
                                         ratio (if (pos? width) (/ (:line-width target) width) 1)

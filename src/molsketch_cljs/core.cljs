@@ -2227,7 +2227,7 @@
   (let [atom-size (:font-size (drawing/style base {}))
         size-input (:size-input draft (str (or run-size (:font-size style))))
         spacing (:spacing-input draft (get-in positioned [:style :line-spacing]))
-        wrap-input (:wrap-input draft (some-> (:wrap-width positioned) str))
+        wrap-input (:wrap-input draft (when-not (:auto-wrap? positioned) (some-> (:wrap-width positioned) str)))
         spacing-mode (cond (nil? spacing) "default" (keyword? spacing) (name spacing) :else "fixed")
         fixed? (= "fixed" spacing-mode)
         definition (m/alternative-definition base [:objects id])
@@ -2326,7 +2326,8 @@
                      :on-change #(swap! app-state editor/change-caption-spacing (.-value (.-target %)))}])]
          [:label.caption-size "Wrap width (pt)"
           [:input {:type "number" :min 1 :max captions/max-wrap-width :step 1
-                   :aria-label "Caption wrap width in points" :placeholder "None" :value (or wrap-input "")
+                   :aria-label "Caption wrap width in points" :placeholder (if condition "Auto" "None")
+                   :value (or wrap-input "")
                    :on-change #(let [field (.-target %)]
                                  (swap! app-state editor/change-caption-wrap
                                         (when-not (.. field -validity -badInput) (.-value field))))}]]

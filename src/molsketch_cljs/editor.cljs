@@ -4252,8 +4252,7 @@
                   resized? (captions/scale-type (:font-size (drawing/style base caption)) (/ size size-basis))
                   (or resized? (and inherit-size? (contains? (:style caption) :font-size))) (dissoc :wrap-breaks)
                   (and (contains? draft :wrap-input) wrap-valid?
-                       (or (not= wrap-width (:wrap-width caption))
-                           (and (nil? wrap-width) (seq (:wrap-breaks caption)))))
+                       (captions/wrap-width-change? caption wrap-width))
                   (captions/with-wrap-width wrap-width)
                   (and (contains? draft :spacing-input) spacing-valid?) (captions/with-line-spacing spacing))
         {:keys [step side original-side entry]} condition

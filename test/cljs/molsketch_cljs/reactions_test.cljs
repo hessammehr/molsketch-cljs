@@ -283,17 +283,43 @@
           temperature (geometry/place-condition document 1 :below
                         (assoc long :text "H2O, 20 °C" :runs [{:text "H"} {:text "2" :face 32} {:text "O, 20 °C"}]) 2)
           [left top right bottom] (drawing/bounds (assoc-in document [:objects 2] fitted) [] [2])
-          authored (geometry/refit-caption document 2 (assoc long :wrap-width 80) target)]
+          authored (geometry/refit-caption document 2 (assoc long :wrap-width 80) target)
+          wrapped (assoc-in document [:objects 2] placed)
+          moved #(get-in (geometry/move-condition % {:object 2} 1 :above) [:objects 2])
+          targets #{[:objects 2]}
+          fixed (arrange/wrap-caption wrapped targets (:wrap-width placed))
+          revised (geometry/refit-caption wrapped 2 (assoc placed :text "Room")
+                                          (geometry/editable-condition wrapped 2))]
       (is (= short (geometry/refit-caption document 2 short target)))
       (is (= "Room temp." (:text fitted)))
       (is (= 36 (:wrap-width fitted)))
       (is (= 36 (:wrap-width placed)))
+      (is (:auto-wrap? fitted))
+      (is (:auto-wrap? placed))
       (is (< 3 (second (:pos placed)) 28))
       (is (= [0 5] (:line-starts (typography/layout (drawing/style document temperature)
                                                    (:runs temperature) temperature))))
       (is (< -3 left right 39))
       (is (< 4 top 20 bottom 45))
-      (is (= 80 (:wrap-width authored))))))
+      (is (= 80 (:wrap-width authored)))
+      (is (= "Room" (:text revised)))
+      (is (= (:pos placed) (:pos revised)))
+      (is (nil? (:wrap-width revised)))
+      (is (nil? (:wrap-width (moved wrapped))))
+      (is (= 36 (:wrap-width (moved fixed))))
+      (is (nil? (:auto-wrap? (moved fixed))))
+      (let [xml (cdxml/write wrapped)
+            read-cdxml #(get-in (cdxml/read %) [:objects 2])]
+        (doseq [reopened [(cdxml/read xml) (chemdraw/read (cdx/read (chemdraw/write-binary wrapped)))
+                          (svg/read (svg/write wrapped))]]
+          (is (true? (get-in reopened [:objects 2 :auto-wrap?])))
+          (is (nil? (:wrap-width (moved reopened)))))
+        (let [changed-width (read-cdxml (str/replace xml "WordWrapWidth=\"36\"" "WordWrapWidth=\"50\""))
+              changed-value (read-cdxml (str/replace xml "Room temp." "Cool down."))]
+          (is (= 50 (:wrap-width changed-width)))
+          (is (nil? (:auto-wrap? changed-width)))
+          (is (= "Cool down." (:text changed-value)))
+          (is (nil? (:auto-wrap? changed-value))))))))
 
 (deftest a-condition-can-use-the-clear-corner-of-a-molecule
   (let [arrow {:kind :arrow :from [0 0] :to [36 0]}

@@ -185,7 +185,7 @@
                    (:style command) (update :style merge (style (:style command)))
                    (some #(contains? (:style command) %) [:font :font-size]) (dissoc :wrap-breaks)
                    (contains? command :line-spacing) (captions/with-line-spacing line-spacing)
-                   (and (contains? command :wrap-width) (or (nil? wrap-width) (not= wrap-width (:wrap-width caption))))
+                   (and (contains? command :wrap-width) (captions/wrap-width-change? caption wrap-width))
                    (captions/with-wrap-width wrap-width)
                    (some? text-anchor) (assoc :text-anchor (name (choice text-anchor #{:start :middle :end} "text anchor")))
                    (some? formula) (assoc :formula-format? formula))

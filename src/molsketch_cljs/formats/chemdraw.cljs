@@ -102,6 +102,7 @@
                        offsets))]
     (cond-> {}
       (captions/wrap-width? width) (assoc :wrap-width width)
+      (and (captions/wrap-width? width) (text/automatic-wrap? object width value)) (assoc :auto-wrap? true)
       (seq breaks) (assoc :wrap-breaks breaks))))
 
 (defn- write-caption-line-spacing [style caption runs]
@@ -1294,15 +1295,17 @@
                 style (drawing/style document object)
                 spacing (write-caption-line-spacing style object runs)
                 corners (typography/caption-corners style object runs (:pos object))]
-            {:tag 0x8006 :id id :children (if (:overall-charge? object) [decorations/overall-charge-tag] [])
-             :properties (cond-> {0x200 (cdx/point (:pos object))
+            (text/write-wrap-tag
+             {:tag 0x8006 :id id :children (if (:overall-charge? object) [decorations/overall-charge-tag] [])
+              :properties (cond-> {0x200 (cdx/point (:pos object))
                                    0x701 (cdx/bytes (get {"end" -1 "middle" 1} (:text-anchor object) 0) 1)
                                    0x700 (styled-string document resources object runs)
                                    0x708 [0]}
                             spacing (assoc 0x707 spacing)
                             (captions/wrap-width? (:wrap-width object)) (assoc 0x703 (cdx/bytes (:wrap-width object) 2))
                             (seq corners) (assoc 0x204 (vec (mapcat cdx/point (partition 2 (v/points-box corners)))))
-                            (not (zero? (:rotation object 0))) (assoc 0x205 (cdx/coordinate (:rotation object))))})
+                            (not (zero? (:rotation object 0))) (assoc 0x205 (cdx/coordinate (:rotation object))))}
+             object))
     :plus (object-tree document resources id (plus-caption document object))
     :shape (shape-tree document resources id object)
     :bracket (let [{:keys [line-width color]} (drawing/style document object)
@@ -1587,7 +1590,9 @@
   (dissoc properties 0x703 0x704 0x709))
 
 (defn- patch-caption [document resources id original before after]
-  (let [moved (move-text original (mapv - (:pos after) (:pos before)))]
+  (let [tag-keys [:text :wrap-width :auto-wrap?]
+        moved (cond-> (move-text original (mapv - (:pos after) (:pos before)))
+                (not= (select-keys before tag-keys) (select-keys after tag-keys)) (text/write-wrap-tag after))]
     (if (= (select-keys after caption-keys) (select-keys before caption-keys))
       moved
       (let [revised? (not= (select-keys after [:text :runs]) (select-keys before [:text :runs]))

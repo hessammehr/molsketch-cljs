@@ -38602,6 +38602,85 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   }
 });
 
+test("reflow an automatic condition wrap when moving to a clear side", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])').first();
+  const midpoint = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const value = "Room temp.";
+  const label = canvas.locator("text").filter({ hasText: /^Room\s+temp\.$/ });
+  const save = format => saveChainFixture(page, tools, "condition-auto-wrap", format);
+  const range = () => label.evaluate(node =>
+    [...new Set([...node.querySelectorAll("tspan")].map(span => span.getAttribute("y")))]);
+
+  await tool("Arrow");
+  await click(360, 285);
+  for (const [left, right] of [[-155, -53], [53, 155]]) {
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+    await tool("Rectangle");
+    const [x, y] = await midpoint();
+    const pane = await canvas.boundingBox();
+    await drag([x + left - pane.x, y + 8 - pane.y], [x + right - pane.x, y + 236 - pane.y]);
+    await tool("Select");
+    const corner = await canvas.locator("[data-shape]").last().evaluate(shape => {
+      const p = shape.getPointAtLength(0).matrixTransform(shape.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...corner, { button: "right" });
+    await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  }
+  await page.mouse.click(...await midpoint());
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await textSettings(dialog);
+  await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  await entry.fill(value);
+  assert.equal(await label.count(), 0);
+  await entry.press("Enter");
+  await label.waitFor();
+  assert.equal((await range()).length, 2);
+  await screenshot(page, "condition-auto-wrap-crowded.png");
+  const formats = [];
+  for (const format of ["svg", "cdx", "cdxml"]) formats.push(await save(format));
+
+  for (const file of formats) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    assert.equal((await range()).length, 2);
+    const before = (await save("cdx")).buffer;
+    await tool("Select");
+    const [arrowX, arrowY] = await midpoint();
+    const lastLine = await label.locator("tspan").last().boundingBox();
+    await page.mouse.move(lastLine.x + lastLine.width / 2, lastLine.y + lastLine.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(arrowX, arrowY - 17, { steps: 7 });
+    await canvas.locator('[data-condition-drop="above"]').waitFor();
+    assert.equal((await range()).length, 1, "The preview releases the automatic wrap on the clear side");
+    await page.mouse.up();
+    await page.getByRole("status").getByText("Reaction condition moved", { exact: true }).waitFor();
+    assert.equal((await range()).length, 1);
+    await screenshot(page, "condition-auto-wrap-clear.png");
+    await canvas.press("ControlOrMeta+z");
+    assert.deepEqual((await save("cdx")).buffer, before);
+    await canvas.press("ControlOrMeta+Shift+z");
+    await page.waitForFunction(text => {
+      const caption = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === text);
+      return caption && new Set([...caption.querySelectorAll("tspan")].map(span => span.getAttribute("y"))).size === 1;
+    }, value);
+    assert.equal((await range()).length, 1);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const step = xml.getElementsByTagName("step")[0];
+    const condition = [...xml.getElementsByTagName("t")].find(node => node.textContent === value);
+    assert.equal(step.getAttribute("ReactionStepObjectsAboveArrow"), condition.getAttribute("id"));
+    assert.equal(condition.hasAttribute("WordWrapWidth"), false);
+  }
+});
+
 test("keep a reaction condition near its baseline when its editor needs extra clearance", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const field = name => page.getByRole("textbox", { name, exact: true });

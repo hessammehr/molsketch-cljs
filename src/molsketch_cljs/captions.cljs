@@ -24,8 +24,15 @@
   (min max-wrap-width (max 1 (js/Math.round (* width factor)))))
 
 (defn with-wrap-width [caption width]
-  (let [caption (dissoc caption :wrap-breaks)]
+  (let [caption (dissoc caption :wrap-breaks :auto-wrap?)]
     (if width (assoc caption :wrap-width width) (dissoc caption :wrap-width))))
+
+(defn wrap-width-change? [caption width]
+  (or (:auto-wrap? caption) (not= width (:wrap-width caption))
+      (and (nil? width) (seq (:wrap-breaks caption)))))
+
+(defn release-auto-wrap [caption]
+  (if (:auto-wrap? caption) (with-wrap-width caption nil) caption))
 
 (defn line-spacing? [spacing]
   (or (contains? #{nil :auto :variable} spacing)

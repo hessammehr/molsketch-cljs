@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.cdx-text
-  (:require [molsketch-cljs.formats.cdx :as cdx]))
+  (:require [clojure.string :as str]
+            [molsketch-cljs.formats.cdx :as cdx]))
 
 (def encodings
   {0 "windows-1252" 1 "windows-1252" 65001 "utf-8" 1200 "utf-16le" 1201 "utf-16be"
@@ -14,6 +15,32 @@
     (.decode (js/TextDecoder. encoding #js {:fatal true}) (js/Uint8Array. (clj->js data)))))
 
 (defn utf8 [text] (vec (.encode (js/TextEncoder.) text)))
+
+(def ^:private wrap-tag-prefix "/molsketch/condition-wrap/")
+(def ^:private wrap-tag-prefix-bytes (utf8 wrap-tag-prefix))
+
+(defn wrap-tag-name? [name] (str/starts-with? name wrap-tag-prefix))
+(defn wrap-tag-bytes? [data]
+  (= wrap-tag-prefix-bytes (vec (take (count wrap-tag-prefix-bytes) data))))
+
+(defn- wrap-tag? [object]
+  (and (= 0x8011 (:tag object)) (wrap-tag-bytes? (get-in object [:properties 0x8]))))
+
+(defn- wrap-tag-bytes [width value]
+  (utf8 (str wrap-tag-prefix width "/" (hash (str/replace value #"\r\n?" "\n")))))
+
+(defn automatic-wrap? [object width value]
+  ;; An edited native width or caption takes precedence over the saved setting.
+  (let [[tag & others] (filter wrap-tag? (:children object))]
+    (and tag (empty? others) (= (get-in tag [:properties 0x8]) (wrap-tag-bytes width value)))))
+
+(defn write-wrap-tag [object {:keys [auto-wrap? wrap-width text]}]
+  (update object :children
+          (fn [children]
+            (cond-> (filterv (complement wrap-tag?) children)
+              (and auto-wrap? wrap-width)
+              (conj {:tag 0x8011 :id 0 :children []
+                     :properties {0x8 (wrap-tag-bytes wrap-width text) 0xd00 [3 0] 0xd04 [1]}})))))
 
 (def ^:private caption-scripts
   (into {} (concat (map #(vector %1 [32 %2]) "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎" "0123456789+–=()")

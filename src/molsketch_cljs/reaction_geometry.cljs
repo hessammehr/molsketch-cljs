@@ -384,7 +384,7 @@
     (when (and (captions/wrap-width? width) (not (or (:wrap-width caption) (:wrap-breaks caption))))
       (let [runs (captions/runs caption)
             options (for [width (distinct (map #(max 1 (js/Math.floor (* width %))) [1 0.9 0.8 0.7 0.6]))
-                          :let [wrapped (captions/with-wrap-width caption width)
+                          :let [wrapped (assoc (captions/with-wrap-width caption width) :auto-wrap? true)
                                 {:keys [line-starts line-widths]} (typography/layout style runs wrapped)]
                           :when (= 2 (count line-starts))]
                       [(apply max (vals line-widths)) line-starts wrapped])
@@ -425,7 +425,8 @@
                       obstacles)))))
 
 (defn place-condition [document arrow-id role caption moving-id]
-  (let [{:keys [frame side centre obstacles] :as row} (condition-row document arrow-id role #{moving-id} nil)
+  (let [caption (captions/release-auto-wrap caption)
+        {:keys [frame side centre obstacles] :as row} (condition-row document arrow-id role #{moving-id} nil)
         style (drawing/style document caption)
         unit (:bond-length style)
         box (caption-box style caption [0 0])
@@ -442,20 +443,37 @@
         (assoc caption :pos (v/displacement (v/box-center box) (v/translate centre outward))))))
 
 (defn refit-caption [document id caption {:keys [arrow frame]}]
-  (let [style (drawing/style document caption)
+  (let [original (get-in document [:objects id])
+        text-changed? (not= (:text caption) (:text original))
+        reflow? (and (:auto-wrap? caption)
+                     (or (not= (select-keys caption [:text :runs :text-anchor :rotation])
+                               (select-keys original [:text :runs :text-anchor :rotation]))
+                         (not= (select-keys (:style caption) [:font :font-size :line-spacing])
+                               (select-keys (:style original) [:font :font-size :line-spacing]))))
+        caption (if reflow? (captions/release-auto-wrap caption) caption)
+        style (drawing/style document caption)
         unit (:bond-length style)
         gap (condition-gap style)
         old (drawing/bounds document [] [id])
         before {:frame frame :side (:side (projected-box frame old))
                 :obstacles (condition-obstacles document #{arrow id}) :box old}
-        after (assoc before :box (caption-box style caption (:pos caption)))]
+        box (caption-box style caption (:pos caption))
+        after (assoc before :box box)
+        ;; Above an arrow, removing a second line can leave a whole line of
+        ;; empty space below the first baseline. Keep the same near edge.
+        inward (if reflow?
+                 (let [old-gap (caption-shaft-gap before [0 0])
+                       new-gap (caption-shaft-gap after [0 0])]
+                   (v/scale (:normal frame) (* (:side before) (min 0 (- old-gap new-gap)))))
+                 [0 0])
+        caption (update caption :pos v/translate inward)
+        after (assoc after :box (v/offset-box box inward))]
     (if-let [outward (avoid-added-overlap before after gap)]
       (let [offset (if (>= (v/len outward) unit)
                      (compact-caption-offset before after style outward)
                      outward)]
-        (or (when (and (> (caption-shaft-gap after offset) (* 2 unit))
-                       (not= (:text caption) (get-in document [:objects id :text])))
-              (wrapped-condition before after style caption identity unit))
+        (or (when (and (> (caption-shaft-gap after offset) (* 2 unit)) (or text-changed? reflow?))
+              (wrapped-condition before after style caption identity (if reflow? (* 2 unit) unit)))
             (update caption :pos v/translate offset)))
       caption)))
 

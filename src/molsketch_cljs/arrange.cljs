@@ -252,11 +252,12 @@
 
 (defn wrap-caption [document selection width]
   (if-let [[id original] (single-caption document selection)]
-    (if (= width (:wrap-width original)) document
+    (if (captions/wrap-width-change? original width)
       (let [caption (captions/with-wrap-width original width)
             condition (reaction-geometry/editable-condition document id)]
         (assoc-in document [:objects id]
-                  (if condition (reaction-geometry/refit-caption document id caption condition) caption))))
+                  (if condition (reaction-geometry/refit-caption document id caption condition) caption)))
+      document)
     document))
 
 (defn- rotate-artwork [document selection angle origin stationary]
