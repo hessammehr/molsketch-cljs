@@ -43545,6 +43545,82 @@ test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
   near((expanded[1][0] - expanded[0][0]) / loadedScale, (original[1][0] - original[0][0]) / originalScale, 0.02);
 });
 
+test("keep linked shafts in place when an off-axis atom label grows", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  for (const x of [180, 380, 620]) {
+    await tool("Benzene");
+    await click(x, 320);
+  }
+  await tool("Bond");
+  const tip = [434, 320 - 18 * Math.sqrt(3)];
+  await drag([398, tip[1]], tip);
+  await countBonds(19);
+  await tool("Arrow");
+  await drag([180, 320], [380, 320]);
+  await drag([380, 320], [620, 320]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const paths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const midpoint = await shafts.nth(1).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...midpoint);
+  await canvas.press("t");
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("THF");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  const before = await paths();
+  const notice = page.getByText("Leave more space between the molecules for the linked arrow", { exact: false });
+  const labelText = "[F,Cl,Br,I,At]";
+  const label = canvas.getByText(labelText, { exact: true });
+  const initial = await saveChainFixture(page, tools, "off-axis-label-route-before", "cdxml");
+  const atomPositions = ({ buffer }) => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("n"), node => [node.getAttribute("id"), node.getAttribute("p")]);
+  };
+  await screenshot(page, "off-axis-label-before.png");
+
+  await page.mouse.move(...await point(tip));
+  await canvas.press("t");
+  const field = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  await field.fill(labelText);
+  await label.waitFor();
+  await screenshot(page, "off-axis-label-preview.png");
+  assert.deepEqual(await paths(), before, "Off-axis ink should not shorten either shaft");
+  assert.equal(await notice.count(), 0);
+  await field.press("Escape");
+  await label.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), before);
+
+  await page.mouse.move(...await point(tip));
+  await canvas.press("t");
+  await field.fill(labelText);
+  await field.press("Enter");
+  await label.waitFor();
+  assert.deepEqual(await paths(), before);
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+  assert.deepEqual(await paths(), before);
+  await countBonds(19);
+  const labelBox = await label.boundingBox();
+  const conditionBox = await canvas.getByText("THF", { exact: true }).boundingBox();
+  assert.ok(conditionBox.y + conditionBox.height < labelBox.y, "The condition stays clear of the larger label");
+  const saved = await saveChainFixture(page, tools, "off-axis-label-route", "cdxml");
+  assert.deepEqual(atomPositions(saved), atomPositions(initial), "The label edit leaves every atom in place");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(19);
+  await label.waitFor();
+  await canvas.getByText("THF", { exact: true }).waitFor();
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await screenshot(page, "off-axis-label-reopened.png");
+});
+
 test("start and branch a linked route without overlapping the existing product", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const extension = page.getByRole("region", { name: "Extend reaction" });

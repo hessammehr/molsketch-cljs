@@ -441,6 +441,25 @@
     (is (= [99 70] (get-in inner [:objects 11 :from])))
     (is (= [130 70] (get-in inner [:objects 11 :to])))))
 
+(deftest an-inward-label-refits-the-arrow-even-inside-its-molecules-old-bounds
+  (let [arrow {:kind :arrow :from [43 60] :to [107 60]}
+        drawing (-> m/blank
+                    (assoc :nodes {1 {:pos [20 60]} 2 {:pos [35 60]}
+                                   3 {:pos [20 28]} 4 {:pos [86 28]} 5 {:pos [0 82]}
+                                   6 {:pos [115 60]} 7 {:pos [131 60]}}
+                           :objects {20 arrow})
+                    (connected 25 [[1 2] [1 3] [3 4] [1 5] [6 7]]))
+        [document] (reactions/save-scheme drawing nil
+                     [{:arrows [20] :reactants [[1 2 3 4 5]] :products [[6 7]] :follow-participants? true}])
+        edited (assoc-in document [:nodes 2 :label] "SO2CF3")
+        result (geometry/reflow-edited-participants document edited)
+        fitted (get-in result [:document :objects 20])
+        [_ _ label-right] (drawing/bounds edited [2] [])]
+    (is (= (geometry/participant-boxes document) (geometry/participant-boxes edited)))
+    (is (< (first (:from arrow)) label-right (first (:from fitted))))
+    (is (= (:to arrow) (:to fitted)))
+    (is (not (:blocked? result)))))
+
 (deftest native-resaves-keep-the-directly-drawn-route
   (async done
     (let [filename "direct-reaction-route"

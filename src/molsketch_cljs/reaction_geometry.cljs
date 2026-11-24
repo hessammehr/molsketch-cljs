@@ -427,6 +427,16 @@
         (when (> gap (* 2 unit))
           (wrapped-condition row row style caption position (min (* 2 unit) (- gap unit)))))))
 
+(defn- molecular-ink-boxes [document atoms]
+  (let [bonds (m/bonds-in-selection document (map #(vector :nodes %) atoms))
+        queries (drawing/bond-query-layouts document)
+        descriptors (drawing/cip-label-layouts document)]
+    (concat (map #(drawing/bounds document [%] []) atoms)
+            (for [id bonds region (drawing/bond-paint-regions document id)] (:box region))
+            (for [id bonds layout [(get queries id) (get descriptors [:bonds id])]
+                  :let [[lo hi] (:box layout)] :when (and lo hi)]
+              (into lo hi)))))
+
 (defn- detailed-condition-row [document row unit]
   ;; Empty corners of a molecule's bounds can provide room for a caption.
   ;; Keep the full footprint for coloured and delocalised rings.
@@ -436,10 +446,7 @@
             (fn [obstacles]
               (mapcat (fn [{:keys [atoms box] :as obstacle}]
                         (if (and (seq atoms) (v/boxes-intersect? area box) (not-any? ring-atoms atoms))
-                          (let [bonds (m/bonds-in-selection document (map #(vector :nodes %) atoms))]
-                            (concat (map #(hash-map :box (drawing/bounds document [%] [])) atoms)
-                                    (for [bond bonds region (drawing/bond-paint-regions document bond)]
-                                      (select-keys region [:box]))))
+                          (map #(hash-map :box %) (molecular-ink-boxes document atoms))
                           [obstacle]))
                       obstacles)))))
 
@@ -1548,9 +1555,27 @@
 (defn follow-participants [before document selection]
   (:document (reflow-participants before document selection)))
 
-(defn- resized-arrow [document boxes source product previous-boxes {:keys [from to] :as arrow} clearance]
+(defn- clip-shaft-ink [document {:keys [origin axis] :as frame} participants]
+  (when (and frame (every? seq participants))
+    ;; A label past the end of a ring can extend its bounds without
+    ;; entering the corridor occupied by the shaft and its heads.
+    (let [edge (fn [atoms endpoint extreme]
+                 (let [positions (keep (fn [box]
+                                         (let [{:keys [along inside side]} (projected-box frame box)]
+                                           (when (<= inside (shaft-edge frame side))
+                                             (endpoint along))))
+                                       (molecular-ink-boxes document atoms))]
+                   (when (seq positions) (reduce extreme positions))))
+          [left right] (mapv edge participants [second first] [max min])]
+      (when (and left right)
+        (fn [gap]
+          (mapv #(v/translate origin (v/scale axis %)) [(+ left gap) (- right gap)]))))))
+
+(defn- resized-arrow [before document boxes
+                      {:keys [source product old-source old-product old-boxes arrow ink-only?]} clearance]
   (let [unit (get-in document [:style :bond-length])
         gap (* 0.5 unit)
+        {:keys [from to]} arrow
         axis (v/normalize (v/displacement from to) 1)
         current-boxes [(boxes source) (boxes product)]
         clip (fn [[a b] padding]
@@ -1558,15 +1583,31 @@
                  (let [start (edge-on-axis from axis a padding second)
                        end (edge-on-axis from axis b padding first)]
                    (when (and start end) [start end]))))
-        [old-a old-b] (clip previous-boxes gap)
-        [new-a new-b] (clip current-boxes gap)]
+        previous-ink (when ink-only?
+                       (clip-shaft-ink before (arrow-frame before arrow) [old-source old-product]))
+        current-ink (when previous-ink (clip-shaft-ink document (arrow-frame document arrow) [source product]))
+        width (:line-width (drawing/style document arrow))
+        different-lane? (fn [ink boxes]
+                          (let [rectangle (clip boxes gap)]
+                            (or (nil? rectangle) (some #(> % width) (map v/distance (ink gap) rectangle)))))
+        ;; Keep the established clearance when the difference is just the
+        ;; painted edge of a bond. Use the local corridor for real overhangs.
+        use-ink? (and current-ink (or (different-lane? previous-ink old-boxes)
+                                      (different-lane? current-ink current-boxes)))
+        previous-clip (if use-ink? previous-ink (partial clip old-boxes))
+        current-clip (if use-ink? current-ink (partial clip current-boxes))
+        [old-a old-b] (previous-clip gap)
+        [new-a new-b] (current-clip gap)]
     (if (and old-a new-a)
       ;; Preserve the previous clearances unless one of the arrangements needs a compact arrow.
       (let [relative [(v/translate from (v/displacement old-a new-a))
                       (v/translate to (v/displacement old-b new-b))]
             preferred? (and (>= (shaft-length axis [old-a old-b]) (- unit 1e-8))
                             (>= (shaft-length axis relative) (- unit 1e-8)))
-            ends (if preferred? relative (fit-ends document arrow axis #(clip current-boxes %)))
+            ends (cond
+                   (and ink-only? (= [old-a old-b] [new-a new-b])) [from to]
+                   preferred? relative
+                   :else (fit-ends document arrow axis current-clip))
             updated (when ends (fit-arrow arrow ends))]
         (check-arrow-fit document boxes source product updated clearance))
       (arrow-between document boxes source product arrow (participant-endpoints boxes arrow [source product]) clearance))))
@@ -1576,6 +1617,10 @@
            (not (every? #(identical? (before %) (document %)) [:nodes :bonds :style])))
     (let [previous-boxes (delay (participant-boxes before))
           boxes (delay (participant-boxes document))
+          edited (delay (drawing/changed-components document before))
+          restyled? (not= (:style before) (:style document))
+          stationary? #(= (get-in before [:nodes % :pos]) (get-in document [:nodes % :pos]))
+          same-bonds? (identical? (:bonds before) (:bonds document))
           membership (delay (into {} (for [molecule (keys @boxes) atom molecule] [atom molecule])))
           pieces (fn [atoms] (into #{} (keep @membership) atoms))
           old-pieces (if (seq transferred-atoms)
@@ -1601,24 +1646,32 @@
                                           (nearest-molecule @boxes (second lanes) (:to arrow)))
                               a (@boxes source)
                               b (@boxes product)
-                              old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]]
+                              old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]
+                              ink-only? (and a b (not (curved-path? arrow)) same-bonds?
+                                             (= [source product] [old-source old-product])
+                                             (every? stationary? (concat source product)))
+                              resizing? (or (not= [a b] old-boxes)
+                                            (and ink-only?
+                                                 (or restyled? (some @edited (concat source product)))))]
                         :when (and (or a b) (not= source product)
                                    (= (mapv some? [old-source old-product]) (mapv some? [a b]))
                                    (= lanes (mapv (partial components-in old-pieces) old-lanes))
-                                   (some (fn [molecule]
-                                           (let [parts (old-pieces molecule)]
-                                             (or (not= 1 (count parts))
-                                                 (not= (@previous-boxes molecule) (@boxes (first parts))))))
-                                         old-molecules))
+                                   (or resizing?
+                                       (some (fn [molecule]
+                                               (let [parts (old-pieces molecule)]
+                                                 (or (not= 1 (count parts))
+                                                     (not= (@previous-boxes molecule) (@boxes (first parts))))))
+                                             old-molecules)))
                         :let [rows (existing-condition-rows document (condition-rows before #{id} #{}))]]
                     {:id id :step old :arrow arrow :current current :rows rows
-                     :source source :product product :old-boxes old-boxes :resizing? (not= [a b] old-boxes)
+                     :source source :product product :old-source old-source :old-product old-product
+                     :old-boxes old-boxes :resizing? resizing? :ink-only? ink-only?
                      :carried (condition-object-ids rows) :captions (carried-captions before document rows)})
           fits (when (seq plans)
                  (following-arrow-fits before document plans
-                   (fn [{:keys [source product old-boxes resizing? arrow]} clearance]
+                   (fn [{:keys [source product resizing? arrow] :as plan} clearance]
                      (let [fit (if resizing?
-                                 (resized-arrow document @boxes source product old-boxes arrow clearance)
+                                 (resized-arrow before document @boxes plan clearance)
                                  (when-not (arrow-obstructed? document @boxes source product arrow)
                                    {:arrow arrow}))]
                        (if-let [resized (:arrow fit)]
