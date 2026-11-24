@@ -4299,7 +4299,10 @@
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))
              (when (get-in state [:gesture :drag-pan]) "Panning · Release Space to resume the drag")
-             (when (get-in state [:gesture :edge-pan :active?]) "Panning at canvas edge")
+             (when (get-in state [:gesture :edge-pan :active?])
+               (if-let [status (editor/transform-status state)]
+                 (str status " · Panning at canvas edge")
+                 "Panning at canvas edge"))
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
              (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))

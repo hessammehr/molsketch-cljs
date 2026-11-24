@@ -10154,6 +10154,187 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   }
 });
 
+test("scale a selected reaction past the canvas edge with a stationary molecule beside it", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 780, height: 570 },
+  });
+  await tool("Ring");
+  await click(132, 210);
+  await tool("Benzene");
+  await click(330, 210);
+  await tool("Ring");
+  await click(565, 210);
+  await countBonds(18);
+  const [a, b] = await Promise.all([lineEnd(canvas, 17, 1), lineEnd(canvas, 17, 2)]);
+  await page.mouse.click(...a.map((coordinate, axis) => (coordinate + b[axis]) / 2));
+  await countBonds(23);
+  await tool("5-ring");
+  await click(115, 394);
+  await countBonds(28);
+  await tool("Arrow");
+  await drag([132, 210], [330, 210]);
+  await drag([330, 210], [565, 210]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const middle = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...await middle(1));
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await condition.fill("Heat");
+  await condition.press("Enter");
+  await tool("Select");
+  await page.mouse.move(...await middle(0));
+  await canvas.press("Shift+Space");
+  const status = page.getByRole("status");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+
+  const panning = status.getByText(/^Scale \d+% · Panning at canvas edge$/);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const corner = canvas.locator('[data-transform-handle="2"]');
+  const geometry = async () => ({
+    // Measure the axial strokes. The inner aromatic strokes retain their own insets.
+    bonds: await canvas.locator("[data-bond] line:first-of-type").evaluateAll(lines => lines.map(line =>
+      ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value))),
+    arrows: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+  });
+  const original = await geometry();
+  assert.equal(original.bonds.length, 28);
+  const gripCentre = async () => {
+    const { x, y, width, height } = await corner.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  const beginScale = async () => {
+    const [x, y] = await gripCentre();
+    const bounds = await canvas.boundingBox();
+    const edge = bounds.x + bounds.width - 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(edge, y + 22, { steps: 5 });
+    await panning.waitFor();
+    assert.deepEqual(await canvas.boundingBox(), bounds);
+    return [edge, y + 22];
+  };
+  await beginScale();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await panning.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), original);
+
+  const [edge, y] = await beginScale();
+  const initialView = await layer.evaluate(element => element.getScreenCTM().e);
+  await page.waitForFunction(x => document.querySelector("[data-canvas-layer]").getScreenCTM().e < x - 120, initialView);
+  await page.mouse.move(edge - 34, y);
+  await panning.waitFor({ state: "detached" });
+  await status.getByText(/^Scale \d+%$/).waitFor();
+  const preview = await geometry();
+  assert.deepEqual(preview.bonds.slice(-5), original.bonds.slice(-5));
+  const factor = bondLength(preview.bonds[0]) / bondLength(original.bonds[0]);
+  assert.ok(factor > 1.25);
+  for (let i = 0; i < original.bonds.length - 5; i++) {
+    near(bondLength(preview.bonds[i]), factor * bondLength(original.bonds[i]), 0.015);
+  }
+  assert.equal(preview.arrows.length, 2);
+  assert.notDeepEqual(preview.arrows, original.arrows);
+  await page.mouse.up();
+  assert.deepEqual(await geometry(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), preview);
+  await canvas.press("Escape");
+  await canvas.press("f");
+  await screenshot(page, "scale-reaction-past-canvas-edge.png");
+
+  const save = format => saveChainFixture(page, tools, "reaction-scaled-past-edge", format);
+  const expected = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCC2CCCCC2C1\nC1CCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    await canvas.getByText("Heat", { exact: true }).waitFor();
+    near(bondLength((await lineGeometry(canvas))[0]), bondLength(preview.bonds[0]), 0.016);
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
+test("resize a frame past the canvas edge without moving the drawing inside it", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 620, height: 525 },
+  });
+  await tool("Benzene");
+  await click(235, 230);
+  await countBonds(6);
+  const molecule = await lineGeometry(canvas);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([120, 150], [395, 315]);
+  await tool("Select");
+  await click(395, 240);
+  const frame = canvas.locator("[data-shape]");
+  const rectangle = () => frame.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x, y, width, height];
+  });
+  const original = await rectangle();
+  const corner = await canvas.locator('[data-transform-handle="2"]').boundingBox();
+  const box = await canvas.boundingBox();
+  const edge = box.x + box.width - 2;
+  const y = corner.y + corner.height / 2 + 20;
+  const status = page.getByRole("status");
+  const panning = status.getByText(/Resizing shape.*Panning at canvas edge/);
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge, y, { steps: 5 });
+  await panning.waitFor();
+  const widthAtEdge = (await rectangle())[2];
+  await page.waitForFunction(width => document.querySelector("svg.canvas [data-shape]").getBBox().width > width + 35, widthAtEdge);
+  await page.mouse.move(edge - 36, y);
+  await panning.waitFor({ state: "detached" });
+  await page.keyboard.down("Shift");
+  const ratio = ([, , width, height]) => width / height;
+  await page.waitForFunction(expected => {
+    const { width, height } = document.querySelector("svg.canvas [data-shape]").getBBox();
+    return Math.abs(width / height - expected) < 0.002;
+  }, ratio(original));
+  const proportional = await rectangle();
+  near(ratio(proportional), ratio(original), 0.002);
+  await page.keyboard.up("Shift");
+  await page.waitForFunction(expected => {
+    const { width, height } = document.querySelector("svg.canvas [data-shape]").getBBox();
+    return Math.abs(width / height - expected) > 0.01;
+  }, ratio(original));
+  const resized = await rectangle();
+  resized.slice(0, 2).forEach((value, i) => near(value, original[i], 0.001));
+  assert.ok(resized[2] > widthAtEdge + 10);
+  assert.deepEqual(await lineGeometry(canvas), molecule);
+  await page.mouse.up();
+  assert.deepEqual(await rectangle(), resized);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await rectangle(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await rectangle(), resized);
+  await canvas.press("Escape");
+  await canvas.press("f");
+  await screenshot(page, "frame-resized-past-canvas-edge.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "frame-resized-past-edge", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    (await rectangle()).slice(2).forEach((value, i) => near(value, resized[i + 2], 0.01));
+  }
+});
+
 test("draw a chain past the canvas edge and stop on release or capture loss", async t => {
   const { page, canvas, tool, point, countBonds } = await drawing(t, {
     viewport: { width: 700, height: 520 },
