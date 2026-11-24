@@ -2023,6 +2023,31 @@
       (is (<= -0.001 dx 1.158))
       (is (< (v/distance (get-in placed path) (get-in twice path)) 1e-8)))))
 
+(deftest a-direct-step-can-leave-two-intermediates-on-their-original-side
+  (doseq [side [-1 1]]
+    (let [positions {1 [40 90] 2 [145 (+ 90 (* side 52))]
+                     3 [245 (+ 90 (* side 52))] 4 [345 90]}
+          links [[1 2] [2 3] [3 4] [1 4]]
+          arrows (into {} (map-indexed (fn [i [a b]]
+                                         [(+ 10 i) {:kind :arrow :from (v/translate (positions a) [15 0])
+                                                    :to (v/translate (positions b) [-15 0])}])) links)
+          steps (mapv (fn [i [a b]] {:id (+ 20 i) :arrows [(+ 10 i)] :reactants [[a]] :products [[b]]}) (range) links)
+          steps (assoc-in steps [3 :above] [{:object 14}])
+          original (assoc m/blank :nodes (update-vals positions #(hash-map :pos % :elem :N))
+                          :objects (assoc arrows 14 {:kind :text :pos [175 69] :text "H₂, Pt"}) :schemes {25 steps})
+          arranged (layout/arrange-reaction original steps)
+          again (layout/arrange-reaction arranged steps)
+          column-y #(get-in arranged [:nodes % :pos 1])
+          shaft-y (get-in arranged [:objects 13 :from 1])]
+      (is (= (:schemes original) (:schemes arranged)))
+      (is (zero? (shaft-crossings arranged steps)))
+      (is (every? #(> (* side (- (column-y %) shaft-y)) 15) [2 3]))
+      (is (= (column-y 1) (column-y 4)))
+      (doseq [path (concat (for [id (keys positions)] [:nodes id :pos])
+                           (for [id (keys arrows) end [:from :to]] [:objects id end])
+                           [[:objects 14 :pos]])]
+        (is (< (v/distance (get-in arranged path) (get-in again path)) 1e-8))))))
+
 (deftest a-crossed-route-can-require-reordering-several-columns-together
   (let [positions (into {1 [0 0] 10 [500 0]}
                         (for [i (range 4) j (range 2)]

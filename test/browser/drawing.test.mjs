@@ -43842,6 +43842,87 @@ test("add a precursor to a linked route and reopen all its steps", async t => {
   }
 });
 
+test("arrange a direct reaction step past its alternate route through an intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[210, 250], [550, 410], [900, 250]];
+  await tool("Benzene");
+  await click(...sites[0]);
+  await tool("Ring");
+  for (const site of sites.slice(1)) await click(...site);
+  await countBonds(18);
+  await tool("Double bond");
+  await click(550, 379);
+  await tool("Arrow");
+  for (const [a, b] of [[0, 1], [1, 2], [0, 2]]) await drag(sites[a], sites[b]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(2).waitFor({ state: "attached" });
+  const midpoint = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...await midpoint(2));
+  const entry = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await entry.fill("H2, Pt");
+  await entry.press("Enter");
+  const caption = canvas.getByText("H2, Pt", { exact: true });
+  await caption.waitFor();
+
+  const save = format => saveChainFixture(page, tools, "arranged-reaction-bypass", format);
+  const identity = (await save("smiles")).buffer.toString();
+  assert.equal(identity.trim().split("\n").length, 3);
+  const original = (await saveChainFixture(page, tools, "before-arranged-reaction-bypass", "cdx")).buffer;
+  await tool("Select");
+  await page.mouse.click(...await midpoint(2));
+  const preview = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  const arrange = page.getByRole("button", { name: "Arrange reaction", exact: true });
+  await arrange.click();
+  await preview.waitFor();
+  const apply = preview.getByRole("button", { name: "Apply layout", exact: true });
+  assert.equal(await apply.isEnabled(), true, await preview.textContent());
+  const checkLayout = async () => {
+    const [[, top], [, , , bottom]] = await paintedRingBoxes(canvas, [[6, 12], [0, 6]], true);
+    const [[, directY], [, incomingY], [, outgoingY]] = await Promise.all([midpoint(2), midpoint(0), midpoint(1)]);
+    assert.ok(top > directY + 7, "The shortcut shaft passes over the intermediate");
+    assert.ok(bottom > directY, "The direct arrow still starts alongside the reactant");
+    assert.ok(incomingY > directY && outgoingY > directY, "Both intermediate steps stay in the other lane");
+    const box = await caption.boundingBox();
+    assert.ok(box.y + box.height < directY - 1, "The condition stays above its own shaft");
+  };
+  await checkLayout();
+  await screenshot(page, "arranged-reaction-bypass-preview.png");
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original);
+
+  await canvas.press("Shift+l");
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  await checkLayout();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkLayout();
+  const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
+  for (const file of exports) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    assert.equal(await shafts.count(), 3);
+    await checkLayout();
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+    const saved = file.name.endsWith(".cdxml") ? file : await saveChainFixture(page, tools, "reopened-reaction-bypass", "cdxml");
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const [first, second, direct] = [...xml.getElementsByTagName("step")];
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    assert.equal(direct.getAttribute("ReactionStepReactants"), first.getAttribute("ReactionStepReactants"));
+    assert.equal(direct.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepProducts"));
+    const label = direct.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok([...xml.getElementsByTagName("t")].some(text => text.getAttribute("id") === label && text.textContent === "H2, Pt"));
+  }
+});
+
 test("arrange crossed parallel branches into a readable fork and join", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[145, 335], [405, 185], [405, 485], [715, 485], [715, 185], [1040, 335]];

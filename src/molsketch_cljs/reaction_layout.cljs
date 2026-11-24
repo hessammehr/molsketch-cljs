@@ -260,12 +260,14 @@
         origin (arrange/bounds document (into #{} (mapcat (comp row-items rows)) (first columns)))]
     (assoc geometry :columns columns :origin origin)))
 
+(defn- column-height [rows ids gap]
+  (+ (reduce + (map (comp :height rows) ids)) (* gap (dec (count ids)))))
+
 (defn column-heights [rows ids center gap]
-  (let [total (+ (reduce + (map (comp :height rows) ids)) (* gap (dec (count ids))))]
-    (first (reduce (fn [[heights top] id]
-                     (let [height (:height (rows id))]
-                       [(assoc heights id (+ top (/ height 2))) (+ top height gap)]))
-                   [{} (- center (/ total 2))] ids))))
+  (first (reduce (fn [[heights top] id]
+                   (let [height (:height (rows id))]
+                     [(assoc heights id (+ top (/ height 2))) (+ top height gap)]))
+                 [{} (- center (/ (column-height rows ids gap) 2))] ids)))
 
 (defn arrow-ports [edges rows heights side opposite unit]
   (into {}
@@ -298,14 +300,23 @@
             (update document :objects merge (update-vals shafts #(m/transform-object % into-drawing)))
             conditions)))
 
-(defn- column-positions [{:keys [rows edges columns origin caption-height]} unit spacing]
+(defn- column-ranks [columns]
+  (into {} (for [[i ids] (map-indexed vector columns) id ids] [id i])))
+
+(defn- column-positions [{:keys [rows edges columns origin caption-height bypass]} unit spacing]
   (let [[left _ :as origin] origin
         center (second (arrange/center origin))
         lane-gap (* spacing (+ (* 2.5 unit) (* 3.5 caption-height)))
-        heights (apply merge (map #(column-heights rows % center lane-gap) columns))
+        bypass-gap (* spacing 1.5 (+ unit caption-height))
+        heights (into {} (for [[rank ids] (map-indexed vector columns)
+                               :let [offset (if (contains? (:ranks bypass) rank)
+                                              (* (:side bypass) (+ (/ (column-height rows ids lane-gap) 2) bypass-gap))
+                                              0)]
+                               entry (column-heights rows ids (+ center offset) lane-gap)]
+                           entry))
         from-y (arrow-ports edges rows heights :from :to unit)
         to-y (arrow-ports edges rows heights :to :from unit)
-        ranks (into {} (for [[i ids] (map-indexed vector columns) id ids] [id i]))
+        ranks (column-ranks columns)
         column-gap (fn [rank]
                      (reduce max (* 5 unit)
                              (for [[i {:keys [from to conditions]}] (map-indexed vector edges)
@@ -386,6 +397,20 @@
                      (improve columns) [true false])]
     (assoc geometry :columns (second best))))
 
+(defn- route-bypass [document {:keys [rows edges columns]}]
+  (let [ranks (column-ranks columns)
+        spans (for [{:keys [from to step]} edges
+                    :let [skipped (range (inc (ranks from)) (ranks to))]
+                    :when (seq skipped)]
+                [skipped (get-in document [:objects (first (:arrows step))])])]
+    (when (seq spans)
+      (let [lean (reduce + (for [[skipped {:keys [from to]}] spans
+                                 :let [[left right] (sort-by first [from to])
+                                       axis (v/normalize (v/displacement left right) 1)]
+                                 rank skipped id (columns rank) item (:elements (rows id))]
+                             (crossings/cross axis (v/displacement left (:center item)))))]
+        {:ranks (into #{} (mapcat first) spans) :side (if (neg? lean) -1 1)}))))
+
 (defn- cycle-directions [centres]
   (let [n (count centres)]
     (if (= n 2)
@@ -438,7 +463,7 @@
 (defn overlap? [gap [l1 t1 r1 b1] [l2 t2 r2 b2]]
   (and (< l1 (+ r2 gap)) (< l2 (+ r1 gap)) (< t1 (+ b2 gap)) (< t2 (+ b1 gap))))
 
-(defn route-clear? [document {:keys [rows edges cycle]} unit]
+(defn route-clear? [document {:keys [rows edges cycle separate-shafts?]} unit]
   (let [gap (* 0.22 unit)
         boxes (vec (for [row (concat (vals rows) (mapcat (comp vals :conditions) edges))
                          :when (seq (:elements row))]
@@ -447,7 +472,7 @@
     (and (not-any? true? (for [i (range (count boxes)) j (range (inc i) (count boxes))]
                            (overlap? gap (boxes i) (boxes j))))
          (not-any? (fn [box] (some #(overlap? gap box %) boxes)) (mapcat identity ink))
-         (or (nil? cycle)
+         (or (not (or cycle separate-shafts?))
              (not-any? true? (for [i (range (count ink)) j (range (inc i) (count ink))
                                    a (ink i) b (ink j)]
                                (overlap? gap a b)))))))
@@ -531,10 +556,15 @@
                                 (for [spacing spacings candidate (range attempts)] [spacing candidate])
                                 (assoc geometry :cycle true)))
           :else (let [columns (column-layout document geometry)
-                      ordered (fewer-crossings columns unit)]
-                  (try-spacing #(place-route document %1 unit %2)
-                               (for [layout (distinct [ordered columns]) spacing [1 1.25 1.6]] [layout spacing])
-                               geometry)))
+                      orderings #(distinct [(fewer-crossings % unit) %])
+                      place #(place-route document %1 unit %2)]
+                  (or (try-spacing place (for [layout (orderings columns) spacing [1 1.25 1.6]] [layout spacing]) geometry)
+                      (when-let [{:keys [side] :as bypass} (route-bypass document columns)]
+                        ;; A direct step can span an otherwise centred intermediate.
+                        ;; Move the skipped columns to either side of the spanning shaft.
+                        (let [layouts (mapcat #(orderings (assoc columns :bypass (assoc bypass :side %))) [side (- side)])]
+                          (try-spacing place (for [spacing spacings layout layouts] [layout spacing])
+                                       (assoc geometry :separate-shafts? true)))))))
         (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
 
 (defn sequence? [steps]

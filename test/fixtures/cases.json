@@ -1,4 +1,5 @@
 [
+  {"id":"arranged-reaction-bypass","cdxml":"transfer/arranged-reaction-bypass.cdxml","identity":"C1=CCCCC1.C1CCCCC1.c1ccccc1","covers":["a direct reaction arrow clears a shared intermediate on the alternate route","three filled arrowheads and an upright H₂ condition","all three editable reaction steps"]},
   {"id":"ring-resize-clear-fit","cdxml":"transfer/ring-resize-clear-fit.cdxml","identity":"C1CCCOCC1.CC","covers":["a filled seven-membered oxygen ring turned about the edited edge midpoint","equal bond lengths and clearance from a stationary bond"]},
   {"id":"fused-ring-resize-clear-fit","cdxml":"transfer/fused-ring-resize-clear-fit.cdxml","identity":"C1CCC2CCOCCC2C1.CC","covers":["a shorter six-edge arc keeps an expanding oxygen ring clear of a nearby bond","fixed fusion seam and neighbouring ring","two preserved pastel fills"]},
   {"id":"ring-resize-bond-crossing","cdxml":"transfer/ring-resize-bond-crossing.cdxml","identity":"C1CCCOCC1.CC","covers":["deliberate crossings retained after expanding a ring","crossing gaps on a seven-membered oxygen ring beside a stationary ethane bond","both chemical graphs survive the editable export"]},
