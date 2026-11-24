@@ -201,7 +201,8 @@
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message (case (get-in state [:alignment :mode])
                                         :stroke-style "Stroke match cancelled"
-                                        :text-size "Caption size match cancelled"
+                                        :text-size (if (get-in state [:alignment :includes-labels?])
+                                                     "Text size match cancelled" "Caption size match cancelled")
                                         "Alignment cancelled"))
     (:branch-edit state) (assoc :message (case (get-in state [:branch-edit :operation])
                                            :flip-alkene "Alkene flip cancelled"
@@ -1191,7 +1192,12 @@
                 (when (and (= :objects kind) (size-match-caption? (get-in document item))) id)))
         (m/expand-selection document items)))
 
-(defn caption-sample-size [document [kind id :as item]]
+(defn text-size-targets [document items]
+  (into (into #{} (map #(vector :objects %)) (caption-size-targets document items))
+        (comp (filter #(seq (drawing/atom-runs document %))) (map #(vector :nodes %)))
+        (m/selection-nodes document items)))
+
+(defn text-sample-size [document [kind id :as item]]
   (case kind
     :objects (let [caption (get-in document item)]
                (when (size-match-caption? caption)
@@ -1212,20 +1218,48 @@
                       (if condition (reaction-geometry/refit-caption document id sized condition) sized)))))))
           document ids))
 
-(defn- caption-sample-at [document point]
+(defn- match-label-size [document id size]
+  (let [node (get-in document [:nodes id])
+        {:keys [style runs]} (drawing/label-layout document id)
+        before (captions/body-size style runs)]
+    (if (and before (> (abs (- size before)) 1e-8))
+      (let [scaled (captions/scale-type {:style (:style node) :runs (:label-runs node)}
+                                        (:font-size style) (/ size before))]
+        (assoc-in document [:nodes id]
+                  (cond-> (assoc (dissoc node :label-pos :label-box) :style (:style scaled))
+                    (seq (:label-runs node)) (assoc :label-runs (:runs scaled)))))
+      document)))
+
+(defn match-text-size [document items size]
+  (let [{nodes :nodes objects :objects} (group-by first items)
+        labels (mapv second (sort nodes))
+        scaled (reduce #(match-label-size %1 %2 size) document labels)
+        changed (into #{} (filter #(not= (get-in document [:nodes %]) (get-in scaled [:nodes %]))) labels)
+        bonds (when (seq changed)
+                (for [[id bond] (:bonds document) :when (some changed (m/ends bond))] id))]
+    (when (some (fn [id]
+                  (and (nil? (drawing/bond-ink-box (drawing/bond scaled id)))
+                       (drawing/bond-ink-box (drawing/bond document id)))) bonds)
+      (throw (ex-info "The sampled size leaves no room for an attachment bond" {})))
+    (match-caption-size
+     (reaction-geometry/follow-edited-participants document
+       (reflow-annotations document scaled {:require-bond-clearance? true}))
+     (map second (sort objects)) size)))
+
+(defn- text-sample-at [document point]
   (let [[distance object] (selection/object-ink-hit document point 1e-8)
         object (when (zero? distance) object)
         label (first (for [[_ id] (sort (atom-label-hits document point))
                            :let [item [:nodes id]]
                            :when (and (or (nil? object) (not (drawing/object-above? document object item)))
-                                      (caption-sample-size document item))]
+                                      (text-sample-size document item))]
                        item))
         caption [:objects object]]
-    (or label (when (and object (caption-sample-size document caption)) caption))))
+    (or label (when (and object (text-sample-size document caption)) caption))))
 
-(defn- preview-caption-size [document selection captions [kind id :as sample]]
-  (let [size (caption-sample-size document sample)]
-    {:document (match-caption-size document captions size)
+(defn- preview-text-size [document selection items [kind id :as sample]]
+  (let [size (text-sample-size document sample)]
+    {:document (match-text-size document items size)
      :selection selection :text-size size
      :reference-box (case kind
                       :nodes (let [[a b] (:box (drawing/label-layout document id))] (into a b))
@@ -1240,13 +1274,13 @@
      :stroke-style? true}))
 
 (defn- preview-alignment [state point]
-  (let [{:keys [base selection mode target bond atom captions] :as draft} (:alignment state)
+  (let [{:keys [base selection mode target bond atom text-items] :as draft} (:alignment state)
         radius (pointer-radius (:view state))
         pointed (cond
                   (and bond (#{:horizontal :vertical} mode)) :axis
                   (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
                   (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
-                  (and captions point) (caption-sample-at base point)
+                  (and text-items point) (text-sample-at base point)
                   point (artwork-with-ring-interior
                          state point (hit base point radius (complement selection/painted-svg-outline))))]
     (if (= pointed target) state
@@ -1257,7 +1291,7 @@
                    (assoc draft :preview
                           (cond
                             (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
-                            captions (preview-caption-size base selection captions pointed)
+                            text-items (preview-text-size base selection text-items pointed)
                             bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
                             atom (arrange/atom-alignment base atom mode (second pointed))
                             :else (arrange/alignment base selection mode #{pointed})))
@@ -1275,10 +1309,12 @@
       (assoc :alignment {:base (document state) :atom atom :mode :y}
              :tool :select :hover nil :message nil)))
 
-(defn begin-caption-size-match [state]
-  (let [targets (caption-size-targets (document state) (:selection state))]
+(defn begin-text-size-match [state]
+  (let [targets (text-size-targets (document state) (:selection state))]
     (if (seq targets)
-      (-> state begin-alignment (update :alignment assoc :mode :text-size :captions targets))
+      (-> state begin-alignment
+          (update :alignment assoc :mode :text-size :text-items targets
+                  :includes-labels? (boolean (some #(= :nodes (first %)) targets))))
       state)))
 
 (defn set-alignment-mode [state mode]
@@ -1286,13 +1322,13 @@
       (preview-alignment (pointer-position state))))
 
 (defn place-alignment [state]
-  (let [{:keys [base preview bond atom mode]} (:alignment state)]
+  (let [{:keys [base preview bond atom mode includes-labels?]} (:alignment state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the edit again.")
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
                      :message (cond (= :stroke-style mode) "Bond stroke settings matched"
-                                    (= :text-size mode) "Caption size matched"
+                                    (= :text-size mode) (if includes-labels? "Text size matched" "Caption size matched")
                                     (= :length mode) "Molecule scaled to match bond length"
                                     bond "Molecule oriented"
                                     atom "Molecule aligned by atom"

@@ -290,6 +290,10 @@
        [:button {:type "button" :role "menuitem" :title "Enter"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-atom-labels)) true)}
         "Edit selected atoms…"])
+     (when (and atom? (editor/text-sample-size document target))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-text-size-match)) false)}
+        "Match text size…"])
      (when (and (< 1 (count selected-bonds)) (contains? selected-bonds (second target)))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-selected-bond-edit)) true)}
@@ -579,7 +583,7 @@
               (when (editor/size-match-caption? (get-in document target))
                 [:button {:type "button" :role "menuitem"
                           :on-click #(choose! session #{target}
-                                              (fn [] (swap! app-state editor/begin-caption-size-match)) false)}
+                                              (fn [] (swap! app-state editor/begin-text-size-match)) false)}
                  "Match caption size…"])
               (when (reaction-geometry/linked-caption document (second target))
                 [:button {:type "button" :role "menuitem"

@@ -375,7 +375,7 @@
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :arrow :side :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width :side]
-   "match-caption-size" [:items :sample]
+   "match-caption-size" [:items :sample] "match-text-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :properties :style :corner-radius] "set-shape" [:id :properties :style :corner-radius]
@@ -680,17 +680,21 @@
                                  (alternatives/update-title document definition caption)
                                  (reactions/replace-caption document object-id
                                    (if condition (reaction-geometry/refit-caption document object-id caption condition) caption))))))
-      "match-caption-size"
+      ("match-caption-size" "match-text-size")
       (let [sample (:sample command)
             _ (require! (and (vector? sample) (= 2 (count sample))) "Sample must be [kind, id]")
             [kind id] sample
-            kind (choice kind #{:nodes :objects} "caption size sample")
+            kind (choice kind #{:nodes :objects} "text size sample")
             id (reference context kind id)
-            size (editor/caption-sample-size document [kind id])
-            captions (editor/caption-size-targets document (targets context command))]
-        (require! (seq captions) "Select at least one caption")
+            size (editor/text-sample-size document [kind id])
+            items (targets context command)
+            captions? (= "match-caption-size" op)
+            items (if captions?
+                    (into #{} (map #(vector :objects %)) (editor/caption-size-targets document items))
+                    (editor/text-size-targets document items))]
+        (require! (seq items) (if captions? "Select at least one caption" "Select a printed atom label or caption"))
         (require! size "Sample must be a printed atom label or caption")
-        (assoc context :document (editor/match-caption-size document captions size)))
+        (assoc context :document (editor/match-text-size document items size)))
       ("math-formula" "set-math-formula")
       (let [editing? (= "set-math-formula" op)
             object-id (if editing? (reference context :objects id) (m/next-id document))

@@ -2864,18 +2864,21 @@
 
 (defn- edit-actions [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))
-        atoms? (seq (m/selection-nodes document (:selection state)))
+        selected-atoms (editor/selected-label-atoms state)
+        atoms? (seq selected-atoms)
+        printed-labels? (some #(seq (drawing/atom-runs document %)) selected-atoms)
         expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
     [:<>
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
-      (if (< 1 (count (editor/selected-label-atoms state)))
+      (if (< 1 (count selected-atoms))
         [menu-action session "Edit selected atoms…" #(swap! app-state editor/begin-atom-labels) {:dialog? true :title "Enter"}]
         [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
       (when (< 1 (count (editor/selected-bond-ids state)))
         [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-selected-bond-edit) {:dialog? true}])
-      (when (seq (editor/caption-size-targets document (:selection state)))
-        [menu-action session "Match caption size…" #(swap! app-state editor/begin-caption-size-match)])
+      (when (or printed-labels? (seq (editor/caption-size-targets document (:selection state))))
+        [menu-action session (if printed-labels? "Match text size…" "Match caption size…")
+         #(swap! app-state editor/begin-text-size-match)])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
@@ -3331,9 +3334,9 @@
        [tools-menu session state document compact?]
        [shortcuts-menu]])]])
 
-(defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview]}]
+(defn alignment-controls [{:keys [app-state svg-element] :as session} {:keys [mode bond atom preview includes-labels?]}]
   [:div.tool-controls {:role "group" :aria-label (cond (= mode :stroke-style) "Match bond stroke"
-                                                      (= mode :text-size) "Match caption size"
+                                                      (= mode :text-size) (if includes-labels? "Match text size" "Match caption size")
                                                       (= mode :length) "Match bond length"
                                                       bond "Orient by bond"
                                                       atom "Align by atom"

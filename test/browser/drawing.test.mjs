@@ -44797,6 +44797,111 @@ test("remove a saved arrow from its own reaction conditions at page fit", async 
   await checkRoles();
 });
 
+test("match atom labels and a condition to sampled type in one edit", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const sites = [[200, 315], [530, 315], [860, 315]];
+  for (const site of sites) {
+    await tool("Benzene");
+    await click(...site);
+  }
+  await tool("Bond");
+  await drag([164, 315], [146, 284]);
+  await drag([896, 315], [914, 284]);
+  await countBonds(20);
+  await tool("Oxygen (O)");
+  await click(146, 284);
+  await tool("Nitrogen (N)");
+  await click(914, 284);
+  const oxygen = canvas.locator("text").filter({ hasText: /^(OH|HO)$/ });
+  const nitrogen = canvas.locator("text").filter({ hasText: /^(NH2|H2N)$/ });
+  await oxygen.waitFor();
+  await nitrogen.waitFor();
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Text");
+  const midpoint = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...midpoint);
+  const place = async (name, text, size) => {
+    const dialog = page.getByRole("dialog", { name, exact: true });
+    await dialog.getByRole("textbox").fill(text);
+    if (size) {
+      await textSettings(dialog);
+      await dialog.getByLabel("Caption size in points").fill(String(size));
+    }
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  };
+  await place("Add reaction condition", "H2O", 8);
+  await click(530, 140);
+  await place("Place caption", "Sample", 14);
+  const sample = canvas.getByText("Sample", { exact: true });
+  const condition = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const groups = [oxygen, nitrogen, condition];
+  const type = item => item.locator("tspan").evaluateAll(runs => {
+    const sizes = [];
+    for (const run of runs) {
+      const size = Number(run.getAttribute("font-size"));
+      const previous = sizes.at(-1);
+      if (previous?.[1] === size) previous[0] += run.textContent;
+      else sizes.push([run.textContent, size]);
+    }
+    return sizes;
+  });
+  const styles = () => Promise.all(groups.map(type));
+  const before = await styles();
+  const expected = before.map((runs, i) => runs.map(([text, size]) => [text, +(size * 14 / (i < 2 ? 10 : 8)).toFixed(5)]));
+  await tool("Select");
+  await oxygen.click();
+  await oxygen.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Match text size…", exact: true }).click();
+  const reference = canvas.locator("[data-caption-size-reference]");
+  await sample.hover();
+  await reference.waitFor();
+  assert.deepEqual(await styles(), [expected[0], before[1], before[2]]);
+  await page.keyboard.press("Escape");
+  await reference.waitFor({ state: "detached" });
+  assert.deepEqual(await styles(), before);
+
+  await oxygen.click();
+  await nitrogen.click({ modifiers: ["Shift"] });
+  await condition.click({ modifiers: ["Shift"] });
+  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Match text size…", exact: true }).click();
+  await sample.hover();
+  await reference.waitFor();
+  assert.deepEqual(await styles(), expected);
+  const after = await lineGeometry(canvas);
+  await sample.click();
+  const status = page.getByRole("status");
+  await status.getByText("Text size matched", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), after);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await styles(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await styles(), expected);
+  await screenshot(page, "matched-text-size.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await saveChainFixture(page, tools, "matched-text-size", format));
+  for (const file of files) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(20);
+    assert.deepEqual(await styles(), expected);
+  }
+  const identity = (await saveChainFixture(page, tools, "matched-text-size", "smiles")).buffer.toString().trim();
+  assert.equal(identity, "Oc1ccccc1>>c1ccccc1\nc1ccccc1>>Nc1ccccc1");
+});
+
 test("match two reaction captions to sampled type without editing their text", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const sites = [[155, 320], [475, 320], [805, 320]];

@@ -60,9 +60,37 @@
     (is (= (dissoc document :objects) (dissoc (:document result) :objects)))
     (is (= (dissoc (:objects document) 5) (dissoc (get-in result [:document :objects]) 5)))
     (is (= result (agent/execute result command)))
-    (is (= (get-in document [:style :font-size] 10) (editor/caption-sample-size document [:nodes 2])))
+    (is (= (get-in document [:style :font-size] 10) (editor/text-sample-size document [:nodes 2])))
     (is (thrown-with-msg? js/Error #"Sample must be a printed atom label or caption"
           (agent/execute context (assoc command :sample ["nodes" 1]))))))
+
+(deftest match-text-size-scales-label-runs-and-keeps-the-attachment
+  (let [label {:elem :N :pos [14 0] :label-pos [10 3]
+               :label-runs [{:text "NH" :size 8 :face 2} {:text "2" :size 12 :face 32}]}
+        document (assoc m/blank
+                        :nodes {1 {:pos [0 0]} 2 label}
+                        :bonds {3 {:nodes #{1 2} :ends [1 2]}}
+                        :objects {4 {:kind :text :pos [0 30] :text "Water" :style {:font-size 8}}
+                                  5 {:kind :text :pos [0 40] :text "Sample" :style {:font-size 16}}})
+        selected #{[:bonds 3] [:objects 4]}
+        context {:document document :selection selected :ids {}}
+        result (agent/execute context {:op "match-text-size" :sample ["objects" 5]})
+        after (:document result)]
+    (is (= selected (:selection result)))
+    (is (= (:bonds document) (:bonds after)))
+    (is (= (:pos label) (get-in after [:nodes 2 :pos])))
+    (is (nil? (get-in after [:nodes 2 :label-pos])))
+    (is (= (dissoc (:nodes document) 2) (dissoc (:nodes after) 2)))
+    (is (= [{:text "NH" :size 16 :face 2} {:text "2" :size 24 :face 32}]
+           (get-in after [:nodes 2 :label-runs])))
+    (is (= [16 16] (mapv #(editor/text-sample-size after %) [[:nodes 2] [:objects 4]])))
+    (let [dense (-> document
+                    (assoc-in [:nodes 1] {:elem :O :pos [0 0] :label-alignment :left :hide-hydrogens? true})
+                    (assoc-in [:nodes 2] {:elem :N :pos [14 0] :label-alignment :right :hide-hydrogens? true})
+                    (assoc-in [:objects 5 :style :font-size] 70))]
+      (is (thrown-with-msg? js/Error #"leaves no room for an attachment bond"
+                            (agent/execute (assoc context :document dense)
+                                           {:op "match-text-size" :sample ["objects" 5]}))))))
 
 (deftest branch-rotation-protects-new-label-overlaps
   (let [document (assoc m/blank
