@@ -5870,7 +5870,8 @@ test("text opens at the drawing and selection follows the connected molecule", a
   await atom.waitFor();
   assert.ok(await atom.evaluate(input => input === document.activeElement));
   const atomBox = await atom.boundingBox();
-  near(atomBox.x, x, 8);
+  assert.ok(Math.min(Math.abs(atomBox.x - x), Math.abs(atomBox.x + atomBox.width - x)) <= 8,
+    "The atom field stays beside the anchor when it docks clear of the ring");
   assert.ok(atomBox.y < y && y < atomBox.y + atomBox.height);
   await atom.fill("O");
   await screenshot(page, "inline-atom.png");
@@ -6154,8 +6155,10 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   const original = lines.join("\n");
   await field.fill(original);
   const lastLine = canvas.getByText("Entry 20", { exact: true });
-  await lastLine.waitFor();
-  assert.equal(await lastLine.evaluate(line => getComputedStyle(line.closest("text")).opacity), "0");
+  const guide = canvas.locator("[data-caption-placement-preview]");
+  await guide.waitFor({ state: "attached" });
+  assert.equal(await lastLine.count(), 0);
+  assert.equal(await field.textContent(), original);
   await screenshot(page, "long-caption-preview.png");
 
   async function checkLayout() {
@@ -6178,7 +6181,11 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   await textSettings(dialog);
   const size = dialog.getByRole("spinbutton", { name: "Caption size in points" });
   await size.fill("12");
-  await canvas.locator('text[font-size="12"]').filter({ hasText: "Entry 20" }).waitFor();
+  await page.waitForFunction(() => {
+    const field = document.querySelector(".caption-input");
+    const scale = document.querySelector("[data-canvas-layer]").getScreenCTM().a;
+    return Math.abs(parseFloat(field.style.fontSize) - 12 * scale) < 0.01;
+  });
   const expandedHeight = (await field.boundingBox()).height;
   await page.setViewportSize({ width: 322, height: 462 });
   await page.waitForFunction(before => document.querySelector(".caption-input").clientHeight < before - 20, expandedHeight);
@@ -6192,7 +6199,8 @@ test("keep the controls and caret reachable when editing a long caption in a nar
   });
   await field.press("Shift+Enter");
   await page.keyboard.type("Last line");
-  await canvas.getByText("Last line", { exact: true }).waitFor();
+  await page.waitForFunction(expected => document.querySelector(".caption-input")?.textContent === expected,
+    original + "\nLast line");
   await page.waitForFunction(() => {
     const field = document.querySelector(".caption-input");
     const selection = document.getSelection();
@@ -6422,13 +6430,16 @@ test("edit a standalone caption beside linked reactions without covering their a
   await original.hover();
   await canvas.press("t");
   await field.waitFor();
+  assert.equal(await field.textContent(), "Workup");
+  assert.equal(await original.count(), 0, "Only the field should show the caption being edited");
   const atOriginal = await field.boundingBox();
   await textSettings(edit);
   await edit.getByRole("spinbutton", { name: "Caption size in points" }).waitFor();
   assert.deepEqual(await overlaps(panel), [], "caption settings should leave the reactions visible");
   assert.deepEqual(await field.boundingBox(), atOriginal, "opening settings should keep the editor in place");
   await field.fill(expected);
-  await changed.waitFor();
+  assert.equal(await field.textContent(), expected);
+  assert.equal(await changed.count(), 0);
   await screenshot(page, "caption-beside-reactions.png");
   assert.deepEqual(await overlaps(field), []);
   assert.deepEqual(await overlaps(panel), []);
@@ -6446,8 +6457,14 @@ test("edit a standalone caption beside linked reactions without covering their a
   await tools.locator('summary[aria-label="Tools"]').click();
   await tool("Fit drawing");
   await changed.hover();
+  await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
   await canvas.press("t");
   await field.waitFor();
+  const guide = canvas.locator("[data-caption-placement-preview]");
+  await guide.waitFor({ state: "attached" });
+  assert.equal(await changed.count(), 0);
+  assert.equal(await field.textContent(), expected);
+  assert.equal(await guide.getAttribute("stroke"), "#367d80");
   await textSettings(edit);
   await edit.getByRole("spinbutton", { name: "Caption size in points" }).waitFor();
   assert.deepEqual(await overlaps(field), [], "enlarged caption input should keep the reactions visible at page fit");
@@ -6866,7 +6883,8 @@ test("edit an imported variable-spacing caption at its painted baseline", async 
   await screenshot(page, "variable-caption-inline.png");
   await page.keyboard.type("!");
   const edited = canvas.getByText("yp!", { exact: true });
-  await edited.waitFor();
+  assert.equal(await field.textContent(), "Hg\nWg\nyp!\nAb");
+  assert.equal(await edited.count(), 0);
   await page.getByRole("dialog", { name: "Edit caption" }).getByRole("button", { name: "Apply", exact: true }).click();
   await field.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+z");
@@ -6891,7 +6909,7 @@ test("edit an imported variable-spacing caption at its painted baseline", async 
   await page.keyboard.press("Shift+Enter");
   await page.keyboard.type("After a blank row");
   assert.equal(await textBeforeCaret(), "Hg\nWg\nyp!\nAb\n\nAfter a blank row");
-  await canvas.getByText("After a blank row", { exact: true }).waitFor();
+  assert.equal(await canvas.getByText("After a blank row", { exact: true }).count(), 0);
   await page.keyboard.press("Escape");
   await field.waitFor({ state: "detached" });
   await canvas.getByText("After a blank row", { exact: true }).waitFor({ state: "detached" });
@@ -6944,14 +6962,19 @@ test("edit a soft-wrapped native caption without inserting hard line breaks", as
   assert.equal(await apply.isEnabled(), false);
   await width.fill("");
   await widthError.waitFor({ state: "detached" });
-  await changed.getByText(value, { exact: true }).waitFor();
-  assert.deepEqual(await changed.locator("tspan").allTextContents(), [value]);
+  const guide = canvas.locator("[data-caption-placement-preview]");
+  await guide.waitFor({ state: "attached" });
+  assert.equal(await changed.count(), 0);
+  const unwrappedWidth = Number(await guide.getAttribute("width"));
   await width.fill("120");
   const expected = ["Stir at room Temperature ", "overnight"];
-  await changed.getByText(expected[0].trim(), { exact: true }).waitFor();
-  assert.deepEqual(await changed.locator("tspan").allTextContents(), expected);
+  await page.waitForFunction(unwrapped =>
+    Number(document.querySelector("[data-caption-placement-preview]")?.getAttribute("width")) < unwrapped,
+    unwrappedWidth);
   await apply.click();
   await field.waitFor({ state: "detached" });
+  await changed.getByText(expected[0].trim(), { exact: true }).waitFor();
+  assert.deepEqual(await changed.locator("tspan").allTextContents(), expected);
   await canvas.press("ControlOrMeta+z");
   await changed.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
@@ -7063,6 +7086,17 @@ test("set caption line spacing in place and reopen the authored modes", async t 
   const mode = page.getByRole("combobox", { name: "Caption line spacing", exact: true });
   const fixed = page.getByRole("spinbutton", { name: "Caption line spacing in points" });
   const serifTitle = "Varied g";
+  const draftLineHeight = expected => page.waitForFunction(expected => {
+    const field = document.querySelector(".caption-input");
+    const scale = document.querySelector("[data-canvas-layer]").getScreenCTM().a;
+    const size = parseFloat(field?.style.lineHeight) / scale;
+    return Math.abs(size - expected) < 0.05;
+  }, expected);
+  const draftFontSize = expected => page.waitForFunction(expected => {
+    const span = document.querySelector(".caption-input [data-text-face]");
+    const scale = document.querySelector("[data-canvas-layer]").getScreenCTM().a;
+    return Math.abs(parseFloat(span?.style.fontSize) / scale - expected) < 0.05;
+  }, expected);
   const caption = title => canvas.locator("text").filter({ hasText: new RegExp(`^${title}WgypAb$`) });
   const gaps = title => caption(title).locator("tspan").evaluateAll(rows => {
     const ys = rows.map(row => Number(row.getAttribute("y")));
@@ -7095,16 +7129,17 @@ test("set caption line spacing in place and reopen the authored modes", async t 
   await mode.selectOption("fixed");
   assert.equal(await fixed.inputValue(), "21.6");
   await fixed.fill("19.35");
-  await check("Uniform", [19.35, 19.35, 19.35]);
+  await draftLineHeight(19.35);
   await fixed.fill("0");
   await page.getByRole("alert").filter({ hasText: "Enter line spacing" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Place", exact: true }).isEnabled(), false);
   await mode.selectOption("default");
-  await check("Uniform", [21.6, 21.6, 21.6]);
+  await draftLineHeight(21.6);
   await mode.selectOption("auto");
-  await check("Uniform", [19.26, 19.26, 19.26], 0.05);
+  await draftLineHeight(19.26);
   await field.press("ControlOrMeta+Enter");
   await field.waitFor({ state: "detached" });
+  await check("Uniform", [19.26, 19.26, 19.26], 0.05);
 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await click(478, 220);
@@ -7115,21 +7150,23 @@ test("set caption line spacing in place and reopen the authored modes", async t 
       { type: "text/html" }),
   })]));
   await field.press("ControlOrMeta+v");
-  await caption(serifTitle).getByText("yp", { exact: true }).waitFor().catch(async error => {
-    throw new Error(`Pasted caption: ${await field.textContent()} · drawn captions: ${await canvas.locator("text").allTextContents()}`, { cause: error });
-  });
-  assert.match(await caption(serifTitle).locator("tspan").first().getAttribute("font-family"), /^Times New Roman/);
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.textContent === "Varied g\nWg\nyp\nAb");
+  assert.match(await field.locator("span").first().evaluate(span => span.style.fontFamily), /Times New Roman/);
   await textSettings(page);
   const size = page.getByRole("spinbutton", { name: "Caption size in points" });
   assert.equal(await size.inputValue(), "18");
   await size.fill("19");
-  await caption(serifTitle).locator('tspan[font-size="19"]').first().waitFor();
+  await draftFontSize(19);
   await size.fill("18");
-  await caption(serifTitle).locator('tspan[font-size="18"]').first().waitFor();
+  await draftFontSize(18);
   await mode.selectOption("variable");
   await field.locator("span[data-text-face]").nth(3).waitFor();
-  const varied = await gaps(serifTitle);
-  assert.ok(varied[0] > varied[1] + 2 && varied[2] > varied[1] + 2);
+  const liveGaps = await field.locator("span[data-text-face]").evaluateAll(lines => {
+    const scale = document.querySelector("[data-canvas-layer]").getScreenCTM().a;
+    const tops = lines.map(line => line.getBoundingClientRect().top);
+    return tops.slice(1).map((top, i) => (top - tops[i]) / scale);
+  });
+  assert.ok(liveGaps[0] > liveGaps[1] + 2 && liveGaps[2] > liveGaps[1] + 2);
   await page.setViewportSize({ width: 322, height: 462 });
   await page.waitForFunction(() => {
     const tools = document.querySelector(".caption-tools");
@@ -7144,6 +7181,8 @@ test("set caption line spacing in place and reopen the authored modes", async t 
   await screenshot(page, "caption-spacing-narrow.png");
   await page.getByRole("button", { name: "Place", exact: true }).click();
   await field.waitFor({ state: "detached" });
+  await check(serifTitle, liveGaps, 0.05);
+  const varied = await gaps(serifTitle);
   await page.setViewportSize({ width: 1280, height: 850 });
 
   const line = caption(serifTitle).getByText("yp", { exact: true });
@@ -7152,7 +7191,7 @@ test("set caption line spacing in place and reopen the authored modes", async t 
   await textSettings(page);
   assert.equal(await mode.inputValue(), "variable");
   await mode.selectOption("auto");
-  await check(serifTitle, [20.7, 20.7, 20.7], 0.05);
+  await draftLineHeight(20.7);
   await page.keyboard.press("Escape");
   await check(serifTitle, varied);
   await line.hover();
@@ -7206,6 +7245,7 @@ test("edit a rotated ChemDraw caption in place and reopen the exported drawing",
   await page.keyboard.press("t");
   const caption = page.getByRole("textbox", { name: "Caption", exact: true });
   await caption.waitFor();
+  assert.equal(await before.count(), 0);
   assert.equal(await caption.evaluate(el => el.style.transform), "rotate(15deg)");
   const [entry, controls] = await Promise.all([
     caption.boundingBox(),
@@ -7928,10 +7968,12 @@ test("edit a repeated letter at the pointed caret and undo with its formatting",
   await page.waitForFunction(el => el.getAttribute("aria-pressed") === "true", await superButton.elementHandle());
   await field.press("ArrowRight");
   await field.press("x");
-  await canvas.locator("text").filter({ hasText: /^Ax$/ }).waitFor();
-  assert.equal(await normal.innerText(), "Ax");
+  await normal.filter({ hasText: /^Ax$/ }).waitFor();
+  const changed = canvas.locator("text").filter({ hasText: /^Ax$/ });
+  assert.equal(await changed.count(), 0);
   await field.press("Control+Enter");
   await field.waitFor({ state: "detached" });
+  await changed.waitFor();
   await canvas.press("Control+z");
   await artwork.waitFor();
   assert.equal(await artwork.locator("tspan").first().getAttribute("font-weight"), "bold");
@@ -42960,8 +43002,13 @@ test("show an imported shared condition once while editing at page fit", async t
   assert.equal(await changed.count(), 0);
 
   ({ dialog, entry } = await editCondition());
+  const formula = dialog.getByRole("button", { name: "Format chemical formulas", exact: true });
+  if (await formula.getAttribute("aria-pressed") === "true") await formula.click();
+  await entry.press("End");
+  await entry.press("Shift+Enter");
+  assert.ok((await entry.textContent()).includes("\n"));
   await entry.fill("Nitrogen atmosphere");
-  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
   await changed.waitFor();
   assert.equal(await changed.count(), 1);

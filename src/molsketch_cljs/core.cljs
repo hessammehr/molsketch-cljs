@@ -563,8 +563,8 @@
       (.focus input #js {:preventScroll true})
       (caption-input/select! input range))))
 
-(defn- caption-enter-applies? [{:keys [formula? condition]}]
-  (or formula? (some? condition)))
+(defn- caption-enter-applies? [{:keys [formula? condition-caption?]}]
+  (or formula? condition-caption?))
 
 (defn caption-key! [{:keys [app-state caption-element] :as session} ^js event]
   (when-not (.-isComposing (.-nativeEvent event))
@@ -1764,8 +1764,7 @@
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width rotated-caption
                                   avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?
-                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink
-                                  entry-replaces-caption?]}]
+                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
@@ -1841,11 +1840,9 @@
         clear-entry (when entry-clears-artwork?
                       (clear-inline-entry size [visible-left top-with-reserve] [visible-width visible-height]
                                           (or ink caption-box [screen-x screen-y screen-x screen-y])
-                                          obstacles (and entry-replaces-caption? (nil? ink))))
+                                          obstacles (and caption-box (nil? ink))))
         [visible-left visible-top] (or clear-entry [visible-left top-with-reserve])
         entry-box [visible-left visible-top (+ visible-left visible-width) (+ visible-top visible-height)]
-        caption-outside? (when caption-box
-                           (not (every? (partial picking/inside-box? entry-box) (v/box-corners caption-box))))
         controls (if clear-entry
                    (:controls (inline-control-position canvas-height visible-top visible-height nil
                                                        (dissoc control-options :reserve)))
@@ -1856,13 +1853,8 @@
                    (clear-inline-controls size controls [(min 330 control-width) control-height]
                      entry-box obstacles {:compact-widths compact-control-widths})
                    controls)]
-    {:clipped? (or (some? fit-width) (< width desired-width) (< height desired-height))
-     :fit-wrap? (some? fit-width)
-     :entry-relocated? (some? clear-entry)
-     :caption-outside-entry? caption-outside?
-     :show-caption-guide? (if (and entry-replaces-caption? caption-box)
-                            (not (v/boxes-intersect? entry-box caption-box))
-                            caption-outside?)
+    {:fit-wrap? (some? fit-width)
+     :show-caption-guide? (and caption-box (not (v/boxes-intersect? entry-box caption-box)))
      :text-style style
      :entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
@@ -2126,7 +2118,7 @@
     (when pending [:p {:role "status"} "Checking stereochemistry…"])
     (when error [:p.atom-error {:role "alert"} error])]])
 
-(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition condition-caption?
+(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition
                                           base id preview remove? settings?]}
                              compact?]
   (let [value (captions/text runs)
@@ -2162,7 +2154,6 @@
                                     :control-obstacles (inline-control-boxes base id)
                                     :compact-control-widths (when settings? [246 218 172 132 104])
                                     :entry-clears-artwork? true
-                                    :entry-replaces-caption? condition-caption?
                                     :caption-ink caption-ink
                                     :reserve-controls? true
                                     :wrap-to-view? true
@@ -2175,14 +2166,7 @@
                                     :text-zoom text-zoom :avoid-ink ink :caption positioned})]
     (assoc layout
            :value value :display-runs display-runs :run-size run-size :style (:text-style layout) :text-zoom text-zoom
-           :omit-caption (when condition-caption? id)
-           :editing-caption (when (and (not condition-caption?)
-                                       (or compact?
-                                           (and (:clipped? layout)
-                                                (not (or rescaled? rotated-caption (:entry-relocated? layout))))))
-                              id)
-           :caption-placement (when (and (not remove?) (not (str/blank? value))
-                                         (or condition-caption? (and compact? (:caption-outside-entry? layout))))
+           :caption-placement (when (and (not remove?) (not (str/blank? value)))
                                 caption-ink))))
 
 (defn caption-editor [{:keys [app-state caption-element] :as session}
@@ -4167,8 +4151,7 @@
                (when (or ring-document fill-document existing-bond-preview) document))
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :omit-label (when (:preview condensation) (:id condensation))
-                                      :editing-caption (:editing-caption caption-input)
-                                      :omit-caption (:omit-caption caption-input)
+                                      :omit-caption (:id caption-draft)
                                       :preview-bond (:bond existing-bond-preview)}]
           (when-let [[[left top] [right bottom]] (:caption-placement caption-input)]
             [:rect {:x left :y top :width (- right left) :height (- bottom top)
