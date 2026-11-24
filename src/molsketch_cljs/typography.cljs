@@ -183,11 +183,14 @@
                               (let [attachment-index (+ index (if right? (dec (count element)) 0))
                                     character (subs (:text run) attachment-index (inc attachment-index))
                                     element-metrics (measure-run style (assoc run :text (subs element 0 1)))
-                                    character-width (:width (measure-run style (assoc run :text character)))
+                                    {character-width :width [[left _] [right _]] :box}
+                                    (measure-run style (assoc run :text character))
                                     prefix (subs (:text run) 0 (inc attachment-index))
                                     width (:width (measure-run style (assoc run :text prefix)))]
                                 {:x (+ x width (/ character-width -2)) :y y
                                  :glyph-start (+ x width (- character-width))
+                                 :side-bearing (when left (/ (- character-width (- right left)) 2))
+                                 :run run
                                  :ascent (- (get-in element-metrics [:box 0 1] 0))}))))) (:runs layout))]
     (or ((if right? last first) matches)
         {:x (/ (:width layout) 2) :y 0 :ascent (* 0.72 (:font-size style))})))

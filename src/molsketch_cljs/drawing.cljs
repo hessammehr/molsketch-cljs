@@ -211,6 +211,21 @@
   (when-let [text (abbreviations/outward-label (:label node) (:abbreviation node))]
     (formula-in-style runs text)))
 
+(defn- isolated-label-position [node style {:keys [side-bearing run]} right? default-pos position]
+  (when (and side-bearing (#{"Helvetica" "Arial" "Times New Roman"} (:family (typography/font style run))))
+    (let [[x y] default-pos
+          baseline (+ (second (:pos node)) (/ (typography/cap-height style run) 2))
+          cached (:label-pos node)]
+      ;; The saved origin follows the attachment character's advance. Native
+      ;; vector ink uses its visible width and the font's cap-height baseline.
+      (when (or (nil? cached)
+                (and (:cdx-path node) (:label-box node)
+                     (< (abs (- (first cached) x)) 0.016)
+                     (or (not= position cached)
+                         (< (abs (- (second cached) y)) 0.016)
+                         (< (abs (- (second cached) baseline)) 0.016))))
+        [(+ x (* (if right? -1 1) side-bearing)) baseline]))))
+
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         centered? (and (nil? (:label-pos node))
@@ -262,15 +277,23 @@
                             (or (:isotope node) (not (zero? (:charge node 0))) (= 2 (:radical node))))
         cached (:label-pos node)
         native-stack? (and stacked cached (automatic-stack-cache? node stacked alignment default-pos))
-        pos (cond native-stack? [(first cached) (second default-pos)]
-                  inline-script? (inline-script-position node s layout anchor default-pos)
-                  :else (or cached default-pos))
+        native-pos (cond native-stack? [(first cached) (second default-pos)]
+                         inline-script? (inline-script-position node s layout anchor default-pos)
+                         :else (or cached default-pos))
+        isolated-pos (when (and (#{:left :right} alignment) (#{"start" "end"} anchor)
+                                (= 1 (count (:line-widths layout)))
+                                (not-any? node [:abbreviation :mol-alias :element-list :label-alignment])
+                                (empty? (m/neighbours document id)))
+                       (isolated-label-position node s attachment right? default-pos native-pos))
+        pos (or isolated-pos native-pos)
         ink (typography/placed-bounds layout anchor pos)
-        native-box (or (:label-box node) ink [[x y] [x y]])]
+        native-box (or (:label-box node)
+                       (if isolated-pos (typography/placed-bounds layout anchor native-pos) ink)
+                       [[x y] [x y]])]
     {:runs runs :pos pos :anchor anchor :alignment alignment :style s
      ;; Native formula boxes can include extra leading above their scripts.
-     :box (if (or stacked measured-scripts?) (or ink native-box) native-box)
-     :native-box native-box}))
+     :box (if (or isolated-pos stacked measured-scripts?) (or ink native-box) native-box)
+     :native-pos native-pos :native-box native-box}))
 
 (defonce ^:private label-layout-cache (js/WeakMap.))
 

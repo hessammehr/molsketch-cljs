@@ -7950,10 +7950,15 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
     await formula.waitFor({ state: "detached" });
   };
   const inspectRuns = label => label.locator("tspan").evaluateAll(runs => runs.map(run =>
-    [run.textContent, Number(run.getAttribute("y")), Number(run.getAttribute("font-size"))]));
+    [run.textContent, Number(run.getAttribute("y")), Number(run.getAttribute("font-size")), Number(run.getAttribute("x"))]));
 
   await tool("Oxygen (O)");
-  await click(310, 270);
+  const cursor = await point([310, 270]);
+  const [atomX, atomY] = await canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const local = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM().inverse());
+    return [local.x, local.y];
+  }, cursor);
+  await page.mouse.click(...cursor);
   await water.waitFor();
   await tool("Nitrogen (N)");
   for (const x of [590, 800]) await click(x, 270);
@@ -7963,6 +7968,9 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
   await isotope.waitFor();
   const runs = await inspectRuns(water.first());
   assert.deepEqual(runs.map(([text]) => text), ["H", "2", "O"]);
+  // Independent ChemDraw SVG for the isolated water control, relative to the oxygen atom.
+  near(runs[0][3] - atomX, -15.675, 0.01);
+  near(runs[0][1] - atomY, 3.58643, 0.01);
   assert.equal(runs[0][1], runs[2][1]);
   assert.ok(runs[1][1] > runs[0][1] && runs[1][2] < runs[0][2]);
   const marked = await inspectRuns(isotope);

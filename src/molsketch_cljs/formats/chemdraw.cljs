@@ -1064,10 +1064,10 @@
                                            0x400 [0 0])
                                     (merge (node-properties document resources id node) (ordered-stereo-properties document id)))
    :children (let [runs (native-label-runs document id)
-                   {:keys [pos native-box anchor alignment]} (drawing/label-layout document id)]
+                   {:keys [native-pos native-box anchor alignment]} (drawing/label-layout document id)]
                (if (seq runs)
                  [{:tag 0x8006 :id 0
-                   :properties {0x700 (styled-string document resources node runs) 0x200 (cdx/point pos)
+                   :properties {0x700 (styled-string document resources node runs) 0x200 (cdx/point native-pos)
                                 0x204 (vec (mapcat cdx/point native-box))
                                 0x701 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)
                                 0x823 (cdx/bytes (get {"end" -1 "middle" 1} anchor 0) 1)

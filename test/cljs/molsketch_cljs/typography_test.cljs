@@ -65,27 +65,50 @@
     (is (every? #(< (abs %) 0.001)
                 (map - (flatten (relative drawn)) (flatten (relative native)))))))
 
-(deftest atom-scripts-match-relative-positions-in-the-native-vector
-  (let [document (native/read (fs/readFileSync "test/fixtures/transfer/isolated-formulas.molsketch" "utf8"))
+(deftest isolated-formulas-match-absolute-positions-in-the-native-vector
+  (let [authored (native/read (fs/readFileSync "test/fixtures/transfer/isolated-formulas.molsketch" "utf8"))
+        imported (cdxml/read (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8"))
+        binary (-> authored chemdraw/write-binary cdx/read chemdraw/read)
+        editable-xml (-> authored cdxml/write cdxml/read)
         svg (xml/parse (fs/readFileSync "test/fixtures/native/isolated-formulas.svg" "utf8"))
         texts (filter #(= "text" (:name %)) (:children (xml/element-tree (.-documentElement svg))))
         native-runs (map native-svg-text texts)
-        ids (sort (keys (:nodes document)))]
-    (reduce (fn [remaining id]
-              (let [{:keys [style runs]} (drawing/label-layout document id)
-                    actual (map #(assoc % :text (get-in % [:run :text])) (:runs (typography/layout style runs)))
-                    length (last (text-offsets actual))
-                    [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
-                    at-offset (zipmap (text-offsets actual) actual)
-                    coordinates #(vector (- (:x %1) (:x %2)) (- (:y %1) (:y %2)) (:size %1))]
-                (is (= (apply str (map :text target)) (apply str (map :text actual))) (str "Atom " id))
-                (doseq [[run offset] (map vector target (text-offsets target))]
-                  (is (every? #(< (abs %) 0.002)
-                              (map - (coordinates run (first target))
-                                   (coordinates (at-offset offset) (first actual))))
-                      (str "Atom " id ", run at " offset)))
-                remainder))
-            native-runs ids)))
+        ids (sort (keys (:nodes authored)))
+        ;; The unchanged, centred 8pt caption registers the SVG to the page
+        ;; independently of the atom-label positions under test.
+        witness (first (filter #(and (= "C" (:text %)) (= 8 (:size %))) native-runs))
+        caption (first (filter #(= "C" (:text %)) (vals (:objects authored))))
+        note (typography/layout (drawing/style authored caption) (captions/runs caption))
+        [cx cy] (:pos caption)
+        shift-x (- (:x witness) (+ cx (typography/anchor-offset note (:text-anchor caption) 0)))
+        shift-y (- (:y witness) cy)]
+    (doseq [[source document] [[:authored authored] [:native imported] [:cdx binary] [:cdxml editable-xml]]]
+      (reduce (fn [remaining id]
+                (let [{:keys [style runs pos anchor]} (drawing/label-layout document id)
+                      layout (typography/layout style runs)
+                      actual (for [{:keys [x y size line run]} (:runs layout)]
+                               {:text (:text run) :size size
+                                :x (+ (first pos) x (typography/anchor-offset layout anchor line) shift-x)
+                                :y (+ (second pos) y shift-y)})
+                      electron? (some #(= :electron (:symbol %)) (get-in document [:nodes id :chemical-symbols]))
+                      length (cond-> (last (text-offsets actual)) electron? inc)
+                      [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
+                      target (if electron? (butlast target) target)
+                      at-offset (zipmap (text-offsets actual) actual)
+                      coordinates (juxt :x :y :size)]
+                  (is (= (apply str (map :text target)) (apply str (map :text actual))) (str source " atom " id))
+                  (doseq [[run offset] (map vector target (text-offsets target))]
+                    (let [[dx dy ds :as error] (map - (coordinates run) (coordinates (at-offset offset)))]
+                      (is (and (< (abs dx) 0.008) (< (abs dy) 0.002) (zero? ds))
+                          (str source " atom " id ", run at " offset ", error " error))))
+                  remainder))
+              native-runs ids))
+    (let [id 27
+          pos (v/translate (get-in imported [:nodes id :label-pos]) [2 -2])
+          manual (assoc-in imported [:nodes id :label-pos] pos)]
+      (is (= pos (:pos (drawing/label-layout manual id)))))
+    (is (= 2 (get-in binary [:nodes 35 :radical])))
+    (is (= [:electron] (mapv :symbol (drawing/atom-symbols binary 35))))))
 
 (deftest inline-script-baselines-match-the-rendered-native-artwork
   (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
