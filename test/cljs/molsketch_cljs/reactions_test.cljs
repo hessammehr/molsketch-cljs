@@ -492,6 +492,33 @@
       (let [next (arrange/translate restored move [0 -10])]
         (is (not= (get-in restored [:objects 7 :to]) (get-in next [:objects 7 :to])))))))
 
+(deftest only-automatic-wrap-widths-reflow-with-following-arrows
+  (let [arrow {:kind :arrow :from [171.2 100] :to [207.8 100]}
+        panel (fn [from to] (assoc (shapes/from-corners :rectangle from to) :filled? true))
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [150 100]} 2 {:pos [164 100]}
+                                3 {:pos [215 100]} 4 {:pos [229 100]}}
+                        :objects {7 arrow 9 (panel [141 103] [169 193])
+                                  10 (panel [210 103] [238 193])})
+                 (connected 5 [[1 2] [3 4]]))
+        text (geometry/place-condition base 7 :below {:kind :text :text "Room temp." :text-anchor "middle"} nil)
+        [document] (reactions/save-scheme (assoc-in base [:objects 8] text) nil
+                                         [{:reactants [[1 2]] :products [[3 4]] :arrows [7]
+                                           :follow-participants? true :below [{:object 8}]}])
+        fixed (arrange/wrap-caption document #{[:objects 8]} (:wrap-width text))
+        moved #(arrange/translate % #{[:nodes 1] [:nodes 2]} [-160 0] {:snap-reaction-angle? true})
+        automatic (moved document)
+        authored (moved fixed)
+        condition #(get-in % [:objects 8])]
+    (is (true? (:auto-wrap? text)))
+    (is (not= arrow (get-in automatic [:objects 7])))
+    (is (= (get-in authored [:objects 7]) (get-in automatic [:objects 7])))
+    (is (= (:schemes document) (:schemes automatic) (:schemes authored)))
+    (is (nil? (:wrap-width (condition automatic))))
+    (is (= (:wrap-width text) (:wrap-width (condition authored))))
+    (is (nil? (:auto-wrap? (condition authored))))
+    (is (= (second (:pos text)) (second (:pos (condition automatic)))))))
+
 (deftest a-draft-arrow-keeps-its-free-tip-when-a-neighbouring-ray-fits
   (let [frame (shapes/from-corners :rectangle [54.4 5.2] [58 9.6])
         document (assoc-in m/blank [:objects 7] frame)

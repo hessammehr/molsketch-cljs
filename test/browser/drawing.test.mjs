@@ -38681,6 +38681,103 @@ test("reflow an automatic condition wrap when moving to a clear side", async t =
   }
 });
 
+test("reflow a condition as a snapped reaction follows a dragged participant", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "follow-condition", format);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]:not([data-shape])');
+  const caption = canvas.locator("text").filter({ hasText: /^Room\s+temp\.$/ });
+  const lines = () => caption.evaluate(text =>
+    new Set([...text.querySelectorAll("tspan")].map(span => span.getAttribute("y"))).size);
+  const midpoint = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+
+  for (const [name, x] of [["Benzene", 475], ["Ring", 675], ["5-ring", 1025]]) {
+    await tool(name);
+    await click(x, 300);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([475, 300], [675, 300]);
+  await drag([675, 300], [1025, 300]);
+  const second = await shafts.nth(1).getAttribute("d");
+  for (const [left, right] of [[-121, -51], [51, 121]]) {
+    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+    await tool("Rectangle");
+    const [x, y] = await midpoint();
+    const pane = await canvas.boundingBox();
+    await drag([x + left - pane.x, y + 10 - pane.y], [x + right - pane.x, y + 232 - pane.y]);
+    await tool("Select");
+    const corner = await canvas.locator("[data-shape]").last().evaluate(shape => {
+      const p = shape.getPointAtLength(0).matrixTransform(shape.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...corner, { button: "right" });
+    await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  }
+  await page.mouse.click(...await midpoint());
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await textSettings(dialog);
+  await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
+  await entry.fill("Room temp.");
+  await entry.press("Enter");
+  await caption.waitFor();
+  assert.equal(await lines(), 2);
+  const before = (await save("cdx")).buffer;
+  const smiles = (await save("smiles")).buffer.toString();
+  const crowdedShaft = await shafts.first().getAttribute("d");
+  const crowded = await caption.boundingBox();
+
+  await tool("Select");
+  const [left, open] = [[439, 300], [39, 300]];
+  await page.mouse.dblclick(...await point(left));
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(...await point(left));
+  await page.mouse.down();
+  await page.mouse.move(...await point(open), { steps: 8 });
+  await page.waitForFunction(path => {
+    const shaft = document.querySelector('svg.canvas path[fill="none"][stroke-width]:not([data-shape])');
+    return shaft?.getAttribute("d") !== path && shaft.getTotalLength() > 170;
+  }, crowdedShaft);
+  await screenshot(page, "follow-condition-clear.png");
+  assert.equal(await lines(), 1, "The caption reflows as the reaction enters open space");
+  const clear = await caption.boundingBox();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual((await save("cdx")).buffer, before);
+
+  await page.mouse.dblclick(...await point(left));
+  await drag(left, open);
+  assert.equal(await lines(), 1);
+  assert.deepEqual(await caption.boundingBox(), clear);
+  await drag(open, left);
+  assert.equal(await lines(), 2, "Returning to a narrow gap wraps the caption close to the shaft");
+  const returned = await caption.boundingBox();
+  assert.ok(Math.abs(returned.y - crowded.y) < 5);
+  assert.equal(await shafts.nth(1).getAttribute("d"), second);
+  await screenshot(page, "follow-condition-crowded.png");
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(() => document.querySelector('svg.canvas text').querySelectorAll("tspan").length === 1);
+  assert.deepEqual(await caption.boundingBox(), clear);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(() => document.querySelector('svg.canvas text').querySelectorAll("tspan").length === 2);
+  assert.deepEqual(await caption.boundingBox(), returned);
+  assert.equal((await save("smiles")).buffer.toString(), smiles);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption.waitFor();
+    assert.equal(await lines(), 2);
+    assert.equal((await save("smiles")).buffer.toString(), smiles);
+  }
+});
+
 test("keep a reaction condition near its baseline when its editor needs extra clearance", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const field = name => page.getByRole("textbox", { name, exact: true });

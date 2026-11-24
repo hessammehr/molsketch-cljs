@@ -381,7 +381,8 @@
 (defn- wrapped-condition [before after style caption position max-gap]
   (let [{:keys [frame side obstacles]} after
         width (js/Math.floor (:length frame))]
-    (when (and (captions/wrap-width? width) (not (or (:wrap-width caption) (:wrap-breaks caption))))
+    (when (and (captions/wrap-width? width)
+               (not (or (:wrap-width caption) (:wrap-breaks caption) (re-find #"[\r\n]" (:text caption "")))))
       (let [runs (captions/runs caption)
             options (for [width (distinct (map #(max 1 (js/Math.floor (* width %))) [1 0.9 0.8 0.7 0.6]))
                           :let [wrapped (assoc (captions/with-wrap-width caption width) :auto-wrap? true)
@@ -904,6 +905,35 @@
               changed rows)
       changed)))
 
+(defn- caption-on-row [style {:keys [frame side box] :as row} caption]
+  (let [ink (caption-box style caption (:pos caption))
+        along (v/inner-product (:axis frame) (v/displacement (v/box-center ink) (v/box-center box)))
+        gap (- (caption-shaft-gap row [0 0]) (caption-shaft-gap (assoc row :box ink) [0 0]))
+        offset (v/translate (v/scale (:axis frame) along) (v/scale (:normal frame) (* side gap)))]
+    (update caption :pos v/translate offset)))
+
+(defn- fit-followed-caption [before {:keys [frame side obstacles] :as after} style caption]
+  (let [gap (condition-gap style)
+        unit (:bond-length style)
+        offset (avoid-added-overlap before after gap)
+        position (partial caption-on-row style after)
+        natural (captions/release-auto-wrap caption)
+        expanded (when (:auto-wrap? caption) (position natural))
+        ink (or (when expanded (caption-box style expanded (:pos expanded))) (:box after))
+        row (assoc after :box ink)
+        clearance #(condition-offset frame side obstacles ink (v/box-center ink) %)
+        near-edge (caption-shaft-gap after [0 0])]
+    (or (when expanded
+          (let [outward (clearance (max 0 (min gap near-edge)))
+                adjusted (if (< (v/len-squared outward) 1e-16) outward
+                             (compact-caption-offset after row style outward))]
+            (when (<= (caption-shaft-gap row adjusted) (+ near-edge (* 0.25 unit)))
+              (update expanded :pos v/translate adjusted))))
+        (when (and offset (not (or (:wrap-width natural) (:wrap-breaks natural)))
+                   (> (caption-shaft-gap after offset) (* 2 unit)))
+          (close-condition row style natural position (if expanded (clearance gap) offset)))
+        (cond-> caption offset (update :pos v/translate offset)))))
+
 (defn- follow-step-arrow [before document id updated rows]
   (let [original (get-in before [:objects id])
         rows (keep #(not-empty (into #{} (filter (partial get-in document)) %)) rows)
@@ -925,14 +955,16 @@
                    (let [item [:objects caption]
                          box (drawing/bounds document [] [caption])
                          old (old-boxes caption)
+                         entry (get-in document item)
+                         style (drawing/style document entry)
                          layout (fn [frame box obstacles]
                                   {:frame frame :box box :obstacles obstacles
                                    :side (:side (projected-box frame box))})
-                         gap (condition-gap (drawing/style document (get-in document item)))
-                         offset (avoid-added-overlap (layout old-frame old previous) (layout frame box current) gap)
-                         document (cond-> document offset (update-in (conj item :pos) v/translate offset))]
-                     {:document document :previous (conj previous {:box old})
-                      :current (conj current {:box (if offset (drawing/bounds document [] [caption]) box)})}))
+                         fitted (fit-followed-caption (layout old-frame old previous) (layout frame box current) style entry)
+                         changed? (not= entry fitted)]
+                     {:document (cond-> document changed? (assoc-in item fitted))
+                      :previous (conj previous {:box old})
+                      :current (conj current {:box (if changed? (caption-box style fitted (:pos fitted)) box)})}))
                  {:document moved
                   :previous (vec (condition-obstacles before excluded))
                   :current (vec (condition-obstacles moved excluded))}
