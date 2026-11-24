@@ -826,6 +826,9 @@
           true))
       (= lower "g") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
+      (and (= lower "t") (not (or (.-altKey event) (.-shiftKey event)))
+           (reaction-edit/caption-target draft))
+      (do (when-not (.-repeat event) (swap! app-state editor/begin-reaction-caption)) true)
       (= lower "m") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change
                                 (if (.-shiftKey event) reaction-edit/suggest-all-maps reaction-edit/suggest-maps))) true)
@@ -2198,7 +2201,9 @@
                                     :reserve-controls? true
                                     :wrap-to-view? true
                                     :wrapped-ink (when condition
-                                                   (delay (let [step (get-in base (:step condition))]
+                                                   (delay (let [step (if-let [reaction (:reaction-edit state)]
+                                                                      (reaction-edit/current-step reaction)
+                                                                      (get-in base (:step condition)))]
                                                             (mapv vec (partition 2
                                                               (drawing/bounds base (distinct (m/step-atoms step))
                                                                               (remove #{id} (m/step-objects step))))))))
@@ -4106,6 +4111,7 @@
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :copy! (partial copy-reaction! session)
+         :caption! #(swap! app-state editor/begin-reaction-caption)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        placement
        [:section.reaction-panel {:aria-label (case operation

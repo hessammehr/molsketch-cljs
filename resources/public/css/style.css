@@ -340,8 +340,12 @@
 :where(.molsketch-editor) .reaction-scheme .reaction-roles button:not(.active) { color: var(--role-colour); }
 :where(.molsketch-editor) .reaction-scheme .scheme-apply { background: #345e5c; color: white; border-color: #345e5c; padding-inline: 6px; }
 :where(.molsketch-editor) .reaction-scheme .scheme-apply:hover:enabled { background: #284d4b; }
-@container (max-width: 335px) {
+@container (max-width: 400px) {
   :where(.molsketch-editor) .reaction-scheme .scheme-apply span { display: none; }
+}
+@container (max-width: 335px) {
+  :where(.molsketch-editor) .reaction-scheme .reaction-actions { gap: 1px; }
+  :where(.molsketch-editor) .reaction-scheme .reaction-actions select { width: 72px; }
 }
 :where(.molsketch-editor) .spacing-gap { display: flex; align-items: center; gap: 7px; }
 :where(.molsketch-editor) .spacing-gap input { font: inherit; width: 6em; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }

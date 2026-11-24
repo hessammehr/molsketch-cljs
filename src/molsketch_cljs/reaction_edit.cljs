@@ -1,5 +1,5 @@
 (ns molsketch-cljs.reaction-edit
-  "Draft operations for editing a reaction scheme by picking existing artwork."
+  "Draft operations for assigning reaction roles and placing conditions."
   (:require [clojure.set :as set]
             [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.drawing :as drawing]
@@ -14,8 +14,8 @@
 
 (defn current-step [{:keys [steps active]}] (get steps active))
 
-(defn preview-artwork [{:keys [base direction-preview]}]
-  (or direction-preview base))
+(defn preview-artwork [{:keys [base direction-preview caption-artwork]}]
+  (or direction-preview caption-artwork base))
 
 (def ^:private opposite-role {:reactants :products :products :reactants :above :below :below :above})
 
@@ -115,7 +115,7 @@
 (defn reversible-route? [{:keys [steps]}]
   (or (next steps) (next (:arrows (first steps)))))
 
-(defn reverse-route [{:keys [base steps active reversed-arrows] :as draft}]
+(defn reverse-route [{:keys [base steps active reversed-arrows caption-artwork] :as draft}]
   (let [arrows (into #{} (mapcat :arrows) steps)
         step-ids (into #{} (keep :id) steps)
         external-arrows (into #{} (comp (remove (comp step-ids :id)) (mapcat :arrows))
@@ -126,7 +126,8 @@
       :else
       (try
         (let [reversed (reduce (fn [ids id] (if (ids id) (disj ids id) (conj ids id))) (or reversed-arrows #{}) arrows)
-              preview (when (seq reversed) (reduce geometry/reverse-arrow base (sort reversed)))]
+              preview (when (seq reversed)
+                        (reduce geometry/reverse-arrow (or caption-artwork base) (sort reversed)))]
           (-> draft
               (assoc :steps (mapv reactions/reverse-step (rseq steps)) :active (- (dec (count steps)) active)
                      :reversed-arrows reversed :direction-preview preview
@@ -161,6 +162,26 @@
     (-> step (update role toggle-entry same? value) (update opposite #(into [] (remove same?) %)))))
 
 (defn update-step [draft f & args] (apply update-in draft [:steps (:active draft)] f args))
+
+(defn caption-target [{:keys [role] :as draft}]
+  (let [[arrow & others] (:arrows (current-step draft))]
+    (when (and (not= :new-step role) arrow (empty? others)
+               (geometry/condition-target (preview-artwork draft) arrow))
+      {:arrow arrow :side (if (= role :below) :below :above)})))
+
+(defn add-caption [{:keys [base caption-artwork direction-preview layout-preview] :as draft}
+                   id {:keys [arrow side]} caption]
+  (let [path [:objects id]
+        caption (if layout-preview
+                  (geometry/place-condition (preview-artwork draft) arrow side caption id)
+                  caption)
+        draft (-> draft
+                  (assoc :caption-artwork (assoc-in (or caption-artwork base) path caption))
+                  (update-step update side (fnil conj []) {:object id})
+                  (assoc :suggestion "Condition placed · Apply scheme to keep it")
+                  (dissoc :error))]
+    (cond-> draft
+      direction-preview (assoc :direction-preview (assoc-in direction-preview path caption)))))
 
 (defn mappable? [step]
   (and (seq (:reactants step)) (seq (:products step))))
@@ -399,7 +420,7 @@
       :else (apply-map draft (preview-map draft map-start atom)))))
 
 (defn pick [{:keys [base role active steps] :as draft} [kind id]]
-  (let [object (when (= kind :objects) (get-in base [:objects id]))
+  (let [object (when (= kind :objects) (get-in (preview-artwork draft) [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
         arrow? (and object (reactions/step-arrow? base id))
         arrow-step (when (and arrow? (step-picking-roles role)) (get (indexes-by-arrow steps) id))

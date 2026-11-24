@@ -94,7 +94,7 @@
       (get-in state [:repeat-edit :preview])
       (get-in state [:number-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
-      (get-in state [:reaction-edit :direction-preview])
+      (when-let [draft (:reaction-edit state)] (reaction-edit/preview-artwork draft))
       (get-in state [:alternative-edit :preview :document])
       (get-in state [:reaction-extension :preview :document])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
@@ -4169,32 +4169,40 @@
     (= side original-side) (reaction-geometry/refit-caption base id caption condition)
     :else (reaction-geometry/place-condition base arrow side caption id)))
 
+(defn- open-caption [state base position id condition]
+  (let [condition (or condition (when id (reaction-geometry/editable-condition base id)))
+        condition-caption? (or (some? condition) (and id (reactions/condition-caption? base id)))
+        fresh (cond-> {:kind :text :pos position :text ""}
+                condition (assoc :text-anchor "middle"))
+        caption (get-in base [:objects id] (with-drawing-colour state fresh))
+        runs (captions/editing-runs caption)
+        style (drawing/style base caption)
+        anchor (:text-anchor caption "start")
+        caret (if (and id position)
+                (let [pos (:pos caption)]
+                  (typography/caret-offset style anchor runs pos
+                                           (typography/caption-point pos (- (:rotation caption 0)) position) caption))
+                (count (captions/text runs)))
+        range [caret caret]
+        formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]
+    (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
+                             :runs runs :initial-runs runs :anchor anchor :formula? formula?
+                             :text-history (h/create {:runs runs :formula? formula? :range range})
+                             :range range :restore-range {:range range}
+                             :condition condition :condition-caption? condition-caption?
+                             :positioned (if id caption (position-caption base nil caption condition))})))
+
 (defn begin-caption
   ([state position id] (begin-caption state position id nil))
   ([state position id condition]
-   (let [state (cancel state)
-         base (document state)
-         condition (or condition (when id (reaction-geometry/editable-condition base id)))
-         condition-caption? (or (some? condition) (and id (reactions/condition-caption? base id)))
-         fresh (cond-> {:kind :text :pos position :text ""}
-                 condition (assoc :text-anchor "middle"))
-         caption (get-in base [:objects id] (with-drawing-colour state fresh))
-         runs (captions/editing-runs caption)
-         style (drawing/style base caption)
-         anchor (:text-anchor caption "start")
-         caret (if (and id position)
-                 (let [pos (:pos caption)]
-                   (typography/caret-offset style anchor runs pos
-                                            (typography/caption-point pos (- (:rotation caption 0)) position) caption))
-                 (count (captions/text runs)))
-         range [caret caret]
-         formula? (:formula-format? caption (or (nil? id) (= runs (formula-text/format-runs runs))))]
-     (assoc state :text-edit {:base base :caption caption :id (or id (m/next-id base)) :existing? (some? id)
-                              :runs runs :initial-runs runs :anchor anchor :formula? formula?
-                              :text-history (h/create {:runs runs :formula? formula? :range range})
-                              :range range :restore-range {:range range}
-                              :condition condition :condition-caption? condition-caption?
-                              :positioned (if id caption (position-caption base nil caption condition))}))))
+   (let [ready (cancel state)]
+     (open-caption ready (document ready) position id condition))))
+
+(defn begin-reaction-caption [state]
+  (if-let [condition (reaction-edit/caption-target (:reaction-edit state))]
+    (-> (open-caption state (document state) nil nil condition)
+        (assoc-in [:text-edit :reaction-caption?] true))
+    state))
 
 (defn begin-selected-condition [state]
   (let [[item & other] (:selection state)]
@@ -4203,7 +4211,7 @@
       state)))
 
 (defn preview-caption [state runs anchor]
-  (let [{:keys [base caption id existing? initial-runs size-input size-basis condition formula? spacing-input wrap-input]
+  (let [{:keys [base caption id existing? initial-runs size-input size-basis condition formula? spacing-input wrap-input reaction-caption?]
          :as draft} (:text-edit state)
         inherit-size? (= "" size-input)
         size (js/Number size-input)
@@ -4243,7 +4251,7 @@
                   (not blank?)
                   (cond-> (if definition (alternatives/update-title base definition object)
                               (reactions/replace-caption base id object))
-                    (and condition (not existing?)) (reaction-geometry/add-caption-condition condition id)
+                    (and condition (not existing?) (not reaction-caption?)) (reaction-geometry/add-caption-condition condition id)
                     (and original-side (not= side original-side))
                     (-> (update-in (conj step original-side) #(filterv (partial not= entry) %))
                         (update-in (conj step side) (fnil conj []) entry))))]
@@ -4330,9 +4338,9 @@
     state))
 
 (defn caption-drop-target [state point copy?]
-  (let [{:keys [id runs base drag error]} (:text-edit state)
+  (let [{:keys [id runs base drag error reaction-caption?]} (:text-edit state)
         doc (document state)
-        destination (when (and point drag (not error) (= runs (:runs drag))
+        destination (when (and point drag (not (or error reaction-caption?)) (= runs (:runs drag))
                                (= base (get-in state [:history :present])))
                       (caption-id doc (target state point)))
         caption (get-in doc [:objects destination])]
@@ -4437,10 +4445,14 @@
       state)))
 
 (defn apply-caption [state]
-  (let [{:keys [base id preview existing? remove? runs error condition]} (:text-edit state)]
+  (let [{:keys [base id preview positioned existing? remove? runs error condition reaction-caption?]} (:text-edit state)
+        committed (get-in state [:history :present])]
     (cond
-      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Start the caption again.")
+      (not= (if reaction-caption? (get-in state [:reaction-edit :base]) base) committed)
+      (assoc (cancel state) :message "The drawing changed. Start the caption again.")
       (or error (and (not remove?) (str/blank? (captions/text runs)))) state
+      reaction-caption? (-> state (dissoc :text-edit)
+                            (change-reaction reaction-edit/add-caption id condition positioned))
       :else
       (let [updated (or preview base)]
         (-> state (commit updated)

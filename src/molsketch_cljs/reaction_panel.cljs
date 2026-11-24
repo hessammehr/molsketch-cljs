@@ -97,8 +97,9 @@
 
 (defn panel [{:keys [base steps active role error map-start map-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback] :as draft}
-             gesture {:keys [change! finish! fit! review! focus! copy!]}]
+             gesture {:keys [change! finish! fit! review! focus! copy! caption!]}]
   (let [step (edit/current-step draft)
+        caption-target (edit/caption-target draft)
         pairs (when step (reactions/mapped-pairs step))
         mark-count (count (edit/reviewed-centres draft))
         act (fn [action] (fn [event] (action) (when (pos? (.-detail event)) (focus!))))
@@ -205,6 +206,9 @@
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
            (act #(review! :step))
            (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]
+          (when caption-target
+            [tool-button :text "Add condition…" (str "Add condition " (name (:side caption-target)) " the arrow (T)")
+             #(caption!) {:aria-keyshortcuts "T"}])
           [tool-button :fit-step "Fit step" "Fit the active reaction step (Shift+F)"
            (act #(fit! :step)) {:aria-keyshortcuts "Shift+F"}]])
        (when (seq steps)

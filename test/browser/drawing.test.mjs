@@ -34899,6 +34899,127 @@ test("copy the previewed reaction step or route without applying its edits", asy
   }
 });
 
+test("add inline conditions to a reaction draft and apply the scheme in one edit", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const save = format => saveChainFixture(page, tools, "inline-draft-conditions", format);
+  const original = (await save("cdx")).buffer;
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const button = name => scheme.getByRole("button", { name, exact: true });
+  const actions = scheme.getByRole("combobox", { name: "Reaction step actions" });
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const field = dialog.getByRole("textbox", { name: "Reaction condition" });
+  const newCaption = value => canvas.locator("text").filter({ hasText: new RegExp("^" + value + "$") });
+  const step = scheme.getByRole("combobox", { name: "Reaction step" });
+  const before = ["Pd/C", "Heat"];
+  const conditions = ["H2SO4", "NaHCO3"];
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+  async function open() {
+    await tool("Select");
+    await page.mouse.click(...await midpoint(0), { button: "right" });
+    await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+    await button("Atom maps").waitFor();
+  }
+
+  async function typeDraft(text, existing) {
+    await field.waitFor();
+    await field.evaluate(input => {
+      input.addEventListener("input", () => requestAnimationFrame(() => {
+        const svg = input.closest(".molsketch-editor").querySelector("svg.canvas");
+        input.dataset.paintedText = JSON.stringify([...svg.querySelectorAll("text")].map(t => t.textContent));
+      }), { once: true });
+    });
+    await field.fill(text);
+    await dialog.locator("[data-painted-text]").waitFor({ state: "attached" });
+    assert.deepEqual(JSON.parse(await field.getAttribute("data-painted-text")).sort(), [...existing].sort());
+    assert.equal(await field.textContent(), text);
+    assert.equal(await newCaption(text).count(), 0);
+  }
+
+  function inspect(xml) {
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    const steps = [...doc.getElementsByTagName("step")];
+    const texts = new Map([...doc.getElementsByTagName("t")].map(t => [t.getAttribute("id"), t.textContent]));
+    const roles = (step, side) => (step.getAttribute("ReactionStepObjects" + side + "Arrow") ?? "")
+      .split(/\s+/).map(id => texts.get(id)).filter(Boolean).sort();
+    assert.equal(steps.length, 2);
+    assert.equal(doc.getElementsByTagName("b").length, 17);
+    assert.deepEqual(roles(steps[0], "Above"), [conditions[0], before[0]]);
+    assert.deepEqual(roles(steps[1], "Above"), [before[1]]);
+    assert.deepEqual(roles(steps[1], "Below"), [conditions[1]]);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    assert.equal(steps[0].getAttribute("ReactionStepAtomMapManual").trim().split(/\s+/).length, 2);
+  }
+
+  async function draftBoth(checkTyping) {
+    await open();
+    await page.mouse.click(...await lineEnd(canvas, 0, 1));
+    await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+    await button("Add condition…").click();
+    if (checkTyping) {
+      await typeDraft("Cold", before);
+      await field.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+      await button("Add condition…").click();
+    }
+    await typeDraft(conditions[0], before);
+    await field.press("Enter");
+    await newCaption(conditions[0]).waitFor();
+    await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+    await page.mouse.click(...await lineEnd(canvas, 9, 1));
+
+    await page.mouse.click(...await midpoint(1));
+    await step.locator('option[value="1"]:checked').waitFor({ state: "attached" });
+    await button("Arrange reaction").click();
+    await button("Below arrow").click();
+    await canvas.press("t");
+    await typeDraft(conditions[1], [...before, conditions[0]]);
+    if (checkTyping) await screenshot(page, "inline-draft-condition-edit.png");
+    await field.press("Enter");
+    const placed = newCaption(conditions[1]);
+    await placed.waitFor();
+    const box = await placed.boundingBox();
+    assert.ok(box.y > (await midpoint(1))[1], "The second step has its own condition below the arrow");
+    if (checkTyping) {
+      for (const index of [0, 1]) {
+        await actions.selectOption("reverse-route");
+        await step.locator(`option[value="${index}"]:checked`).waitFor({ state: "attached" });
+        assert.equal(await placed.count(), 1);
+      }
+    }
+  }
+
+  await draftBoth(true);
+  await actions.selectOption("copy-route-cdxml");
+  await scheme.getByText(/^Route · CDXML copied/).waitFor();
+  inspect(await page.evaluate(() => navigator.clipboard.readText()));
+  await button("Cancel").click();
+  await scheme.waitFor({ state: "detached" });
+  await newCaption(conditions[0]).waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original);
+
+  await draftBoth(false);
+  await button("Apply scheme").click();
+  await scheme.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await newCaption(conditions[1]).waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await newCaption(conditions[1]).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption(conditions[1]).waitFor();
+    inspect((await save("cdxml")).buffer.toString());
+  }
+});
+
 test("copy a reaction selection with its chosen captions and both editable steps", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;
