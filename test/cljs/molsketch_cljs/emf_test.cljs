@@ -64,6 +64,25 @@
     (is (= 1 (count (filter #(= 62 (first %)) packets))))
     (is (not-any? #{84 81 114} (map first packets)))))
 
+(deftest svg-text-stroke-order-and-clipping-survive-as-vector-paint
+  (let [source (fs/readFileSync "test/fixtures/transfer/svg-text-strokes.svg" "utf8")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        packets (records bytes)
+        paint (into [] (keep (fn [[tag record]]
+                               (case tag
+                                 39 [:fill (.getUint32 record 16 true)]
+                                 95 [:stroke (.getUint32 record 40 true)]
+                                 nil))) packets)]
+    (is (empty? warnings))
+    (is (some #{[[:stroke 0xffffff] [:fill 0x5d5124]]} (partition 2 1 paint)))
+    ;; The default fill and stroke share a paint operation. The first label
+    ;; needs separate stroke then fill commands to keep its dark interior.
+    (is (some #{[[:stroke 0x8d7647] [:fill 0xffffff] [:fill 0x2f5199]]}
+              (partition 3 1 paint)))
+    (is (some #(= 63 (first %)) packets))
+    (is (= ["Time (s)"] (into [] (keep (fn [[tag view]] (when (= 84 tag) (record-text view)))) packets)))
+    (is (not-any? #{81 114} (map first packets)))))
+
 (deftest clipped-unsupported-fonts-retain-native-text-and-report-the-limit
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30'>"
                     "<defs><clipPath id='crop'><rect x='6' width='20' height='30'/></clipPath></defs>"
@@ -71,6 +90,14 @@
         {:keys [bytes warnings]} (emf/export (svg/read source))]
     (is (some #(str/includes? % "without vector outlines") warnings))
     (is (= ["Three"] (into [] (keep (fn [[tag view]] (when (= 84 tag) (record-text view)))) (records bytes))))))
+
+(deftest unsupported-outlined-fonts-retain-their-live-fill-and-report-the-stroke
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='180' height='45'>"
+                    "<text x='8' y='21' font-family='Georgia' font-size='16' stroke='#327761'>Filled</text>"
+                    "<text x='78' y='21' font-family='Georgia' font-size='16' stroke='#327761' fill='none'>Outline only</text></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))]
+    (is (some #(str/includes? % "outlined SVG text in fonts or scripts without vector outlines") warnings))
+    (is (= ["Filled"] (into [] (keep (fn [[tag view]] (when (= 84 tag) (record-text view)))) (records bytes))))))
 
 (deftest svg-marker-vertices-follow-real-seams-and-path-tangents
   (let [segments (emf-svg/path-segments "M0 20 a20 20 0 1 1 40 0 L60 20 M80 20 h10 v10 z" true)

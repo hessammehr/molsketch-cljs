@@ -348,10 +348,11 @@
           nil))
       (when-let [colour (paint-colour context key)] {key colour}))))
 
-(defn- path-style [{:keys [style viewport warn!] :as context} attrs]
-  (let [scale (/ (v/len viewport) (js/Math.sqrt 2))
-        width (length-in (:stroke-width style) scale)
-        stroke (when (pos? width) (path-paint context :stroke))
+(defn- stroke-scale [viewport]
+  (/ (v/len viewport) (js/Math.sqrt 2)))
+
+(defn- stroke-style [{:keys [style viewport warn!]} attrs stroke width]
+  (let [scale (stroke-scale viewport)
         dash (:stroke-dasharray style)
         dash (when (and stroke dash (not= dash "none"))
                (mapv #(length-in % scale) (str/split dash #"[\s,]+")))
@@ -360,14 +361,18 @@
         path-length (when-let [length (:pathLength attrs)] (length-in length 1))]
     (when (and dash (= 0 path-length))
       (warn! "SVG dashes with a zero pathLength"))
-    (merge (path-paint context :fill) stroke
-           {:stroke-width width :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
-            :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
-            :stroke-dasharray dash :stroke-dashoffset (length-in (:stroke-dashoffset style) scale)
-            :stroke-path-length path-length :fill-rule (:fill-rule style)
-            :non-scaling-stroke? (and stroke (= "non-scaling-stroke" (:vector-effect attrs)))
-            :stroke-first? (= "stroke" (first (filter #{"stroke" "fill"}
-                                                       (str/split (:paint-order style "normal") #"\s+"))))})))
+    {:stroke-width width :stroke-linecap (:stroke-linecap style) :stroke-linejoin (:stroke-linejoin style)
+     :stroke-miterlimit (length-in (:stroke-miterlimit style "4") 1)
+     :stroke-dasharray dash :stroke-dashoffset (length-in (:stroke-dashoffset style) scale)
+     :stroke-path-length path-length :fill-rule (:fill-rule style)
+     :non-scaling-stroke? (and stroke (= "non-scaling-stroke" (:vector-effect attrs)))
+     :stroke-first? (= "stroke" (first (filter #{"stroke" "fill"}
+                                                (str/split (:paint-order style "normal") #"\s+"))))}))
+
+(defn- path-style [{:keys [style viewport] :as context} attrs]
+  (let [width (length-in (:stroke-width style) (stroke-scale viewport))
+        stroke (when (pos? width) (path-paint context :stroke))]
+    (merge (path-paint context :fill) stroke (stroke-style context attrs stroke width))))
 
 (defn- text-position [[x y] {:keys [viewport]} attrs]
   (let [[w h] viewport]
@@ -391,17 +396,20 @@
   (when (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :dominant-baseline :baseline-shift])
     (warn! "some SVG text positioning"))
   (let [style (inherit style attrs)
+        context (assoc context :style style)
         opacity (alpha (:opacity attrs))
         size (length-in (:font-size style) (get-in context [:viewport 1]))
-        paint (when-not measure? (paint-colour (assoc context :style style) :fill))
+        fill (when-not measure? (paint-colour context :fill))
+        stroke-width (when-not measure? (length-in (:stroke-width style) (stroke-scale (:viewport context))))
+        stroke (when (and (some? stroke-width) (pos? stroke-width)) (paint-colour context :stroke))
         visible? (and (pos? size)
-                      (or measure? (and paint (pos? opacity) (not (#{"hidden" "collapse"} (:visibility style))))))
-        settings (assoc style :font-size size :fill paint)
+                      (or measure? (and (or fill stroke) (pos? opacity) (not (#{"hidden" "collapse"} (:visibility style))))))
+        settings (merge (assoc style :font-size size :fill fill :stroke stroke)
+                        (when stroke (stroke-style context attrs stroke stroke-width)))
         start (text-position start context attrs)
         chunk (if (some attrs [:x :y]) (js-obj) chunk)]
-    (when (and (not measure?) (pos? opacity)
-               (or (< opacity 1) (paint-colour (assoc context :style style) :stroke)))
-      (warn! "SVG text strokes or opacity"))
+    (when (and (not measure?) (< 0 opacity 1))
+      (warn! "partial SVG opacity"))
     (reduce (fn [{:keys [position items chunk] :as state} child]
               (if (string? child)
                 (let [text (if (= "preserve" (:xml-space style))
@@ -417,7 +425,7 @@
                                           :style (assoc settings :x x :y y) :visible? visible?})})))
                 (let [[tag attrs children] (node-parts child)]
                   (if (and (= :tspan tag) (not= "none" (:display attrs)))
-                    (let [subspan (text-commands (assoc context :style style) attrs children position chunk)]
+                    (let [subspan (text-commands context attrs children position chunk)]
                       (update subspan :items #(into items %)))
                     state))))
             {:position start :items [] :chunk chunk} children)))

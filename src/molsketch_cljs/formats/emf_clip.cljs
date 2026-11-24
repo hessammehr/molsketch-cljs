@@ -506,44 +506,54 @@
         face (cond (and bold? italic?) "BoldItalic" bold? "Bold" italic? "Italic" :else "Regular")]
     (when-let [family (and group (aget fonts group))] (aget family face))))
 
-(defn- outlined-label [{:keys [matrix style]} {:keys [width glyphs]} ^js face clip]
-  (let [{:keys [x y font-size fill text-decoration]} style
+(defn- project-segment [project [command data :as segment]]
+  (case command
+    :close segment
+    :cubic [command (mapv project data)]
+    [command (project data)]))
+
+(defn- outlined-label [{:keys [matrix style]} {:keys [width glyphs]} ^js face clip options]
+  (let [{:keys [x y font-size text-decoration]} style
         scale (/ font-size (.-units face))
         table (.-glyphs face)
         outlines (mapv #(aget table (str (:character %))) glyphs)]
     (when (every? some? outlines)
-      (let [glyph-regions (mapcat (fn [{offset :x} path]
-                                    (when (seq path)
-                                      (array-seq (region-paths
-                                        {:matrix (svg/multiply matrix [scale 0 0 (- scale) (+ x offset) y])
-                                         :segments (svg/path-segments path)})))) glyphs outlines)
+      (let [segments (into [] cat (map (fn [{offset :x} path]
+                                         (let [project (partial svg/project [scale 0 0 (- scale) (+ x offset) y])]
+                                           (map (partial project-segment project) (svg/path-segments path))))
+                                       glyphs outlines))
             [position thickness] (array-seq (.-underline face))
             top (- y (* scale (+ position (/ thickness 2))))
-            underline (when (= text-decoration "underline")
-                        (integer-path (map #(svg/project matrix %)
-                                           (v/box-corners [x top (+ x width) (+ top (* scale thickness))]))))
-            ink (combine (.. clipper -ClipType -ctUnion)
-                         (into-array (cond-> (vec glyph-regions) underline (conj underline))) nil nil)]
-        (into [] (keep identity) [(polygon-ink (clipped-region ink clip) fill)])))))
+            segments (if (= text-decoration "underline")
+                       (let [[a b c d] (v/box-corners [x top (+ x width) (+ top (* scale thickness))])]
+                         (into segments [[:move a] [:line b] [:line c] [:line d] [:close]]))
+                       segments)]
+        (into [] (path-items {:kind :path :matrix matrix :style style :segments segments} clip options))))))
+
+(defn- outline-or-live [item measurement clip {:keys [outline-fonts need-outlines! warn! pattern-tile?] :as options}]
+  (let [style (:style item)]
+    (or (when-let [face (and outline-fonts (font-outline style outline-fonts))]
+          (outlined-label item measurement face clip options))
+        (do
+          (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
+            (warn! (str (if (:stroke style) "outlined" "clipped") " SVG text in fonts or scripts without vector outlines")))
+          (when (:fill style)
+            ;; A live-text fallback needs the native clip even in a pattern tile.
+            (if (and clip pattern-tile?) [{:kind :clip :paths (polygon-clip-path (:paths clip)) :items [item]}]
+              [item]))))))
 
 (defn- text-ink [{:keys [matrix style text] :as item} clip
-                 {:keys [measure-text outline-fonts need-outlines! warn! pattern-tile?]}]
+                 {:keys [measure-text] :as options}]
   (let [{ink :box :as measurement} (measure-text style text)]
     (when ink
       (let [{:keys [x y]} style
             bounds (v/points-box (map #(svg/project matrix (v/translate [x y] %))
                                       (v/box-corners (into (vec (first ink)) (second ink)))))]
         (cond
+          (:stroke style) (outline-or-live item measurement clip options)
           (or (nil? clip) (covers? clip bounds)) [item]
           (v/boxes-intersect? (:bounds clip) bounds)
-          (or (when-let [face (and outline-fonts (font-outline style outline-fonts))]
-                (outlined-label item measurement face clip))
-              (do
-                (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
-                  (warn! "clipped SVG text in fonts or scripts without vector outlines"))
-                ;; A text fallback needs the native clip even in a pattern tile.
-                (if pattern-tile? [{:kind :clip :paths (polygon-clip-path (:paths clip)) :items [item]}]
-                  [item]))))))))
+          (outline-or-live item measurement clip options))))))
 
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind

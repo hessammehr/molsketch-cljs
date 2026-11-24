@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="186" viewBox="0 0 304 186">
+  <defs>
+    <clipPath id="window"><rect x="161" y="102" width="109" height="34"/></clipPath>
+  </defs>
+  <style>
+    .halo {font-family:Arial,sans-serif;font-size:32px;font-weight:bold;fill:#24515d;stroke:#fff;stroke-width:4;stroke-linejoin:round;paint-order:stroke;}
+  </style>
+  <rect x="18" y="20" width="268" height="124" rx="6" fill="#b9d5d9"/>
+  <path d="M18 86H286 M78 20V144 M156 20V144 M234 20V144" fill="none" stroke="#76979b"/>
+  <path d="M22 122 L67 101 L124 104 L190 58 L245 75 L282 44" fill="none" stroke="#33687c" stroke-width="2.5"/>
+  <text class="halo" x="35" y="69">Signal</text>
+  <text class="halo" x="38" y="121" paint-order="normal" style="paint-order:normal;stroke:#47768d;stroke-width:1.4;fill:#fff">Control</text>
+  <g clip-path="url(#window)">
+    <text x="151" y="134" transform="rotate(-8 151 134)" fill="none" stroke="#99512f" stroke-width="1.8" stroke-linejoin="round" font-family="Arial" font-size="36">Peak 2</text>
+  </g>
+  <text x="152" y="170" text-anchor="middle" font-family="Arial" font-size="14" fill="#24515d">Time (s)</text>
+</svg>

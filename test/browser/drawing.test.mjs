@@ -1049,6 +1049,12 @@ test("export partly clipped SVG labels as vector text beside editable chemistry"
   textRuns: ["Wavelength (nm)"],
 }));
 
+test("export SVG text halos and clipped outlined labels as vectors", t => checkVectorClipExport(t, {
+  fixture: "svg-text-strokes.svg", filename: "Benzene with outlined chart labels",
+  sourceSelector: "text[paint-order=stroke]", clipCount: 2, fillColours: [0xd9d5b9, 0x2f5199],
+  textRuns: ["Time (s)"],
+}));
+
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,
