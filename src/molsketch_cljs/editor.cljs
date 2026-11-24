@@ -2492,14 +2492,27 @@
     (artwork-with-ring-interior state point (target state point true))
     (target state point)))
 
-(defn reaction-pick-preview [{:keys [gesture reaction-edit] :as state}]
+(defn- reaction-condition-id [draft [kind id]]
+  (when (and (= :objects kind) (reaction-edit/condition-caption? draft id)) id))
+
+(defn- direct-condition-edit [draft item]
+  (when-not (#{:above :below :new-step} (:role draft))
+    (reaction-condition-id draft item)))
+
+(defn reaction-pick-preview [{:keys [gesture text-edit reaction-edit] :as state}]
   (let [role (:role reaction-edit)]
-    (when (and (nil? gesture) (reaction-edit/step-picking-roles role))
+    (when-not (or gesture text-edit (:destination-choice reaction-edit))
       (when-let [point (pointer-position state)]
-        (let [[kind id :as item] (reaction-role-target state role point)]
-          (if (and (= role :atom-map) (= kind :nodes))
+        (let [[kind id :as item] (reaction-role-target state role point)
+              caption (direct-condition-edit reaction-edit item)]
+          (cond
+            caption {:caption-hover caption}
+            (and (= role :atom-map) (= kind :nodes))
             {:map-hover (reaction-edit/map-pick-preview reaction-edit id)}
+            (reaction-edit/step-picking-roles role)
             {:role-preview (reaction-edit/role-preview reaction-edit item)}))))))
+
+(declare edit-reaction-caption)
 
 (defn- reaction-destinations-at [state point]
   (let [[kind arrow] (target state point true)
@@ -2515,12 +2528,15 @@
           (assoc-in state [:reaction-edit :error] "This arrow belongs to several schemes · Choose another arrow or use ← / →")
           (finish-reaction-destination state destination)))
       (let [[kind id :as item] (reaction-role-target state (:role reaction-edit) point)
-            step (reaction-edit/current-step reaction-edit)]
-        (if (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
+            step (reaction-edit/current-step reaction-edit)
+            caption (direct-condition-edit reaction-edit item)]
+        (cond
+          caption (edit-reaction-caption (track-pointer state point modifiers) caption point)
+          (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
           (-> state (track-pointer point modifiers)
               (assoc :gesture {:mode :reaction-map :start point :last point :view view
                                :map-atom id :map-step step :map-index (:active reaction-edit)}))
-          (update state :reaction-edit reaction-edit/change reaction-edit/pick item))))))
+          :else (update state :reaction-edit reaction-edit/change reaction-edit/pick item))))))
 
 (defn- preview-map-drag [state {:keys [map-atom map-dragged? start] :as gesture} point]
   (let [draft (:reaction-edit state)]
@@ -4367,8 +4383,7 @@
 
 (defn reaction-caption-at [state point]
   (when (and point (not (get-in state [:reaction-edit :destination-choice])))
-    (let [[kind id] (target state point true)]
-      (when (and (= :objects kind) (reaction-edit/condition-caption? (:reaction-edit state) id)) id))))
+    (reaction-condition-id (:reaction-edit state) (target state point true))))
 
 (defn edit-reaction-caption [state id point]
   (let [draft (:reaction-edit state)]

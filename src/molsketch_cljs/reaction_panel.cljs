@@ -95,7 +95,7 @@
         :blocked error
         (if (:active? edge-pan) "Panning at canvas edge" "Drag to an atom on the other side of the step")))))
 
-(defn panel [{:keys [base steps active role error map-start map-hover scheme layout? layout-error layout-offset suggestion
+(defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback] :as draft}
              gesture {:keys [change! finish! fit! review! focus! copy! caption!]}]
   (let [step (edit/current-step draft)
@@ -123,6 +123,7 @@
         pointer-hint (cond
                        (and (= role :atom-map) (:map-dragged? gesture)) (map-drag-hint gesture)
                        layout-error nil
+                       caption-hover "Click to edit condition · T"
                        (= :step (:action role-preview)) (str "Click to select Step " (inc (:index role-preview)))
                        (or message (= role :new-step)) nil
                        (= :source (:action map-hover)) (str "Click or drag from this "
@@ -252,7 +253,7 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover role-preview] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -287,6 +288,11 @@
                  :stroke colour :fill (if removing? "none" colour) :fill-opacity 0.07
                  :stroke-dasharray (when removing? (str (/ 3 zoom) " " (/ 2 zoom)))
                  :data-reaction-role-preview (name action)}]))
+     (when caption-hover
+       [:g {:data-reaction-condition-hover caption-hover :fill "#367d80" :fill-opacity 0.12}
+        (map-indexed (fn [index corners]
+                       ^{:key index} [:polygon {:points (drawing/points corners)}])
+                     (drawing/caption-line-corners document (get-in document [:objects caption-hover])))])
      (for [{:keys [kind bonds]} (:changes (edit/active-bond-review draft))
            id bonds
            :let [[a b] (m/ends (get-in document [:bonds id]))

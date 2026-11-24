@@ -38031,6 +38031,101 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("click a condition to edit it while mapping a different reaction step", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const activeStep = panel.getByRole("combobox", { name: "Reaction step", exact: true });
+  const source = canvas.locator("[data-map-source]");
+  const pairs = canvas.locator("[data-atom-map=existing]");
+  const entry = page.getByRole("textbox", { name: "Caption", exact: true });
+  const original = caption("Heat"), revised = caption("Heat, 40 °C");
+  const save = format => saveChainFixture(page, tools, "edit-condition-during-mapping", format);
+  const reactionSMILES = (await save("smiles")).buffer.toString();
+  const before = (await save("cdx")).buffer;
+  const bondGeometry = await lineGeometry(canvas);
+  const atom = index => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate(line => {
+    const p = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+
+  await page.mouse.click(...await midpoint(0));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  assert.equal(await activeStep.inputValue(), "0");
+  await panel.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await page.mouse.click(...await atom(0));
+  await source.waitFor();
+  const picked = await source.getAttribute("cx");
+  await page.setViewportSize({ width: 440, height: 560 });
+  await canvas.press("f");
+  assert.equal(await source.getAttribute("cx"), picked);
+
+  async function beginEdit() {
+    await original.hover();
+    await panel.getByRole("status").getByText("Click to edit condition · T", { exact: true }).waitFor({ timeout: 1600 });
+    await canvas.locator("[data-reaction-condition-hover]").waitFor();
+    assert.equal(await canvas.evaluate(node => getComputedStyle(node).cursor), "text");
+    await screenshot(page, "condition-edit-hover.png");
+    await original.click();
+    await entry.waitFor();
+    assert.equal(await entry.textContent(), "Heat");
+    await original.waitFor({ state: "detached" });
+    assert.equal(await activeStep.inputValue(), "0");
+  }
+
+  await beginEdit();
+  await entry.fill("Discard this edit");
+  await entry.press("Escape");
+  await entry.waitFor({ state: "detached" });
+  assert.equal(await source.getAttribute("cx"), picked);
+  await beginEdit();
+  await entry.fill("Heat, 40 °C");
+  await entry.press("ControlOrMeta+Enter");
+  await revised.waitFor();
+  assert.equal(await source.getAttribute("cx"), picked, "the pending atom stays selected");
+  await page.mouse.click(...await atom(6));
+  await source.waitFor({ state: "detached" });
+  assert.equal(await pairs.count(), 2);
+
+  await panel.getByRole("button", { name: "Above arrow", exact: true }).click();
+  await caption("Pd/C").hover();
+  await canvas.locator('[data-reaction-role-preview="remove"]').waitFor();
+  await caption("Pd/C").click();
+  assert.equal(await entry.count(), 0);
+  await canvas.locator('[data-reaction-role-preview="add"]').waitFor();
+  await caption("Pd/C").click();
+  await panel.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bondGeometry);
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+  await screenshot(page, "condition-revised-during-mapping.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await revised.waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second, extra] = [...xml.getElementsByTagName("step")];
+    assert.equal(extra, undefined);
+    const stored = new Map([...xml.getElementsByTagName("t")].map(t => [t.getAttribute("id"), t.textContent]));
+    assert.equal(stored.get(first.getAttribute("ReactionStepObjectsAboveArrow")), "Pd/C");
+    assert.equal(stored.get(second.getAttribute("ReactionStepObjectsAboveArrow")), "Heat, 40 °C");
+    assert.equal(first.getAttribute("ReactionStepAtomMap").trim().split(/ +/).length, 2);
+    assert.equal(second.getAttribute("ReactionStepAtomMap"), null);
+    assert.equal((await save("smiles")).buffer.toString().replace(/:\d+(?=\])/g, "")
+      .replace(/\[cH\]/g, "c").replace(/\[CH2\]/g, "C"), reactionSMILES);
+  }
+});
+
 test("a reaction drag cancels on capture loss and commits only from its own pointer", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;

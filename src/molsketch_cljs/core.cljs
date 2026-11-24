@@ -4758,6 +4758,7 @@
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
+                                 (:caption-hover reaction) "reaction-condition-pick"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
                                  (= :erase (:tool state)) "erase"
                                  (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state))) "ring-interior"
