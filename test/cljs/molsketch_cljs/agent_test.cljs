@@ -27,6 +27,37 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest format-bonds-applies-each-choice-to-its-matching-strokes
+  (let [nodes (into {} (for [id (range 1 17)] [id {:pos [(* 14 id) 0]}]))
+        bonds (into {} (map-indexed
+                         (fn [index properties]
+                           (let [a (inc (* 2 index)) b (inc a)]
+                             [(+ 21 index) (assoc properties :ends [a b] :nodes #{a b})]))
+                         [{} {:display :wedge-end} {:display :hash} {:order 2 :display :solid :double-side -1}
+                          {:order 2 :display :wavy} {:display :dash} {:order 1.5 :display :solid} {}]))
+        document (assoc m/blank :nodes nodes :bonds bonds)
+        selection #{[:nodes 1] [:nodes 2] [:bonds 22] [:bonds 23] [:bonds 24] [:bonds 25] [:bonds 26] [:bonds 27]}
+        context {:document document :selection selection :ids {}}
+        command {:op "format-bonds" :bold true :hollow-wedges true :double-side 0}
+        result (agent/execute context command)
+        after (get-in result [:document :bonds])]
+    (is (= selection (:selection result)))
+    (is (= nodes (get-in result [:document :nodes])))
+    (is (= (-> bonds (assoc-in [21 :display] :bold) (assoc-in [22 :display] :hollow-end)
+               (update 24 assoc :display :bold :double-side 0) (assoc-in [27 :display] :bold))
+           after))
+    (is (= result (agent/execute result command)))
+    (let [reversed (get-in (agent/execute result (assoc command :bold false :hollow-wedges false :double-side nil))
+                           [:document :bonds])]
+      (is (= :solid (get-in reversed [21 :display])))
+      (is (= :wedge-end (get-in reversed [22 :display])))
+      (is (= (dissoc (bonds 24) :double-side) (reversed 24))))
+    (doseq [[command message] [[{:op "format-bonds"} #"Supply a bond format"]
+                               [(assoc command :bold "true") #"bold must be true or false"]
+                               [(assoc command :hollow-wedges nil) #"hollow-wedges must be true or false"]
+                               [(assoc command :double-side 2) #"double-side must be"]]]
+      (is (thrown-with-msg? js/Error message (agent/execute context command))))))
+
 (deftest linked-arrow-appearance-commands-check-new-overlaps
   (let [arrow {:kind :arrow :from [10 0] :to [90 0]}
         frame (shapes/from-corners :rectangle [30 -18] [60 -3])

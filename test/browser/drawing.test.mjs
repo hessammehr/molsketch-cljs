@@ -7212,6 +7212,81 @@ test("change the wedge outlines of a selected ecdysteroid in one edit", async t 
   }
 });
 
+test("replay floating bond formatting from a live command plan", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 800, height: 620 } });
+  const status = page.getByRole("status");
+  const openFile = tools.getByLabel("File", { exact: true });
+  const floating = page.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot", exact: true });
+  const save = (format, method) => saveChainFixture(page, tools, `ecdysteroid-format-${method}`, format);
+  const ink = () => canvas.locator("[data-bond]").evaluateAll(elements => elements.map(bond => bond.innerHTML));
+
+  await openFile.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "standalone-ecdysteroid.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url)),
+  });
+  await status.getByText("Opened standalone-ecdysteroid.cdxml", { exact: false }).waitFor();
+  await countBonds(37);
+  const original = await ink();
+  const smiles = (await save("smiles", "original")).buffer;
+  await canvas.press("ControlOrMeta+a");
+  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await floating.getByRole("button", { name: "Bold", exact: true }).click();
+  await floating.getByRole("button", { name: "Hollow wedges", exact: true }).click();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await floating.waitFor({ state: "detached" });
+  await status.getByText("Selected bonds updated", { exact: true }).waitFor();
+  const manuallyFormatted = await ink();
+  assert.notDeepEqual(manuallyFormatted, original);
+  const manual = new Map();
+  for (const format of ["cdx", "cdxml", "svg"]) manual.set(format, (await save(format, "manual")).buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), original);
+
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("ControlOrMeta+Shift+k");
+  const before = JSON.parse(await snapshot.inputValue());
+  const command = { op: "format-bonds", bold: true, "hollow-wedges": true, "double-side": 0 };
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands: [command],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  const afterImage = panel.getByRole("img", { name: "After commands", exact: true });
+  await afterImage.waitFor();
+  const frame = await afterImage.getAttribute("viewBox");
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const after = JSON.parse(await panel.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
+  assert.deepEqual(after.selection, before.selection);
+  assert.deepEqual(after.nodes, before.nodes);
+  assert.equal(after.bonds.filter(bond => /^hollow/.test(bond.display)).length, 8);
+  assert.equal(after.bonds.filter(bond => /^hash/.test(bond.display)).length, 3);
+  assert.equal(after.bonds.filter(bond => bond.order === 2 && bond["double-side"] === 0).length, 2);
+  assert.ok(after.bonds.some(bond => bond.display === "bold"));
+  assert.deepEqual(await ink(), original);
+  await panel.getByRole("button", { name: "Before", exact: true }).click();
+  assert.equal(await panel.getByRole("img", { name: "Before commands" }).getAttribute("viewBox"), frame);
+  await panel.getByRole("button", { name: "After", exact: true }).click();
+  await afterImage.waitFor();
+  await screenshot(page, "ecdysteroid-format-commands-preview.png");
+  await panel.getByRole("button", { name: "Apply commands", exact: true }).click();
+  await page.waitForFunction(revision => JSON.parse(document.querySelector('textarea[aria-label="Drawing snapshot"]').value).revision !== revision, before.revision);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await ink(), manuallyFormatted);
+  assert.deepEqual((await save("smiles", "commands")).buffer, smiles);
+  for (const [format, buffer] of manual) assert.deepEqual((await save(format, "commands")).buffer, buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), manuallyFormatted);
+});
+
 test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
   const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });

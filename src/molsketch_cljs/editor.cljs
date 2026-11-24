@@ -5190,6 +5190,20 @@
                    (construction/change-bond drawing id {:display display}))))
              document (fillable-wedges document ids)))
 
+(defn format-bond-strokes [document ids {:keys [bold? wedge-outline? double-side] :as format}]
+  (let [weighted (if (some? bold?)
+                   (let [display (if bold? :bold :solid)
+                         changed (remove #(= display (get-in document [:bonds % :display] :solid))
+                                         (bold-stroke-ids document ids))]
+                     (construction/change-bonds document changed {:display display}))
+                   document)
+        outlined (if (some? wedge-outline?) (set-wedge-outlines weighted ids wedge-outline?) weighted)]
+    (if (and (contains? format :double-side) (not= :mixed double-side))
+      (let [changed (remove #(= double-side (get-in outlined [:bonds % :double-side]))
+                            (positionable-bonds outlined ids))]
+        (construction/change-bonds outlined changed {:double-side double-side}))
+      outlined)))
+
 (defn- shared-pressed-state [active total]
   (cond (zero? active) false (= active total) true :else "mixed"))
 
@@ -5226,23 +5240,16 @@
   (let [draft (-> (:bond-edit state) (merge (dissoc fields :dimensions))
                   (update :changes merge dimensions) (update :fields merge dimensions)
                   (dissoc :preview :error :error-field :reaction-spacing-message))
-        {:keys [ids base changes order double-side bold? wedge-outline?]} draft]
+        {:keys [ids base changes order double-side]} draft]
     (try
       (let [styled (set-bond-dimensions base ids changes)
             shaped (if (some? order)
                      (construction/change-bonds styled ids (if (m/bond-order-queries order)
                                                              {:query-order order} {:order order}))
                      styled)
-            weighted (if (some? bold?)
-                       (construction/change-bonds shaped (bold-stroke-ids shaped ids)
-                                                  {:display (if bold? :bold :solid)})
-                       shaped)
-            outlined (if (some? wedge-outline?) (set-wedge-outlines weighted ids wedge-outline?) weighted)
-            {:keys [double-ids initial-side] :as strokes} (selected-bond-strokes outlined ids)
+            {:keys [initial-side] :as strokes} (selected-bond-strokes shaped ids)
             chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
-            changed (cond-> outlined
-                      (not= initial-side chosen-side)
-                      (construction/change-bonds double-ids {:double-side chosen-side}))
+            changed (format-bond-strokes shaped ids draft)
             {:keys [document spacing]} (prepare-edit base changed)]
         (assoc state :bond-edit
                (assoc (merge draft strokes) :preview document :shown-side chosen-side :reaction-spacing-message spacing)))
