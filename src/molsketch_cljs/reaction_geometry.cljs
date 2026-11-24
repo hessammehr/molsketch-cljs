@@ -117,8 +117,8 @@
    (let [axis (v/normalize (v/displacement from to) 1)
          source-box (boxes source) product-box (boxes product)
          clip (fn [gap]
-                (let [start (or (second (v/segment-box-interval from to (padded-box source-box gap))) 0)
-                      end (or (first (v/segment-box-interval from to (padded-box product-box gap))) 1)]
+                (let [start (or (when source-box (second (v/segment-box-interval from to (padded-box source-box gap)))) 0)
+                      end (or (when product-box (first (v/segment-box-interval from to (padded-box product-box gap)))) 1)]
                   [(curves/interpolate from to start) (curves/interpolate from to end)]))
          updated (some->> (fit-ends document arrow axis clip) (fit-arrow arrow))]
      (check-arrow-fit document boxes source product updated))))
@@ -795,7 +795,7 @@
 (defn- nearest-molecule [boxes molecules point]
   (first (sort-by (juxt #(distance-to-box point (boxes %)) #(apply min %)) (filter boxes molecules))))
 
-(defn- end-molecules [boxes step arrow]
+(defn end-molecules [boxes step arrow]
   (mapv (partial nearest-molecule boxes) (lane-molecules step arrow) [(:from arrow) (:to arrow)]))
 
 (defn- gap-point [a b offset]

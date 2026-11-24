@@ -103,18 +103,22 @@
                     (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
                     pluses)}))
 
-(defn direct-roles [{:keys [shafts entries unit plus-boxes]} id roles fitted tail head]
+(defn direct-roles [{:keys [shafts entries unit plus-boxes]} id roles fitted tail head & [previous]]
   ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.
   (let [reading (when (and (seq plus-boxes) fitted)
                   (read-arrow {:arrows [id]} (assoc shafts id (reaction-span fitted)) entries unit true))
         sides (for [[role atoms] (map vector roles [tail head])
+                    :when (seq atoms)
                     :let [chosen (vec (sort atoms))
                           {:keys [molecules pluses]} (get reading role)]]
-                (if (= chosen (:atoms (first molecules)))
+                (cond
+                  (seq (get previous role)) [role (get previous role) []]
+                  (= chosen (:atoms (first molecules)))
                   (let [ordered (if (= (first roles) role) reverse identity)]
                     [role (vec (ordered (map :atoms molecules))) (ordered pluses)])
-                  [role [chosen] []]))]
-    (reduce (fn [roles [role atoms pluses]] (-> roles (assoc role atoms) (update :pluses into pluses))) {:pluses []} sides)))
+                  :else [role [chosen] []]))]
+    (reduce (fn [roles [role atoms pluses]] (-> roles (assoc role atoms) (update :pluses into pluses)))
+            {:pluses (vec (:pluses previous))} sides)))
 
 (defn separator-context [document boxes]
   (let [steps (mapcat val (:schemes document))

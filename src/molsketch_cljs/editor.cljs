@@ -1839,8 +1839,8 @@
         reaction-drag? (and participant-arrow? (or (not curved?) reaction-source))
         reaction-end (when (= mode :arrow-handle)
                        (reaction-geometry/reaction-end doc (first handle) (second handle)))
-        link-existing? (and (= mode :arrow-handle) (#{:from :to} (second handle))
-                            (reaction-edit/linkable-arrow? doc (first handle)))
+        link-existing? (and (= mode :arrow-handle)
+                            (reaction-edit/linkable-end? doc (first handle) (second handle)))
         carries-conditions? (and (= mode :arrow-handle)
                                  (not= #{target} (reaction-geometry/with-conditions doc #{target})))]
     (let [state (cond-> (assoc state :selection selection
@@ -3094,8 +3094,9 @@
   (let [arrow (get-in base [:objects id])
         fixed ({:to :from :from :to} end)
         moved (endpoint-participant base context proposed end zoom)
-        stationary (endpoint-participant base context arrow fixed zoom)]
-    (when (and moved stationary)
+        stationary (when (reaction-edit/linkable-end? base id fixed)
+                     (endpoint-participant base context arrow fixed zoom))]
+    (when moved
       (let [[tail head :as endpoints] (if (= end :to) [stationary moved] [moved stationary])]
         (if (= endpoints (:endpoints previous)) previous
           (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))))
@@ -3169,7 +3170,9 @@
                                                   (cond new-link " · Release ⌘/Ctrl to move freely"
                                                         (= scope :route) " · Release ⌘/Ctrl for this step"
                                                         :else " · Alt places the endpoint freely"))
-                             new-link "Release to link the existing arrow · Release ⌘/Ctrl to move freely"
+                             new-link (if (:partial? new-link)
+                                        "Release to link this end · Release ⌘/Ctrl to move freely"
+                                        "Release to link the existing arrow · Release ⌘/Ctrl to move freely")
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
                              (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
                              (:route-count linked) (str "Release to replace the molecule in " (:route-count linked)
@@ -3184,7 +3187,7 @@
                              (and (not (#{:from :to} end)) (:align modifiers)) "Free bend · Release ⌘/Ctrl to restore snap"
                              (and (= end :bend) (nil? (:arc updated))) "Straight · ⌘/Ctrl frees the bend"
                              attached "Release to attach this arrow end · ⌘/Ctrl moves freely"
-                             linking? "Point at a molecule with the other end near its partner to link a step"
+                             linking? "Point at a molecule to link this end"
                              (and curve-end? (:align modifiers)) "Free endpoint · Release ⌘/Ctrl to snap"
                              curve-end? (if (= :fishhook (:arrow-type arrow))
                                           "Drag onto an electron dot, atom, bond or lone pair to attach this end"
@@ -3599,7 +3602,11 @@
 (defn- commit-reaction-arrow [state document id link]
   (let [{:keys [document attachment-warning]} (reaction-edit/apply-direct-link document id link)]
     (assoc (commit state document)
-           :message (if attachment-warning "Reaction step linked in a separate scheme" "Reaction step linked"))))
+           :message (cond
+                      (:partial? link) (str (if (seq (get-in link [:roles :reactants])) "Reactant" "Product")
+                                            " linked · Drag the free end with ⌘/Ctrl to complete the step")
+                      attachment-warning "Reaction step linked in a separate scheme"
+                      :else "Reaction step linked"))))
 
 (defn- finish-element [state]
   (let [{:keys [target start element edited swept? changed blocked]} (:gesture state)

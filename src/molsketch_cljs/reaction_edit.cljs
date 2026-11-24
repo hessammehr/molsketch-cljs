@@ -191,16 +191,22 @@
                  :suggestion "New steps join the existing scheme. Enter applies the scheme."))))
     draft))
 
-(defn- annotated-arrow [document id]
+(defn- open-arrow-step [document id]
   (when-let [{:keys [steps active] :as link} (reactions/unlinkable-step document id)]
     (let [step (steps active)]
-      (when (and (= [id] (:arrows step)) (= 1 (count steps)) (not (m/step-participants? step)))
+      (when (and (= [id] (:arrows step)) (not (mappable? step)))
         (assoc link :step step)))))
 
 (defn linkable-arrow? [document id]
   (let [arrow (get-in document [:objects id])]
     (and (suggestions/reaction-span arrow) (empty? (:anchors arrow))
-         (or (nil? (reactions/linked-step document id)) (some? (annotated-arrow document id))))))
+         (or (nil? (reactions/linked-step document id)) (some? (open-arrow-step document id))))))
+
+(defn linkable-end? [document id end]
+  (let [arrow (get-in document [:objects id])
+        role (get (reactions/endpoint-roles arrow) ({:from 0 :to 1} end))
+        step (:step (open-arrow-step document id))]
+    (and role (linkable-arrow? document id) (empty? (get step role)))))
 
 (defn direct-link-context [document]
   (let [boxes (geometry/participant-boxes document)]
@@ -208,46 +214,64 @@
      :reading (delay (suggestions/direct-context document boxes))
      :conditions (delay (geometry/new-arrow-condition-context document boxes))}))
 
-(defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head]
+(defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head & [previous]]
   (let [link (geometry/arrow-between document boxes tail head arrow)
         reading @reading
-        roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head)
+        roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head previous)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
                            atoms (get roles role)]
                        {:kind kind :item atoms :box (boxes (set atoms))})
         separators (for [id (:pluses roles)]
                      {:kind :separator :item id :box (get-in reading [:plus-boxes id])})
-        nearby (when-let [arrow (:arrow link)] (geometry/new-arrow-conditions document @conditions arrow roles))
+        nearby (when (and (:arrow link) tail head)
+                 (geometry/new-arrow-conditions document @conditions (:arrow link) roles))
         highlights (for [{:keys [role entry box]} nearby]
                      {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
     (assoc link :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
            :highlights (into (vec participants) (concat separators highlights)))))
 
 (defn preview-existing-link [document {:keys [boxes] :as context} id tail head]
-  (cond
-    (not (linkable-arrow? document id)) {:error "Choose a free reaction arrow"}
-    (not (and (boxes tail) (boxes head))) {:error "Choose a molecule at each arrow end"}
-    (= tail head) {:error "Choose a different molecule at each arrow end"}
-    :else
-    (let [arrow (m/fit-arrow-ends (get-in document [:objects id])
-                                 (mapv #(v/box-center (boxes %)) [tail head]))
-          {:keys [arrow error] :as link} (preview-direct-link document context id arrow tail head)]
-      (if error
-        link
-        (let [updated (geometry/update-arrow document id arrow true)
-              step (:step (annotated-arrow document id))
-              carried (for [side m/reaction-condition-roles {:keys [object atoms]} (get step side)]
-                        {:kind side :item (or object atoms)
-                         :box (drawing/bounds updated atoms (when object [object]))})]
-          (-> link (assoc :document updated) (update :highlights into carried)))))))
+  (let [original (get-in document [:objects id])
+        step (:step (open-arrow-step document id))
+        roles (reactions/endpoint-roles original)
+        chosen [tail head]
+        assigned (when step (geometry/end-molecules boxes step original))
+        [tail head :as ends] (mapv (fn [index pick] (or pick (get assigned index))) [0 1] chosen)
+        new-ends (keep (fn [[role atoms]] (when (and atoms (empty? (get step role))) atoms))
+                       (map vector roles chosen))]
+    (cond
+      (not (linkable-arrow? document id)) {:error "Choose a free reaction arrow or one with an unassigned end"}
+      (not-every? boxes (remove nil? ends)) {:error "Choose a molecule at the arrow end"}
+      (not (seq new-ends)) {:error "Choose a molecule for an unassigned end"}
+      (some (fn [[role pick]] (and pick (seq (get step role)) (not ((reactions/molecule-sets step role) pick))))
+            (map vector roles chosen)) {:error "That end already has an assigned molecule"}
+      (= tail head) {:error "Choose a different molecule at each arrow end"}
+      (some #(some % (m/step-atoms step)) (when step new-ends))
+      {:error "Choose a molecule without another role in this step"}
+      :else
+      (let [points (mapv (fn [atoms end] (if-let [box (boxes atoms)] (v/box-center box) (original end)))
+                         ends [:from :to])
+            arrow (m/fit-arrow-ends original points)
+            {:keys [arrow error] :as link} (preview-direct-link document context id arrow tail head step)]
+        (if error
+          link
+          (let [updated (geometry/update-arrow document id arrow true)
+                carried (for [side m/reaction-condition-roles {:keys [object atoms]} (get step side)]
+                          {:kind side :item (or object atoms)
+                           :box (drawing/bounds updated atoms (when object [object]))})]
+            (-> link
+                (assoc :document updated :partial? (not (mappable? (merge step (:roles link)))))
+                (update :highlights into carried))))))))
 
 (defn apply-direct-link [document id {:keys [arrow roles] positioned :document}]
-  (let [{previous-scheme :scheme previous :step} (annotated-arrow document id)
+  (let [{previous-scheme :scheme previous :step original-steps :steps active :active} (open-arrow-step document id)
         document (or positioned (assoc-in document [:objects id] arrow))
         step (-> previous (reactions/assign-step-roles roles) (assoc :arrows [id]) reactions/normalize-step)
         step (cond-> step (reactions/single-participant-arrow document step) (assoc :follow-participants? true))
         {:keys [scheme steps attachment-warning]}
-        (attach-inferred {:base document :steps [step] :active 0})]
+        (if (next original-steps)
+          {:scheme previous-scheme :steps (assoc original-steps active step)}
+          (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}))]
     {:document (reactions/apply-draft document (or scheme previous-scheme) steps) :attachment-warning attachment-warning}))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]

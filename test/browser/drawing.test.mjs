@@ -34198,6 +34198,139 @@ test("add a condition before drawing the molecules and carry it into the linked 
   await heat.waitFor({ state: "detached" });
 });
 
+test("link a reaction arrow one end at a time while keeping its condition", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const drawingLayer = canvas.locator("[data-canvas-layer]");
+  const shaft = drawingLayer.locator('path[fill="none"][stroke-width]').first();
+  const condition = canvas.getByText("NaHCO3", { exact: true });
+  const save = (format, stage) => saveChainFixture(page, tools, `link-one-end-${stage}`, format);
+  const arrowPoints = () => shaft.evaluate(path => {
+    const length = path.getTotalLength();
+    return [0, length / 2, length].map(distance => {
+      const p = path.getPointAtLength(distance).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+  });
+  async function aim(end, location, modifier = "Control") {
+    await page.mouse.click(...(await arrowPoints())[1]);
+    const grip = canvas.locator(`[data-arrow-handle=":${end}"]`);
+    const p = await grip.evaluate(node => {
+      const at = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+      return [at.x, at.y];
+    });
+    await page.keyboard.down(modifier);
+    await page.mouse.move(...p);
+    await page.mouse.down();
+    await page.mouse.move(...await point(location), { steps: 8 });
+  }
+  function readStep(buffer, expected) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const [step, extra] = Array.from(xml.getElementsByTagName("step"));
+    assert.ok(step);
+    assert.equal(extra, undefined);
+    const [left, right] = ["Reactants", "Products"].map(role => step.getAttribute(`ReactionStep${role}`));
+    assert.deepEqual([Boolean(left), Boolean(right)], expected);
+    const label = Array.from(xml.getElementsByTagName("t")).find(node => node.textContent === "NaHCO3");
+    assert.equal(step.getAttribute("ReactionStepObjectsAboveArrow"), label.getAttribute("id"));
+  }
+  async function reopen(file) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await condition.waitFor();
+  }
+
+  await tool("Arrow");
+  await drag([440, 300], [650, 300]);
+  const original = await arrowPoints();
+  await tool("Select");
+  await page.mouse.move(...original[1]);
+  await canvas.press("t");
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("NaHCO3");
+  await field.press("Enter");
+  await condition.waitFor();
+  await tool("Ring");
+  await click(232, 300);
+  await countBonds(6);
+  await tool("Select");
+
+  const reactant = canvas.locator('[data-arrow-participant="reactant"]');
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const originalBonds = await lineGeometry(canvas);
+  await aim("from", [232, 300]);
+  await reactant.waitFor();
+  assert.equal(await product.count(), 0);
+  await canvas.locator('[data-arrow-condition="above"]').waitFor();
+  await page.keyboard.up("Control");
+  await reactant.waitFor({ state: "detached" });
+  await page.keyboard.down("Meta");
+  await reactant.waitFor();
+  await canvas.press("Escape");
+  await reactant.waitFor({ state: "detached" });
+  await page.mouse.up();
+  await page.keyboard.up("Meta");
+  assert.deepEqual(await arrowPoints(), original);
+
+  await aim("from", [232, 300]);
+  await reactant.waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText(/Reactant linked/).waitFor();
+  const partial = await arrowPoints();
+  assert.notDeepEqual(partial[0], original[0]);
+  assert.deepEqual(partial[2], original[2]);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await screenshot(page, "reaction-first-end.png");
+  const drafts = [];
+  for (const format of ["svg", "cdx", "cdxml"]) drafts.push(await save(format, "reactant"));
+  readStep(drafts[2].buffer, [true, false]);
+  assert.equal((await save("smiles", "reactant")).buffer.toString().trim(), "C1CCCCC1>>");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await arrowPoints(), original);
+  readStep((await save("cdxml", "first-end-undone")).buffer, [false, false]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await arrowPoints(), partial);
+
+  await tool("Benzene");
+  await click(850, 300);
+  await countBonds(12);
+  await tool("Select");
+  await aim("to", [850, 300]);
+  await product.waitFor();
+  await reactant.waitFor();
+  await canvas.locator('[data-arrow-condition="above"]').waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const complete = await arrowPoints();
+  assert.deepEqual(complete[0], partial[0]);
+  assert.notDeepEqual(complete[2], partial[2]);
+  await page.getByRole("button", { name: "Follow molecules", pressed: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await arrowPoints(), partial);
+  readStep((await save("cdxml", "second-end-undone")).buffer, [true, false]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await arrowPoints(), complete);
+  assert.equal((await save("smiles", "complete")).buffer.toString().trim(), "C1CCCCC1>>c1ccccc1");
+  await screenshot(page, "reaction-both-ends.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await reopen(await save(format, "complete"));
+    readStep((await save("cdxml", `complete-reopened-${format}`)).buffer, [true, true]);
+  }
+  for (const draft of drafts) {
+    await reopen(draft);
+    readStep((await save("cdxml", `reactant-reopened-${draft.name}`)).buffer, [true, false]);
+    await page.mouse.click(...(await arrowPoints())[1]);
+    assert.match(await canvas.locator('[data-arrow-handle=":to"] title').textContent(), /links a reaction step/);
+  }
+});
+
 test("link an existing free arrow by dragging its endpoint", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

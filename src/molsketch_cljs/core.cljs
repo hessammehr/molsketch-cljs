@@ -1567,7 +1567,7 @@
                 :products "Drag onto a molecule to replace the product · ⌘/Ctrl for a shared molecule"
                 (if bend? "Drag to change the bend · Hold ⌘/Ctrl to bypass snap"
                   (str (if (= key :from) "Drag to move the tail" "Drag to move the head")
-                       (when (reaction-edit/linkable-arrow? document id) " · ⌘/Ctrl links a reaction step"))))]])
+                       (when (reaction-edit/linkable-end? document id key) " · ⌘/Ctrl links a reaction step"))))]])
    (when (= :box (get-in state [:gesture :mode]))
      (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
        (selection-region :rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))}

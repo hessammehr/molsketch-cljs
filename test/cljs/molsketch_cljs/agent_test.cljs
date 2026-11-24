@@ -715,6 +715,29 @@
                           (agent/execute (assoc-in context [:document :objects 3 :anchors :from] {:item [:nodes 2]})
                                          operation)))))
 
+(deftest link-retrosynthesis-one-end-at-a-time
+  (let [arrow (arrows/set-handle {:kind :arrow :arrow-type :retrosynthetic
+                                  :from [125 60] :to [50 60]} :bend [90 51])
+        document (assoc m/blank :nodes {1 {:pos [20 60] :elem :O} 2 {:pos [155 60] :elem :N}}
+                        :objects {3 arrow})
+        context {:document document :selection #{[:objects 3]}}
+        captioned (agent/execute context {:op "caption" :id "conditions" :arrow 3 :text "Heat"})
+        partial (agent/execute captioned {:op "link-arrow" :arrow 3 :reactant 1})
+        draft (:document partial)
+        draft-step (first (mapcat val (:schemes draft)))
+        complete (:document (agent/execute partial {:op "link-arrow" :arrow 3 :product 2}))
+        step (first (mapcat val (:schemes complete)))]
+    (is (= [[1]] (:reactants draft-step)))
+    (is (empty? (:products draft-step)))
+    (is (= (:from arrow) (get-in draft [:objects 3 :from])))
+    (is (= [[1]] (:reactants step)))
+    (is (= [[2]] (:products step)))
+    (is (= (:id draft-step) (:id step)))
+    (is (= (:above draft-step) (:above step)))
+    (is (= (get-in arrow [:arc :angle]) (get-in complete [:objects 3 :arc :angle])))
+    (is (:follow-participants? step))
+    (is (= (:schemes draft) (:schemes (cdxml/read (cdxml/write draft)))))))
+
 (deftest retargeting-a-reactant-keeps-other-maps-and-refits-its-separator
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 70]} 2 {:pos [25 70]}

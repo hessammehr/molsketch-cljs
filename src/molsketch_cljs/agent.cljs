@@ -798,8 +798,8 @@
                                 (assoc context :document (assoc-in document [:objects id] attached))))))
       "link-arrow" (let [id (reference context :objects (:arrow command))
                          arrow (get-in document [:objects id])
-                         reactant (m/component document (reference context :nodes (:reactant command)))
-                         product (m/component document (reference context :nodes (:product command)))
+                         reactant (when-let [atom (:reactant command)] (m/component document (reference context :nodes atom)))
+                         product (when-let [atom (:product command)] (m/component document (reference context :nodes atom)))
                          [tail head] (if (reactions/retrosynthetic? arrow) [product reactant] [reactant product])
                          proposal (reaction-edit/preview-existing-link document (reaction-edit/direct-link-context document)
                                                                       id tail head)]
