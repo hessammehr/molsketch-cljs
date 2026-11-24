@@ -8026,7 +8026,7 @@ test("draw and edit hydrogen-first formulas as atoms", async t => {
   }
 });
 
-test("keep drawn isotope and charge labels on the same chemical baseline after reopening", async t => {
+test("keep drawn isotope and charge labels at the same position after reopening", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Bond");
   await drag([270, 290], [306, 290]);
@@ -8051,11 +8051,17 @@ test("keep drawn isotope and charge labels on the same chemical baseline after r
   const doc = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
   const atoms = [...Array.from(doc.getElementsByTagName("n"))].filter(n => n.hasAttribute("Isotope") || n.hasAttribute("Charge"));
   assert.equal(atoms.length, 2);
-  const axisY = atoms.map(n => Number(n.getAttribute("p").split(/\s+/)[1]));
-  const baseline = async () => Promise.all(formulas.map(([, , expected]) =>
-    label(expected).evaluate(text => Number(text.getAttribute("y")))));
+  const positions = atoms.map(n => n.getAttribute("p").split(/\s+/).map(Number));
+  // ChemDraw's left-facing isotope and ammonium controls, relative to the atom.
+  const offsets = [-11.83838, -2.84668];
   const measure = async () => {
-    for (const [i, base] of (await baseline()).entries()) near(base - axisY[i], 3.58642578125, 0.012);
+    for (const [i, [, , formula]] of formulas.entries()) {
+      const [x, y] = await label(formula).evaluate(text =>
+        ["x", "y"].map(axis => Number(text.getAttribute(axis))));
+      const [ax, ay] = positions[i];
+      near(x - ax, offsets[i], 0.012);
+      near(y - ay, 3.58643, 0.012);
+    }
   };
   await measure();
   await screenshot(page, "drawn-inline-labels.png");

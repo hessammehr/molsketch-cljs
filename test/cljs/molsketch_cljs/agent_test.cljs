@@ -134,12 +134,28 @@
                      (drawing/atom-symbols native (second (:item pair-anchor))))]
       (is (= 2 (count arrows)))
       (is (= :lone-pair (:symbol mark)))
-      (is (< (v/distance (:offset mark) (get-in context (into donor [:chemical-symbols 0 :offset]))) 0.01))
+      (is (< (v/distance (:offset mark) [0 -5.62]) 0.01))
       (is (= 0.5 (get-in native-polarize [:anchors :from :fraction])))
       (is (= 2 (:order (get-in native (get-in native-polarize [:anchors :from :item])))))
-      (doseq [[restored authored] [[native-attack (get-in context attack)] [native-polarize (get-in context polarize)]]
-              end [:from :to]]
-        (is (< (v/distance (restored end) (authored end)) 0.005))))))
+      (doseq [[actual expected] (map vector (mapcat (juxt :from :to) arrows)
+                                     [[58.37 72.6] [91.63 78.64] [98.65 74.8] [97.41 63.47]])]
+        (is (< (v/distance actual expected) 0.005))))
+    (let [document (:document context)]
+      (doseq [restored [(-> document chemdraw/write-binary cdx/read chemdraw/read)
+                        (-> document cdxml/write cdxml/read)
+                        (-> document svg/write svg/read)]
+              :let [arrows (map val (sort-by key (:objects restored)))
+                    [attack-arrow polarization] arrows
+                    anchor (get-in attack-arrow [:anchors :from])
+                    mark (some #(when (= (:pair-id anchor) (:pair-id %)) %)
+                               (drawing/atom-symbols restored (second (:item anchor))))]]
+        (is (= 2 (count arrows)))
+        (is (= :lone-pair (:symbol mark)))
+        (is (< (v/distance (:offset mark) (get-in context (into donor [:chemical-symbols 0 :offset]))) 0.01))
+        (is (= 0.5 (get-in polarization [:anchors :from :fraction])))
+        (doseq [[actual authored] (map vector arrows [(get-in context attack) (get-in context polarize)])
+                end [:from :to]]
+          (is (< (v/distance (actual end) (authored end)) 0.005)))))))
 
 (deftest command-restyles-an-attached-arrow-with-a-shared-clearance-fit
   (let [commands [{:op "add-atom" :id "oxygen" :pos [85.6 60] :properties {:elem "O" :isotope 18}}

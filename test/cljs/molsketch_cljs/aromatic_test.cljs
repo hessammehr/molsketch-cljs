@@ -124,7 +124,7 @@
                      (is (= :circle cyclopentadienide-tag))
                      (is (< 6.99 r 7.02))
                      (is (< 0.22 label-gap))
-                     (is (< 7.61 (:r cyclopentadienide-circle) 7.64))
+                     (is (< 7.69 (:r cyclopentadienide-circle) 7.72))
                      (is (< 16.23 (:r larger-pyrrole-circle) 16.27))
                      (is (< 7.51 (azulene-radii 5) 7.55))
                      (is (< 5.37 (azulene-radii 7) 5.39))

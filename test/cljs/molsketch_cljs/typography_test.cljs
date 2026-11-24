@@ -49,6 +49,32 @@
 (defn text-offsets [runs]
   (reductions + 0 (map (comp count :text) runs)))
 
+(defn- svg-path-translation [elements]
+  (let [matrix (get-in (first (filter #(= "path" (:name %)) elements)) [:attrs "transform"])]
+    (mapv js/parseFloat (take-last 2 (re-seq #"-?[0-9.]+" matrix)))))
+
+(defn- compare-label-positions [document ids native-runs [sx sy] [x-limit y-limit]]
+  (reduce (fn [remaining id]
+            (let [{:keys [style runs pos anchor]} (drawing/label-layout document id)
+                  layout (typography/layout style runs)
+                  actual (for [{:keys [x y size line run]} (:runs layout)]
+                           {:text (:text run) :size size
+                            :x (+ (first pos) x (typography/anchor-offset layout anchor line) sx)
+                            :y (+ (second pos) y sy)})
+                  electron? (some #(= :electron (:symbol %)) (get-in document [:nodes id :chemical-symbols]))
+                  length (cond-> (last (text-offsets actual)) electron? inc)
+                  [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
+                  target (if electron? (butlast target) target)
+                  at-offset (zipmap (text-offsets actual) actual)
+                  coordinates (juxt :x :y :size)]
+              (is (= (apply str (map :text target)) (apply str (map :text actual))) (str "Atom " id))
+              (doseq [[run offset] (map vector target (text-offsets target))]
+                (let [[dx dy ds :as error] (map - (coordinates run) (coordinates (at-offset offset)))]
+                  (is (and (< (abs dx) x-limit) (< (abs dy) y-limit) (zero? ds))
+                      (str "Atom " id ", run at " offset ", error " error))))
+              remainder))
+          native-runs ids))
+
 (deftest selected-atom-labels-match-native-italic-isotope-metrics
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/selected-atom-labels.cdxml" "utf8"))
         svg (xml/parse (fs/readFileSync "test/fixtures/native/selected-atom-labels.svg" "utf8"))
@@ -82,27 +108,8 @@
         [cx cy] (:pos caption)
         shift-x (- (:x witness) (+ cx (typography/anchor-offset note (:text-anchor caption) 0)))
         shift-y (- (:y witness) cy)]
-    (doseq [[source document] [[:authored authored] [:native imported] [:cdx binary] [:cdxml editable-xml]]]
-      (reduce (fn [remaining id]
-                (let [{:keys [style runs pos anchor]} (drawing/label-layout document id)
-                      layout (typography/layout style runs)
-                      actual (for [{:keys [x y size line run]} (:runs layout)]
-                               {:text (:text run) :size size
-                                :x (+ (first pos) x (typography/anchor-offset layout anchor line) shift-x)
-                                :y (+ (second pos) y shift-y)})
-                      electron? (some #(= :electron (:symbol %)) (get-in document [:nodes id :chemical-symbols]))
-                      length (cond-> (last (text-offsets actual)) electron? inc)
-                      [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
-                      target (if electron? (butlast target) target)
-                      at-offset (zipmap (text-offsets actual) actual)
-                      coordinates (juxt :x :y :size)]
-                  (is (= (apply str (map :text target)) (apply str (map :text actual))) (str source " atom " id))
-                  (doseq [[run offset] (map vector target (text-offsets target))]
-                    (let [[dx dy ds :as error] (map - (coordinates run) (coordinates (at-offset offset)))]
-                      (is (and (< (abs dx) 0.008) (< (abs dy) 0.002) (zero? ds))
-                          (str source " atom " id ", run at " offset ", error " error))))
-                  remainder))
-              native-runs ids))
+    (doseq [document [authored imported binary editable-xml]]
+      (compare-label-positions document ids native-runs [shift-x shift-y] [0.008 0.002]))
     (let [id 27
           pos (v/translate (get-in imported [:nodes id :label-pos]) [2 -2])
           manual (assoc-in imported [:nodes id :label-pos] pos)]
@@ -110,37 +117,25 @@
     (is (= 2 (get-in binary [:nodes 35 :radical])))
     (is (= [:electron] (mapv :symbol (drawing/atom-symbols binary 35))))))
 
-(deftest inline-script-baselines-match-the-rendered-native-artwork
+(deftest bonded-script-positions-match-the-rendered-native-artwork
   (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
         draft (read-xml "test/fixtures/transfer/inline-label-baselines.cdxml")
         recorded (read-xml "test/fixtures/native/inline-label-baselines.cdxml")
         svg (xml/parse (fs/readFileSync "test/fixtures/native/inline-label-baselines.svg" "utf8"))
         children (:children (xml/element-tree (.-documentElement svg)))
-        matrix (get-in (first (filter #(= "path" (:name %)) children)) [:attrs "transform"])
-        shift-y (js/parseFloat (last (re-seq #"-?[0-9.]+" matrix)))
+        translation (svg-path-translation children)
         native-runs (map native-svg-text (filter #(= "text" (:name %)) children))
         ids (sort (keep (fn [[id node]] (when (seq (:label-runs node)) id)) (:nodes recorded)))]
     (is (= 16 (count ids)))
     (doseq [document [draft recorded]]
-      (is (empty?
-           (reduce (fn [remaining id]
-                     (let [{:keys [style runs pos]} (drawing/label-layout document id)
-                           actual (map #(assoc % :text (get-in % [:run :text])) (:runs (typography/layout style runs)))
-                           length (last (text-offsets actual))
-                           [target remainder] (split-at (count (take-while #(< % length) (text-offsets remaining))) remaining)
-                           at-offset (zipmap (text-offsets actual) actual)]
-                       (is (= (apply str (map :text target)) (apply str (map :text actual))) (str "Atom " id))
-                       (doseq [[run offset] (map vector target (text-offsets target))]
-                         (is (< (abs (- (+ (second pos) (:y (at-offset offset)) shift-y) (:y run))) 0.002)
-                             (str "Atom " id ", baseline at " offset)))
-                       remainder)) native-runs ids))))
+      (is (empty? (compare-label-positions document ids native-runs translation [0.009 0.002]))))
     (let [id (first ids)
           original (get-in recorded [:nodes id :label-pos])
-          display (:pos (drawing/label-layout recorded id))
+          {:keys [pos native-pos]} (drawing/label-layout recorded id)
           shifted (v/translate original [0 -2])
           custom (assoc-in recorded [:nodes id :label-pos] shifted)]
-      (is (< 0.8 (- (second original) (second display))))
-      (is (= (first original) (first display)))
+      (is (< 0.8 (- (second original) (second pos))))
+      (is (= (first original) (first native-pos)))
       (is (= shifted (:pos (drawing/label-layout custom id)))))))
 
 (deftest stacked-formulas-anchor-the-atom-and-pack-the-script-rows
@@ -251,18 +246,18 @@
                         :bonds {3 {:nodes #{1 2} :ends [1 2]}})
         left (drawing/label-layout document 1)
         right (drawing/label-layout (assoc-in document [:nodes 2 :pos] [30 0]) 1)]
-    ;; Native ChemDraw centres the near character, rather than the whole symbol.
-    (is (near? -3.61083984375 (first (:pos left))))
-    (is (near? 1.11083984375 (first (:pos right))))
-    (is (near? 3.681640625 (second (:pos left))))
-    (is (near? 3.681640625 (second (:pos right))))))
+    ;; The C faces the bond on the left, and the l faces it on the right.
+    (is (near? -3.18115234375 (first (:pos left))))
+    (is (near? 0.439453125 (first (:pos right))))
+    (is (near? 3.58642578125 (second (:pos left))))
+    (is (near? 3.58642578125 (second (:pos right))))))
 
 (deftest reversed-labels-keep-charges-at-the-outer-end
   (let [document (assoc m/blank :nodes {1 {:pos [0 0] :elem :N :charge 1 :isotope 15} 2 {:pos [30 0]}}
                         :bonds {3 {:nodes #{1 2} :ends [1 2]}})
         layout (drawing/label-layout document 1)]
     (is (= "+H315N" (apply str (map :text (:runs layout)))))
-    (is (near? 3.61083984375 (first (:pos layout))))))
+    (is (near? 2.8466796875 (first (:pos layout))))))
 
 (deftest caption-bounds-include-styled-lines-and-anchors
   (let [runs [{:text "W\ni" :face 1 :size 20}]
@@ -489,6 +484,15 @@
     (is (= 0 (get-in (axis turned 1) [1 0])))
     (is (= ordinary (axis document 1)))))
 
+(deftest narrow-bond-margins-still-clear-the-painted-label
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [-20 0]} 3 {:pos [20 0]}})
+                     (m/connect 1 2) (m/connect 1 3))
+        {:keys [box native-box]} (drawing/label-layout document 1)
+        ink-right (get-in box [1 0])
+        [endpoint _] (drawing/clip-label document 1 [20 0] 1 0)]
+    (is (> (- ink-right (get-in native-box [1 0])) 0.39))
+    (is (near? ink-right endpoint))))
+
 (deftest parallel-strokes-clear-scripts-and-keep-the-chosen-gap
   (doseq [[angle spacing] [[150 6.2] [165 4.2] [165 6.2] [225 6.2] [255 6.2]]]
     (let [theta (* angle (/ js/Math.PI 180))
@@ -559,6 +563,15 @@
       (let [automatic (update document :nodes #(into {} (for [[id node] %]
                                                         [id (dissoc node :label-pos :label-box :label-anchor
                                                                     :label-alignment :label-reverse?)])))
-            differences (for [[id node] (:nodes document) :when (:label-pos node)]
-                          (v/distance (:label-pos node) (:pos (drawing/label-layout automatic id))))]
-        (is (< (apply max differences) 0.015) (str "Automatic label origin difference: " (apply max differences)))))))
+            ids (sort (keep (fn [[id node]] (when (:label-pos node) id)) (:nodes document)))
+            differences (for [id ids]
+                          (v/distance (get-in document [:nodes id :label-pos])
+                                      (:native-pos (drawing/label-layout automatic id))))]
+        (is (< (apply max differences) 0.015) (str "Automatic label origin difference: " (apply max differences)))
+        (when-not (.-MOLSKETCH_LABELS_CDXML js/process.env)
+          (let [children (:children (xml/element-tree (.-documentElement native)))
+                translation (svg-path-translation children)
+                labels (map native-svg-text (filter #(= "text" (:name %)) children))]
+            (is (= 36 (count ids)))
+            (doseq [doc [document automatic]]
+              (is (empty? (compare-label-positions doc ids labels translation [0.012 0.012]))))))))))

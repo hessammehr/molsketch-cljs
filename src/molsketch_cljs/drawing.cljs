@@ -211,7 +211,7 @@
   (when-let [text (abbreviations/outward-label (:label node) (:abbreviation node))]
     (formula-in-style runs text)))
 
-(defn- isolated-label-position [node style {:keys [side-bearing run]} right? default-pos position]
+(defn- automatic-label-ink-position [node style {:keys [side-bearing run]} right? default-pos position]
   (when (and side-bearing (#{"Helvetica" "Arial" "Times New Roman"} (:family (typography/font style run))))
     (let [[x y] default-pos
           baseline (+ (second (:pos node)) (/ (typography/cap-height style run) 2))
@@ -280,19 +280,18 @@
         native-pos (cond native-stack? [(first cached) (second default-pos)]
                          inline-script? (inline-script-position node s layout anchor default-pos)
                          :else (or cached default-pos))
-        isolated-pos (when (and (#{:left :right} alignment) (#{"start" "end"} anchor)
-                                (= 1 (count (:line-widths layout)))
-                                (not-any? node [:abbreviation :mol-alias :element-list :label-alignment])
-                                (empty? (m/neighbours document id)))
-                       (isolated-label-position node s attachment right? default-pos native-pos))
-        pos (or isolated-pos native-pos)
+        ink-pos (when (and (#{:left :right} alignment) (= anchor (if right? "end" "start"))
+                           (= 1 (count (:line-widths layout)))
+                           (not-any? node [:abbreviation :mol-alias :element-list :label-alignment]))
+                  (automatic-label-ink-position node s attachment right? default-pos native-pos))
+        pos (or ink-pos native-pos)
         ink (typography/placed-bounds layout anchor pos)
         native-box (or (:label-box node)
-                       (if isolated-pos (typography/placed-bounds layout anchor native-pos) ink)
+                       (if ink-pos (typography/placed-bounds layout anchor native-pos) ink)
                        [[x y] [x y]])]
     {:runs runs :pos pos :anchor anchor :alignment alignment :style s
      ;; Native formula boxes can include extra leading above their scripts.
-     :box (if (or isolated-pos stacked measured-scripts?) (or ink native-box) native-box)
+     :box (if (or ink-pos stacked measured-scripts?) (or ink native-box) native-box)
      :native-pos native-pos :native-box native-box}))
 
 (defonce ^:private label-layout-cache (js/WeakMap.))
@@ -404,13 +403,23 @@
     (let [{:keys [runs pos anchor style]} (label-layout document id)]
       (rich-text document (assoc (get-in document [:nodes id]) :text-anchor anchor :style style) runs pos))))
 
+(defn- label-trim [{:keys [runs pos native-pos anchor style]} origin angle width margin clearance]
+  (let [entity {:text-anchor anchor}
+        margin (or margin (:margin style))
+        ;; ChemDraw trims to the attachment origin before positioning the SVG
+        ;; glyphs. Keep that gap, and guard the ink when a narrow custom margin
+        ;; could leave the painted stroke touching it.
+        trim (clearance style entity runs native-pos origin angle margin width)]
+    (if (< margin (v/distance native-pos pos))
+      (max trim (typography/stroke-label-clearance style entity runs pos origin angle 0 (or width 0)))
+      trim)))
+
 (defn- clipped-label [document id origin toward width margin]
-  (let [{:keys [runs pos anchor style]} (label-layout document id)
-        [dx dy :as axis] (v/displacement origin toward)
+  (let [[dx dy :as axis] (v/displacement origin toward)
         length (v/len axis)]
     (if (zero? length) origin
-      (let [clearance (typography/label-clearance style {:text-anchor anchor} runs pos origin
-                                                  (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
+      (let [clearance (label-trim (label-layout document id) origin (js/Math.atan2 dy dx)
+                                  width margin typography/label-clearance)]
         (v/translate origin (v/scale axis (/ clearance length)))))))
 
 (defn clip-label
@@ -425,11 +434,10 @@
 (defn- clear-shifted-label [document id origin toward endpoint width margin]
   ;; Keep the common trim plane unless the shifted stroke needs extra room.
   (if (seq (atom-runs document id))
-    (let [{:keys [runs pos anchor style]} (label-layout document id)
-          [dx dy :as direction] (v/displacement origin toward)
+    (let [[dx dy :as direction] (v/displacement origin toward)
           axis (v/normalize direction 1)
-          required (typography/stroke-label-clearance style {:text-anchor anchor} runs pos origin
-                                                     (js/Math.atan2 dy dx) (or margin (:margin style)) width)]
+          required (label-trim (label-layout document id) origin (js/Math.atan2 dy dx)
+                               width margin typography/stroke-label-clearance)]
       (if (> required (+ (v/inner-product axis (v/displacement origin endpoint)) 1e-8))
         (v/translate origin (v/scale axis required))
         endpoint))

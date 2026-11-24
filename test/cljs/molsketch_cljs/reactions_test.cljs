@@ -1664,7 +1664,8 @@
         anchors (concat (for [id (keys (:nodes expected))] [:nodes id :pos])
                         (for [step steps id (:arrows step) end [:from :to]] [:objects id end])
                         [[:objects (get-in steps [2 :above 0 :object]) :pos]])
-        offset (v/displacement (get-in expected (first anchors)) (get-in placed (first anchors)))]
+        offset (v/displacement (get-in expected (first anchors)) (get-in placed (first anchors)))
+        delta #(v/displacement (v/translate (get-in expected %) offset) (get-in placed %))]
     (is (= 1 (shaft-crossings source steps)))
     (is (= 2 (shaft-crossings shortcut extended-steps)))
     (is (every? zero? [(shaft-crossings placed steps) (shaft-crossings twice steps)
@@ -1672,8 +1673,19 @@
     (is (= (:schemes source) (:schemes placed) (:schemes twice)))
     (is (= extended-steps (get-in extended [:schemes scheme])))
     (is (= (:bonds source) (:bonds placed) (:bonds extended)))
-    (doseq [path anchors]
-      (is (< (v/distance (v/translate (get-in expected path) offset) (get-in placed path)) 0.001))
+    ;; The carbonyl ink adds 0.393 pt to the column width and the amine adds
+    ;; 0.764 pt to the next. Captions follow the midpoint of their shaft.
+    (doseq [[path dx] [[[:objects 74 :from] 0]
+                       [[:objects 74 :to] 0.393066]
+                       [[:nodes 45 :pos] 0.393066]
+                       [[:nodes 35 :pos] 1.157227]
+                       [[:objects 78 :from] 1.157227]
+                       [[:objects 82 :pos] 0.196533]]]
+      (is (< (v/distance [dx 0] (delta path)) 0.001)))
+    (doseq [path anchors
+            :let [[dx dy] (delta path)]]
+      (is (< (abs dy) 0.001))
+      (is (<= -0.001 dx 1.158))
       (is (< (v/distance (get-in placed path) (get-in twice path)) 1e-8)))))
 
 (deftest a-crossed-route-can-require-reordering-several-columns-together
