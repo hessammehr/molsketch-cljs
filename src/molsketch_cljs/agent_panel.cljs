@@ -3,24 +3,34 @@
             [molsketch-cljs.agent-preview :as preview]
             [molsketch-cljs.drawing :as drawing]))
 
-(defn- committed [state] (get-in state [:history :present]))
+(defn- context [state]
+  [(get-in state [:history :present]) (:selection state)])
 
-(defn capture [state]
-  (let [snapshot (agent/inspect (committed state) (:selection state))]
+(defn- capture [state & [draft]]
+  (let [[document selection :as context] (context state)
+        snapshot (agent/inspect document selection)
+        starter (agent/json {:version 1 :base (:revision snapshot) :commands []})]
     (assoc state :agent-edit {:snapshot (agent/json snapshot)
-                              :input (agent/json {:version 1 :base (:revision snapshot) :commands []})})))
+                              :context context :starter starter :input (or draft starter)})))
+
+(defn- refresh [state]
+  (let [{:keys [input starter]} (:agent-edit state)]
+    (capture state (when (not= input starter) input))))
+
+(defn- stale? [state]
+  (not= (context state) (get-in state [:agent-edit :context])))
 
 (defn open! [state]
-  (swap! state #(if (agent/ready? %) (capture %)
-                 (assoc % :message "Finish or cancel the current edit before opening commands"))))
+  (swap! state #(cond (:agent-edit %) %
+                     (agent/ready? %) (capture %)
+                     :else (assoc % :message "Finish or cancel the current edit before opening commands"))))
 
 (defn preview! [state]
   (let [current @state]
     (if-not (agent/ready? current)
       (swap! state assoc-in [:agent-edit :error] "Finish or cancel the current edit before previewing commands")
       (let [input (get-in current [:agent-edit :input])
-            document (committed current)
-            selection (:selection current)
+            [document selection :as base] (context current)
             request (js-obj)
             current? #(identical? request (get-in @state [:agent-edit :request]))]
         (swap! state update :agent-edit #(-> % (dissoc :error :result :comparison :before? :whole?) (assoc :request request)))
@@ -31,8 +41,7 @@
                            (.then #(assoc % :base (:base plan) :command-count (count (:commands plan))))))))
             (.then (fn [result]
                      (when (current?)
-                       (agent/require! (and (agent/ready? @state)
-                                            (= document (committed @state)) (= selection (:selection @state)))
+                       (agent/require! (and (agent/ready? @state) (= base (context @state)))
                                        "The drawing or selection changed during preview. Refresh the snapshot and revise the plan.")
                        (let [comparison (assoc (preview/frames document (:document result) (:selection result))
                                                :original document
@@ -47,7 +56,7 @@
   (try
     (let [{:keys [result]} (:agent-edit @state)]
       (agent/require! (some? result) "Preview the commands first")
-      (swap! state #(let [changed? (not= (committed %) (:document result))]
+      (swap! state #(let [changed? (not= (first (context %)) (:document result))]
                      (-> % (agent/apply-result (:base result) result) capture
                          (assoc :message (if changed? (str "Applied " (:command-count result) " commands · one undo step")
                                              "Selection updated"))))))
@@ -75,21 +84,27 @@
       [:textarea {:aria-label "Preview snapshot" :value snapshot :read-only true :rows 5}]]]))
 
 (defn panel [state focus!]
-  (let [{:keys [snapshot input error request result] :as edit} (:agent-edit @state)]
+  (let [current @state
+        {:keys [snapshot input error request result] :as edit} (:agent-edit current)
+        outdated? (stale? current)
+        ready? (agent/ready? current)]
     [:aside.command-panel {:role "dialog" :aria-label "Drawing commands"
                            :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (swap! state dissoc :agent-edit) (focus!))}
      [:div.command-heading [:strong "Drawing commands"]
       [:button {:on-click #(do (swap! state dissoc :agent-edit) (focus!)) :aria-label "Close drawing commands"} "Close"]]
      [:label [:span "Drawing snapshot"]
       [:textarea {:aria-label "Drawing snapshot" :value snapshot :read-only true :rows 3}]]
-     [:button {:on-click #(swap! state capture)} "Refresh snapshot"]
+     [:button {:on-click #(swap! state refresh) :disabled (not ready?)} "Refresh snapshot"]
+     (when outdated?
+       [:p {:aria-live "polite"} "Drawing or selection changed. Refresh the snapshot and review the plan."])
      [:label [:span "Command plan"]
       [:textarea {:aria-label "Command plan" :value input :rows 10 :spell-check false :auto-focus true
                   :on-change #(let [value (.-value (.-target %))]
                                 (swap! state update :agent-edit
                                        (fn [panel] (-> panel (dissoc :result :comparison :error :request) (assoc :input value)))))}]]
      (when error [:p.atom-error {:role "alert"} error])
-     (when result [comparison-view state edit])
+     (when (and result (not outdated?)) [comparison-view state edit])
      [:div.atom-actions
-      [:button {:on-click #(preview! state) :disabled (some? request)} (if request "Preparing…" "Preview commands")]
-      [:button {:on-click #(apply! state) :disabled (nil? result)} "Apply commands"]]]))
+      [:button {:on-click #(preview! state) :disabled (or (some? request) outdated? (not ready?))}
+       (if request "Preparing…" "Preview commands")]
+      [:button {:on-click #(apply! state) :disabled (or (nil? result) outdated? (not ready?))} "Apply commands"]]]))

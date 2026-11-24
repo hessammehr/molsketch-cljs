@@ -38152,6 +38152,97 @@ test("preview and apply a condition revision with its owning reaction in view", 
   }
 });
 
+test("keep a command draft when a person edits the live reaction drawing", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const field = panel.getByRole("textbox", { name: "Command plan", exact: true });
+  const snapshot = () => panel.getByRole("textbox", { name: "Drawing snapshot", exact: true }).inputValue().then(JSON.parse);
+  const preview = panel.getByRole("button", { name: "Preview commands", exact: true });
+  const apply = panel.getByRole("button", { name: "Apply commands", exact: true });
+  const refresh = panel.getByRole("button", { name: "Refresh snapshot", exact: true });
+  const close = panel.getByRole("button", { name: "Close drawing commands", exact: true });
+  const after = panel.getByRole("img", { name: "After commands", exact: true });
+  const stale = panel.getByText("Drawing or selection changed. Refresh the snapshot and review the plan.", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "refreshed-command-reaction", format);
+  const selectShaft = async () => page.mouse.click(...await midpoint(0));
+  await selectShaft();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const before = await snapshot();
+  const id = before.objects.find(object => object.text === "Pd/C").id;
+  const plan = { version: 1, base: before.revision, commands: [{ op: "set-caption", id, text: "Pd/C, H2", side: "below" }] };
+  const draft = JSON.stringify(plan, null, 2);
+  await field.fill(draft);
+  await preview.click();
+  await after.waitFor();
+
+  await click(70, 621);
+  await stale.waitFor();
+  await after.waitFor({ state: "detached" });
+  assert.ok(await preview.isDisabled() && await apply.isDisabled());
+  await selectShaft();
+  await after.waitFor();
+  assert.ok(await apply.isEnabled());
+
+  await tool("Benzene");
+  await click(238, 587);
+  await countBonds(23);
+  await tool("Select");
+  await selectShaft();
+  await stale.waitFor();
+  assert.ok(await apply.isDisabled());
+  assert.equal(await field.inputValue(), draft);
+  await refresh.click();
+  await stale.waitFor({ state: "detached" });
+  const refreshed = await snapshot();
+  assert.notEqual(refreshed.revision, before.revision);
+  assert.deepEqual(refreshed.selection, before.selection);
+  assert.deepEqual(refreshed.schemes, before.schemes);
+  assert.equal(refreshed.bonds.length, 23);
+  assert.equal(await field.inputValue(), draft);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "refreshed-command-base", "cdx");
+  await preview.click();
+  await panel.getByRole("alert").filter({ hasText: /The drawing or selection changed/ }).waitFor();
+  assert.ok(await apply.isDisabled());
+
+  await field.fill(JSON.stringify({ ...plan, base: refreshed.revision }, null, 2));
+  await preview.click();
+  await after.waitFor();
+  await caption("Pd/C").waitFor();
+  await apply.click();
+  const revised = caption("Pd/C, H2");
+  await revised.waitFor();
+  const applied = await snapshot();
+  assert.deepEqual(applied.selection, before.selection);
+  assert.deepEqual(applied.bonds, refreshed.bonds);
+  assert.deepEqual(applied.schemes[0].steps[0].below, [{ object: id }]);
+  assert.deepEqual(applied.schemes[0].steps[1], before.schemes[0].steps[1]);
+  await close.click();
+  await canvas.press("ControlOrMeta+z");
+  await caption("Pd/C").waitFor();
+  await countBonds(23);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(23);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+  await screenshot(page, "refreshed-command-reaction.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    await revised.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(),
+      "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1\nc1ccccc1");
+  }
+});
+
 test("copy a reaction selection with its chosen captions and both editable steps", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;
