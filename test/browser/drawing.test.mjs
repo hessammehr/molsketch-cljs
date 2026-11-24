@@ -38786,6 +38786,107 @@ test("preview and apply a condition revision with its owning reaction in view", 
   }
 });
 
+test("review live drawing commands and keep the canvas usable in a narrow pane", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tool, click, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const layer = canvas.locator("[data-canvas-layer]");
+  await page.setViewportSize({ width: 360, height: 420 });
+  const original = await layer.getAttribute("transform");
+  await canvas.press("f");
+  await page.waitForFunction(transform => document.querySelector("[data-canvas-layer]").getAttribute("transform") !== transform, original);
+  const originalView = await layer.getAttribute("transform");
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const button = name => panel.getByRole("button", { name, exact: true });
+  const preview = button("Preview commands");
+  const apply = button("Apply commands");
+  const after = panel.getByRole("img", { name: "After commands", exact: true });
+  const plan = panel.getByRole("textbox", { name: "Command plan", exact: true });
+  const stale = panel.getByText(/Drawing or selection changed\. Refresh/);
+  const snapshot = () => panel.getByRole("textbox", { name: "Drawing snapshot", exact: true }).inputValue().then(JSON.parse);
+  const reachable = element => element.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  async function checkSpace() {
+    const [drawing, tools] = await Promise.all([canvas.boundingBox(), panel.boundingBox()]);
+    assert.ok(tools.height <= drawing.height * .62, "leave at least 38% of the canvas height free");
+    assert.ok(tools.y + tools.height <= drawing.y + drawing.height);
+    assert.ok(await reachable(button("Close drawing commands")));
+    assert.ok(await reachable(button("Refresh snapshot")));
+    assert.ok(await reachable(preview));
+    assert.ok(await reachable(apply));
+  }
+  async function checkPreview() {
+    await after.waitFor();
+    // Wait for the whole preview to be visible without scrolling.
+    await after.evaluate(element => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Comparison stayed outside the visible panel")), 1500);
+      new IntersectionObserver(([entry], observer) => {
+        if (entry.intersectionRatio >= .95) {
+          observer.disconnect();
+          clearTimeout(timeout);
+          resolve();
+        }
+      }, { threshold: [.95] }).observe(element);
+    }));
+    assert.ok(await reachable(button("Before")) && await reachable(button("After")));
+    const frame = await after.getAttribute("viewBox");
+    await button("Before").click();
+    const before = panel.getByRole("img", { name: "Before commands", exact: true });
+    assert.equal(await before.getAttribute("viewBox"), frame);
+    await button("After").click();
+    await after.waitFor();
+  }
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  await checkSpace();
+  const before = await snapshot();
+  assert.equal(await layer.getAttribute("transform"), originalView);
+  const id = before.objects.find(object => object.text === "Heat").id;
+  const draft = { version: 1, base: before.revision, commands: [{ op: "set-caption", id, text: "Warm to 40 °C" }] };
+  await plan.fill(JSON.stringify(draft, null, 2));
+  await preview.click();
+  await checkPreview();
+  const initialCaption = caption("Heat");
+  await initialCaption.waitFor();
+  assert.equal(await caption("Warm to 40 °C").count(), 0);
+  await screenshot(page, "command-review-360.png");
+
+  await page.setViewportSize({ width: 320, height: 305 });
+  await checkSpace();
+  await checkPreview();
+  await screenshot(page, "command-review-320-short.png");
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  await checkSpace();
+  await preview.click();
+  await checkPreview();
+  await tool("Ring");
+  await click(78, 35);
+  await countBonds(23);
+  await tool("Select");
+  await after.waitFor({ state: "detached" });
+  assert.ok(await apply.isDisabled());
+  assert.equal(await plan.inputValue(), JSON.stringify(draft, null, 2));
+  await button("Refresh snapshot").click();
+  await stale.waitFor({ state: "detached" });
+  const changed = await snapshot();
+  assert.equal(changed.bonds.length, 23);
+  assert.equal(await plan.inputValue(), JSON.stringify(draft, null, 2));
+  await plan.fill(JSON.stringify({ ...draft, base: changed.revision }));
+  await preview.click();
+  await checkPreview();
+  await checkSpace();
+  await apply.click();
+  await caption("Warm to 40 °C").waitFor();
+  await button("Close drawing commands").press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.ok(await canvas.evaluate(node => document.activeElement === node));
+  await canvas.press("ControlOrMeta+z");
+  await initialCaption.waitFor();
+  await countBonds(23);
+});
+
 test("keep a command draft when a person edits the live reaction drawing", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;

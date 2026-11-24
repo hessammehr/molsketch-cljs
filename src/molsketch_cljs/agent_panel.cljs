@@ -1,7 +1,9 @@
 (ns molsketch-cljs.agent-panel
   (:require [molsketch-cljs.agent :as agent]
             [molsketch-cljs.agent-preview :as preview]
-            [molsketch-cljs.drawing :as drawing]))
+            [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.tool-icons :as icons]
+            [reagent.core :as r]))
 
 (defn- context [state]
   [(get-in state [:history :present]) (:selection state)])
@@ -84,27 +86,41 @@
       [:textarea {:aria-label "Preview snapshot" :value snapshot :read-only true :rows 5}]]]))
 
 (defn panel [state focus!]
-  (let [current @state
-        {:keys [snapshot input error request result] :as edit} (:agent-edit current)
-        outdated? (stale? current)
-        ready? (agent/ready? current)]
-    [:aside.command-panel {:role "dialog" :aria-label "Drawing commands"
-                           :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (swap! state dissoc :agent-edit) (focus!))}
-     [:div.command-heading [:strong "Drawing commands"]
-      [:button {:on-click #(do (swap! state dissoc :agent-edit) (focus!)) :aria-label "Close drawing commands"} "Close"]]
-     [:label [:span "Drawing snapshot"]
-      [:textarea {:aria-label "Drawing snapshot" :value snapshot :read-only true :rows 3}]]
-     [:button {:on-click #(swap! state refresh) :disabled (not ready?)} "Refresh snapshot"]
-     (when outdated?
-       [:p {:aria-live "polite"} "Drawing or selection changed. Refresh the snapshot and review the plan."])
-     [:label [:span "Command plan"]
-      [:textarea {:aria-label "Command plan" :value input :rows 10 :spell-check false :auto-focus true
-                  :on-change #(let [value (.-value (.-target %))]
-                                (swap! state update :agent-edit
-                                       (fn [panel] (-> panel (dissoc :result :comparison :error :request) (assoc :input value)))))}]]
-     (when error [:p.atom-error {:role "alert"} error])
-     (when (and result (not outdated?)) [comparison-view state edit])
-     [:div.atom-actions
-      [:button {:on-click #(preview! state) :disabled (or (some? request) outdated? (not ready?))}
-       (if request "Preparing…" "Preview commands")]
-      [:button {:on-click #(apply! state) :disabled (or (nil? result) outdated? (not ready?))} "Apply commands"]]]))
+  (r/with-let [body (volatile! nil)
+               attach #(vreset! body %)
+               last-result (volatile! nil)]
+    (let [current @state
+          {:keys [snapshot input error request result] :as edit} (:agent-edit current)
+          outdated? (stale? current)
+          ready? (agent/ready? current)
+          visible-result (or error (when outdated? :stale) result)
+          close! #(do (swap! state dissoc :agent-edit) (focus!))]
+      (when-not (identical? @last-result visible-result)
+        (vreset! last-result visible-result)
+        (when visible-result
+          (r/after-render #(when-let [element @body] (set! (.-scrollTop element) 0)))))
+      [:aside.command-panel {:role "dialog" :aria-label "Drawing commands"
+                             :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (close!))}
+       [:div.command-heading
+        [:strong "Commands"]
+        [:button {:type "button" :on-click #(swap! state refresh) :disabled (not ready?)
+                  :aria-label "Refresh snapshot" :title "Refresh snapshot"} [icons/icon :reset]]
+        [:button {:type "button" :on-click #(preview! state) :aria-label "Preview commands" :aria-busy (boolean request)
+                  :disabled (or (some? request) outdated? (not ready?))}
+         (if request "Preparing…" "Preview")]
+        [:button.command-apply {:type "button" :on-click #(apply! state) :aria-label "Apply commands"
+                                :disabled (or (nil? result) outdated? (not ready?))} "Apply"]
+        [:button {:type "button" :on-click close! :aria-label "Close drawing commands" :title "Close · Esc"
+                  :aria-keyshortcuts "Escape"} [icons/icon :cancel]]]
+       [:div.command-body {:ref attach}
+        (when outdated?
+          [:p {:aria-live "polite"} "Drawing or selection changed. Refresh the snapshot and review the plan."])
+        (when error [:p.atom-error {:role "alert"} error])
+        (when (and result (not outdated?)) [comparison-view state edit])
+        [:label [:span "Command plan"]
+         [:textarea {:aria-label "Command plan" :value input :rows 8 :spell-check false :auto-focus true
+                     :on-change #(let [value (.-value (.-target %))]
+                                   (swap! state update :agent-edit
+                                          (fn [panel] (-> panel (dissoc :result :comparison :error :request) (assoc :input value)))))}]]
+        [:label [:span "Drawing snapshot"]
+         [:textarea {:aria-label "Drawing snapshot" :value snapshot :read-only true :rows 3}]]]])))
