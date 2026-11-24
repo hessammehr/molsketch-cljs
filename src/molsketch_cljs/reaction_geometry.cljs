@@ -96,7 +96,27 @@
               boxes))
       (obstructed? boxes source product from to margin))))
 
-(defn- check-arrow-fit [document boxes source product arrow carried]
+(defonce ^:private arrow-obstacle-cache (js/WeakMap.))
+
+(defn- arrow-obstacles [document]
+  (or (.get arrow-obstacle-cache document)
+      (let [obstacles (into {}
+                            (for [[id arrow] (:objects document)
+                                  :when (= :arrow (:kind arrow))
+                                  :let [ink (vec (drawing/arrow-paint-regions document arrow))]
+                                  :when (seq ink)]
+                              [id {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))}]))]
+        (.set arrow-obstacle-cache document obstacles)
+        obstacles)))
+
+(defn- arrow-contacts [paint arrows]
+  (into #{} (keep (fn [[id {:keys [ink bounds]}]]
+                    (when (some (fn [part]
+                                  (and (v/boxes-intersect? (:box part) bounds)
+                                       (some #(drawing/ink-contact? part %) ink))) paint)
+                      id))) arrows))
+
+(defn- check-arrow-fit [document boxes source product arrow {:keys [carried-objects stationary-arrows]}]
   (cond
     (nil? arrow) {:arrow nil :error (if (and source product) "Leave more space between the molecules"
                                        "Leave more space between the molecule and the free arrow tip")}
@@ -104,9 +124,9 @@
     {:arrow nil :error (if (curved-path? arrow) "The curved arrow would cross a molecule"
                            "Another molecule is between the arrow ends")}
     :else
-    (let [artwork (set/difference
-                    (drawing/foreground-artwork-contact document (lazy-seq (drawing/arrow-paint-regions document arrow)))
-                    carried)]
+    (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
+          artwork (into (arrow-contacts paint stationary-arrows)
+                        (set/difference (drawing/foreground-artwork-contact document paint) carried-objects))]
       (if (seq artwork)
         {:arrow nil :error "The arrow would cross foreground artwork" :artwork artwork}
         {:arrow arrow :error nil}))))
@@ -116,7 +136,7 @@
    (arrow-between document boxes source product arrow [(:from arrow) (:to arrow)]))
   ([document boxes source product arrow [from to]]
    (arrow-between document boxes source product arrow [from to] nil))
-  ([document boxes source product arrow [from to] carried]
+  ([document boxes source product arrow [from to] clearance]
    (let [axis (v/normalize (v/displacement from to) 1)
          source-box (boxes source) product-box (boxes product)
          clip (fn [gap]
@@ -124,7 +144,7 @@
                       end (or (when product-box (first (v/segment-box-interval from to (padded-box product-box gap)))) 1)]
                   [(curves/interpolate from to start) (curves/interpolate from to end)]))
          updated (some->> (fit-ends document arrow axis clip) (fit-arrow arrow))]
-     (check-arrow-fit document boxes source product updated carried))))
+     (check-arrow-fit document boxes source product updated clearance))))
 
 (defn participant-endpoints [boxes arrow molecules]
   (mapv (fn [atoms end] (if-let [box (boxes atoms)] (v/box-center box) (arrow end)))
@@ -914,7 +934,7 @@
           rows (condition-rows document #{id} #{})
           {:keys [arrow error] :as fit} (arrow-between document boxes source product arrow
                                                        (participant-endpoints boxes arrow ends)
-                                                       (condition-object-ids rows))]
+                                                       {:carried-objects (condition-object-ids rows)})]
       (cond
         error (select-keys fit [:error :artwork])
         (not= ends (end-molecules boxes step arrow)) {:error "Leave more space from the other molecules in the step"}
@@ -1144,7 +1164,7 @@
        (map #(v/rotate-degrees axis %))
        (sort-by #(- (v/inner-product chord %)))))
 
-(defn- fit-snapped-reaction-arrow [document boxes arrow source product carried]
+(defn- fit-snapped-reaction-arrow [document boxes arrow source product clearance]
   (let [participants (mapv boxes [source product])
         [from to] (mapv v/box-center participants)
         chord (v/displacement from to)
@@ -1152,7 +1172,7 @@
         origin (curves/interpolate from to 0.5)
         attempt (fn [axis split-gap? fraction]
                   (when-let [ends (fit-ends document arrow axis #(snapped-ends participants origin axis fraction split-gap? %))]
-                    (check-arrow-fit document boxes source product (fit-arrow arrow ends) carried)))
+                    (check-arrow-fit document boxes source product (fit-arrow arrow ends) clearance)))
         clear-lane (fn [axis split-gap? fractions]
                      (some (fn [fraction]
                              (let [candidate (attempt axis split-gap? fraction)]
@@ -1163,10 +1183,10 @@
         alternate (when (and preferred (nil? (:arrow preferred)))
                     (or (clear-lane axis true other-lanes)
                         (some #(clear-lane % false (cons 0 other-lanes)) (neighbouring-axes axis chord))))]
-    (assoc (or alternate preferred (check-arrow-fit document boxes source product nil carried))
+    (assoc (or alternate preferred (check-arrow-fit document boxes source product nil clearance))
            :angle-snap? true)))
 
-(defn fit-open-reaction-arrow [document boxes arrow source product snap-angle? & [carried]]
+(defn fit-open-reaction-arrow [document boxes arrow source product snap-angle? & [clearance]]
   (let [[from to :as points] (participant-endpoints boxes arrow [source product])
         fixed (if source to from)
         box (boxes (or source product))
@@ -1178,7 +1198,7 @@
                                                (when-let [end (edge-on-axis fixed axis box gap (if source second first))]
                                                  (if source [end fixed] [fixed end])))]
                                     (when-let [ends (fit-ends document arrow axis clip)]
-                                      (check-arrow-fit document boxes source product (fit-arrow arrow ends) carried))))
+                                      (check-arrow-fit document boxes source product (fit-arrow arrow ends) clearance))))
                         preferred (attempt axis)]
                     (if (:arrow preferred)
                       preferred
@@ -1190,41 +1210,51 @@
     ;; If the nearest ray misses and its neighbours offer no clear fit, follow at the free angle.
     (if snapped
       (assoc snapped :angle-snap? true)
-      (arrow-between document boxes source product arrow points carried))))
+      (arrow-between document boxes source product arrow points clearance))))
 
-(defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle? carried]
+(defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle? clearance]
   (let [offset (first offsets)]
     (cond
       (not (and source product))
-      (fit-open-reaction-arrow document boxes arrow source product snap-angle? carried)
+      (fit-open-reaction-arrow document boxes arrow source product snap-angle? clearance)
 
       (every? #(< (v/distance-squared offset %) 1e-16) (rest offsets))
       (let [updated (m/transform-object arrow #(v/translate % offset))]
-        (check-arrow-fit document boxes source product updated carried))
+        (check-arrow-fit document boxes source product updated clearance))
 
       (not (and (boxes source) (boxes product))) nil
 
       (not snap-angle?)
-      (arrow-between document boxes source product arrow (mapv (comp v/box-center boxes) [source product]) carried)
+      (arrow-between document boxes source product arrow (mapv (comp v/box-center boxes) [source product]) clearance)
 
       :else
-      (fit-snapped-reaction-arrow document boxes arrow source product carried))))
+      (fit-snapped-reaction-arrow document boxes arrow source product clearance))))
 
 (defn reflow-participants [before document selection & [snap-angle?]]
   (let [steps (for [[scheme steps] (:schemes before)
                     [index {:keys [follow-participants?] :as step}] (map-indexed vector steps)
                     :when follow-participants?
                     :let [id (reactions/participant-arrow before step)] :when id]
-                [scheme index id step])]
+                [scheme index id step (apply set/union (reactions/atom-roles step))])]
     (if (seq steps)
       (let [selected (if (seq selection) (set selection) (m/all-items before))
             selected-atoms (m/selection-nodes before selected)
             moved (fn [id] (v/displacement (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
+            moved-participants? (fn [atoms]
+                                  (and (some selected-atoms atoms) (every? (:nodes document) atoms)
+                                       (some #(not= [0 0] (moved %)) atoms)))
+            stationary (delay (let [refitting (into #{} (keep (fn [[_ _ id _ atoms]]
+                                                              (when (moved-participants? atoms) id))) steps)
+                                    geometry (if (= (:style before) (:style document)) before document)]
+                                ;; Other refitting arrows still have their old geometry at this point.
+                                (into {} (filter (fn [[id]]
+                                                   (and (not (refitting id))
+                                                        (= (get-in document [:objects id]) (get-in before [:objects id])))))
+                                      (arrow-obstacles geometry))))
             before-boxes (delay (participant-boxes before))
             boxes (delay (participant-boxes document))]
-        (reduce (fn [{doc :document :as result} [scheme index id step]]
-                  (let [atoms (apply set/union (reactions/atom-roles step))
-                        path [:objects id]
+        (reduce (fn [{doc :document :as result} [scheme index id step atoms]]
+                  (let [path [:objects id]
                         arrow (get-in before path)
                         updated-arrow (get-in document path)
                         assigned-ends (keep (fn [[end role]] (when (seq (get step role)) end))
@@ -1234,15 +1264,18 @@
                     (cond
                       independent? (update-in result [:document :schemes scheme index] dissoc :follow-participants?)
 
-                      (and (some selected-atoms atoms) (every? (:nodes document) atoms)
-                           (some #(not= [0 0] (moved %)) atoms))
+                      (moved-participants? atoms)
                       (let [[source product] (end-molecules @before-boxes step arrow)
                             offsets (mapv moved (set/union source product))
                             result (if (or (selected path) (not (or source product))) result
                                      (let [rows (condition-rows before #{id} selected)
+                                           existing (when (seq @stationary)
+                                                      (arrow-contacts (drawing/arrow-paint-regions before arrow) @stationary))
+                                           clearance {:carried-objects (condition-object-ids rows)
+                                                      :stationary-arrows (apply dissoc @stationary existing)}
                                            {updated :arrow :keys [artwork angle-snap?]}
                                            (arrow-for-moved-participants document @boxes arrow source product offsets snap-angle?
-                                                                         (condition-object-ids rows))]
+                                                                         clearance)]
                                        (cond-> (assoc result :document (follow-step-arrow before doc id (or updated arrow) rows))
                                          angle-snap? (assoc :angle-snap? true)
                                          (nil? updated) (assoc :blocked? true)
@@ -1259,7 +1292,7 @@
 (defn follow-participants [before document selection]
   (:document (reflow-participants before document selection)))
 
-(defn- resized-arrow [document boxes source product previous-boxes {:keys [from to] :as arrow} carried]
+(defn- resized-arrow [document boxes source product previous-boxes {:keys [from to] :as arrow} clearance]
   (let [unit (get-in document [:style :bond-length])
         gap (* 0.5 unit)
         axis (v/normalize (v/displacement from to) 1)
@@ -1279,8 +1312,8 @@
                             (>= (shaft-length axis relative) (- unit 1e-8)))
             ends (if preferred? relative (fit-ends document arrow axis #(clip current-boxes %)))
             updated (when ends (fit-arrow arrow ends))]
-        (check-arrow-fit document boxes source product updated carried))
-      (arrow-between document boxes source product arrow (participant-endpoints boxes arrow [source product]) carried))))
+        (check-arrow-fit document boxes source product updated clearance))
+      (arrow-between document boxes source product arrow (participant-endpoints boxes arrow [source product]) clearance))))
 
 (defn reflow-edited-participants [before document & [transferred-atoms]]
   (if (and (seq (:schemes before))
@@ -1324,7 +1357,8 @@
                         :let [rows (condition-rows before #{id} #{})
                               {resized :arrow :keys [artwork]}
                               (if (not= [a b] old-boxes)
-                                (resized-arrow document @boxes source product old-boxes arrow (condition-object-ids rows))
+                                (resized-arrow document @boxes source product old-boxes arrow
+                                               {:carried-objects (condition-object-ids rows)})
                                 (when-not (arrow-obstructed? document @boxes source product arrow)
                                   {:arrow arrow}))
                               updated (when resized

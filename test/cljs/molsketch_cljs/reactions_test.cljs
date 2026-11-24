@@ -494,6 +494,28 @@
     (is (= text (get-in blocked [:document :objects 20])))
     (is (= intended (get-in background [:document :objects 7])))))
 
+(deftest following-a-molecule-avoids-new-crossings-with-stationary-arrows
+  (let [shaft {:kind :arrow :from [44 80] :to [143 80]}
+        stationary {:kind :arrow :from [82 90] :to [82 137]}
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [23 80]} 2 {:pos [37 80]}
+                                3 {:pos [150 80]} 4 {:pos [164 80]}}
+                        :objects {7 shaft 8 stationary})
+                 (connected 5 [[1 2] [3 4]]))
+        [document] (reactions/save-scheme base nil
+                     [{:reactants [[1 2]] :products [[3 4]] :arrows [7] :follow-participants? true}])
+        move #(arrange/translation % #{[:nodes 3] [:nodes 4]} [0 60])
+        blocked (move document)
+        clear (move (update document :objects dissoc 8))
+        drawn-crossing (assoc-in document [:objects 8 :from] [82 74])
+        kept (move drawn-crossing)]
+    (is (= #{8} (:arrow-artwork blocked)))
+    (is (= shaft (get-in blocked [:document :objects 7])))
+    (is (not= shaft (get-in clear [:document :objects 7])))
+    (is (= (get-in clear [:document :objects 7]) (get-in kept [:document :objects 7])))
+    (is (= (get-in drawn-crossing [:objects 8]) (get-in kept [:document :objects 8])))
+    (is (= (:schemes document) (get-in kept [:document :schemes])))))
+
 (deftest native-resaves-preserve-live-reaction-linkage
   (async done
     (let [file "test/fixtures/native/follow-reaction-molecules"

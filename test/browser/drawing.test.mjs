@@ -11186,6 +11186,104 @@ test("follow a dragged intermediate around a stationary caption", async t => {
   }
 });
 
+test("keep following arrows clear of a stationary shaft while dragging an intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const selector = '[data-canvas-layer] path[fill="none"][stroke-width]';
+  const arrows = canvas.locator(selector);
+  const paths = () => arrows.evaluateAll(shafts => shafts.map(shaft => shaft.getAttribute("d")));
+  const waitForPaths = values => page.waitForFunction(({ selector, values }) => {
+    const shafts = [...document.querySelectorAll(selector)];
+    return shafts.length === values.length && shafts.every((shaft, i) => shaft.getAttribute("d") === values[i]);
+  }, { selector, values });
+  for (const [ring, x] of [["Benzene", 190], ["Ring", 520], ["5-ring", 850]]) {
+    await tool(ring);
+    await click(x, 290);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([190, 290], [520, 290]);
+  await drag([520, 290], [850, 290]);
+  await tool("Text");
+  await click(355, 290);
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("H2O");
+  await field.press("Enter");
+  const condition = canvas.getByText("H2O", { exact: true });
+  await condition.waitFor();
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([257, 305], [257, 345]);
+  await page.keyboard.up("Alt");
+  await arrows.nth(2).waitFor({ state: "attached" });
+  await tool("Select");
+  const original = await paths();
+  const bonds = await lineGeometry(canvas);
+  const originalCondition = await condition.getAttribute("y");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "stationary-shaft-start", "svg");
+  const move = async () => {
+    await page.mouse.move(...await point([520, 290]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([580, 423]), { steps: 6 });
+    await status.getByText(/Reaction arrows snap to 15°/).waitFor();
+  };
+  await move();
+  const [from, to] = await arrows.first().evaluate(path =>
+    [0, path.getTotalLength()].map(distance => {
+      const { x, y } = path.getPointAtLength(distance);
+      return [x, y];
+    }));
+  const slope = (to[1] - from[1]) / (to[0] - from[0]);
+  near(Math.atan(slope) * 180 / Math.PI, 15, 0.02);
+  const [left, top, right, bottom] = await arrows.nth(2).evaluate(path => {
+    const { x, y, width, height } = path.parentElement.getBBox();
+    const pad = Number(path.getAttribute("stroke-width")) / 2;
+    return [x - pad, y - pad, x + width + pad, y + height + pad];
+  });
+  const heights = [left, right].map(edge => from[1] + (edge - from[0]) * slope);
+  assert.ok(Math.max(...heights) < top || Math.min(...heights) > bottom,
+    "The fitted shaft clears the stationary shaft and head");
+  const routed = await paths();
+  assert.equal(routed[2], original[2]);
+  const movedBonds = await lineGeometry(canvas);
+  const movedCondition = await condition.getAttribute("y");
+  assert.notEqual(movedCondition, originalCondition);
+  await page.keyboard.down("Control");
+  const obstacle = canvas.locator("[data-reaction-arrow-artwork]");
+  await obstacle.waitFor();
+  assert.equal((await paths())[0], original[0]);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await page.keyboard.up("Control");
+  await waitForPaths(routed);
+  await screenshot(page, "reaction-clears-stationary-arrow.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForPaths(original);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await move();
+  await page.mouse.up();
+  await waitForPaths(routed);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPaths(original);
+  assert.equal(await condition.getAttribute("y"), originalCondition);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPaths(routed);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+
+  const save = format => saveChainFixture(page, tools, "stationary-arrow-clearance", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await condition.waitFor();
+    assert.equal(await arrows.count(), 3);
+    near(Number(await condition.getAttribute("y")), Number(movedCondition), 0.02);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+});
+
 test("use a neighbouring snapped angle when every lane at the nearest stop is blocked", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
