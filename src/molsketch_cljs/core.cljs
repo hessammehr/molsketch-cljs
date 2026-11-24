@@ -2966,6 +2966,7 @@
   [["Single" {:order 1 :display :solid} "1"]
    ["Double" {:order 2 :display :solid} "2"]
    ["Triple" {:order 3 :display :solid} "3"]
+   ["Bold" {:order 1 :display :bold} nil]
    ["Wedge" {:order 1 :display :wedge} "W"]
    ["Hashed wedge" {:order 1 :display :hash} "H"]
    ["Reverse wedge" {:order 1 :display :wedge-end} "Shift+W"]

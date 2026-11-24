@@ -192,6 +192,8 @@ native/ contains independent ChemDraw 18 SVG exports of **synthetic test drawing
 
 ChemDraw 18 saved the native lactic-acid CDXML from the previous MOL transfer control. The mixture marker is compared with the corresponding native SVG and the saved text ink bounds. Tests check visibility, ownership, edits and CXSMILES, as well as copied and re-exported labels.
 
+The three curve-spacing sheets contain 27 ChemDraw 18 controls for doubled closed curves. The measured gap follows BoldWidth across two document styles, nine spacing choices and several combined outline flags. Tests measure the offset from the native path, verify picking on each painted edge, and check the gap and shaded interior independently. The editable doubled-curve snapshot keeps its spacing field and two transparent-gap contours.
+
 The aromatic oval probe in transfer/ and its native re-save record ChemDraw 18.0’s bond-order rewrites. The re-save is preserved as evidence of the conversion behaviour.
 
 The aromatic curve controls preserve excerpts of the input and the ChemDraw 18 re-save. They cover native ovals, closed curves with centred alternating bonds, and closed curves with order 1.5. The separate benzene review fixture is extracted from the earlier native ring controls. Its circle surrounds six saved single bonds, which trigger the review notice.

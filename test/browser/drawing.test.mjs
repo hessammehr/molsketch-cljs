@@ -9579,7 +9579,7 @@ test("pick either contour of an imported doubled curve and move it as one shape"
   const original = await starts();
   const bonds = await lineGeometry(canvas);
   assert.equal(original.length, 2);
-  near(Math.hypot(original[0][0] - original[1][0], original[0][1] - original[1][1]), 5, 0.001);
+  near(Math.hypot(original[0][0] - original[1][0], original[0][1] - original[1][1]), 5.9, 0.001);
   for (const start of original) {
     await page.mouse.move(...await toScreen(start));
     await highlight.waitFor({ state: "attached" });
@@ -9630,6 +9630,38 @@ test("pick either contour of an imported doubled curve and move it as one shape"
     assert.equal(curve.getAttribute("CurveSpacing"), "275");
   }
   assert.equal((await save("smiles")).buffer.toString().trim(), "C=O");
+
+  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
+  const openOutlineMenu = async () => {
+    await page.mouse.click(...await toScreen((await starts())[0]), { button: "right" });
+    await menu.waitFor();
+  };
+  const waitOutlines = amount => page.waitForFunction(count =>
+    document.querySelector('[data-shape="2"]').getAttribute("d").match(/M /g).length === count, amount);
+  await openOutlineMenu();
+  assert.equal(await menu.getByRole("menuitem", { name: "Fill shape", exact: true }).count(), 0);
+  await menu.getByRole("menuitem", { name: "Use bold outline", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-shape="2"]').getAttribute("stroke-width") === "5");
+  const [inner, outer] = await starts();
+  near(Math.hypot(inner[0] - outer[0], inner[1] - outer[1]), 10, 0.001);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  near(Number(await shape.getAttribute("stroke-width")), 0.9, 0.001);
+
+  await openOutlineMenu();
+  await menu.getByRole("menuitem", { name: "Use single outline", exact: true }).click();
+  await waitOutlines(1);
+  const single = await save("cdxml");
+  const curve = new DOMParser().parseFromString(single.buffer.toString(), "application/xml").getElementsByTagName("curve")[0];
+  assert.equal(Number(curve.getAttribute("CurveType")) & 512, 0);
+  assert.equal(curve.hasAttribute("CurveSpacing"), false);
+  await open(single);
+  await openOutlineMenu();
+  await menu.getByRole("menuitem", { name: "Use double outline", exact: true }).click();
+  await waitOutlines(2);
+  const [first, second] = await starts();
+  near(Math.hypot(first[0] - second[0], first[1] - second[1]), 5.9, 0.001);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
 });
 
 test("edit an imported closed shape from its fill and outline", async t => {
@@ -19390,6 +19422,65 @@ test("choose a clear chair projection beside artwork in a drawn reaction", async
     await caption.waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
+});
+
+test("paint bold bonds on a chair from the Bond drawer and context menu", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const save = format => saveChainFixture(page, tools, "bold-chair-bonds", format);
+  const lines = canvas.locator("[data-bond] line");
+  const widths = () => lines.evaluateAll(bonds => bonds.map(line => Number(line.getAttribute("stroke-width"))));
+  const midpoint = index => lines.nth(index).evaluate(line => {
+    const point = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const native = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return { atoms: Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p")),
+      display: Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("Display")) };
+  };
+  await tool("Templates…");
+  await library.getByRole("searchbox").fill("Cyclohexane chair");
+  await library.getByRole("button", { name: "Cyclohexane chair", exact: true }).click();
+  await click(380, 270);
+  await countBonds(6);
+  const before = await native();
+  const regular = await widths();
+  assert.equal(regular.length, 6);
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: "Bold", exact: true }).click();
+  await tools.locator('button[aria-label="Bond"][title="Bold bond"]').waitFor();
+  await page.mouse.click(...await midpoint(1));
+  await tool("Select");
+  await page.mouse.click(...await midpoint(2), { button: "right" });
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  await menu.getByRole("menuitem", { name: "Bold", exact: true }).click();
+  const expected = regular.map((width, index) => index === 1 || index === 2 ? 2 : width);
+  await page.waitForFunction(expected => [...document.querySelectorAll("svg.canvas [data-bond] line")]
+    .every((line, index) => Number(line.getAttribute("stroke-width")) === expected[index]), expected);
+  const after = await native();
+  assert.deepEqual(after.atoms, before.atoms);
+  assert.deepEqual(after.display, before.display.map((display, index) => index === 1 || index === 2 ? "Bold" : display));
+  await screenshot(page, "bold-chair-bonds.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await widths(), expected.map((width, index) => index === 2 ? regular[index] : width));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await widths(), expected);
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    (await widths()).forEach((width, index) => near(width, expected[index], 0.001));
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1");
 });
 
 test("assemble three chairs without overlapping neighbouring rings", async t => {

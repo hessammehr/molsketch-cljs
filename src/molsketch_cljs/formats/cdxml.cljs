@@ -227,6 +227,8 @@
   (let [source (:xml object) properties (:properties object)
         changed (if source (set (filter #(not= (get properties %) (get-in source [:properties %]))
                                         (concat (keys properties) (keys (:properties source))))) (set (keys properties)))
+        original-attrs (cond-> (or (:attrs source) (when (pos? (:id object)) {"id" (str (:id object))}))
+                         (and (= 0x8008 (:tag object)) (changed 0xa38)) (dissoc "Closed" "CurveSpacing"))
         charset (:charset (get (chemdraw/font-table tree) (first (sort (keys (chemdraw/font-table tree))))))
         attrs (reduce (fn [attrs tag]
                         (if-let [[_ name :as entry] (if (and (= tag 0xa38) (= 0x8008 (:tag object))
@@ -259,7 +261,7 @@
                                                 (text/decode data charset)
                                                 :else (schema/decode entry data charset)))
                             (dissoc attrs name)) attrs))
-                      (or (:attrs source) (when (pos? (:id object)) {"id" (str (:id object))})) changed)
+                      original-attrs changed)
         attrs (cond-> attrs (pos? (:id object)) (assoc "id" (str (:id object))))
         attrs (reduce (fn [attrs [tag prefix]]
                         (if (and (changed tag) (get properties tag)) (merge attrs (style-attrs prefix (get properties tag))) attrs))

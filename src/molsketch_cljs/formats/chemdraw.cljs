@@ -1368,7 +1368,9 @@
                             (= (:fill-effect before) (:fill-effect after)))
                      (shapes/preserve-curve-fill properties (:properties object))
                      properties)
-        managed (cond-> [0xa3c 0xa37] (= tag 0x8008) (conj 0xa01))]
+        managed (cond-> [0xa3c 0xa37]
+                  (= tag 0x8008) (conj 0xa01)
+                  (and (:doubled? before) (not (:doubled? after))) (conj 0xa38))]
     (-> (patch-geometry-style object (:style before) (:style after))
         (assoc :tag tag)
         (update :properties #(merge (apply dissoc % managed) properties)))))

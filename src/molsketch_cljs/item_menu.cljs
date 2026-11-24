@@ -13,6 +13,7 @@
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]))
 
@@ -513,14 +514,18 @@
       "Toggle transition-state double dagger"]]))
 
 (defn- shape-actions [{:keys [app-state] :as session} target shape autofocus?]
-  [:<>
-   (for [[flag label inverse] [[:filled? "Fill shape" "Remove fill"]
-                               [:dashed? "Use dashed outline" "Use solid outline"]
-                               [:bold? "Use bold outline" "Use regular outline"]]]
-     ^{:key flag}
-     [:button {:type "button" :role "menuitem" :auto-focus (and autofocus? (= flag :filled?))
-               :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-shape-style target flag)) false)}
-      (if (flag shape) inverse label)])])
+  (let [doubled? (:doubled? shape)
+        actions (cond-> []
+                  (or (not doubled?) (shapes/filled? shape)) (conj [:filled? "Fill shape" "Remove fill"])
+                  (not doubled?) (conj [:dashed? "Use dashed outline" "Use solid outline"])
+                  (seq (:beziers shape)) (conj [:doubled? "Use double outline" "Use single outline"])
+                  true (conj [:bold? "Use bold outline" "Use regular outline"]))]
+    [:<>
+     (for [[i [flag label inverse]] (map-indexed vector actions)]
+       ^{:key flag}
+       [:button {:type "button" :role "menuitem" :auto-focus (and autofocus? (zero? i))
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-shape-style target flag)) false)}
+        (if (flag shape) inverse label)])]))
 
 (defn reaction-caption-panel [{:keys [app-state] :as session} {:keys [reaction-caption point style]}]
   [:div.item-menu (menu-attrs session style "Reaction condition options")

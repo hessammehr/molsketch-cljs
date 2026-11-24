@@ -60,8 +60,10 @@
         s (- 1 t)]
     (reduce v/translate [(v/scale a (* s s)) (v/scale b (* 2 s t)) (v/scale c (* t t))])))
 
-(defn offset-path [path offset]
-  (let [parts (for [segment path
+(defn offset-path [path offset & [steps]]
+  (let [steps (or steps 4)
+        handle-scale (/ 1 (* 3 steps))
+        parts (for [segment path
                     :let [at-offset (fn [t]
                                       (let [tangent (direction segment t)
                                             [x y] (if (> (v/len-squared tangent) 1e-12) tangent
@@ -70,10 +72,10 @@
                           derivative (fn [t]
                                        (let [a (max 0 (- t 0.00001)) b (min 1 (+ t 0.00001))]
                                          (v/scale (v/displacement (at-offset a) (at-offset b)) (/ 1 (- b a)))))]
-                    i (range 4)
-                    :let [a (/ i 4) b (/ (inc i) 4) p (at-offset a) q (at-offset b)]]
-                [p (v/translate p (v/scale (derivative a) (/ 1 12)))
-                 (v/translate q (v/scale (derivative b) (/ -1 12))) q])]
+                    i (range steps)
+                    :let [a (/ i steps) b (/ (inc i) steps) p (at-offset a) q (at-offset b)]]
+                [p (v/translate p (v/scale (derivative a) handle-scale))
+                 (v/translate q (v/scale (derivative b) (- handle-scale))) q])]
     (reduce (fn [path segment]
               (let [last-point (peek (peek path))
                     start (first segment)]

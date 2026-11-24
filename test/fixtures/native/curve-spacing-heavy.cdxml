@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<CDXML LineWidth="1.5" BoldWidth="2">
+  <page id="1" BoundingBox="0 0 580 330">
+    <curve id="2" Z="1" CurveType="513" Closed="yes" CurvePoints="45 65 45 65 45 40 111 40 111 65 111 90 45 90 45 65 45 65" />
+    <curve id="3" Z="2" CurveType="513" Closed="yes" CurvePoints="235 65 235 65 235 40 301 40 301 65 301 90 235 90 235 65 235 65" CurveSpacing="0" />
+    <curve id="4" Z="3" CurveType="513" Closed="yes" CurvePoints="425 65 425 65 425 40 491 40 491 65 491 90 425 90 425 65 425 65" CurveSpacing="50" />
+    <curve id="5" Z="4" CurveType="513" Closed="yes" CurvePoints="45 168 45 168 45 143 111 143 111 168 111 193 45 193 45 168 45 168" CurveSpacing="100" />
+    <curve id="6" Z="5" CurveType="513" Closed="yes" CurvePoints="235 168 235 168 235 143 301 143 301 168 301 193 235 193 235 168 235 168" CurveSpacing="200" />
+    <curve id="7" Z="6" CurveType="513" Closed="yes" CurvePoints="425 168 425 168 425 143 491 143 491 168 491 193 425 193 425 168 425 168" CurveSpacing="275" />
+    <curve id="8" Z="7" CurveType="513" Closed="yes" CurvePoints="45 271 45 271 45 246 111 246 111 271 111 296 45 296 45 271 45 271" CurveSpacing="400" />
+    <curve id="9" Z="8" CurveType="513" Closed="yes" CurvePoints="235 271 235 271 235 246 301 246 301 271 301 296 235 296 235 271 235 271" CurveSpacing="1000" />
+    <curve id="10" Z="9" CurveType="513" Closed="yes" CurvePoints="425 271 425 271 425 246 491 246 491 271 491 296 425 296 425 271 425 271" CurveSpacing="2000" />
+  </page>
+</CDXML>

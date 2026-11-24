@@ -277,7 +277,46 @@
       (is (= [:shape true 275] (settings (get-in drawing [:objects 2]))))
       (is (= [1 2] (get-in (source-record drawing 2) [:properties 0xa08])))
       (is (= [19 1] (get-in (source-record drawing 2) [:properties 0xa38])))
-      (is (some #(str/includes? % "approximates doubled ChemDraw curves") (drawing/artwork-warnings drawing))))))
+      (is (some #(str/includes? % "transparent gap") (drawing/artwork-warnings drawing))))))
+
+(deftest doubled-curve-ink-agrees-with-native-stroke-widths
+  (doseq [variation ["regular" "heavy" "flags"]]
+    (let [source (str "test/fixtures/native/curve-spacing-" variation)
+          filename (str source ".svg")
+          document (cdxml/read (fs/readFileSync (str source ".cdxml") "utf8"))
+          native (xml/parse (fs/readFileSync filename "utf8"))
+          direct-path? #(identical? (.-parentNode %) (.-documentElement native))
+          all-paths (array-seq (.getElementsByTagName native "path"))
+          paths (filter direct-path? all-paths)
+          strokes (partition 2 paths)
+          axes (take-nth 2 (keep (fn [[element axis]] (when (direct-path? element) axis))
+                                (map vector all-paths (native-cubic-paths filename))))
+          width #(* 0.05 (js/Number (.getAttribute % "stroke-width")))]
+      (is (= 9 (count (:objects document)) (count strokes) (count axes)))
+      (doseq [[[id shape] [outer gap] axis] (map vector (sort-by key (:objects document)) strokes axes)]
+        (let [style (drawing/style document shape)
+              contours (shapes/contours shape style)
+              [_ attrs] (shapes/artwork shape style)
+              stroke (/ (- (width outer) (width gap)) 2)
+              separation (+ (width gap) stroke)
+              segments (partition 2 1 (map #(curves/point axis (/ % 160)) (range 161)))
+              error (reduce max 0
+                            (for [path contours, point (take-nth 8 (curves/samples path))]
+                              (abs (- (/ separation 2)
+                                      (reduce min (map (fn [[a b]] (v/distance-line-section a b point)) segments))))))]
+          (is (< error 0.035) (str variation " curve " id " centre error " error " pt"))
+          (is (< (abs (- stroke (:stroke-width attrs))) 0.001))
+          (is (= "none" (:fill attrs)))
+          (is (nil? (:stroke-dasharray attrs)))
+          (is (= [0 id] (selection/object-ink-hit document (ffirst (first contours)) 0.001)))
+          (is (= [0 id] (selection/object-ink-hit document (ffirst (second contours)) 0.001)))
+          (is (= [0.001 nil] (selection/object-ink-hit document (ffirst axis) 0.001)))
+          (when (= :shaded (:fill-effect shape))
+            (let [object (drawing/object document id)
+                  [left top right bottom] (v/points-box (curves/bounds-points axis))
+                  center [(/ (+ left right) 2) (/ (+ top bottom) 2)]]
+              (is (get-in object [1 :data-curve-shade]))
+              (is (= [0 id] (selection/object-ink-hit document center 0.001))))))))))
 
 (deftest shaded-curves-follow-the-native-highlight-contours
   (let [source "test/fixtures/native/shaded-closed-curve"
