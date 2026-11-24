@@ -38356,6 +38356,87 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
   }
 });
 
+test("expand a caption beside a tall obstruction without sending it to another row", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, drag, countBonds } = session;
+  const { shafts, midpoint, caption } = await drawCaptionedRoute(session);
+  const original = caption("Pd/C");
+  const shaft = await midpoint(0);
+  const old = await original.boundingBox();
+  const viewport = await canvas.boundingBox();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  const left = old.x + old.width - viewport.x + 11;
+  const bottom = shaft[1] - viewport.y - 5;
+  await drag([left, bottom - 175], [left + 165, bottom]);
+  const shape = canvas.locator("[data-shape]");
+  const corner = await shape.evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Select");
+  await page.mouse.click(...corner, { button: "right" });
+  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  const save = format => saveChainFixture(page, tools, "condition-beside-panel", format);
+  const before = (await save("cdx")).buffer;
+  const path = await shape.getAttribute("d");
+  const bonds = await lineGeometry(canvas);
+  const arrows = await shafts.evaluateAll(elements => elements.map(element => element.getAttribute("d")));
+  const revised = caption("Pd/C, H2");
+  const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const text = dialog.getByRole("textbox", { name: "Caption", exact: true });
+
+  async function expand() {
+    await original.hover();
+    await canvas.press("t");
+    await text.fill("Pd/C, H2");
+    const guide = await conditionPreviewBounds(canvas);
+    assert.ok(guide.right < (await shape.boundingBox()).x - 4);
+    assert.ok(guide.top > old.y - 38, "The edited condition stays near the shaft");
+    assert.ok(guide.x + guide.width / 2 < old.x + old.width / 2);
+    assert.equal(await revised.count(), 0);
+    return guide;
+  }
+
+  const guide = await expand();
+  await screenshot(page, "compact-expanded-condition-preview.png");
+  await text.press("Escape");
+  await original.waitFor();
+  assert.deepEqual(await original.boundingBox(), old);
+  assert.deepEqual(await expand(), guide);
+  await text.press("Enter");
+  await revised.waitFor();
+  await screenshot(page, "compact-expanded-condition.png");
+  const gap = async () => {
+    const baseline = await revised.evaluate(node => Number(node.closest("text").getAttribute("y")));
+    return baseline - await shafts.first().evaluate(path => path.getPointAtLength(0).y);
+  };
+  const result = await gap();
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await shafts.evaluateAll(elements => elements.map(element => element.getAttribute("d"))), arrows);
+  assert.equal(await shape.getAttribute("d"), path);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await revised.waitFor();
+    near(await gap(), result, 0.02);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    const captions = new Map([...xml.getElementsByTagName("t")].map(t => [t.getAttribute("id"), t.textContent]));
+    assert.equal(captions.get(first.getAttribute("ReactionStepObjectsAboveArrow")), "Pd/C, H2");
+    assert.equal(captions.get(second.getAttribute("ReactionStepObjectsAboveArrow")), "Heat");
+  }
+});
+
 test("keep a reaction condition near its baseline when its editor needs extra clearance", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const field = name => page.getByRole("textbox", { name, exact: true });

@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atom-mapping :as mapping]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
@@ -348,14 +349,71 @@
     (when (> (v/len (offset after 0)) (+ 1e-8 (v/len (offset before 0))))
       (offset after gap))))
 
+(defn- nearby-caption-offset [before {:keys [frame side obstacles box]} gap unit outward]
+  (let [{:keys [origin length axis]} frame
+        centre (v/box-center box)
+        along #(v/inner-product axis (v/displacement origin %))
+        old (along (v/box-center (:box before)))
+        low (max 0 (- old unit))
+        high (min length (+ old unit))]
+    ;; Keep the centre over the shaft and near the original position.
+    (if (<= low high)
+      (let [clamp #(max low (min high %))
+            preferred (along centre)
+            lanes (distinct (concat [(clamp preferred) (clamp old) (clamp (/ length 2)) high]
+                                    (range low high (/ gap 2))))
+            offset (fn [lane]
+                     (let [sideways (v/scale axis (- lane preferred))]
+                       (v/translate sideways
+                                    (condition-offset frame side obstacles box (v/translate centre sideways) gap))))]
+        (reduce (partial min-key v/len-squared) outward (map offset lanes)))
+      outward)))
+
+(defn- caption-shaft-gap [{:keys [frame side box]} offset]
+  (- (:inside (projected-box frame (v/offset-box box offset))) (shaft-edge frame side)))
+
+(defn- compact-caption-offset [before after style outward]
+  (let [unit (:bond-length style)
+        gap (condition-gap style)
+        nearby (nearby-caption-offset before after gap unit outward)]
+    (if (>= (caption-shaft-gap after nearby) unit)
+      (let [tight-gap (min gap (max (:line-width style) (:margin style)))
+            compact (nearby-caption-offset before after tight-gap unit nearby)]
+        (if (< (caption-shaft-gap after compact) unit) compact nearby))
+      nearby)))
+
+(defn- wrapped-condition [before after style caption]
+  (let [{:keys [frame side obstacles]} after
+        unit (:bond-length style)
+        width (js/Math.floor (:length frame))]
+    (when (and (captions/wrap-width? width) (not (or (:wrap-width caption) (:wrap-breaks caption))))
+      (let [wrapped (captions/with-wrap-width caption width)
+            lines (:line-widths (typography/layout style (captions/runs wrapped) wrapped))]
+        (when (= 2 (count lines))
+          (let [box (caption-box style wrapped (:pos wrapped))
+                gap (condition-gap style)
+                outward (condition-offset frame side obstacles box (v/box-center box) gap)
+                after (assoc after :box box)
+                offset (compact-caption-offset before after style outward)]
+            (when (< (caption-shaft-gap after offset) unit)
+              (update wrapped :pos v/translate offset))))))))
+
 (defn refit-caption [document id caption {:keys [arrow frame]}]
   (let [style (drawing/style document caption)
+        unit (:bond-length style)
+        gap (condition-gap style)
         old (drawing/bounds document [] [id])
         before {:frame frame :side (:side (projected-box frame old))
                 :obstacles (condition-obstacles document #{arrow id}) :box old}
         after (assoc before :box (caption-box style caption (:pos caption)))]
-    (if-let [offset (avoid-added-overlap before after (condition-gap style))]
-      (update caption :pos v/translate offset)
+    (if-let [outward (avoid-added-overlap before after gap)]
+      (let [offset (if (>= (v/len outward) unit)
+                     (compact-caption-offset before after style outward)
+                     outward)]
+        (or (when (and (> (caption-shaft-gap after offset) (* 2 unit))
+                       (not= (:text caption) (get-in document [:objects id :text])))
+              (wrapped-condition before after style caption))
+            (update caption :pos v/translate offset)))
       caption)))
 
 (defn- condition-steps [document]

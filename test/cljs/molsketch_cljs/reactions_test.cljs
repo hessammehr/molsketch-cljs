@@ -266,6 +266,27 @@
     (is (= #{[:molecule #{3 4 5}] [:objects 9]} (crossed bent false)))
     (is (nil? (crossed arrow true)))))
 
+(deftest a-revised-condition-wraps-between-stationary-obstacles
+  (doseq [[from to] [[[0 0] [36 0]] [[36 0] [0 0]]]]
+    (let [arrow {:kind :arrow :from from :to to}
+          short {:kind :text :text "rt" :text-anchor "middle" :pos [18 14]}
+          long (assoc short :text "Room temp.")
+          panel (fn [from to] (assoc (shapes/from-corners :rectangle from to) :filled? true))
+          document (assoc m/blank :objects {1 arrow 2 short
+                                            3 (panel [-90 2] [-3 118])
+                                            4 (panel [39 2] [120 118])})
+          [document] (reactions/save-scheme document nil [{:arrows [1] :below [{:object 2}]}])
+          target (geometry/editable-condition document 2)
+          fitted (geometry/refit-caption document 2 long target)
+          [left top right bottom] (drawing/bounds (assoc-in document [:objects 2] fitted) [] [2])
+          authored (geometry/refit-caption document 2 (assoc long :wrap-width 80) target)]
+      (is (= short (geometry/refit-caption document 2 short target)))
+      (is (= "Room temp." (:text fitted)))
+      (is (= 36 (:wrap-width fitted)))
+      (is (< -3 left right 39))
+      (is (< 4 top 20 bottom 45))
+      (is (= 80 (:wrap-width authored))))))
+
 (deftest moving-a-curved-reaction-preserves-its-shape-and-condition
   (let [arrow {:kind :arrow :arrow-type :equilibrium :from [52 80] :to [122 80]
                :beziers [[[52 80] [74 55] [100 94] [122 80]]]
