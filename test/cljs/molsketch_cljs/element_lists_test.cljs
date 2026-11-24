@@ -5,6 +5,8 @@
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-text :as cdx-text]
+            [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -201,7 +203,7 @@
     (is (= [253 255 9 0 17 0 35 0] (cdx/element-list {:numbers [9 17 35] :exclude? true})))
     (is (not (str/includes? (cdxml/write resolved) "ElementList")))
     (is (= :F (get-in (cdxml/read (cdxml/write resolved)) [:nodes 4 :elem])))
-    (is (some :chemical? (:warnings mixed-query)))
+    (is (some #(= :atom-query (:feature %)) (:warnings mixed-query)))
     (is (thrown-with-msg? js/Error #"discard unsupported source chemistry" (chemistry/write-mol mixed-query)))
     (is (= malformed-source (cdxml/write malformed)))
     (is (some :chemical? (:warnings malformed)))
@@ -220,3 +222,77 @@
       (is (not-any? :chemical? (:warnings reopened)))
       (is (every? #(< (abs %) 0.005) (map - (mapcat identity (coords source)) (mapcat identity (coords reopened)))))
       (is (= (lists reopened) (lists (chemistry/read-mol (chemistry/write-mol reopened))))))))
+
+(deftest generic-list-binary-and-xml-use-the-native-signed-count-and-lengths
+  (let [entry (schema/by-name "GenericList")]
+    (doseq [[prefix n] [["" 3] ["NOT " 253]]]
+      (let [data [n (if (= n 3) 0 255) 3 0 0 0 82 3 0 0 0 88 3 0 0 0 65]]
+        (is (= data (schema/encode entry (str prefix "R X A"))))
+        (is (= (str prefix "R X A") (schema/decode entry data 65001)))
+        (is (nil? (cdx-text/read-generic-list (pop data))))
+        (is (nil? (cdx-text/read-generic-list (conj data 0))))))))
+
+(deftest mixed-generic-atom-lists-stay-editable-through-native-and-svg-reopens
+  (let [source (fn [attrs]
+                 (str "<CDXML><page id=\"1\"><fragment id=\"2\"><n id=\"3\" p=\"40 40\"/>"
+                      "<n id=\"4\" p=\"54.4 40\" " attrs "/>"
+                      "<b id=\"5\" B=\"3\" E=\"4\"/></fragment></page></CDXML>"))
+        node #(get-in % [:nodes 4])
+        read-binary #(-> % chemdraw/write cdx/write cdx/read chemdraw/read)
+        edit (fn [doc text] (m/edit-atom doc 4 (atoms/update-node (node doc) (atoms/parse-label text))))
+        document (cdxml/read (source "NodeType=\"ElementList\" ElementList=\"NOT 9 17\" GenericList=\"NOT X A\""))
+        with-label (cdxml/read (str/replace (source "NodeType=\"ElementList\" GenericList=\"X\"")
+                                           "GenericList=\"X\"/>" "GenericList=\"X\"><t><s>[X]</s></t></n>"))
+        relabelled (m/edit-atom with-label 4 (atoms/update-node (node with-label)
+                                                              {:label nil :element-list (:element-list (node with-label))}))
+        corrected (edit document "[@Ac]")
+        resolved (edit corrected "[Cl,Br]")]
+    (is (= {:elements [:F :Cl] :generic-names ["X" "A"] :exclude? true} (:element-list (node document))))
+    (is (= "NOT [F,Cl,X,A]" (:label (atoms/fields (node document))) (:text (first (drawing/atom-runs document 4)))))
+    (is (= "[@Ac]" (:label (atoms/fields (node corrected)))))
+    (doseq [doc [(m/transform-selection document #{[:nodes 4]} #(mapv + % [10 20])) relabelled corrected resolved]
+            reopen [read-binary #(cdxml/read (cdxml/write %)) #(svg/read (svg/write %))]
+            :let [readback (reopen doc)]]
+      (is (= (lists doc) (lists readback)))
+      (is (empty? (:warnings readback))))
+    (is (str/includes? (cdxml/write corrected) "GenericList=\"Ac\""))
+    (is (not (str/includes? (cdxml/write corrected) "ElementList=\"")))
+    (is (not (str/includes? (cdxml/write resolved) "GenericList=")))
+    (doseq [write [molfile/write-v2000 molfile/write-v3000 chemistry/write-mol chemistry/write-sdf chemistry/write-smiles]]
+      (is (thrown-with-msg? js/Error #"retain generic groups" (write document))))
+    (doseq [attrs ["ElementList=\"9 999\" GenericList=\"X\""
+                   "ElementList=\"NOT 9\" GenericList=\"X\""
+                   "ElementList=\"9\" GenericList=\"NOT ???\""]]
+      (let [xml (source (str "NodeType=\"ElementList\" " attrs))
+            doc (cdxml/read xml)]
+        (is (nil? (:element-list (node doc))))
+        (is (some #(= :atom-query (:feature %)) (:warnings doc)))
+        (is (= xml (cdxml/write doc)))
+        (is (not (str/includes? (cdxml/write (edit doc "Cl")) "GenericList=")))))))
+
+(deftest element-list-nicknames-keep-their-label-and-alternatives
+  (let [doc (cdxml/read (str "<CDXML><page id=\"1\"><fragment id=\"2\"><n id=\"3\" p=\"40 40\"/>"
+                            "<n id=\"4\" p=\"54.4 40\" NodeType=\"ElementListNickname\" "
+                            "ElementList=\"9 17\" GenericList=\"X\"><t><s>HAL</s></t></n>"
+                            "<b id=\"5\" B=\"3\" E=\"4\"/></fragment></page></CDXML>"))
+        moved (m/transform-selection doc #{[:nodes 4]} #(mapv + % [7 2]))
+        xml (cdxml/read (cdxml/write moved))
+        binary (-> moved chemdraw/write cdx/write cdx/read chemdraw/read)]
+    (doseq [copy [doc xml binary]]
+      (is (empty? (:warnings copy)))
+      (is (= {:elements [:F :Cl] :generic-names ["X"] :exclude? false :nickname? true}
+             (get-in copy [:nodes 4 :element-list])))
+      (is (= "HAL" (:text (first (drawing/atom-runs copy 4))))))))
+
+(deftest mixed-generic-atom-list-survives-both-chemdraw-resaves
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/mixed-generic-atom-list.cdxml" "utf8"))
+        native "test/fixtures/native/mixed-generic-atom-list"
+        xml (cdxml/read (fs/readFileSync (str native ".cdxml") "utf8"))
+        binary (-> (fs/readFileSync (str native ".cdx")) cdx/read chemdraw/read)
+        position (fn [doc] (some (fn [[_ node]] (when (:element-list node) (:pos node))) (:nodes doc)))]
+    (is (= #{{:elements [:F :Cl] :generic-names ["X"] :exclude? true}}
+           (lists source) (lists xml) (lists binary)))
+    (doseq [doc [xml binary]]
+      (is (= 7 (count (:nodes doc)) (count (:bonds doc))))
+      (is (not-any? #(= :unsupported-chemistry (:kind %)) (:warnings doc)))
+      (is (every? #(< (abs %) 0.0051) (map - (position source) (position doc)))))))

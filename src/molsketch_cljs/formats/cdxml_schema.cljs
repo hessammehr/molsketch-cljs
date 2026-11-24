@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [clojure.set :as set]
             [molsketch-cljs.atom-query :as atom-query]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.formats.cdx-text :as text]))
@@ -53,6 +54,7 @@
    [0x435 "SubstituentsUpTo" :u8] [0x436 "SubstituentsExactly" :u8]
    [0x437 "AS" :enum8 stereo/atom-descriptors]
    [0x439 "AtomNumber" :string] [0x43a "ShowAtomQuery" :bool] [0x43b "ShowAtomStereo" :bool] [0x43c "ShowAtomNumber" :bool]
+   [0x441 "GenericList" :generic-list]
    [0x442 "ShowTerminalCarbonLabels" :implied] [0x443 "ShowNonTerminalCarbonLabels" :implied]
    [0x444 "HideImplicitHydrogens" :implied] [0x445 "ShowAtomEnhancedStereo" :bool]
    [0x446 "EnhancedStereoType" :enum8 stereo/xml-names] [0x447 "EnhancedStereoGroupNum" :u16]
@@ -202,6 +204,13 @@
                         (throw (ex-info "Invalid CDXML element list"
                                         {:kind :unsupported-cdxml-value :property name :value value})))
                       (cdx/element-list {:numbers (mapv js/Number numbers) :exclude? exclude?}))
+      :generic-list (let [[first-token & rest-tokens :as tokens] (str/split (str/trim value) #"\s+")
+                          exclude? (= "NOT" first-token)
+                          names (if exclude? rest-tokens tokens)]
+                      (when-not (and (<= 1 (count names) 32767) (every? atoms/generic-list-name? names))
+                        (throw (ex-info "Invalid CDXML generic atom list"
+                                        {:kind :unsupported-cdxml-value :property name :value value})))
+                      (text/generic-list {:names names :exclude? exclude?}))
       :curve-points (let [n (numbers value)]
                       (when (odd? (count n)) (throw (ex-info "CDXML CurvePoints requires coordinate pairs" {:value value})))
                       (vec (concat (cdx/bytes (integer (/ (count n) 2) 2 false) 2)
@@ -243,6 +252,9 @@
     :element-list (if-let [{:keys [numbers exclude?]} (cdx/read-element-list data)]
                     (str (when exclude? "NOT ") (str/join " " numbers))
                     (throw (ex-info "Invalid CDX element list" {:bytes data})))
+    :generic-list (if-let [{:keys [names exclude?]} (text/read-generic-list data)]
+                    (str (when exclude? "NOT ") (str/join " " names))
+                    (throw (ex-info "Invalid CDX generic atom list" {:bytes data})))
     :curve-points (str/join " " (mapcat #(cdx/read-point (vec %)) (partition 8 (subvec data 2))))
     :line-height (let [n (cdx/integer data false)] (get {0 "variable" 1 "auto"} n (str (/ n 20))))
     :hex (apply str (map #(.padStart (.toString % 16) 2 "0") data))

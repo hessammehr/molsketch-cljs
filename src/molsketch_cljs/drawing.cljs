@@ -257,6 +257,8 @@
         ;; The condensed label is connected at its facing letter. Its hidden
         ;; attachment element need not occur anywhere in the printed name.
         edge (cond
+               (and (get-in node [:element-list :nickname?]) (seq (:label node)))
+               ((if right? last first) (:label node))
                (:element-list node) (if right? "]" (if (get-in node [:element-list :exclude?]) "N" "["))
                (:mol-alias node) ((if right? last first) (str/trim (:mol-alias node)))
                (:abbreviation node) (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]

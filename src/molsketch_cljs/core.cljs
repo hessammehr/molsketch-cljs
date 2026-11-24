@@ -2048,7 +2048,7 @@
                            :value value :auto-focus true :on-focus #(.select (.-target %))
                            :title (cond counted-linker? "Counted chain such as (CH₂)₄ or O[CH₂]₂NH"
                                         alias? "Delete the alias text to show the source atom."
-                                        (not (or abbreviation? replacement?)) "Element, formula such as 18OH, or atom list such as [F,Cl] or NOT [F,Cl]")
+                                        (not (or abbreviation? replacement?)) "Element, formula such as 18OH, or atom list such as [F,Cl] or NOT [F,X]")
                            :placeholder (cond counted-linker? "Linker formula" abbreviation? "Abbreviation"
                                               alias? "Atom alias" :else "Atom label")
                            :on-key-down (fn [^js event]

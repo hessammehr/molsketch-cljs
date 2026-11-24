@@ -249,9 +249,19 @@
        (not-any? #(prop object %) [0x403 0x404 0x432 0x434 0x435 0x436 0x438 0x43d 0x43e 0x441])))
 
 (defn- native-element-list [object]
-  (when (= 2 (number-prop object 0x400 0))
-    (when-let [{:keys [numbers exclude?]} (cdx/read-element-list (prop object 0x403))]
-      (atoms/element-list (map #(get elements %) numbers) exclude?))))
+  (let [type (number-prop object 0x400 0)]
+    (when (#{2 3} type)
+      (let [numeric-bytes (prop object 0x403)
+            generic-bytes (prop object 0x441)
+            numeric (cdx/read-element-list numeric-bytes)
+            generic (text/read-generic-list generic-bytes)
+            attrs (get-in object [:xml :attrs])]
+        (when (and (or numeric (not (or numeric-bytes (get attrs "ElementList"))))
+                   (or generic (not (or generic-bytes (get attrs "GenericList"))))
+                   (or (not (and numeric generic)) (= (:exclude? numeric) (:exclude? generic))))
+          (when-let [query (atoms/element-list (map #(get elements %) (:numbers numeric))
+                                              (:names generic) (:exclude? (or numeric generic)))]
+            (cond-> query (= type 3) (assoc :nickname? true))))))))
 
 (defn atom-chemistry [object]
   (let [query (native-element-list object)
@@ -625,8 +635,8 @@
                                (not (native-element-list object))
                                (not (supported-atom-types (:id object))))
                           (conj [:atom-type "a query or unexpanded fragment node"])
-                          (or (and (prop object 0x403) (not (native-element-list object)))
-                              (some #(prop object %) [0x404 0x432 0x441]))
+                          (or (and (some #(prop object %) [0x403 0x441]) (not (native-element-list object)))
+                              (some #(prop object %) [0x404 0x432]))
                           (conj [:atom-query "an unsupported atom/query annotation"])
                           (not (#{-1 0 1 2 3 4} (signed-prop object 0x425 -1)))
                           (conj [:ring-bond-count "an unsupported ring-bond count"])
@@ -992,7 +1002,7 @@
     tree))
 
 (defn node-properties [document resources id node]
-  (let [{:keys [elements exclude?]} (:element-list node)
+  (let [{:keys [elements generic-names exclude? nickname?] :as query} (:element-list node)
         {:keys [exact maximum as-drawn]} (:substitution-count node)
         exact (if as-drawn (atom-query/heavy-degree document id) exact)
         ring-code (get-in atom-query/ring-bond-counts [(:ring-bond-count node) :cdx])
@@ -1002,10 +1012,10 @@
                       {:kind :substitution-count :atom id})))
     (cond-> {0x200 (cdx/point (:pos node))
              0x402 (cdx/bytes (atoms/atomic-numbers (:elem node :C) 6) 2)}
-                 (seq elements) (-> (dissoc 0x402)
-                                    (assoc 0x400 (cdx/bytes 2 2)
-                                           0x403 (cdx/element-list {:numbers (mapv atoms/atomic-numbers elements)
-                                                                    :exclude? exclude?})))
+                 query (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes (if nickname? 3 2) 2)))
+                 (seq elements) (assoc 0x403 (cdx/element-list {:numbers (mapv atoms/atomic-numbers elements)
+                                                               :exclude? exclude?}))
+                 (seq generic-names) (assoc 0x441 (text/generic-list {:names generic-names :exclude? exclude?}))
                  (abbreviations/r-group? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 7 2) 0x433 r-nickname-bytes))
                  (m/attachment-point? node) (-> (dissoc 0x402) (assoc 0x400 (cdx/bytes 12 2)))
                  (and (m/attachment-point? node) (pos? (:attachment-point node)))
@@ -1625,7 +1635,8 @@
                                        (some #(= 0x8003 (:tag %)) (:children original))))))
                    (-> original
                        (update :properties #(apply dissoc % [0x400 0x403 0x404 0x431 0x432 0x433 0x434 0x441 0x44b]))
-                       (cond-> (get-in original [:xml :attrs "GenericList"]) (update-in [:xml :attrs] dissoc "GenericList")
+                       (cond-> (and (get-in original [:xml :attrs "GenericList"]) (not (prop original 0x441)))
+                         (update-in [:xml :attrs] dissoc "GenericList")
                          (and (get-in original [:xml :attrs "ElementList"]) (not (prop original 0x403)))
                          (update-in [:xml :attrs] dissoc "ElementList"))
                        (update :children #(filterv (fn [child] (not= 0x8003 (:tag child))) %))) original)
@@ -1634,6 +1645,9 @@
         numbering-changed? (not= (select-keys before [:atom-number :atom-number-hidden?])
                                  (select-keys after [:atom-number :atom-number-hidden?]))
         generated (if numbering-changed? generated (update generated :properties dissoc 0x439 0x43c))
+        list-unchanged? (and (some #(prop original %) [0x403 0x441])
+                             (= (:element-list before) (:element-list after))
+                             (:element-list before))
         ring-unchanged? (and (= (:ring-bond-count before) (:ring-bond-count after)) (prop original 0x425))
         unsaturation-unchanged? (and (= (:unsaturation before) (:unsaturation after)) (prop original 0x426))
         substitution-changed? (not= (:substitution-count before) (:substitution-count after))
@@ -1645,6 +1659,7 @@
                              (not= (select-keys before [:ring-bond-count :unsaturation])
                                    (select-keys after [:ring-bond-count :unsaturation])))
         generated (cond-> generated
+                    list-unchanged? (update :properties dissoc 0x400 0x403 0x441)
                     ring-unchanged? (update :properties dissoc 0x425)
                     unsaturation-unchanged? (update :properties dissoc 0x426)
                     (and substitution-native? (not substitution-changed?)) (update :properties dissoc 0x435 0x436)
@@ -1657,7 +1672,7 @@
                         hydrogen-changed? (update :properties dissoc 0x424))
                 (update :properties merge (:properties generated))
                 (update :children #(mapv (fn [child] (source/translate-tree child delta)) %)))
-      (:mol-alias after) (update :properties dissoc 0x402 0x403 0x420 0x421 0x422 0x42b 0x430 0x431)
+      (:mol-alias after) (update :properties dissoc 0x402 0x403 0x420 0x421 0x422 0x42b 0x430 0x431 0x441)
       (and (:mol-alias before) (not (:mol-alias after))
            (not (or (m/attachment-point? after) (abbreviations/r-group? after) (:element-list after))))
       (update :properties dissoc 0x400)

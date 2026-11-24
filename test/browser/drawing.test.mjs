@@ -44756,7 +44756,7 @@ test("edit atom lists from their visible labels and reopen the query exports", a
   await label("[F,Cl,Br]").waitFor();
   await label("[F,Cl,Br]").hover();
   await canvas.press("t");
-  await formula.fill("[F,Cl,Q]");
+  await formula.fill("[F,Cl,Q!]");
   await page.getByRole("alert").getByText("Enter elements as", { exact: false }).waitFor();
   await formula.fill("NOT [F,Cl,Br]");
   await formula.press("Enter");
@@ -44807,6 +44807,71 @@ test("edit atom lists from their visible labels and reopen the query exports", a
   await formula.press("Enter");
   await label("I").waitFor();
   await label("NOT [F,Cl,Br]").waitFor({ state: "detached" });
+});
+
+test("edit a mixed ChemDraw atom list and reopen every format that retains its groups", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const label = text => canvas.getByText(text, { exact: true });
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "mixed-generic-atom-list", format);
+
+  await tool("Benzene");
+  await click(500, 315);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([536, 315], [572, 315]);
+  await countBonds(7);
+  await page.mouse.move(...await point([572, 315]));
+  await canvas.press("t");
+  await input.fill("[F,X]");
+  await label("[F,X]").waitFor();
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+
+  await label("[F,X]").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit atom list…", exact: true }).click();
+  assert.equal(await input.inputValue(), "[F,X]");
+  await input.fill("NOT [F,Cl,X]");
+  await label("NOT [F,Cl,X]").waitFor();
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await label("[F,X]").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label("NOT [F,Cl,X]").waitFor();
+  await tool("Select");
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("ControlOrMeta+f");
+  const search = page.getByRole("search", { name: "Find structure" });
+  await search.getByText("Use an element-only list for Find Structure.", { exact: false }).waitFor();
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "detached" });
+  await click(840, 470);
+
+  await file.click();
+  await tools.getByLabel("Export format").selectOption("mol");
+  await tools.getByRole("button", { name: "Save MOL", exact: true }).click();
+  await page.getByText("Use CDX, CDXML or editable SVG to retain generic groups in atom lists.", { exact: false }).waitFor();
+  await page.waitForFunction(() => !document.querySelector(".file-menu").open);
+  await screenshot(page, "mixed-generic-atom-list.png");
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  assert.match(files[1].buffer.toString(), /ElementList="NOT 9 17"/);
+  assert.match(files[1].buffer.toString(), /GenericList="NOT X"/);
+  for (const drawingFile of files) {
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawingFile);
+    await countBonds(7);
+    await label("NOT [F,Cl,X]").waitFor();
+    await label("NOT [F,Cl,X]").hover();
+    await canvas.press("t");
+    assert.equal(await input.inputValue(), "NOT [F,Cl,X]");
+    await input.press("Escape");
+  }
 });
 
 test("edit legacy MOL aliases in place and keep their underlying atoms on export", async t => {

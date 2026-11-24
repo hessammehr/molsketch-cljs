@@ -3,6 +3,7 @@
             [clojure.walk :as walk]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atom-query :as atom-query]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -99,6 +100,9 @@
           (f query))))))
 
 (defn- query-input [graph mode]
+  (when (some atoms/generic-atom-list? (vals (:nodes graph)))
+    (throw (ex-info "Use an element-only list for Find Structure. This list contains ChemDraw generic groups."
+                    {:kind :generic-atom-list})))
   (let [graph (chemistry/check-expanded-graph graph mode)]
     ;; The temporary MOL supplies predicates that can be replaced in RDKit's query tree.
     (molfile/write (update (dissoc graph :mol-source) :nodes update-vals

@@ -17,16 +17,30 @@
 (def element-set (set (rest elements)))
 (def atomic-numbers (into {} (keep-indexed #(when %2 [%2 %1]) elements)))
 
-(defn element-list [elements exclude?]
-  (when (and (seq elements) (every? element-set elements))
-    {:elements (vec (distinct elements)) :exclude? (boolean exclude?)}))
+(defn generic-list-name? [value]
+  (and (string? value) (not= value "NOT") (boolean (re-matches #"[A-Za-z][A-Za-z0-9_+*-]*" value))))
 
-(defn element-list-text [{:keys [elements exclude?]}]
-  (str (when exclude? "NOT ") "[" (str/join "," (map name elements)) "]"))
+(defn element-list
+  ([elements exclude?] (element-list elements [] exclude?))
+  ([elements generic-names exclude?]
+   (when (and (or (seq elements) (seq generic-names))
+              (every? element-set elements) (every? generic-list-name? generic-names))
+     (cond-> {:elements (vec (distinct elements)) :exclude? (boolean exclude?)}
+       (seq generic-names) (assoc :generic-names (vec (distinct generic-names)))))))
+
+(defn element-list-text [{:keys [elements generic-names exclude?]}]
+  (str (when exclude? "NOT ") "[" (str/join "," (concat (map name elements) generic-names)) "]"))
+
+(defn generic-atom-list? [node]
+  (boolean (seq (get-in node [:element-list :generic-names]))))
+
+(defn- list-parts [text]
+  (when-let [[_ negated symbols] (re-matches #"(?i)(NOT\s+)?\[([^\[\]]*)\]" (str/trim text))]
+    [(boolean negated) (mapv str/trim (str/split symbols #"," -1))]))
 
 (defn parse-element-list [text]
-  (when-let [[_ negated symbols] (re-matches #"(?i)(NOT\s+)?\[([^\[\]]*)\]" (str/trim text))]
-    (element-list (map (comp keyword str/trim) (str/split symbols #"," -1)) negated)))
+  (when-let [[exclude? symbols] (list-parts text)]
+    (element-list (map keyword symbols) exclude?)))
 
 (def chemical-keys [:elem :charge :isotope :radical :hydrogen-count :element-list])
 (def label-cache [:label-runs :label-pos :label-box :label-anchor :label-reverse?])
@@ -113,13 +127,32 @@
         body (subs text 0 (- (count text) (count suffix)))]
     (cond-> (parse-body body formula-parts) radical (assoc :radical radical))))
 
+(def ^:private singleton-generic-names #{"A" "Q" "R" "X"})
+
+(defn- parse-query-list [text]
+  (when-let [[exclude? symbols] (list-parts text)]
+    (let [[elements generics] ((juxt filter remove) #(element-set (keyword %)) symbols)]
+      (when (or (empty? generics) exclude? (< 1 (count symbols))
+                (singleton-generic-names (first generics)) (str/starts-with? (first generics) "@"))
+        (element-list (map keyword elements) (map #(str/replace-first % #"^@" "") generics) exclude?)))))
+
+(defn- editable-list-text [{:keys [elements generic-names exclude?] :as query}]
+  ;; A generic name can also be a real element symbol or look like a single-atom formula.
+  (element-list-text
+   (assoc query :generic-names
+          (map (fn [group]
+                 (if (or (element-set (keyword group))
+                         (and (not exclude?) (empty? elements) (= 1 (count generic-names))
+                              (not (singleton-generic-names group))))
+                   (str "@" group) group)) generic-names))))
+
 (defn parse-label [text]
   (let [text (str/trim text)]
-    (if-let [query (parse-element-list text)]
+    (if-let [query (parse-query-list text)]
       {:elem :* :element-list query}
       (if (or (re-find #"(?i)^NOT\s+\[" text)
-              (and (str/starts-with? text "[") (str/includes? text ",")))
-        (throw (ex-info "Enter elements as [F,Cl,Br] or NOT [F,Cl,Br]" {}))
+              (and (str/starts-with? text "[") (or (str/includes? text ",") (str/starts-with? text "[@"))))
+        (throw (ex-info "Enter elements as [F,Cl], or include generic groups as [F,X] or NOT [F,X]" {}))
         (parse-text-label text atom-formula-parts)))))
 
 (defn- hydrogen-first-formula? [{:keys [label elem hydrogen-count label-runs] :or {elem :C}}]
@@ -152,7 +185,7 @@
 
 (defn fields [node]
   (cond-> {:label (if-let [query (:element-list node)]
-            (element-list-text query)
+            (editable-list-text query)
             (if (simple-label? node) (name (:elem node :C)) (:label node)))
    :charge (str (:charge node 0)) :isotope (str (:isotope node ""))
    :radical (str (:radical node 0)) :hydrogens (str (:hydrogen-count node ""))

@@ -140,7 +140,7 @@
                                              (do (swap! warnings conj (merge (ex-data error)
                                                                             {:kind :unsupported-cdxml :element (:name node)
                                                                              :chemical? (contains? chemical-properties name)
-                                                                             :feature (when (= name "ElementList") :atom-query)
+                                                                             :feature (when (#{"ElementList" "GenericList"} name) :atom-query)
                                                                              :items (case (:name node) "n" #{[:nodes id]} "b" #{[:bonds id]} nil)
                                                                              :message "An unsupported CDXML property value is retained in the source."})) props)
                                              (throw error)))) props)) {} attrs)
@@ -163,10 +163,8 @@
                   (swap! warnings conj {:kind :unsupported-cdxml :element (:name child)
                                         :message "An unsupported CDXML object is retained in the source but is not yet editable."}))
                 (when (seq unknown)
-                  (swap! warnings conj (cond-> {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
-                                                :message "Some CDXML properties are retained in the source but are not yet editable."}
-                                         (and (= "n" (:name node)) (some #{"GenericList"} unknown))
-                                         (assoc :chemical? true :feature :atom-query :items #{[:nodes id]}))))
+                  (swap! warnings conj {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
+                                        :message "Some CDXML properties are retained in the source but are not yet editable."}))
                 {:tag (if (= "arrow" (:name node)) 0x8021 (get schema/object-tags (:name node)))
                  :id id :properties properties
                  :children (mapv (fn [[i child]] (visit child i (:name node))) known)

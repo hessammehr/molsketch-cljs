@@ -203,7 +203,9 @@
       (throw (ex-info (case mode
                        :geometry "Resolve the atom lists before geometry cleanup"
                        :properties "Resolve the atom lists before calculating molecular properties"
-                       "Use MOL, SDF, CDX or CDXML to export query atom lists")
+                       (if (some (comp atoms/generic-atom-list? val) queries)
+                         "Use CDX, CDXML or editable SVG to retain generic groups in atom lists."
+                         "Use MOL, SDF, CDX or CDXML to export query atom lists"))
                       {:kind :element-list :atoms (mapv key queries)})))
     (when (not= :ctfile mode)
       (when (some :ring-bond-count (vals (:nodes document)))

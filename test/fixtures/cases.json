@@ -464,6 +464,7 @@
   {"id":"ring-bond-query","cdxml":"transfer/ring-bond-query.cdxml","covers":["atom ring-bond query and label bounds","pointer-drawn chain, ring, fused and spiro targets"]},
   {"id":"atom-unsaturation-query","cdxml":"transfer/atom-unsaturation-query.cdxml","covers":["editable unsaturation query marker","alkane, alkene and aromatic search targets"]},
   {"id":"atom-substitution-query","cdxml":"transfer/atom-substitution-query.cdxml","covers":["upper substitution count marker and label bounds","authored ethane, cyclohexane and benzene search targets"]},
+  {"id":"mixed-generic-atom-list","cdxml":"transfer/mixed-generic-atom-list.cdxml","native":"native/mixed-generic-atom-list.svg","covers":["element and generic alternatives in one excluded list","full label and unobstructed bond attachment","editable native query and independent ChemDraw render"]},
   {"id":"numbered-ring","svg":"transfer/numbered-ring.svg","identity":"C1CCCCC1","covers":["manual ring numbering from a blank canvas","custom 12a label","upright readable labels clear of bond strokes","editable interoperability and bounds"]},
   {"id":"bond-order-queries","cdx":"native/bond-order-queries.cdx","covers":["four ChemDraw bond-order indicators","single stroke geometry and label clearances","plain single-bond control"]},
   {"id":"reacting-centres","cdx":"native/reacting-centres.cdx","covers":["visible ChemDraw Rxn indicators","quiet unchanged, outside-centre and unmapped bonds","annotation bounds and spacing"]},

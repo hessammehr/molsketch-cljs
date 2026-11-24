@@ -370,6 +370,9 @@
       (+ (m/bond-order document id) hydrogen-count) valence)))
 
 (defn- check-atom-query-export [document]
+  (when (some atoms/generic-atom-list? (vals (:nodes document)))
+    (fail "Use CDX, CDXML or editable SVG to retain generic groups in atom lists."
+          {:kind :generic-atom-list}))
   (when (some #(= :saturated (:unsaturation %)) (vals (:nodes document)))
     (fail "MOL and SDF cannot require saturated atoms. Use CDX, CDXML or editable SVG to retain this query."
           {:kind :unsaturation}))

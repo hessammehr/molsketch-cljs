@@ -16,6 +16,36 @@
 
 (defn utf8 [text] (vec (.encode (js/TextEncoder.) text)))
 
+(defn generic-list [{:keys [names exclude?]}]
+  (when-not (<= 1 (count names) 32767)
+    (throw (ex-info "A native generic list must have between 1 and 32767 names" {})))
+  (into (cdx/bytes (* (if exclude? -1 1) (count names)) 2)
+        (mapcat (fn [name]
+                  (let [data (utf8 name)
+                        size (+ 2 (count data))]
+                    (when (> size 65535)
+                      (throw (ex-info "A native generic list name is too long" {})))
+                    (concat (cdx/bytes size 2) [0 0] data))))
+        names))
+
+(defn read-generic-list [data]
+  (when (<= 2 (count data))
+    (let [n (cdx/integer (subvec data 0 2) true)]
+      (when (not (zero? n))
+        (loop [offset 2 remaining (abs n) names []]
+          (if (zero? remaining)
+            (when (= offset (count data)) {:names names :exclude? (neg? n)})
+            (when (<= (+ offset 5) (count data))
+              (let [start (+ offset 2)
+                    end (+ start (cdx/integer (subvec data offset start) false))
+                    ;; Each length includes the CDXString's zero-run header.
+                    value-start (+ start 2)]
+                (when (and (< value-start end) (<= end (count data))
+                           (= [0 0] (subvec data start value-start)))
+                  (when-let [name (try (decode (subvec data value-start end) 65001)
+                                       (catch :default _ nil))]
+                    (recur end (dec remaining) (conj names name))))))))))))
+
 (def ^:private wrap-tag-prefix "/molsketch/condition-wrap/")
 (def ^:private wrap-tag-prefix-bytes (utf8 wrap-tag-prefix))
 
