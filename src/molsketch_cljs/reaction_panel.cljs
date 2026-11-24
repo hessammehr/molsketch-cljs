@@ -1,6 +1,7 @@
 (ns molsketch-cljs.reaction-panel
   (:require [clojure.string :as str]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as edit]
@@ -24,6 +25,32 @@
 (defn- tool-button [icon label tooltip action attrs]
   [:button (merge {:type "button" :aria-label label :title tooltip :on-click action} attrs)
    [icons/icon icon]])
+
+(defn destination-panel [{:keys [candidate choices]} error choose!]
+  (let [index (first (keep-indexed #(when (= candidate (first %2)) %1) choices))]
+    [:section.reaction-panel {:aria-label "Choose reaction scheme"}
+     [:div.reaction-row
+      [:span {:role "status"}
+       (or error (if index (str "Scheme " (inc index) " of " (count choices) " · Click its arrow or press Enter to join")
+                  "Click a highlighted arrow to join its scheme · ← / → to browse"))]
+      [:div.reaction-actions
+       [:button {:type "button" :on-click #(choose! :separate)} "Keep separate"]
+       [tool-button :cancel "Cancel" "Cancel (Esc)" #(choose! nil) {:aria-keyshortcuts "Escape"}]]]]))
+
+(defn destination-overlay [document {:keys [choices candidate]} zoom]
+  [:g {:pointer-events "none" :aria-hidden true}
+   (for [[scheme ids] choices
+         :let [active? (= candidate scheme)]]
+     ^{:key scheme}
+     [:g {:data-reaction-scheme-candidate scheme :data-reaction-scheme-active (when active? true)}
+      (for [id ids
+            :let [arrow (get-in document [:objects id])
+                  style (drawing/style document arrow)]
+            :when (= :arrow (:kind arrow))]
+        ^{:key id}
+        [:g {:data-reaction-scheme-shaft id}
+         (arrows/render arrow (assoc style :color (if active? "#147376" "#5B8D89")
+                                           :line-width (max (:line-width style) (/ (if active? 3 2) zoom))))])])])
 
 (defn- map-atom-label [document id]
   (let [{:keys [elem isotope] :or {elem :C}} (get-in document [:nodes id])]

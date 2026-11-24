@@ -779,6 +779,11 @@
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
       (= lower "f") (do (fit! session) true)
+      (:destination-choice draft)
+      (when-let [direction (#{"ArrowLeft" "ArrowRight"} key)]
+        (when (canvas-key? session event)
+          (swap! app-state editor/cycle-reaction-destination (if (= direction "ArrowLeft") -1 1))
+          true))
       (= lower "g") (do (when-not (.-repeat event)
                          (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
       (= lower "m") (do (when-not (.-repeat event)
@@ -1084,6 +1089,7 @@
                      (cond-> (dissoc (touch/clear state) :item-menu :structure-preview :branch-edit)
                        (:nudge state) editor/finish-nudge
                        (:gesture state) editor/cancel
+                       (get-in state [:reaction-edit :destination-choice]) (editor/finish-reaction-destination nil)
                        (:space state) (dissoc :space :space-panned?)))))
 
 (defn- scale-grip-class [{:keys [id operation opposite point]}]
@@ -3806,7 +3812,8 @@
 (defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id [x y :as start]]
   (js/setTimeout
    (fn []
-     (when (and (identical? canvas @svg-element) (not (:structure-search @app-state)))
+     (when (and (identical? canvas @svg-element) (not (:structure-search @app-state))
+                (not (get-in @app-state [:reaction-edit :destination-choice])))
        (when-let [point (touch/held-point @app-state id start)]
          (when-let [matrix (.getScreenCTM canvas)]
            (let [client (.matrixTransform (js/DOMPoint. x y) matrix)]
@@ -3868,7 +3875,8 @@
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
   (let [native (.-nativeEvent event)]
-    (when-not (or (:touch @app-state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents))
+    (when-not (or (:touch @app-state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents)
+                  (get-in @app-state [:reaction-edit :destination-choice]))
       (when-let [at (point session event)]
         (open-item-menu! app-state (.-currentTarget event) at [(.-clientX event) (.-clientY event)])))))
 
@@ -4030,6 +4038,7 @@
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]
                    (assoc draft :member-preview (editor/reaction-member-preview state)))
+        destination-choice (:destination-choice reaction)
         placement (:reaction-extension state)
         operation (:operation placement)
         picking-participant? (boolean (:target placement))
@@ -4051,6 +4060,10 @@
        (:structure-search state) [search-panel/panel session (:structure-search state)]
        spacing [spacing-controls session spacing]
        (:structure-preview state) [structure-preview-controls session (:structure-preview state)]
+       destination-choice [reaction-panel/destination-panel destination-choice (:error reaction)
+                           (fn [destination]
+                             (swap! app-state editor/finish-reaction-destination destination)
+                             (some-> @svg-element .focus))]
        reaction
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
@@ -4184,6 +4197,7 @@
                   [:g {:data-atom-alignment-reference reference}
                    [item-highlight document [:nodes reference] zoom false]])])]
             branch (when (:side branch) [branch-overlay document branch zoom])
+            destination-choice [reaction-panel/destination-overlay document destination-choice zoom]
             reaction [reaction-panel/overlay document reaction zoom (editor/map-gesture state)]
             (:structure-search state)
             (let [{:keys [index hover-index result]} (:structure-search state)

@@ -1378,6 +1378,23 @@
     (is (nil? (:scheme disconnected)))
     (is (some? (:attachment-warning disconnected)))))
 
+(deftest a-shaft-shared-by-two-destination-schemes-needs-an-explicit-choice
+  (let [document (assoc-in m/blank [:objects 7] {:kind :arrow :from [22 44] :to [104 44]})
+        original (assoc (editor/create document) :reaction-edit
+                        {:base document :return-tool :select
+                         :destination-choice {:choices [[31 [7]] [40 [7]]]}})
+        picked (editor/pointer-down original [63 44] {})
+        next (editor/cycle-reaction-destination picked 1)
+        previous (editor/cycle-reaction-destination next -1)
+        cancelled (editor/undo picked)]
+    (is (re-find #"belongs to several schemes" (get-in picked [:reaction-edit :error])))
+    (is (= document (get-in picked [:history :present])))
+    (is (nil? (get-in next [:reaction-edit :error])))
+    (is (= 31 (get-in next [:reaction-edit :destination-choice :candidate])))
+    (is (= 40 (get-in previous [:reaction-edit :destination-choice :candidate])))
+    (is (= (:history original) (:history cancelled)))
+    (is (= "Reaction link cancelled" (:message cancelled)))))
+
 (def layout-document
   (assoc m/blank
          :nodes {1 {:pos [20 25] :elem :O} 2 {:pos [34 18]} 3 {:pos [66 33] :elem :N}

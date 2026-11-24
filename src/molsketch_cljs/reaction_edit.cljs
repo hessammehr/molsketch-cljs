@@ -175,7 +175,7 @@
 (defn attach-inferred [{:keys [base scheme steps] :as draft}]
   (if (and (nil? scheme) (seq steps) (every? mappable? steps))
     (let [combined (route-molecules steps)
-          routes (for [[id existing] (:schemes base)
+          routes (for [[id existing] (sort-by key (:schemes base))
                        :let [molecules (route-molecules existing)]
                        :when (some combined molecules)]
                    [id existing molecules])
@@ -183,7 +183,8 @@
       (cond
         (empty? routes) draft
         (next routes)
-        (assoc draft :attachment-warning "Several schemes share a participant. Enter saves a separate scheme.")
+        (assoc draft :attachment-warning "Several schemes share a participant. Enter saves a separate scheme."
+               :candidate-schemes (mapv first routes))
         (not (connected-to? molecules steps))
         (assoc draft :attachment-warning "Some new steps are disconnected. Enter saves a separate scheme.")
         :else
@@ -277,7 +278,7 @@
         document (or positioned (assoc-in document [:objects id] arrow))
         step (-> previous (reactions/assign-step-roles roles) (assoc :arrows [id]) reactions/normalize-step)
         step (cond-> step (reactions/participant-arrow document step) (assoc :follow-participants? true))
-        {:keys [scheme steps attachment-warning error] :as draft}
+        {:keys [scheme steps attachment-warning candidate-schemes error] :as draft}
         (cond
           (and destination (not= destination previous-scheme))
           (let [existing (get-in document [:schemes destination])]
@@ -292,7 +293,8 @@
 
           :else (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}))]
     (if error draft
-      {:document (reactions/apply-draft document (or scheme previous-scheme) steps) :attachment-warning attachment-warning})))
+      {:document (reactions/apply-draft document (or scheme previous-scheme) steps)
+       :attachment-warning attachment-warning :candidate-schemes candidate-schemes})))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]
   (assoc draft :steps

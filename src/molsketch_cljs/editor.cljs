@@ -554,10 +554,39 @@
                               "Reaction step placed"))))
       :else state)))
 
+(defn finish-reaction-destination [state destination]
+  (let [{:keys [base return-tool destination-choice]} (:reaction-edit state)
+        {:keys [arrow proposal link separate before-selection]} destination-choice
+        finished (-> state (dissoc :reaction-edit) (assoc :tool return-tool :hover nil))]
+    (cond
+      (not= base (get-in state [:history :present]))
+      (assoc finished :message "The drawing changed. Link the arrow again.")
+      (nil? destination)
+      (assoc finished :selection before-selection :message "Reaction link cancelled")
+      :else
+      (let [{:keys [document error]} (if (= destination :separate) {:document separate}
+                                      (reaction-edit/apply-direct-link proposal arrow link destination))]
+        (if error (assoc-in state [:reaction-edit :error] error)
+          (-> finished (commit document)
+              (assoc :selection #{[:objects arrow]}
+                     :message (if (= destination :separate) "Reaction step linked in a separate scheme"
+                                "Reaction step added to scheme"))))))))
+
+(defn cycle-reaction-destination [state direction]
+  (let [{:keys [choices candidate]} (get-in state [:reaction-edit :destination-choice])
+        schemes (mapv first choices)
+        index (first (keep-indexed #(when (= %2 candidate) %1) schemes))
+        next (mod (+ (or index (if (pos? direction) -1 0)) direction) (count schemes))]
+    (-> state
+        (update :reaction-edit dissoc :error)
+        (assoc-in [:reaction-edit :destination-choice :candidate] (schemes next)))))
+
 (defn finish-reaction [state apply? & [mark-changes?]]
   (let [{:keys [base scheme steps layout-preview layout-error return-tool] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
+      (:destination-choice draft)
+      (finish-reaction-destination state (when apply? (or (get-in draft [:destination-choice :candidate]) :separate)))
       (not apply?) (-> state (dissoc :reaction-edit)
                        (assoc :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
       (not= base (get-in state [:history :present]))
@@ -2297,16 +2326,27 @@
       (when-let [point (pointer-position state)]
         (reaction-edit/member-preview reaction-edit (reaction-role-target state role point))))))
 
+(defn- reaction-destinations-at [state point]
+  (let [[kind arrow] (target state point true)
+        choices (get-in state [:reaction-edit :destination-choice :choices])]
+    (when (= kind :objects)
+      (keep (fn [[id arrows]] (when (some #{arrow} arrows) id)) choices))))
+
 (defn- pick-reaction [state point modifiers]
-  (let [{:keys [reaction-edit view]} state
-        [kind id :as item] (reaction-role-target state (:role reaction-edit) point)
-        step (reaction-edit/current-step reaction-edit)]
-    (if (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
-      (-> state (track-pointer point modifiers)
-          (update :reaction-edit dissoc :map-hover)
-          (assoc :gesture {:mode :reaction-map :start point :last point :view view
-                           :map-atom id :map-step step :map-index (:active reaction-edit)}))
-      (update state :reaction-edit reaction-edit/change reaction-edit/pick item))))
+  (let [{:keys [reaction-edit view]} state]
+    (if (:destination-choice reaction-edit)
+      (let [[destination & others] (reaction-destinations-at state point)]
+        (if (seq others)
+          (assoc-in state [:reaction-edit :error] "This arrow belongs to several schemes · Choose another arrow or use ← / →")
+          (finish-reaction-destination state destination)))
+      (let [[kind id :as item] (reaction-role-target state (:role reaction-edit) point)
+            step (reaction-edit/current-step reaction-edit)]
+        (if (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
+          (-> state (track-pointer point modifiers)
+              (update :reaction-edit dissoc :map-hover)
+              (assoc :gesture {:mode :reaction-map :start point :last point :view view
+                               :map-atom id :map-step step :map-index (:active reaction-edit)}))
+          (update state :reaction-edit reaction-edit/change reaction-edit/pick item))))))
 
 (defn- preview-map-drag [state {:keys [map-atom map-dragged? start] :as gesture} point]
   (let [draft (:reaction-edit state)]
@@ -3448,6 +3488,10 @@
         (:alignment state) (preview-alignment state point)
         (:branch-edit state) (preview-branch state point modifiers)
         (:reaction-extension state) (preview-extension state point modifiers)
+        (get-in state [:reaction-edit :destination-choice])
+        (let [[candidate & others] (reaction-destinations-at state point)]
+          (cond-> (assoc-in state [:reaction-edit :destination-choice :candidate] (when-not (seq others) candidate))
+            (not (seq others)) (update :reaction-edit dissoc :error)))
         (= :atom-map (get-in state [:reaction-edit :role]))
         (let [draft (:reaction-edit state) from (:map-start draft) to (map-atom-at state point)]
           (assoc-in state [:reaction-edit :map-hover]
@@ -3494,6 +3538,8 @@
     (cond-> (dissoc state :hover :symbol-hover :ring-interior-hover :pointer-offset :pointer-modifiers :bond-preview-paused)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (get-in state [:reaction-edit :map-hover]) (update :reaction-edit dissoc :map-hover)
+      (get-in state [:reaction-edit :destination-choice :candidate])
+      (update-in [:reaction-edit :destination-choice] dissoc :candidate)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
       (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
@@ -3620,14 +3666,20 @@
                        (assoc :message (:error bridge-result)))
       :else (assoc (cancel state) :message "Start on an atom"))))
 
-(defn- commit-reaction-arrow [state document id link]
-  (let [{:keys [document attachment-warning]} (reaction-edit/apply-direct-link document id link)]
-    (assoc (commit state document)
-           :message (cond
-                      (:partial? link) (str (if (seq (get-in link [:roles :reactants])) "Reactant" "Product")
-                                            " linked · Drag the free tip onto a molecule to complete the step")
-                      attachment-warning "Reaction step linked in a separate scheme"
-                      :else "Reaction step linked"))))
+(defn- commit-reaction-arrow [state proposal id link]
+  (let [{:keys [document candidate-schemes]} (reaction-edit/apply-direct-link proposal id link)]
+    (if (seq candidate-schemes)
+      (let [base (get-in state [:history :present])
+            choices (mapv (fn [scheme] [scheme (into [] (distinct) (mapcat :arrows (get-in base [:schemes scheme])))])
+                          candidate-schemes)]
+        (assoc (cancel state) :tool :select :hover nil :message nil
+               :reaction-edit {:base base :return-tool (:tool state) :direction-preview proposal
+                               :destination-choice {:arrow id :proposal proposal :link link :choices choices
+                                                    :separate document :before-selection (get-in state [:gesture :before-selection])}}))
+      (assoc (commit state document)
+             :message (if (:partial? link) (str (if (seq (get-in link [:roles :reactants])) "Reactant" "Product")
+                                               " linked · Drag the free tip onto a molecule to complete the step")
+                        "Reaction step linked")))))
 
 (defn- finish-element [state]
   (let [{:keys [target start element edited swept? changed blocked]} (:gesture state)
@@ -3916,10 +3968,12 @@
     (identical? (:before request) (get-in state [:history :present]))))
 
 (defn undo-available? [state]
-  (or (pending-import-undo? state) (import-placement? state) (seq (get-in state [:history :past]))))
+  (or (get-in state [:reaction-edit :destination-choice])
+      (pending-import-undo? state) (import-placement? state) (seq (get-in state [:history :past]))))
 
 (defn undo [state]
   (cond
+    (get-in state [:reaction-edit :destination-choice]) (finish-reaction-destination state nil)
     (pending-import-undo? state)
     (let [requests (:pending-imports state)
           remaining (pop requests)]

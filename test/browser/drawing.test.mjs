@@ -32889,7 +32889,7 @@ test("draw a reaction directly from either molecule before drawing the shared in
   }
 });
 
-test("finish a pointer-drawn arrow in the chosen scheme using drawing commands", async t => {
+test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing commands", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
@@ -33008,6 +33008,97 @@ test("finish a pointer-drawn arrow in the chosen scheme using drawing commands",
   await panel.getByRole("button", { name: "Close drawing commands" }).click();
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
+
+  async function undoLink() {
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+  }
+  const chooser = page.getByRole("region", { name: "Choose reaction scheme", exact: true });
+  const candidates = canvas.locator("[data-reaction-scheme-candidate]");
+  const screen = at => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const position = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [position.x, position.y];
+  }, at);
+  const pending = before.objects.find(object => object.id === step.arrows[0]);
+  const pendingMidpoint = pending.from.map((value, i) => (value + pending.to[i]) / 2);
+  const target = before.nodes.find(node => node.id === seeds[3]).pos;
+  async function dropFreeTip() {
+    await click(1010, 540);
+    await canvas.locator("[data-arrow-handle]").first().waitFor({ state: "detached" });
+    await page.mouse.click(...await screen(pendingMidpoint));
+    const tip = canvas.locator('[data-arrow-handle=":to"]');
+    const from = await tip.evaluate(node => {
+      const position = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+      return [position.x, position.y];
+    });
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await canvas.locator('[data-arrow-handle=":to"][data-active-arrow-handle]').waitFor();
+    await page.mouse.move(...await screen(target), { steps: 7 });
+    await canvas.locator('[data-arrow-participant="product"]').waitFor();
+    await page.mouse.up();
+    await chooser.waitFor();
+    assert.equal(await candidates.count(), 2);
+  }
+  async function checkRoutes(expected) {
+    assert.deepEqual((await openCommands()).schemes, expected);
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  }
+  await undoLink();
+  await dropFreeTip();
+  await canvas.press("Escape");
+  await chooser.waitFor({ state: "detached" });
+  await checkRoutes(before.schemes);
+  await dropFreeTip();
+  await click(1010, 540);
+  await chooser.waitFor({ state: "detached" });
+  await checkRoutes(before.schemes);
+  await dropFreeTip();
+  await canvas.press("ControlOrMeta+z");
+  await chooser.waitFor({ state: "detached" });
+  await status.getByText("Reaction link cancelled", { exact: true }).waitFor();
+  await checkRoutes(before.schemes);
+
+  await dropFreeTip();
+  assert.ok((await chooser.boundingBox()).height <= 48);
+  await page.setViewportSize({ width: 360, height: 650 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientWidth === 360);
+  assert.ok((await chooser.boundingBox()).height <= 86);
+  await canvas.press("f");
+  await page.waitForFunction(() => Array.from(document.querySelectorAll("[data-reaction-scheme-candidate]"))
+    .every(group => {
+      const box = group.getBoundingClientRect();
+      return box.width > 0 && box.left >= 0 && box.right <= 360;
+    }));
+  await screenshot(page, "choose-reaction-scheme-narrow.png");
+  await chooser.getByRole("button", { name: "Keep separate", exact: true }).click();
+  await status.getByText("Reaction step linked in a separate scheme", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientWidth === 1280);
+  await checkRoutes(separate.schemes);
+  await undoLink();
+
+  const chosen = canvas.locator(`[data-reaction-scheme-candidate="${destination.id}"][data-reaction-scheme-active]`);
+  await dropFreeTip();
+  await canvas.press("ArrowLeft");
+  await chosen.waitFor();
+  await canvas.press("Enter");
+  await status.getByText("Reaction step added to scheme", { exact: true }).waitFor();
+  await checkRoutes(joined.schemes);
+  await undoLink();
+
+  await dropFreeTip();
+  const destinationShaft = canvas.locator(`[data-reaction-scheme-shaft="${lower.id}"] path[fill="none"]`).first();
+  const onShaft = await destinationShaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...onShaft);
+  await chosen.waitFor();
+  await screenshot(page, "choose-reaction-scheme-on-canvas.png");
+  await page.mouse.click(...onShaft);
+  await status.getByText("Reaction step added to scheme", { exact: true }).waitFor();
+  await checkRoutes(joined.schemes);
 
   const files = [];
   for (const format of ["cdx", "cdxml", "svg"]) files.push(await save("complete", format));
