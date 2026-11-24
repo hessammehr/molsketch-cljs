@@ -1110,7 +1110,7 @@
 
       :else (merge result (reconnect-step document target boxes ends previous replacement)))))
 
-(defn- snapped-ends [participants origin axis lane-fraction gap]
+(defn- snapped-ends [participants origin axis lane-fraction split-gap? gap]
   (let [normal (arrows/normal axis)
         height #(v/inner-product normal (v/displacement origin %))
         boxes (mapv #(padded-box % gap) participants)
@@ -1121,41 +1121,46 @@
                     boxes)
         low (apply max (map first spans))
         high (apply min (map second spans))
-        ;; The preferred lane can split the cross-track gap. An alternate
-        ;; lane must reach both padded molecule bounds at the same angle.
+        ;; Only the nearest angle can split a cross-track gap between distant molecules.
         lane (if (<= low high)
                (let [centre (max low (min 0 high))
                      limit (if (neg? lane-fraction) low high)]
                  (+ centre (* (abs lane-fraction) (- limit centre))))
-               (when (zero? lane-fraction) (/ (+ low high) 2)))]
+               (when (and split-gap? (zero? lane-fraction)) (/ (+ low high) 2)))]
     (when lane
-      (let [point (v/translate origin (v/scale normal lane))]
-        (mapv (fn [box end direction]
-                (or (edge-on-axis point axis box 0 end)
-                    (let [nearest (juxt #(abs (- lane (height %)))
-                                        #(* direction (v/inner-product axis (v/displacement origin %))))
-                          corner (first (sort-by nearest (v/box-corners box)))]
-                      (v/translate corner (v/scale normal (- lane (height corner)))))))
-              boxes [second first] [-1 1])))))
+      (let [point (v/translate origin (v/scale normal lane))
+            ends (mapv (fn [box end direction]
+                         (or (edge-on-axis point axis box 0 end)
+                             (when split-gap?
+                               (let [nearest (juxt #(abs (- lane (height %)))
+                                                   #(* direction (v/inner-product axis (v/displacement origin %))))
+                                     corner (first (sort-by nearest (v/box-corners box)))]
+                                 (v/translate corner (v/scale normal (- lane (height corner))))))))
+                       boxes [second first] [-1 1])]
+        (when (every? some? ends) ends)))))
 
 (defn- fit-snapped-reaction-arrow [document boxes arrow source product carried]
   (let [participants (mapv boxes [source product])
         [from to] (mapv v/box-center participants)
-        axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
+        chord (v/displacement from to)
+        axis (v/normalize (arrows/snap-direction chord) 1)
         origin (curves/interpolate from to 0.5)
-        attempt (fn [fraction]
-                  (when-let [ends (fit-ends document arrow axis #(snapped-ends participants origin axis fraction %))]
+        attempt (fn [axis split-gap? fraction]
+                  (when-let [ends (fit-ends document arrow axis #(snapped-ends participants origin axis fraction split-gap? %))]
                     (check-arrow-fit document boxes source product (fit-arrow arrow ends) carried)))
-        preferred (when (not= from to) (attempt 0))]
-    (assoc (if (:arrow preferred)
-             preferred
-             (or (when preferred
-                   (some (fn [fraction]
-                           (let [alternate (attempt fraction)]
-                             (when (:arrow alternate) alternate)))
-                         [-0.33 0.33 -0.67 0.67 -1 1]))
-                 preferred
-                 (check-arrow-fit document boxes source product nil carried)))
+        clear-lane (fn [axis split-gap? fractions]
+                     (some (fn [fraction]
+                             (let [candidate (attempt axis split-gap? fraction)]
+                               (when (:arrow candidate) candidate)))
+                           fractions))
+        other-lanes [-0.33 0.33 -0.67 0.67 -1 1]
+        preferred (when (not= from to) (attempt axis true 0))
+        alternate (when (and preferred (nil? (:arrow preferred)))
+                    (or (clear-lane axis true other-lanes)
+                        (let [adjacent (map #(v/rotate-degrees axis %) [arrows/angle-step (- arrows/angle-step)])
+                              closest-first (sort-by #(- (v/inner-product chord %)) adjacent)]
+                          (some #(clear-lane % false (cons 0 other-lanes)) closest-first))))]
+    (assoc (or alternate preferred (check-arrow-fit document boxes source product nil carried))
            :angle-snap? true)))
 
 (defn fit-open-reaction-arrow [document boxes arrow source product snap-angle? & [carried]]

@@ -11186,6 +11186,99 @@ test("follow a dragged intermediate around a stationary caption", async t => {
   }
 });
 
+test("use a neighbouring snapped angle when every lane at the nearest stop is blocked", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const selector = '[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape])';
+  const arrows = canvas.locator(selector);
+  const angles = expected => page.waitForFunction(({ selector, expected }) => {
+    const paths = [...document.querySelectorAll(selector)];
+    return paths.length === expected.length && paths.every((path, i) => {
+      const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+      return Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI - expected[i]) < 0.02;
+    });
+  }, { selector, expected });
+  await tool("Benzene");
+  for (const x of [190, 520, 850]) await click(x, 290);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag([190, 290], [520, 290]);
+  await drag([520, 290], [850, 290]);
+  await tool("Text");
+  await click(355, 290);
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("H2O");
+  await field.press("Enter");
+  const caption = canvas.getByText("H2O", { exact: true });
+  await caption.waitFor();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([495, 321], [507, 436]);
+  const frame = canvas.locator("[data-shape]");
+  const outline = await frame.getAttribute("d");
+  await tool("Select");
+  const originalBonds = await lineGeometry(canvas);
+  const originalCaption = await caption.getAttribute("y");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "neighbouring-angle-start", "svg");
+  const move = async () => {
+    await page.mouse.move(...await point([520, 290]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([580, 423]), { steps: 7 });
+    await angles([30, -30]);
+  };
+  await move();
+  const [x, y, u, v] = await arrows.first().evaluate(path => {
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    return [a.x, a.y, b.x, b.y];
+  });
+  const edge = await frame.evaluate(shape => {
+    const box = shape.getBBox();
+    const pad = Number(shape.getAttribute("stroke-width")) / 2;
+    return [box.x - pad, box.y + box.height + pad];
+  });
+  assert.ok(u > edge[0] && x < edge[0] && y + (edge[0] - x) * (v - y) / (u - x) > edge[1]);
+  const movedBonds = await lineGeometry(canvas);
+  movedBonds.forEach((line, i) => line.forEach((value, axis) =>
+    near(value - originalBonds[i][axis], i >= 9 && i < 18 ? [60, 133][axis % 2] / 2.5 : 0, 0.00005)));
+  const movedCaption = await caption.getAttribute("y");
+  assert.notEqual(movedCaption, originalCaption);
+
+  await page.keyboard.down("Control");
+  await canvas.locator("[data-reaction-arrow-artwork]").waitFor();
+  const freeOutgoing = Math.atan2(-133, 270) * 180 / Math.PI;
+  await angles([0, freeOutgoing]);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await page.keyboard.up("Control");
+  await angles([30, -30]);
+  await screenshot(page, "reaction-neighbouring-angle.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await angles([0, 0]);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.equal(await caption.getAttribute("y"), originalCaption);
+  await move();
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await angles([0, 0]);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await angles([30, -30]);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  assert.equal(await frame.getAttribute("d"), outline);
+
+  const save = format => saveChainFixture(page, tools, "reaction-neighbouring-angle", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await angles([30, -30]);
+    await countBonds(18);
+    near(Number(await caption.getAttribute("y")), Number(movedCaption), 0.02);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1");
+  }
+});
+
 test("preview the selected curved arrow in clear space and leave attachment targets available", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const guide = page.locator("svg.arrow-placement-preview");

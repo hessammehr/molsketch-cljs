@@ -5,8 +5,10 @@
 
 (defn normal [[x y]] [(- y) x])
 
+(def angle-step 15)
+
 (defn snap-direction [offset]
-  (let [angle (* 15 (js/Math.round (/ (v/angle offset) 15)))]
+  (let [angle (* angle-step (js/Math.round (/ (v/angle offset) angle-step)))]
     (v/rotate-degrees [(v/len offset) 0] angle)))
 
 (defn head-style [style]
