@@ -10016,6 +10016,128 @@ test("pan at the canvas edge while dragging a linked intermediate", async t => {
   }
 });
 
+test("reconnect a reaction arrow to a fused product beyond the canvas edge", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, {
+    viewport: { width: 940, height: 850 },
+  });
+  await tool("Ring");
+  await click(132, 210);
+  await click(700, 654);
+  await tool("Benzene");
+  await click(391, 210);
+  await tool("5-ring");
+  await click(700, 210);
+  await countBonds(23);
+  const [a, b] = await Promise.all([lineEnd(canvas, 8, 1), lineEnd(canvas, 8, 2)]);
+  await tool("Ring");
+  await page.mouse.click(...a.map((coordinate, axis) => (coordinate + b[axis]) / 2));
+  await countBonds(28);
+
+  await tool("Arrow");
+  await drag([132, 210], [391, 210]);
+  await drag([391, 210], [700, 210]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(arrows => arrows.map(arrow => arrow.getAttribute("d")));
+  const shaft = () => shafts.nth(1).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...await shaft());
+  const caption = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await caption.fill("Heat");
+  await caption.press("Enter");
+  await tool("Select");
+  const heat = canvas.getByText("Heat", { exact: true });
+  const captionY = () => heat.evaluate(text => text.getBBox().y);
+  const [bonds, original, labelY] = await Promise.all([lineGeometry(canvas), paths(), captionY()]);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const destination = await layer.evaluate((element, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(element.getScreenCTM().inverse());
+    return [p.x, p.y];
+  }, await point([700, 654]));
+  const productPoint = () => layer.evaluate((element, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  }, destination);
+  await page.setViewportSize({ width: 940, height: 555 });
+  const box = await canvas.boundingBox();
+  const edge = box.y + box.height - 2;
+  assert.ok((await productPoint())[1] > edge + 90);
+
+  const panning = page.getByText("Panning at canvas edge", { exact: true });
+  const begin = async () => {
+    await page.mouse.click(...await shaft());
+    const handle = canvas.locator('[data-arrow-handle=":to"]');
+    const from = await handle.evaluate(circle => {
+      const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move((await productPoint())[0], edge, { steps: 5 });
+    await panning.waitFor();
+  };
+
+  await begin();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await panning.waitFor({ state: "detached" });
+  const cancelled = await layer.getAttribute("transform");
+  assert.deepEqual(await paths(), original);
+  near(await captionY(), labelY, 0.001);
+  await page.waitForTimeout(220);
+  assert.equal(await layer.getAttribute("transform"), cancelled, "Panning must stop after Escape");
+
+  await begin();
+  await page.waitForFunction(({ destination: [x, y], limit }) => {
+    const layer = document.querySelector("[data-canvas-layer]");
+    return new DOMPoint(x, y).matrixTransform(layer.getScreenCTM()).y < limit;
+  }, { destination, limit: edge - 42 });
+  await page.mouse.move(...await productPoint());
+  await panning.waitFor({ state: "detached" });
+  await page.getByText("Release to replace the product", { exact: false }).waitFor();
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  await product.waitFor();
+  await page.keyboard.down("Alt");
+  await product.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await product.waitFor();
+  await screenshot(page, "reconnect-arrow-after-edge-pan-preview.png");
+  const preview = await paths();
+  assert.equal(preview[0], original[0]);
+  assert.notEqual(preview[1], original[1]);
+  assert.ok(await captionY() > labelY + 20);
+  await page.mouse.up();
+  await page.getByText("Reaction endpoint reconnected", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), preview);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "reconnect-arrow-after-edge-pan.png");
+
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), preview);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = format => saveChainFixture(page, tools, "reaction-edge-reconnect", format);
+  const expected = "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCC2CCCCC2C1\nC1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    await heat.waitFor();
+    assert.equal(await shafts.count(), 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
 test("draw a chain past the canvas edge and stop on release or capture loss", async t => {
   const { page, canvas, tool, point, countBonds } = await drawing(t, {
     viewport: { width: 700, height: 520 },

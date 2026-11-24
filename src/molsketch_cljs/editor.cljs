@@ -3439,9 +3439,10 @@
       :else 0)))
 
 (defn drag-edge-direction [{:keys [gesture view size pointer-offset touch]}]
-  (let [{:keys [pointer-id mode start last drag-pan]} gesture]
+  (let [{:keys [pointer-id mode start last drag-pan handle]} gesture]
     (when (and pointer-id (not (or touch drag-pan))
                (or (#{:move :chain :arrow :shape :box :lasso} mode)
+                   (and (= :arrow-handle mode) (#{:from :to} (second handle)))
                    (and (= :bond mode) (nil? (:painted-bonds gesture))))
                (> (* (:zoom view) (v/distance start last)) 3)
                pointer-offset
