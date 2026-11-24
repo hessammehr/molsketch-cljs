@@ -934,17 +934,18 @@
           (close-condition row style natural position (if expanded (clearance gap) offset)))
         (cond-> caption offset (update :pos v/translate offset)))))
 
-(defn- follow-step-arrow [before document id updated rows]
+(defn- carried-captions [before document rows]
+  (into #{} (for [row rows
+                  [kind caption :as item] row
+                  :when (and (= :objects kind) (= :text (get-in document (conj item :kind)))
+                             (= #{item} (m/expand-selection before #{item})))]
+              caption)))
+
+(defn- fit-carried-captions [before document id captions]
   (let [original (get-in before [:objects id])
-        rows (keep #(not-empty (into #{} (filter (partial get-in document)) %)) rows)
-        moved (if (= original updated) document (move-arrow before document id updated rows))
-        captions (set (for [row rows
-                            [kind caption :as item] row
-                            :when (and (= :objects kind) (= :text (get-in document (conj item :kind)))
-                                       (= #{item} (m/expand-selection before #{item})))]
-                        caption))
+        updated (get-in document [:objects id])
         old-frame (when (seq captions) (arrow-frame before original))
-        frame (when old-frame (arrow-frame moved updated))]
+        frame (when old-frame (arrow-frame document updated))]
     (if frame
       (let [excluded (conj captions id)
             old-boxes (into {} (map (fn [caption] [caption (drawing/bounds before [] [caption])])) captions)
@@ -965,11 +966,19 @@
                      {:document (cond-> document changed? (assoc-in item fitted))
                       :previous (conj previous {:box old})
                       :current (conj current {:box (if changed? (caption-box style fitted (:pos fitted)) box)})}))
-                 {:document moved
+                 {:document document
                   :previous (vec (condition-obstacles before excluded))
-                  :current (vec (condition-obstacles moved excluded))}
+                  :current (vec (condition-obstacles document excluded))}
                  (sort-by (juxt distance identity) captions))))
-      moved)))
+      document)))
+
+(defn- existing-condition-rows [document rows]
+  (keep #(not-empty (into #{} (filter (partial get-in document)) %)) rows))
+
+(defn- follow-step-arrow [before document id updated rows]
+  (let [rows (existing-condition-rows document rows)
+        moved (if (= (get-in before [:objects id]) updated) document (move-arrow before document id updated rows))]
+    (fit-carried-captions before moved id (carried-captions before document rows))))
 
 (defn- lane-molecules [step arrow]
   (mapv #(mapv set (% step)) (reactions/endpoint-roles arrow)))
@@ -1382,63 +1391,87 @@
       :else
       (fit-snapped-reaction-arrow document boxes arrow source product clearance))))
 
+(defn- following-arrow-fits [before document boxes plans snap-angle?]
+  (let [original-ink (arrow-obstacles (if (= (:style before) (:style document)) before document))
+        refitting (set (map :id plans))
+        stationary (into {} (remove (fn [[id]]
+                                      (or (refitting id)
+                                          (not= (get-in before [:objects id]) (get-in document [:objects id])))))
+                         original-ink)]
+    (loop [plans plans, stationary stationary, settled {}]
+      (let [captions (into #{} (mapcat :captions) plans)
+            fits (into {} (for [{:keys [id arrow source product offsets carried]} plans
+                                :let [existing (when (seq stationary)
+                                                 (arrow-contacts (drawing/arrow-paint-regions before arrow) stationary))
+                                      clearance {:carried-objects (into captions carried)
+                                                 :stationary-arrows (apply dissoc stationary existing)}]]
+                            [id (arrow-for-moved-participants document boxes arrow source product offsets snap-angle? clearance)]))
+            parked (into #{} (keep (fn [{:keys [id arrow]}]
+                                     (let [updated (get-in fits [id :arrow])]
+                                       (when (or (nil? updated) (= arrow updated)) id)))) plans)
+            pending (filterv (comp not parked :id) plans)]
+        ;; Treat future positions as provisional. A step that keeps its old
+        ;; shaft also keeps its old caption in the clearance check.
+        (if (and (seq parked) (seq pending))
+          (recur pending (into stationary (select-keys original-ink parked)) (into settled (select-keys fits parked)))
+          (into settled fits))))))
+
 (defn reflow-participants [before document selection & [snap-angle?]]
   (let [steps (for [[scheme steps] (:schemes before)
                     [index {:keys [follow-participants?] :as step}] (map-indexed vector steps)
                     :when follow-participants?
                     :let [id (reactions/participant-arrow before step)] :when id]
-                [scheme index id step (apply set/union (reactions/atom-roles step))])]
+                {:id id :path [:schemes scheme index] :step step
+                 :atoms (apply set/union (reactions/atom-roles step))})]
     (if (seq steps)
       (let [selected (if (seq selection) (set selection) (m/all-items before))
             selected-atoms (m/selection-nodes before selected)
             moved (fn [id] (v/displacement (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
-            moved-participants? (fn [atoms]
-                                  (and (some selected-atoms atoms) (every? (:nodes document) atoms)
-                                       (some #(not= [0 0] (moved %)) atoms)))
-            stationary (delay (let [refitting (into #{} (keep (fn [[_ _ id _ atoms]]
-                                                              (when (moved-participants? atoms) id))) steps)
-                                    geometry (if (= (:style before) (:style document)) before document)]
-                                ;; Other refitting arrows still have their old geometry at this point.
-                                (into {} (filter (fn [[id]]
-                                                   (and (not (refitting id))
-                                                        (= (get-in document [:objects id]) (get-in before [:objects id])))))
-                                      (arrow-obstacles geometry))))
             before-boxes (delay (participant-boxes before))
-            boxes (delay (participant-boxes document))]
-        (reduce (fn [{doc :document :as result} [scheme index id step atoms]]
-                  (let [path [:objects id]
-                        arrow (get-in before path)
-                        updated-arrow (get-in document path)
-                        assigned-ends (keep (fn [[end role]] (when (seq (get step role)) end))
-                                            (map vector [:from :to] (reactions/endpoint-roles arrow)))
-                        independent? (and (selected path) (not (every? selected-atoms atoms))
-                                          (some #(not= (arrow %) (updated-arrow %)) assigned-ends))]
-                    (cond
-                      independent? (update-in result [:document :schemes scheme index] dissoc :follow-participants?)
-
-                      (moved-participants? atoms)
-                      (let [[source product] (end-molecules @before-boxes step arrow)
-                            offsets (mapv moved (set/union source product))
-                            result (if (or (selected path) (not (or source product))) result
-                                     (let [rows (condition-rows before #{id} selected)
-                                           existing (when (seq @stationary)
-                                                      (arrow-contacts (drawing/arrow-paint-regions before arrow) @stationary))
-                                           clearance {:carried-objects (condition-object-ids rows)
-                                                      :stationary-arrows (apply dissoc @stationary existing)}
-                                           {updated :arrow :keys [artwork angle-snap?]}
-                                           (arrow-for-moved-participants document @boxes arrow source product offsets snap-angle?
-                                                                         clearance)]
-                                       (cond-> (assoc result :document (follow-step-arrow before doc id (or updated arrow) rows))
-                                         angle-snap? (assoc :angle-snap? true)
-                                         (nil? updated) (assoc :blocked? true)
-                                         (seq artwork) (-> (assoc :covered-arrow? true)
-                                                           (update :arrow-artwork (fnil into #{}) artwork)))))]
-                        (if (seq (:pluses step))
-                          (follow-separators before result step arrow @before-boxes @boxes (fn [atoms _] atoms) selected)
-                          result))
-
-                      :else result)))
-                {:document document} steps))
+            boxes (delay (participant-boxes document))
+            affected (vec (for [{:keys [id step atoms] :as entry} steps
+                                :let [item [:objects id]
+                                      arrow (get-in before item)
+                                      updated (get-in document item)
+                                      assigned-ends (keep (fn [[end role]] (when (seq (get step role)) end))
+                                                          (map vector [:from :to] (reactions/endpoint-roles arrow)))
+                                      independent? (and (selected item) (not (every? selected-atoms atoms))
+                                                        (some #(not= (arrow %) (updated %)) assigned-ends))]
+                                :when (or independent?
+                                          (and (some selected-atoms atoms) (every? (:nodes document) atoms)
+                                               (some #(not= [0 0] (moved %)) atoms)))]
+                            (assoc entry :arrow arrow :independent? independent?)))
+            plans (vec (for [{:keys [id arrow step independent?] :as entry} affected
+                             :when (and (not independent?) (not (selected [:objects id])))
+                             :let [[source product] (end-molecules @before-boxes step arrow)]
+                             :when (or source product)
+                             :let [rows (existing-condition-rows document (condition-rows before #{id} selected))]]
+                         (assoc entry :source source :product product :offsets (mapv moved (set/union source product))
+                                :rows rows :carried (condition-object-ids rows)
+                                :captions (carried-captions before document rows))))
+            fits (when (seq plans) (following-arrow-fits before document @boxes plans snap-angle?))
+            translated (reduce (fn [doc {:keys [id arrow rows]}]
+                                 (let [updated (get-in fits [id :arrow])]
+                                   (if (and updated (not= arrow updated))
+                                     (move-arrow before doc id updated rows)
+                                     doc)))
+                               document plans)
+            ;; Every caption now sees the other steps at their proposed poses.
+            placed (reduce (fn [doc {:keys [id captions]}] (fit-carried-captions before doc id captions))
+                           translated plans)
+            results (reduce (fn [result {:keys [id]}]
+                              (let [{:keys [arrow artwork angle-snap?]} (fits id)]
+                                (cond-> result
+                                  angle-snap? (assoc :angle-snap? true)
+                                  (nil? arrow) (assoc :blocked? true)
+                                  (seq artwork) (-> (assoc :covered-arrow? true)
+                                                    (update :arrow-artwork (fnil into #{}) artwork)))))
+                            {:document placed} plans)]
+        (reduce (fn [result {:keys [path step arrow independent?]}]
+                  (cond independent? (update-in result (into [:document] path) dissoc :follow-participants?)
+                        (seq (:pluses step)) (follow-separators before result step arrow @before-boxes @boxes (fn [atoms _] atoms) selected)
+                        :else result))
+                results affected))
       {:document document})))
 
 (defn follow-participants [before document selection]

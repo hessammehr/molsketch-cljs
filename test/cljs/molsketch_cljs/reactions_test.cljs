@@ -591,6 +591,39 @@
     (is (= text (get-in blocked [:document :objects 20])))
     (is (= intended (get-in background [:document :objects 7])))))
 
+(deftest shared-intermediate-refits-ignore-only-captions-that-will-move
+  (let [left {:kind :arrow :from [71.2 100] :to [172.8 100]}
+        right {:kind :arrow :from [201.2 100] :to [304.8 100]}
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [50 100]} 2 {:pos [64 100]}
+                                3 {:pos [180 100]} 4 {:pos [194 100]}
+                                5 {:pos [312 100]} 6 {:pos [326 100]}}
+                        :objects {10 left 11 right})
+                 (connected 7 [[1 2] [3 4] [5 6]]))
+        condition (-> (geometry/place-condition base 10 :above
+                        {:kind :text :text "Pd/C, H2, EtOH" :text-anchor "middle"} nil)
+                      (assoc-in [:pos 0] 153))
+        [document scheme] (reactions/save-scheme (assoc-in base [:objects 12] condition) nil
+                            [{:reactants [[1 2]] :products [[3 4]] :arrows [10] :above [{:object 12}]
+                              :follow-participants? true}
+                             {:reactants [[3 4]] :products [[5 6]] :arrows [11] :follow-participants? true}])
+        translate #(arrange/translation % #{[:nodes 3] [:nodes 4]} [-80 -10])
+        result (translate document)
+        reversed (translate (update-in document [:schemes scheme] (comp vec reverse)))
+        blocked (translate (assoc-in document [:objects 13]
+                             (assoc (shapes/from-corners :rectangle [81 94] [85 98]) :filled? true)))]
+    (is (nil? (:blocked? result)))
+    (is (not= left (get-in result [:document :objects 10])))
+    (is (not= right (get-in result [:document :objects 11])))
+    (is (= (get-in result [:document :objects]) (get-in reversed [:document :objects])))
+    (is (= (:schemes document) (get-in result [:document :schemes])))
+    (is (not= (:pos condition) (get-in result [:document :objects 12 :pos])))
+    (is (:blocked? blocked))
+    (is (= #{12 13} (:arrow-artwork blocked)))
+    (is (= left (get-in blocked [:document :objects 10])))
+    (is (= right (get-in blocked [:document :objects 11])))
+    (is (= condition (get-in blocked [:document :objects 12])))))
+
 (deftest following-a-molecule-avoids-new-crossings-with-stationary-arrows
   (let [shaft {:kind :arrow :from [44 80] :to [143 80]}
         stationary {:kind :arrow :from [82 90] :to [82 137]}

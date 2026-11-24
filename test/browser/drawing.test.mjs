@@ -11326,6 +11326,92 @@ test("keep following arrows clear of a stationary shaft while dragging an interm
   }
 });
 
+test("refit both reaction arrows past a condition carried by the shared intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(elements => elements.map(shaft => shaft.getAttribute("d")));
+  const save = (format, name = "shared-intermediate-condition-clearance") => saveChainFixture(page, tools, name, format);
+  for (const [ring, x] of [["Benzene", 190], ["Ring", 520], ["5-ring", 850]]) {
+    await tool(ring);
+    await click(x, 290);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([190, 290], [520, 290]);
+  await drag([520, 290], [850, 290]);
+  await tool("Text");
+  await click(355, 290);
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await field.fill("Pd/C, H2, EtOH");
+  await field.press("Enter");
+  const condition = canvas.getByText("Pd/C, H2, EtOH", { exact: true });
+  await condition.waitFor();
+  await tool("Select");
+  const original = await paths();
+  const originalCaption = await condition.boundingBox();
+  const originalBonds = await lineGeometry(canvas);
+  const before = (await save("cdx", "shared-intermediate-condition-before")).buffer;
+  const move = async () => {
+    await page.keyboard.down("Control");
+    await page.mouse.move(...await point([520, 290]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([315, 266]), { steps: 9 });
+  };
+  const endMove = async () => {
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+  };
+  await move();
+  await screenshot(page, "shared-intermediate-condition-preview.png");
+  const updated = await paths();
+  assert.ok(updated.every((d, index) => d !== original[index]), "Both shafts follow in the same preview");
+  assert.equal(await canvas.locator("[data-reaction-arrow-artwork]").count(), 0);
+  const movedCaption = await condition.boundingBox();
+  assert.ok(movedCaption.x < originalCaption.x - 40);
+  const moved = await lineGeometry(canvas);
+  assert.deepEqual(moved.slice(0, 9), originalBonds.slice(0, 9));
+  assert.deepEqual(moved.slice(15), originalBonds.slice(15));
+  assert.notDeepEqual(moved.slice(9, 15), originalBonds.slice(9, 15));
+  const clearOfCaption = () => shafts.nth(1).evaluate(shaft => {
+    const distance = shaft.getTotalLength();
+    const box = document.querySelector("svg.canvas text").getBoundingClientRect();
+    return Array.from({ length: 121 }, (_, index) =>
+      shaft.getPointAtLength(distance * index / 120).matrixTransform(shaft.getScreenCTM()))
+      .every(({ x, y }) => x < box.left - 2 || x > box.right + 2 || y < box.top - 2 || y > box.bottom + 2);
+  });
+  assert.equal(await clearOfCaption(), true);
+  await canvas.press("Escape");
+  await endMove();
+  assert.deepEqual((await save("cdx", "shared-intermediate-condition-cancelled")).buffer, before);
+  await move();
+  await endMove();
+  assert.deepEqual(await paths(), updated);
+  assert.deepEqual(await condition.boundingBox(), movedCaption);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), original);
+  assert.deepEqual(await condition.boundingBox(), originalCaption);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), updated);
+  assert.deepEqual(await lineGeometry(canvas), moved);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await condition.waitFor();
+    assert.equal(await clearOfCaption(), true);
+    const xml = new DOMParser().parseFromString((await save("cdxml", "shared-intermediate-reopened")).buffer.toString(), "application/xml");
+    const [first, second] = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    const id = first.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok([...xml.getElementsByTagName("t")].some(node => node.getAttribute("id") === id && node.textContent === "Pd/C, H2, EtOH"));
+  }
+});
+
 test("use a neighbouring snapped angle when every lane at the nearest stop is blocked", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
