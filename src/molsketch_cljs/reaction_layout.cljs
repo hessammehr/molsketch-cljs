@@ -578,10 +578,14 @@
   (and (= 1 (count contours))
        (= (set (first contours)) (set (v/box-corners box)))))
 
-(defn- stationary-object-ink [document [id {:keys [kind filled? dashed?]}]]
+(defn- stationary-object-ink [document [id {:keys [kind filled? dashed?] :as object}]]
   (when-not (m/background-artwork? document id)
-    (let [regions (drawing/object-ink-regions document id)]
+    (let [regions (if (= :arrow kind) (drawing/arrow-paint-regions document object)
+                    (drawing/object-ink-regions document id))]
       (cond
+        (= :arrow kind)
+        (map #(if (rectangular-ink? %) (select-keys % [:box]) %) regions)
+
         (and (= :shape kind) filled? (not dashed?) (rectangular-ink? (first regions)))
         [{:box (first (drawing/object-ink-boxes document id))}]
 

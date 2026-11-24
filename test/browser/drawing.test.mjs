@@ -45948,6 +45948,121 @@ test("arrange a two-step reaction around an embedded plot, image and formula", a
   assert.equal(smiles.buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
 });
 
+test("arrange a reaction through a stationary dashed arrow's clear gap", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const centres = [[190, 280], [520, 420], [850, 290]];
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...centres[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const [a, b] of [[0, 1], [1, 2]]) await drag(centres[a], centres[b]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const first = shafts.first();
+  const midpoint = screen => first.evaluate((path, screen) => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2);
+    const point = screen ? p.matrixTransform(path.getScreenCTM()) : p;
+    return [point.x, point.y];
+  }, screen);
+  const artwork = () => shafts.evaluateAll(paths => paths.slice(0, 2).map(path => path.getAttribute("d")));
+  const select = async () => {
+    await tool("Select");
+    await page.mouse.click(...await midpoint(true));
+  };
+  const preview = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  const apply = preview.getByRole("button", { name: "Apply layout", exact: true });
+  const arrange = async () => {
+    await select();
+    await page.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+    await preview.waitFor();
+    assert.equal(await apply.isEnabled(), true);
+  };
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await preview.waitFor({ state: "detached" });
+  };
+  await arrange();
+  const [x, y] = await midpoint(false);
+  const nominal = await artwork();
+  const nominalBonds = await lineGeometry(canvas);
+  await cancel();
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [
+      { op: "arrow", id: "guide", "arrow-type": "none", from: [x, y - 63], to: [x, y + 58],
+        style: { color: "#21773F", "hash-spacing": 42 } },
+      { op: "set-arrow", id: "guide", properties: { "line-type": "dash" } },
+    ],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  const guide = canvas.locator("path[stroke-dasharray='42 42']");
+  const guidePath = await guide.getAttribute("d");
+  const save = format => saveChainFixture(page, tools, "reaction-through-dashed-arrow", format);
+  const initial = (await saveChainFixture(page, tools, "before-reaction-through-dashed-arrow", "cdx")).buffer;
+  const identities = (await save("smiles")).buffer.toString();
+  assert.equal(identities.trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  await arrange();
+  assert.deepEqual(await artwork(), nominal);
+  assert.deepEqual(await lineGeometry(canvas), nominalBonds);
+  assert.equal(await guide.getAttribute("d"), guidePath);
+  await screenshot(page, "reaction-through-dashed-arrow-preview.png");
+  await cancel();
+  assert.deepEqual((await save("cdx")).buffer, initial);
+
+  const [from, to] = await guide.evaluate(path => [21, 63].map(length => {
+    const p = path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(...to, { steps: 6 });
+  await page.mouse.up();
+  const movedGuide = await guide.getAttribute("d");
+  assert.notEqual(movedGuide, guidePath);
+  await arrange();
+  assert.notDeepEqual(await artwork(), nominal, "A dash on the shaft must still move the layout aside");
+  assert.equal(await guide.getAttribute("d"), movedGuide);
+  await screenshot(page, "reaction-avoiding-painted-dash-preview.png");
+  await cancel();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, initial);
+
+  await arrange();
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await artwork(), nominal);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), nominal);
+  const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
+  for (const file of exports) {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.equal(await shafts.count(), 3);
+    assert.equal(await guide.count(), 1);
+    const [gx, fromY, toY] = await guide.evaluate(path => {
+      const from = path.getPointAtLength(0), to = path.getPointAtLength(path.getTotalLength());
+      return [from.x, from.y, to.y];
+    });
+    const [ax, ay] = await midpoint(false);
+    near(ax, gx, 0.005);
+    assert.ok(ay > fromY + 42 && ay < Math.min(fromY + 84, toY));
+    assert.equal((await save("smiles")).buffer.toString(), identities);
+  }
+});
+
 test("arrange a route in an SVG window and move only to clear its painted rim", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[176, 225], [490, 345], [812, 275]];
