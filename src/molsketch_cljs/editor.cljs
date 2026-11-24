@@ -2342,11 +2342,14 @@
       [:nodes atom]
       item)))
 
-(defn reaction-member-preview [{:keys [gesture reaction-edit] :as state}]
+(defn reaction-pick-preview [{:keys [gesture reaction-edit] :as state}]
   (let [role (:role reaction-edit)]
-    (when (and (nil? gesture) (reaction-edit/member-roles role))
+    (when (and (nil? gesture) (reaction-edit/step-picking-roles role))
       (when-let [point (pointer-position state)]
-        (reaction-edit/member-preview reaction-edit (reaction-role-target state role point))))))
+        (let [[kind id :as item] (reaction-role-target state role point)]
+          (if (and (= role :atom-map) (= kind :nodes))
+            {:map-hover (reaction-edit/map-pick-preview reaction-edit id)}
+            {:role-preview (reaction-edit/role-preview reaction-edit item)}))))))
 
 (defn- reaction-destinations-at [state point]
   (let [[kind arrow] (target state point true)
@@ -2365,7 +2368,6 @@
             step (reaction-edit/current-step reaction-edit)]
         (if (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
           (-> state (track-pointer point modifiers)
-              (update :reaction-edit dissoc :map-hover)
               (assoc :gesture {:mode :reaction-map :start point :last point :view view
                                :map-atom id :map-step step :map-index (:active reaction-edit)}))
           (update state :reaction-edit reaction-edit/change reaction-edit/pick item))))))
@@ -3515,11 +3517,7 @@
         (let [[candidate & others] (reaction-destinations-at state point)]
           (cond-> (assoc-in state [:reaction-edit :destination-choice :candidate] (when-not (seq others) candidate))
             (not (seq others)) (update :reaction-edit dissoc :error)))
-        (= :atom-map (get-in state [:reaction-edit :role]))
-        (let [draft (:reaction-edit state) from (:map-start draft) to (map-atom-at state point)]
-          (assoc-in state [:reaction-edit :map-hover]
-                    (when (and from (not= from to))
-                      (some-> (reaction-edit/preview-map draft from to) (assoc :target to)))))
+        (= :atom-map (get-in state [:reaction-edit :role])) state
         :else (case (:tool state)
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
@@ -3560,7 +3558,6 @@
   (if (:gesture state) state
     (cond-> (dissoc state :hover :symbol-hover :ring-interior-hover :pointer-offset :pointer-modifiers :bond-preview-paused)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
-      (get-in state [:reaction-edit :map-hover]) (update :reaction-edit dissoc :map-hover)
       (get-in state [:reaction-edit :destination-choice :candidate])
       (update-in [:reaction-edit :destination-choice] dissoc :candidate)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))

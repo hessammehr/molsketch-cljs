@@ -4034,7 +4034,7 @@
         aligned (:preview alignment)
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]
-                   (assoc draft :member-preview (editor/reaction-member-preview state)))
+                   (merge draft (editor/reaction-pick-preview state)))
         destination-choice (:destination-choice reaction)
         placement (:reaction-extension state)
         operation (:operation placement)

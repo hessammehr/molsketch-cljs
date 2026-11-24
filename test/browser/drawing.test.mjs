@@ -31071,13 +31071,12 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   const pickStep = scheme.getByLabel("Reaction step", { exact: true });
   const mapRole = scheme.getByRole("button", { name: "Atom maps", exact: true });
   const highlightedMaps = canvas.locator('[data-atom-map="existing"]');
-  const mapPrompt = scheme.getByText(/^Pick one atom per side/);
   const openMaps = async () => {
     await tool("Select");
     await page.mouse.click(...await midpoint());
     await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
     await mapRole.click();
-    await mapPrompt.waitFor();
+    await scheme.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
     assert.equal(await pickStep.locator("option").count(), 2);
   };
   const finishMaps = async action => {
@@ -31087,7 +31086,6 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   await openMaps();
   for (let step = 0; step < 2; step++) {
     await pickStep.selectOption(String(step));
-    await mapPrompt.waitFor();
     assert.equal(await mapRole.getAttribute("aria-pressed"), "true");
     for (const offset of [36, 72]) {
       await click(centres[step] + offset, y);
@@ -31126,7 +31124,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   await click(centres[0] + 36, y);
   await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
   await canvas.press("ArrowRight");
-  await mapPrompt.waitFor();
+  await pickStep.locator('option[value="1"]:checked').waitFor({ state: "attached" });
   assert.equal(await pickStep.inputValue(), "1");
   assert.equal(await mapRole.getAttribute("aria-pressed"), "true");
   for (const step of ["0", "1"]) {
@@ -31200,6 +31198,18 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   const step = panel.getByLabel("Reaction step", { exact: true });
   const markers = canvas.locator("[data-atom-map]");
   const preview = canvas.locator("[data-map-preview]");
+  const switchStep = async index => {
+    const point = await canvas.locator('path[fill="none"][stroke-width]').nth(index).evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...point);
+    await canvas.locator('[data-reaction-role-preview="step"]').waitFor();
+    await panel.getByRole("status").getByText(`Click to select Step ${index + 1}`, { exact: true }).waitFor();
+    await page.mouse.click(...point);
+    await step.locator(`option[value="${index}"]:checked`).waitFor({ state: "attached" });
+    assert.equal(await step.inputValue(), String(index));
+  };
   const markerCount = count => page.waitForFunction(count =>
     document.querySelectorAll("svg.canvas [data-atom-map]").length === count, count);
   const mapDrag = async (from, to, action) => {
@@ -31241,6 +31251,29 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   await page.keyboard.press("7");
   await roles.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
   await fit();
+  await roles.getByRole("button", { name: "Plus signs", exact: true }).click();
+  await switchStep(1);
+  await roles.getByRole("button", { name: "Plus signs", exact: true, pressed: true }).waitFor();
+  await switchStep(0);
+  await canvas.press("7");
+  await switchStep(1);
+  await roles.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+  await switchStep(0);
+  await page.mouse.move(...await screen(a.at(-1)));
+  await canvas.locator('[data-map-target="source"]').waitFor();
+  await panel.getByRole("status").getByText("Click or drag from this reactant atom", { exact: true }).waitFor();
+  await page.mouse.click(...await screen(a.at(-1)));
+  await page.mouse.move(...await screen(a[0]));
+  await canvas.locator('[data-map-target="source"]').waitFor();
+  assert.equal(await preview.count(), 0, "A click on the same side chooses a different start");
+  await page.mouse.click(...await screen(a[0]));
+  await page.mouse.move(...await screen(b[0]));
+  await canvas.locator('[data-map-target="add"]').waitFor();
+  near(Number(await preview.getAttribute("x1")), a[0][0], 0.0001);
+  await switchStep(1);
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-map-source]").count(), 0, "Switching clears an unfinished pair");
+  await switchStep(0);
   await screenshot(page, "compact-reaction-role-toolbar.png");
   const narrowTarget = await screen(b[0]);
   await mapDrag(a.at(-1), b[0], "add");
@@ -31255,11 +31288,11 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   await page.mouse.up();
   await markerCount(4);
 
-  await step.selectOption("1");
+  await switchStep(1);
   await mapDrag(b.at(-1), c[0], "add");
   await page.mouse.up();
   await markerCount(2);
-  await step.selectOption("0");
+  await switchStep(0);
   await markerCount(4);
   await mapDrag(a.at(-1), b[2], "blocked");
   await panel.getByRole("status").getByText("Map atoms of the same element", { exact: true }).waitFor();
@@ -31504,7 +31537,8 @@ test("remove exactly one imported atom map by picking its ends or using Step act
   await page.mouse.click(...rightCarbon);
   await hint.getByText("Click the corresponding reactant atom", { exact: true }).waitFor();
   await page.mouse.click(...rightCarbon);
-  await hint.getByText(/^Pick one atom per side/).waitFor();
+  await canvas.locator("[data-map-source]").waitFor({ state: "detached" });
+  await hint.getByText("Click or drag from this product atom", { exact: true }).waitFor();
   await page.mouse.click(...leftCarbon);
   await page.mouse.click(...rightNitrogen);
   await hint.getByText("Map atoms of the same element", { exact: true }).waitFor();

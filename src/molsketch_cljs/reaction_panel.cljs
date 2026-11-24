@@ -95,8 +95,8 @@
         :blocked error
         (if (:active? edge-pan) "Panning at canvas edge" "Drag to an atom on the other side of the step")))))
 
-(defn panel [{:keys [base steps active role error map-start scheme layout? layout-error layout-offset suggestion attachment-warning
-                     bond-review member-preview] :as draft}
+(defn panel [{:keys [base steps active role error map-start map-hover scheme layout? layout-error layout-offset suggestion
+                     attachment-warning bond-review role-preview] :as draft}
              gesture {:keys [change! finish! fit! review! focus!]}]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
@@ -104,22 +104,25 @@
         act (fn [action] (fn [event] (action) (when (pos? (.-detail event)) (focus!))))
         map-drag? (and (= role :atom-map) (:map-dragged? gesture))
         prompt (cond
-                 (or error layout-error) (or error layout-error)
+                 layout-error layout-error
+                 (= :step (:action role-preview)) (str "Click to select Step " (inc (:index role-preview)))
+                 error error
                  bond-review (bond-review-message draft)
                  attachment-warning attachment-warning
                  (= role :new-step) "Click an arrow to add a step"
+                 (= :source (:action map-hover)) (str "Click or drag from this "
+                                                      (if (= :reactants (:side map-hover)) "reactant" "product") " atom")
                  map-start (if (some #(some #{map-start} %) (:reactants step))
                              "Click the corresponding product atom"
                              "Click the corresponding reactant atom")
                  (and layout-offset (not= [0 0] layout-offset)) "Shifted to clear nearby artwork · Apply scheme to keep it"
-                 (= :step (:action member-preview)) (str "Click to select Step " (inc (:index member-preview)))
-                 member-preview (if (= :move (:action member-preview))
+                 role-preview (if (= :move (:action role-preview))
                                   (case role
                                     :reactants "Click to make this molecule a reactant"
                                     :products "Click to make this molecule a product"
                                     :above "Click to assign this condition above the arrow"
                                     :below "Click to assign this condition below the arrow")
-                                  (str "Click to " (name (:action member-preview)) " this "
+                                  (str "Click to " (name (:action role-preview)) " this "
                                        (case role :reactants "reactant" :products "product" "condition")))
                  suggestion suggestion
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))]
@@ -219,7 +222,7 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover member-preview] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover role-preview] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -242,7 +245,7 @@
                :stroke color :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
                :data-reaction-role (name slot)}])
-     (when-let [{:keys [action entry]} member-preview]
+     (when-let [{:keys [action entry]} role-preview]
        (let [slot (if (= :step action) :arrows role)
              [left top right bottom] (arrange/bounds document (set (entry-items slot entry)))
              inset (/ 8 zoom)
@@ -265,7 +268,7 @@
                :stroke-opacity 0.48 :stroke-linecap "round" :data-reaction-bond-change (name kind)}])
      (when (= :atom-map role)
        [:g {:font-family "sans-serif" :font-size (/ 10 zoom) :text-anchor "middle"}
-        (when (and source (or target dragging?))
+        (when (and source (or dragging? (and target (not= :source (:action preview)))))
           (drawing/line source (or target (:last gesture))
                         {:stroke map-colour :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))
                          :data-map-preview (name (:action preview :aim))}))
@@ -278,7 +281,8 @@
            [:circle {:r (/ 7 zoom) :fill (if auto? "#3B7E88" "#784F86")}]
            [:text {:y (/ 3.2 zoom) :fill "white"} (inc i)]])
         (when-let [[x y] source]
-          [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke "#784F86"}])
+          [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke "#784F86" :data-map-source true}])
         (when-let [[x y] target]
           [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke map-colour
+                    :stroke-dasharray (when (= :source (:action preview)) (str (/ 3 zoom) " " (/ 2 zoom)))
                     :data-map-target (name (:action preview :aim))}])])]))

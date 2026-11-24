@@ -21,6 +21,8 @@
 
 (def member-roles (set (keys opposite-role)))
 
+(def step-picking-roles (conj member-roles :atom-map :pluses))
+
 (defn indexes-by-arrow [steps]
   (into {} (for [[index step] (map-indexed vector steps) arrow (:arrows step)] [arrow index])))
 
@@ -47,7 +49,7 @@
       arrows)))
 
 (defn choose-role [draft role]
-  (-> draft (assoc :role role) (dissoc :map-start :map-hover :error :suggestion :attachment-warning)))
+  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning)))
 
 (defn choose-step [{:keys [role] :as draft} index]
   (if (get-in draft [:steps index])
@@ -77,7 +79,7 @@
                      (zero? n) "No clear assignments. Pick molecules or select a smaller part of the drawing."
                      complete? "Review suggested roles. Enter applies the scheme."
                      :else (str n " of " (count unassigned) " new steps filled. Pick roles for the remaining steps.")))
-            (dissoc :error :map-start :map-hover))))))
+            (dissoc :error :map-start))))))
 
 (defn add-step [{:keys [base steps] :as draft} arrow]
   (if-let [index (get (indexes-by-arrow steps) arrow)]
@@ -129,7 +131,7 @@
               (assoc :steps (mapv reactions/reverse-step (rseq steps)) :active (- (dec (count steps)) active)
                      :reversed-arrows reversed :direction-preview preview
                      :suggestion "Route reversed · Apply scheme to keep it")
-              (dissoc :error :map-start :map-hover :attachment-warning)))
+              (dissoc :error :map-start :attachment-warning)))
         (catch :default error (assoc draft :error (.-message error)))))))
 
 (defn remove-step [{:keys [steps active] :as draft}]
@@ -348,7 +350,7 @@
 
 (defn remove-map [draft pair]
   (if (some #{pair} (some-> (current-step draft) reactions/mapped-pairs))
-    (-> draft (update-step reactions/remove-pair pair) (dissoc :map-start :map-hover :error :suggestion))
+    (-> draft (update-step reactions/remove-pair pair) (dissoc :map-start :error :suggestion))
     draft))
 
 (defn atom-side [step atom]
@@ -375,13 +377,21 @@
   (cond
     error (assoc draft :error error)
     pair (-> draft (update-step reactions/manual-pair pair)
-             (dissoc :map-start :map-hover :error :suggestion :attachment-warning))
+             (dissoc :map-start :error :suggestion :attachment-warning))
     :else draft))
+
+(defn map-pick-preview [{:keys [map-start] :as draft} atom]
+  (when (not= atom map-start)
+    (let [step (current-step draft)
+          side (atom-side step atom)]
+      (if (and side (or (nil? map-start) (= side (atom-side step map-start))))
+        {:action :source :target atom :side side}
+        (when-let [preview (preview-map draft map-start atom)]
+          (assoc preview :target atom))))))
 
 (defn pick-map [{:keys [map-start] :as draft} atom]
   (let [step (current-step draft)
-        side (atom-side step atom)
-        draft (dissoc draft :map-hover)]
+        side (atom-side step atom)]
     (cond
       (nil? side) (assoc draft :error "Choose an atom in a reactant or product")
       (= atom map-start) (dissoc draft :map-start)
@@ -392,14 +402,14 @@
   (let [object (when (= kind :objects) (get-in base [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
         arrow? (and object (reactions/step-arrow? base id))
-        draft (dissoc draft :error :suggestion :attachment-warning :map-hover)]
+        arrow-step (when (and arrow? (step-picking-roles role)) (get (indexes-by-arrow steps) id))
+        draft (dissoc draft :error :suggestion :attachment-warning)]
     (case role
       :new-step
       (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))
       (:reactants :products :above :below)
       (let [participant? (#{:reactants :products} role)
-            existing? (and object (some #(= id (:object %)) (get (current-step draft) role)))
-            arrow-step (when arrow? (get (indexes-by-arrow steps) id))]
+            existing? (and object (some #(= id (:object %)) (get (current-step draft) role)))]
         (cond
           atom (if participant? (update-step draft toggle-molecule base role atom)
                    (update-step draft toggle-condition base role [:nodes atom]))
@@ -410,8 +420,10 @@
           :else (assoc draft :error (if participant? "Click an exposed reactant or product molecule"
                                        "Click a caption or molecule"))))
       :pluses
-      (if (reactions/plus-sign? object) (update-step draft update :pluses toggle-entry #{id} id)
-          (assoc draft :error "Click a plus sign"))
+      (cond
+        (reactions/plus-sign? object) (update-step draft update :pluses toggle-entry #{id} id)
+        (some? arrow-step) (choose-step draft arrow-step)
+        :else (assoc draft :error "Click a plus sign"))
       :arrows
       (let [owner (get (indexes-by-arrow steps) id)
             linked (reactions/linked-step base id)
@@ -424,24 +436,28 @@
           (and (= owner active) (= 1 (count (:arrows step)))) (assoc draft :error "Each step needs an arrow")
           :else (update-step draft update :arrows toggle-entry #{id} id)))
       :atom-map
-      (if (= :nodes kind) (pick-map draft id) (assoc draft :error "Click the atom itself"))
+      (cond
+        (= :nodes kind) (pick-map draft id)
+        (some? arrow-step) (choose-step draft arrow-step)
+        :else (assoc draft :error "Click the atom itself"))
       draft)))
 
-(defn member-preview [{:keys [role] :as draft} item]
-  (when (and item (member-roles role))
+(defn role-preview [{:keys [role] :as draft} [kind :as item]]
+  (when (and item (or (member-roles role) (= kind :objects)))
     (let [next (pick draft item)]
       (if (not= (:active draft) (:active next))
         {:action :step :entry (second item) :index (:active next)}
-        (let [current (current-step draft)
-              updated (current-step next)
-              before (get current role)
-              after (get updated role)]
-          (if-let [entry (first (remove (set after) before))]
-            {:action :remove :entry entry}
-            (when-let [entry (first (remove (set before) after))]
-              (let [opposite (opposite-role role)
-                    moved? (not= (get current opposite) (get updated opposite))]
-                {:action (if moved? :move :add) :entry entry}))))))))
+        (when (member-roles role)
+          (let [current (current-step draft)
+                updated (current-step next)
+                before (get current role)
+                after (get updated role)]
+            (if-let [entry (first (remove (set after) before))]
+              {:action :remove :entry entry}
+              (when-let [entry (first (remove (set before) after))]
+                (let [opposite (opposite-role role)
+                      moved? (not= (get current opposite) (get updated opposite))]
+                  {:action (if moved? :move :add) :entry entry})))))))))
 
 (defn active-bond-review [{:keys [bond-review active]}]
   (get-in bond-review [:results active]))
