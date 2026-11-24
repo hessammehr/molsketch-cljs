@@ -1217,6 +1217,11 @@
 (defn follow-edited-participants [before document & [transferred-atoms]]
   (:document (reflow-edited-participants before document transferred-atoms)))
 
+(defn reverse-arrow [document id]
+  (let [reversed (arrows/reverse-direction (get-in document [:objects id]))
+        fitted (mechanism-arrows/refit-appearance document id reversed {:from :to :to :from})]
+    (assoc-in document [:objects id] fitted)))
+
 (defn update-arrow [document id updated follow?]
   (let [arrow (get-in document [:objects id])
         selection #{[:objects id]}

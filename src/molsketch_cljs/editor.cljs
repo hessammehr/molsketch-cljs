@@ -82,6 +82,7 @@
       (get-in state [:repeat-edit :preview])
       (get-in state [:number-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
+      (get-in state [:reaction-edit :direction-preview])
       (get-in state [:alternative-edit :preview :document])
       (get-in state [:reaction-extension :preview :document])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
@@ -536,7 +537,7 @@
       (if-let [error (reaction-edit/validation-error draft)]
         (assoc-in state [:reaction-edit :error] error)
         (let [marks (if mark-changes? (reaction-edit/reviewed-centres draft) {})
-              document (reactions/apply-draft (or layout-preview base) scheme steps)
+              document (reactions/apply-draft (or layout-preview (reaction-edit/preview-artwork draft)) scheme steps)
               document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
               mark-count (count marks)]
           (-> state (commit document)
@@ -784,13 +785,10 @@
 
 (defn reverse-arrow [state]
   (if-let [id (reversible-arrow state)]
-    (let [base (document state)
-          reversed (arrows/reverse-direction (get-in base [:objects id]))]
+    (let [base (document state)]
       (try
-        (let [arrow (mechanism-arrows/refit-appearance base id reversed {:from :to :to :from})]
-          (commit state (-> base
-                            (assoc-in [:objects id] arrow)
-                            (m/map-scheme-steps #(if (some #{id} (:arrows %)) (reactions/reverse-step %) %)))))
+        (commit state (-> (reaction-geometry/reverse-arrow base id)
+                          (m/map-scheme-steps #(if (some #{id} (:arrows %)) (reactions/reverse-step %) %))))
         (catch :default error (assoc state :message (.-message error)))))
     state))
 

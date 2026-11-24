@@ -32,6 +32,46 @@
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
+(deftest a-route-reversal-previews-each-shaft-and-preserves-linked-separators
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-route-separators.cdxml" "utf8"))
+        [scheme steps] (first (:schemes source))
+        [arrow] (:arrows (first steps))
+        second-shaft (m/next-id source)
+        document (-> source
+                     (assoc-in [:objects second-shaft]
+                               (m/transform-object (get-in source [:objects arrow]) #(v/translate % [0 6])))
+                     (update-in [:schemes scheme 0 :arrows] conj second-shaft))
+        opened (editor/begin-reaction (assoc (editor/create document) :selection #{[:objects arrow]}))
+        reversed (editor/change-reaction opened edit/reverse-route)
+        artwork (editor/document reversed)
+        committed (editor/finish-reaction reversed true)
+        original-steps (get-in document [:schemes scheme])
+        reversed-steps (mapv reactions/reverse-step (rseq original-steps))
+        arrow-ids (set (mapcat :arrows original-steps))
+        foreign-scheme (inc second-shaft)
+        claimed (assoc-in document [:schemes foreign-scheme]
+                          [(assoc (first original-steps) :id (inc foreign-scheme))])
+        rejected (edit/reverse-route {:base claimed :active 0 :steps original-steps})]
+    (is (= reversed-steps (get-in reversed [:reaction-edit :steps])
+           (get-in (editor/document committed) [:schemes scheme])))
+    (is (= 1 (get-in reversed [:reaction-edit :active])))
+    (is (= (:nodes document) (:nodes artwork)))
+    (is (= (:bonds document) (:bonds artwork)))
+    (is (= (apply dissoc (:objects document) arrow-ids) (apply dissoc (:objects artwork) arrow-ids)))
+    (doseq [id arrow-ids
+            :let [original (mapcat identity (curves/reverse-path (arrows/path (get-in document [:objects id]))))
+                  preview (mapcat identity (arrows/path (get-in artwork [:objects id])))]]
+      (is (= (count original) (count preview)))
+      (is (= (first original) (first preview)))
+      (is (= (last original) (last preview)))
+      ;; CDXML arc controls are quantized to 16.16 points.
+      (is (every? #(< % 0.00004) (map v/distance original preview))))
+    (is (= document (editor/document (editor/change-reaction reversed edit/reverse-route))))
+    (is (= document (editor/document (editor/finish-reaction reversed false))))
+    (is (= document (editor/document (editor/undo committed))))
+    (is (= "An arrow in this route also belongs to a step outside it" (:error rejected)))
+    (is (= claimed (edit/preview-artwork rejected)))))
+
 (deftest participant-extents-update-when-cip-labels-become-available
   (let [document (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [40 20]}})
         document (m/connect document 1 2)

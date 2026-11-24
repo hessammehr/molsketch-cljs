@@ -38869,6 +38869,186 @@ test("arrange crossed parallel branches into a readable fork and join", async t 
   }
 });
 
+test("preview and reverse a mapped fork in one edit with its curved arrow and conditions", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[180, 350], [485, 350], [855, 200], [855, 500]];
+  for (const [index, name] of ["Benzene", "Ring", "5-ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...sites[index]);
+  }
+  await tool("Oxygen (O)");
+  await click(891, 500);
+  await countBonds(23);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await tool("Arrow");
+  for (const [a, b] of [[0, 1], [1, 2], [1, 3]]) await drag(sites[a], sites[b]);
+  await shafts.nth(2).waitFor({ state: "attached" });
+  const shaftPoint = (index, fraction = 0.5) => shafts.nth(index).evaluate((path, fraction) => {
+    const p = path.getPointAtLength(fraction * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  await tool("Select");
+  await page.mouse.click(...await shaftPoint(1));
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const [bx, by] = await bend.evaluate(mark => {
+    const p = new DOMPoint(mark.cx.baseVal.value, mark.cy.baseVal.value).matrixTransform(mark.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(bx, by);
+  await page.mouse.down();
+  await page.mouse.move(bx - 15, by - 38, { steps: 5 });
+  await page.mouse.up();
+  await tool("Text");
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  for (const [index, text] of [[0, "Heat"], [1, "H2O"]]) {
+    await page.mouse.click(...await shaftPoint(index, 0.42));
+    await caption.getByRole("textbox", { name: "Reaction condition" }).fill(text);
+    await caption.getByRole("button", { name: "Place", exact: true }).click();
+    await caption.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const actions = panel.getByLabel("Reaction step actions");
+  const activeStep = panel.getByLabel("Reaction step", { exact: true });
+  const cancel = panel.getByRole("button", { name: "Cancel", exact: true });
+  const apply = panel.getByRole("button", { name: "Apply scheme", exact: true });
+  const open = async index => {
+    await page.mouse.click(...await shaftPoint(index, 0.38));
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await panel.waitFor();
+  };
+  await open(0);
+  await activeStep.locator("option").nth(2).waitFor({ state: "attached" });
+  await panel.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await click(216, 350);
+  await click(521, 350);
+  await canvas.locator('[data-atom-map="existing"]').first().waitFor({ state: "attached" });
+  await apply.click();
+  await panel.waitFor({ state: "detached" });
+  await canvas.press("Escape");
+  const status = page.getByRole("status");
+  const openCommands = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    return page.getByRole("dialog", { name: "Drawing commands" });
+  };
+  const snapshot = async () => {
+    const commands = await openCommands();
+    const doc = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    await commands.waitFor({ state: "detached" });
+    return doc;
+  };
+  const old = await snapshot();
+  const oldScheme = old.schemes[0];
+  assert.equal(old.schemes.length, 1);
+  assert.equal(oldScheme.steps.length, 3);
+  assert.equal(oldScheme.steps[0]["manual-map"].length, 1);
+  const arrows = doc => doc.objects.filter(item => item.kind === "arrow");
+  assert.ok(arrows(old)[1].arc || arrows(old)[1].control || arrows(old)[1].beziers);
+  const rawShafts = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const labels = () => canvas.locator("text").filter({ hasText: /^(Heat|H2O)$/ }).evaluateAll(nodes =>
+    nodes.map(text => [text.textContent, text.getAttribute("x"), text.getAttribute("y")]));
+  const before = { shafts: await rawShafts(), bonds: await lineGeometry(canvas), captions: await labels() };
+  const endpoint = (which, index) => shafts.nth(index).evaluate((path, which) => {
+    const p = path.getPointAtLength(which ? path.getTotalLength() : 0);
+    return [p.x, p.y];
+  }, which);
+  const lengths = () => shafts.evaluateAll(paths => paths.map(path => path.getTotalLength()));
+  const oldLengths = await lengths();
+  const oldEnds = await Promise.all([0, 1, 2].map(i => Promise.all([endpoint(0, i), endpoint(1, i)])));
+  const save = (format, name = "reversed-reaction-fork") => saveChainFixture(page, tools, name, format);
+  const beforeFile = await save("svg", "fork-before-reversal");
+  const originalRecords = (await save("smiles", "fork-before-reversal")).buffer.toString().trim().split("\n");
+  const reversedRecords = originalRecords.reverse().map(record => record.split(">").reverse().join(">")).join("\n");
+  async function reverseDraft() {
+    await actions.selectOption("reverse-route");
+    await panel.getByRole("status").getByText(/Route reversed/).waitFor();
+  }
+  await open(0);
+  await reverseDraft();
+  assert.equal(await activeStep.inputValue(), "2");
+  const preview = await rawShafts();
+  assert.notDeepEqual(preview, before.shafts);
+  assert.deepEqual(await lineGeometry(canvas), before.bonds);
+  assert.deepEqual(await labels(), before.captions);
+  for (const [i, length] of (await lengths()).entries()) {
+    near(length, oldLengths[i], 0.5);
+    for (const which of [0, 1]) {
+      const p = await endpoint(which, i);
+      const distance = ([x, y]) => Math.hypot(p[0] - x, p[1] - y);
+      assert.ok(distance(oldEnds[i][1 - which]) < distance(oldEnds[i][which]));
+    }
+  }
+  await screenshot(page, "reversed-reaction-fork-preview.png");
+  await reverseDraft();
+  assert.equal(await activeStep.inputValue(), "0");
+  assert.deepEqual(await rawShafts(), before.shafts);
+  await reverseDraft();
+  await cancel.click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await rawShafts(), before.shafts);
+  await open(0);
+  await reverseDraft();
+  const arrange = panel.getByRole("button", { name: "Arrange reaction", exact: true });
+  await arrange.click();
+  await panel.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  assert.notDeepEqual(await lineGeometry(canvas), before.bonds);
+  await arrange.click();
+  await panel.getByRole("button", { name: "Arrange reaction", exact: true, pressed: false }).waitFor();
+  assert.deepEqual(await rawShafts(), preview);
+  await apply.click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await rawShafts(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await rawShafts(), before.shafts);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await rawShafts(), preview);
+  await canvas.press("Escape");
+  const expectedSteps = [...oldScheme.steps].reverse().map(step => ({
+    ...step, reactants: step.products, products: step.reactants,
+    ...Object.fromEntries(["atom-map", "manual-map", "auto-map"].filter(key => key in step)
+      .map(key => [key, step[key].map(pair => [...pair].reverse())])),
+  }));
+  const reversed = await snapshot();
+  assert.deepEqual(reversed.schemes[0].steps, expectedSteps);
+  for (const [i, arrow] of arrows(reversed).entries()) {
+    assert.deepEqual(arrow.from, arrows(old)[i].to);
+    assert.deepEqual(arrow.to, arrows(old)[i].from);
+  }
+  assert.deepEqual(await labels(), before.captions);
+  const saved = [];
+  for (const format of ["svg", "cdx", "cdxml"]) saved.push(await save(format));
+  const openFile = async file => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+  };
+  for (const file of saved) {
+    await openFile(file);
+    const doc = await snapshot();
+    assert.deepEqual(doc.schemes[0].steps, expectedSteps);
+    assert.equal(doc.objects.filter(item => item.kind === "text").length, 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reversedRecords);
+  }
+  await openFile(beforeFile);
+  const original = await snapshot();
+  const commands = await openCommands();
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: original.revision, commands: [{ op: "reverse-reaction", scheme: original.schemes[0].id }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await commands.waitFor({ state: "detached" });
+  assert.deepEqual(await rawShafts(), preview);
+  assert.deepEqual((await snapshot()).schemes[0].steps, expectedSteps);
+  await screenshot(page, "reversed-reaction-fork.png");
+});
+
 test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const rings = [[475, 180], [702, 349], [322, 422]];

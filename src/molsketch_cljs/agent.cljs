@@ -394,7 +394,7 @@
    "flip-alkene" [:bond :fixed :allow-overlap]
    "transform" [:items :at :angle :factor :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
-   "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
+   "infer-reaction" [:id :items] "layout-reaction" [:scheme] "reverse-reaction" [:scheme] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
    "insert-intermediate" [:id :arrow :atom]
    "unlink-reaction-participant" [:arrow :atom]
@@ -903,6 +903,11 @@
                          (-> context (assoc :document document) (bind-id id :schemes scheme-id)))
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-reaction document (get-in document [:schemes id]))))
+      "reverse-reaction" (let [scheme (reference context :schemes (:scheme command))
+                               draft (reaction-edit/reverse-route {:base document :steps (get-in document [:schemes scheme]) :active 0})
+                               error (or (:error draft) (reaction-edit/validation-error draft))]
+                           (require! (nil? error) error)
+                           (assoc context :document (reactions/apply-draft (reaction-edit/preview-artwork draft) scheme (:steps draft))))
       "extend-reaction" (let [side (when (contains? command :side)
                                     (choice (:side command) #{:precursor :product} "extension side"))
                               overlap? (:allow-overlap command false)

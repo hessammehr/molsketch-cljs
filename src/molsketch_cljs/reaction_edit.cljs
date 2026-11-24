@@ -14,6 +14,9 @@
 
 (defn current-step [{:keys [steps active]}] (get steps active))
 
+(defn preview-artwork [{:keys [base direction-preview]}]
+  (or direction-preview base))
+
 (def ^:private opposite-role {:reactants :products :products :reactants :above :below :below :above})
 
 (def member-roles (set (keys opposite-role)))
@@ -48,11 +51,12 @@
 (defn unassigned? [step]
   (and (nil? (:id step)) (not-any? (comp seq step) (remove #{:arrows} reactions/roles))))
 
-(defn suggest-roles [{:keys [base steps scope active] :as draft}]
+(defn suggest-roles [{:keys [steps scope active] :as draft}]
   (let [unassigned (filter unassigned? steps)]
     (if (empty? unassigned)
       draft
-      (let [proposals (suggestions/propose base (or scope (m/all-items base)) steps)
+      (let [document (preview-artwork draft)
+            proposals (suggestions/propose document (or scope (m/all-items document)) steps)
             accepted (mapv (fn [step proposal] (when (unassigned? step) proposal)) steps proposals)
             n (count (filter some? accepted))
             updated (mapv merge steps accepted)
@@ -97,6 +101,28 @@
       (-> draft (assoc :steps (assoc steps active (steps to) to (steps active)))
           (choose-step to))
       draft)))
+
+(defn reversible-route? [{:keys [steps]}]
+  (or (next steps) (next (:arrows (first steps)))))
+
+(defn reverse-route [{:keys [base steps active reversed-arrows] :as draft}]
+  (let [arrows (into #{} (mapcat :arrows) steps)
+        step-ids (into #{} (keep :id) steps)
+        external-arrows (into #{} (comp (remove (comp step-ids :id)) (mapcat :arrows))
+                              (mapcat val (:schemes base)))]
+    (cond
+      (empty? arrows) (assoc draft :error "Add a reaction arrow before reversing the route")
+      (some external-arrows arrows) (assoc draft :error "An arrow in this route also belongs to a step outside it")
+      :else
+      (try
+        (let [reversed (reduce (fn [ids id] (if (ids id) (disj ids id) (conj ids id))) (or reversed-arrows #{}) arrows)
+              preview (when (seq reversed) (reduce geometry/reverse-arrow base (sort reversed)))]
+          (-> draft
+              (assoc :steps (mapv reactions/reverse-step (rseq steps)) :active (- (dec (count steps)) active)
+                     :reversed-arrows reversed :direction-preview preview
+                     :suggestion "Route reversed · Apply scheme to keep it")
+              (dissoc :error :map-start :map-hover :attachment-warning)))
+        (catch :default error (assoc draft :error (.-message error)))))))
 
 (defn remove-step [{:keys [steps active] :as draft}]
   (if (get steps active)
@@ -382,11 +408,12 @@
                                   (not= (current-step draft) (current-step next)))
                         false)
         next (cond-> next review-stale? (dissoc :bond-review))]
-    (if (and (= (:layout? draft) (:layout? next)) (not steps-changed?))
+    (if (and (= (:layout? draft) (:layout? next)) (not steps-changed?)
+             (= (:reversed-arrows draft) (:reversed-arrows next)))
       next
       (let [next (dissoc next :layout-preview :layout-error :layout-offset)]
         (if (:layout? next)
-          (try (let [{:keys [document offset]} (layout/preview-reaction (:base next) (:steps next) (:scheme next))]
+          (try (let [{:keys [document offset]} (layout/preview-reaction (preview-artwork next) (:steps next) (:scheme next))]
                  (assoc next :layout-preview document :layout-offset offset))
                (catch :default error (assoc next :layout-error (.-message error))))
           next)))))

@@ -122,6 +122,7 @@
                                     "earlier" (change! edit/move-step -1)
                                     "later" (change! edit/move-step 1)
                                     "remove" (change! edit/remove-step)
+                                    "reverse-route" (change! edit/reverse-route)
                                     "maps" (change! edit/suggest-maps)
                                     "all-maps" (change! edit/suggest-all-maps)
                                     "all-bond-changes" (review! :scheme)
@@ -132,6 +133,8 @@
           [:option {:value ""} "Actions…"]
           [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
           [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
+          (when (edit/reversible-route? draft)
+            [:option {:value "reverse-route"} "Reverse route"])
           [:option {:value "remove"} "Remove step"]
           [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
           (when (> (count steps) 1)
