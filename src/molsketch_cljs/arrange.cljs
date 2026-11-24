@@ -1026,10 +1026,27 @@
           (when (or (seq labels) (seq artwork))
             {:nodes labels :objects artwork}))))))
 
-(defn branch-obstruction [{:keys [nodes objects mechanism-arrows]}]
+(defn branch-obstruction [{:keys [nodes bonds objects mechanism-arrows]}]
   (cond (seq nodes) "an atom label"
+        (seq bonds) "another bond"
         (seq mechanism-arrows) "a mechanism arrow"
         (seq objects) "foreground artwork"))
+
+(defn mirrored-branch-obstacles [before side after]
+  (let [moving (into #{} (keep (fn [[id bond]] (when (some (:atoms side) (:nodes bond)) id))) (:bonds before))
+        crossings (set/difference (crossing-pairs after) (crossing-pairs before))
+        crossed (into #{} (comp (filter #(some moving %)) cat (remove moving)) crossings)
+        arrow (try
+                (mechanism-arrows/check-arrow-clearance before after)
+                (catch cljs.core.ExceptionInfo error
+                  (let [{:keys [feature arrow]} (ex-data error)]
+                    (if (= feature :mechanism-clearance) arrow (throw error)))))]
+    (not-empty (cond-> (or ((branch-clearance before side) after) {})
+                 (seq crossed) (assoc :bonds crossed)
+                 arrow (assoc :mechanism-arrows #{arrow})))))
+
+(defn preferred-branch-preview [sides]
+  (or (first (remove :obstacles sides)) (first sides)))
 
 (defn- scale-artwork [document selection factor origin stationary]
   (if (= 1 factor) document

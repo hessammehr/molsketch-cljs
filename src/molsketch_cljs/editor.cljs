@@ -1197,6 +1197,19 @@
     (assoc state :branch-edit {:base (document state) :operation operation :request (js-obj)}
            :tool :select :hover nil :message nil)))
 
+(defn- mirror-branch? [operation] (#{:flip-alkene :reflect} operation))
+
+(defn- show-branch-preview [{:keys [side allow-overlap? overlap-key?] :as draft}]
+  (let [obstacles (when-not (or allow-overlap? overlap-key?) (:obstacles side))]
+    (assoc draft :obstacles obstacles :preview (when-not obstacles (:preview side)))))
+
+(defn toggle-branch-overlap [state]
+  (update state :branch-edit #(show-branch-preview (update % :allow-overlap? not))))
+
+(defn- set-branch-overlap-key [state align]
+  (if (= (boolean align) (boolean (get-in state [:branch-edit :overlap-key?]))) state
+    (update state :branch-edit #(show-branch-preview (assoc % :overlap-key? align)))))
+
 (defn finish-branch-preview [state request sides error]
   (let [draft (:branch-edit state)]
     (cond
@@ -1204,16 +1217,17 @@
       (not= (:base draft) (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the geometry edit again.")
       error (assoc (cancel state) :message error)
-      :else (let [side (first sides)]
-              (update state :branch-edit assoc :sides sides :side side :preview (:preview side))))))
+      :else (let [side (arrange/preferred-branch-preview sides)]
+              (update state :branch-edit #(show-branch-preview (assoc % :sides sides :side side)))))))
 
 (defn switch-branch-end [state]
   (let [{:keys [sides side]} (:branch-edit state)]
     (if (= 2 (count sides))
       (let [next-side (first (remove #(= (:moving side) (:moving %)) sides))]
-        (update state :branch-edit #(-> % (assoc :side next-side :angle 0 :preview (:preview next-side))
+        (update state :branch-edit #(-> % (assoc :side next-side :angle 0)
                                         (dissoc :pointing? :on-pivot? :limited? :reaction-spacing-message
-                                                :clearance :obstacles :allow-overlap?))))
+                                                :clearance :allow-overlap?)
+                                        show-branch-preview)))
       state)))
 
 (defn branch-clearance-note [subject obstacles]
@@ -1244,6 +1258,7 @@
         angle (when aiming? (arrange/pointer-rotation pivot (get-in base [:nodes moving :pos]) point
                                                      (/ 4 (get-in state [:view :zoom]))))]
     (cond
+      (mirror-branch? operation) (set-branch-overlap-key state align)
       (some? angle) (set-branch-angle (update state :branch-edit assoc :pointing? true :on-pivot? false)
                                      (if alt angle (* 30 (js/Math.round (/ angle 30)))) align)
       (and aiming? pointing?) (update state :branch-edit #(-> % (assoc :on-pivot? true :angle 0)
@@ -3500,10 +3515,12 @@
       (pointer-move state last (key-gesture-modifiers state modifiers))
       mode state
       (:branch-edit state)
-      (if (and (get-in state [:branch-edit :pointing?])
-               (some #(not= (get modifiers %) (get-in state [:pointer-modifiers %])) [:alt :align]))
+      (cond
+        (mirror-branch? (get-in state [:branch-edit :operation])) (set-branch-overlap-key state (:align modifiers))
+        (and (get-in state [:branch-edit :pointing?])
+             (some #(not= (get modifiers %) (get-in state [:pointer-modifiers %])) [:alt :align]))
         (if-let [point (pointer-position state)] (pointer-move state point modifiers) state)
-        state)
+        :else state)
       (:reaction-extension state) (preview-extension state (get-in state [:reaction-extension :point]) modifiers)
       (and (= :template (:tool state)) (:template-point state))
       (-> state

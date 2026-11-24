@@ -3326,7 +3326,7 @@
                  (when (and hover (<= rank valence) (not (some #{hover} ports))) (str " · next rank " rank))
                  (when (alternatives/ready? valence counts) " · Enter to define")))))
 
-(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides angle operation preview]}]
+(defn branch-controls [{:keys [app-state svg-element] :as session} {:keys [sides side angle operation preview allow-overlap?]}]
   [:div.tool-controls {:role "group" :aria-label (case operation :flip-alkene "Flip alkene geometry"
                                                                :reflect "Reflect branch"
                                                                :clean "Clean up branch" "Rotate branch")}
@@ -3338,11 +3338,15 @@
                :on-click #(do (swap! app-state editor/switch-branch-end)
                               (some-> @svg-element .focus))}
       "Switch end"])
+   (when (:obstacles side)
+     [:button {:type "button" :aria-pressed (boolean allow-overlap?) :title "Allow a deliberate overlap · ⌘/Ctrl"
+               :on-click #(do (swap! app-state editor/toggle-branch-overlap) (some-> @svg-element .focus))}
+      "Allow overlap"])
    [:button {:type "button" :title "Enter" :disabled (or (nil? preview) (and (= operation :rotate) (zero? angle)))
              :on-click #(finish-branch! session true)} "Apply"]
    [:button {:type "button" :title "Esc" :on-click #(finish-branch! session false)} "Cancel"]])
 
-(defn branch-overlay [document {{:keys [fixed moving]} :side :keys [operation obstacles]} zoom]
+(defn branch-overlay [document {{:keys [fixed moving] candidate :preview} :side :keys [operation obstacles]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
         [end-x end-y] (get-in document [:nodes moving :pos])]
     [:g {:pointer-events "none" :fill "none" :stroke "#178478" :stroke-width (/ 1.4 zoom)}
@@ -3351,7 +3355,15 @@
        [:line {:data-branch-reflection-axis true :x1 x :y1 y :x2 end-x :y2 end-y
                :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}])
      [:circle {:data-branch-moving moving :cx end-x :cy end-y :r (/ 5 zoom) :opacity 0.65}]
-     (when obstacles (obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))]))
+     (when (and obstacles candidate)
+       (let [moved? #(not= (get-in document [:nodes % :pos]) (get-in candidate [:nodes % :pos]))]
+         [:g {:data-branch-blocked-preview true :opacity 0.55
+              :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}
+          (for [[id bond] (:bonds candidate) :when (some moved? (:nodes bond))]
+            ^{:key id} [bond-highlight candidate id "#A86B00" true])]))
+     (when obstacles (obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))
+     (for [id (:bonds obstacles)]
+       ^{:key id} [:g {:data-branch-bond-obstacle id} (bond-highlight document id "#A86B00" true)])]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
   (when-let [id (editor/selected-equilibrium state)]
@@ -4262,6 +4274,9 @@
              (:reaction-spacing-message branch)
              (when branch
                (cond
+                 (:obstacles branch) (editor/branch-clearance-note
+                                       (if (= :flip-alkene (:operation branch)) "Alkene flip" "Branch")
+                                       (:obstacles branch))
                  (= :flip-alkene (:operation branch)) (if (:preview branch) "Click or press Enter to flip · Esc cancels"
                                                          "Checking alkene geometry…")
                  (= :reflect (:operation branch)) (if (:preview branch) "Click or press Enter to reflect · Esc cancels"
@@ -4270,7 +4285,6 @@
                                                      (if (:preview branch) "Both attachment ends stay fixed · Enter applies · Esc cancels"
                                                        "Checking branch geometry…"))
                  (:on-pivot? branch) "Move away from the pivot to rotate"
-                 (:obstacles branch) (editor/branch-clearance-note "Branch" (:obstacles branch))
                  (:limited? branch) "Limited by stereochemistry · Click or press Enter to apply"
                  :else "Move pointer or use ← → · Alt/Option for fine adjustment · Click or Enter to apply"))
              (when-let [placement (:reaction-extension state)] (editor/extension-status placement))

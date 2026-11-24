@@ -387,11 +387,11 @@
    "translate" [:items :delta :follow-conditions :allow-overlap] "rotate" [:items :center :angle :allow-overlap]
    "scale" [:items :center :factor :allow-overlap]
    "rotate-branch" [:bond :fixed :angle :allow-overlap]
-   "reflect-branch" [:bond :fixed]
+   "reflect-branch" [:bond :fixed :allow-overlap]
    "resize-bond" [:bond :fixed :length]
    "insert-bond-atom" [:bond :element :fixed :bend :id]
    "remove-linker" [:atom :fixed :id]
-   "flip-alkene" [:bond :fixed]
+   "flip-alkene" [:bond :fixed :allow-overlap]
    "transform" [:items :at :angle :factor :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "map-reaction" [:scheme :step]
@@ -847,11 +847,17 @@
       ("flip-alkene" "reflect-branch")
       (let [bond (reference context :bonds (:bond command))
             fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))
+            allow-overlap? (:allow-overlap command false)
             preview (if (= op "reflect-branch") chemistry/branch-reflections chemistry/alkene-flips)]
+        (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
         (-> (preview document bond)
             (.then (fn [sides]
-                     (let [side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))]
+                     (let [side (if fixed (some #(when (= fixed (:fixed %)) %) sides)
+                                  (arrange/preferred-branch-preview sides))]
                        (require! side "Choose a fixed end that preserves neighbouring stereochemistry")
+                       (when-let [obstruction (when-not allow-overlap? (arrange/branch-obstruction (:obstacles side)))]
+                         (throw (ex-info (str (if (= op "flip-alkene") "Alkene flip" "Branch reflection")
+                                              " would cross " obstruction ". Choose the other end or set allow-overlap to true.") {})))
                        (assoc context :document (:preview side)))))))
       "scale" (let [selection (targets context command)
                     origin (some-> (:center command) point)

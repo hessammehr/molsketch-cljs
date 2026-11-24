@@ -2782,6 +2782,139 @@ test("preview and flip one alkene while preserving a neighbouring stereocentre",
   assert.equal(returned.getElementById(String(bond.id)).hasAttribute("BS"), false);
 });
 
+test("flip an alkene toward clear space and preview why its other end is blocked", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([450, 390], [486, 390]);
+  await drag([450, 390], [432, 359]);
+  await drag([432, 359], [396, 359]);
+  await drag([486, 390], [504, 421]);
+  await countBonds(4);
+  await page.mouse.move(...await point([504, 421]));
+  await canvas.press("f");
+  await canvas.locator("text").filter({ hasText: /^F$/ }).waitFor();
+  await tool("Select");
+  const double = await point([468, 390]);
+  await page.mouse.move(...double);
+  await canvas.locator("[data-bond-highlight]").waitFor({ state: "attached" });
+  await canvas.press("2");
+  await page.waitForFunction(() => document.querySelectorAll("svg.canvas [data-bond] line").length === 5);
+
+  const controls = page.getByRole("group", { name: "Flip alkene geometry", exact: true });
+  const apply = controls.getByRole("button", { name: "Apply", exact: true });
+  const switchEnd = controls.getByRole("button", { name: "Switch end" });
+  const moving = canvas.locator("[data-branch-moving]");
+  const obstacle = canvas.locator("[data-branch-artwork]");
+  const blockedPreview = canvas.locator("[data-branch-blocked-preview]");
+  const open = async () => {
+    await page.mouse.click(...double, { button: "right" });
+    await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
+    await moving.waitFor();
+  };
+  const save = (format, name = "clear-alkene-flip") => saveChainFixture(page, tools, name, format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const before = await lineGeometry(canvas);
+  const original = await identity();
+  await open();
+  const smallerEnd = await moving.getAttribute("data-branch-moving");
+  const shorterPreview = await lineGeometry(canvas);
+  const last = canvas.locator("[data-bond]").last().locator("line");
+  const panelCentre = await last.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await canvas.press("Escape");
+  const panel = await dropTemplatePanel(page, canvas, panelCentre, 2.8, 3.5, false);
+  await canvas.press("Escape");
+  const panelBox = await panel.boundingBox();
+  const beforeFile = await save("svg", "alkene-before-clear-flip");
+
+  await open();
+  assert.notEqual(await moving.getAttribute("data-branch-moving"), smallerEnd);
+  const fitted = await lineGeometry(canvas);
+  assert.notDeepEqual(fitted, before);
+  assert.deepEqual(fitted[0], before[0]);
+  assert.deepEqual(fitted.at(-1), before.at(-1));
+  await switchEnd.click();
+  await obstacle.waitFor();
+  assert.equal(await blockedPreview.locator("[data-bond-highlight]").count(), 1);
+  await page.getByRole("status").getByText(/Alkene flip would cross foreground artwork/).waitFor();
+  assert.equal(await apply.isEnabled(), false);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("Enter");
+  await controls.waitFor();
+  await page.keyboard.down("Control");
+  await obstacle.waitFor({ state: "detached" });
+  assert.equal(await blockedPreview.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), shorterPreview);
+  await page.keyboard.up("Control");
+  await obstacle.waitFor();
+  await screenshot(page, "blocked-alkene-flip.png");
+  const overlap = controls.getByRole("button", { name: "Allow overlap" });
+  await overlap.click();
+  await obstacle.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), shorterPreview);
+  await overlap.click();
+  await obstacle.waitFor();
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await open();
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await apply.click();
+  await controls.waitFor({ state: "detached" });
+  const flipped = await identity();
+  assert.match(original, /^CC\/C=C\/F$/);
+  assert.equal(flipped, "CC/C=C\\F");
+  assert.deepEqual(await panel.boundingBox(), panelBox);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await screenshot(page, "clear-alkene-flip.png");
+
+  const openFile = async file => {
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+  };
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const file of files) {
+    await openFile(file);
+    assert.equal(await identity(), flipped);
+  }
+
+  await openFile(beforeFile);
+  await tools.getByText("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const alkene = snapshot.bonds.find(bond => bond.order === 2);
+  const fixed = alkene.ends.find(id => id !== Number(smallerEnd));
+  async function preview(options) {
+    await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+      version: 1, base: snapshot.revision, commands: [{ op: "flip-alkene", bond: alkene.id, ...options }],
+    }));
+    await commands.getByRole("button", { name: "Preview commands" }).click();
+  }
+  await preview({ fixed });
+  await commands.getByRole("alert").getByText(/would cross foreground artwork/).waitFor();
+  await preview({ fixed, "allow-overlap": true });
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await preview({});
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  assert.equal(await identity(), flipped);
+});
+
 test("show R/S and E/Z at the canvas and update the labels while editing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const fileMenu = tools.getByText("File", { exact: true });

@@ -495,6 +495,21 @@
                           6 {:kind :text :text "Unicode αβ" :pos [30 50]}}))
 (def concave [[-5 -5] [15 -5] [15 4] [4 4] [4 15] [-5 15]])
 
+(deftest an-alkene-mirror-detects-a-new-crossing-with-a-stationary-bond
+  (let [source (assoc m/blank
+                      :nodes {1 {:pos [0 0]} 2 {:pos [18 0]} 3 {:pos [-9 -15]} 4 {:pos [27 15] :elem :F}
+                              5 {:pos [17 -8]} 6 {:pos [32 -8]}}
+                      :bonds {7 {:ends [1 2] :nodes #{1 2} :order 2}
+                              8 {:ends [1 3] :nodes #{1 3}} 9 {:ends [2 4] :nodes #{2 4}}
+                              10 {:ends [5 6] :nodes #{5 6}}})
+        [short-side other-side] (arrange/alkene-sides source 7)
+        reflected (arrange/flip-alkene-side source short-side)
+        obstacles (arrange/mirrored-branch-obstacles source short-side reflected)]
+    (is (= #{2 4} (:atoms short-side)))
+    (is (= {:bonds #{10}} obstacles))
+    (is (nil? (arrange/mirrored-branch-obstacles source other-side (arrange/flip-alkene-side source other-side))))
+    (is (nil? (arrange/mirrored-branch-obstacles reflected short-side reflected)))))
+
 (deftest branch-rotation-keeps-the-painted-stereochemistry
   (let [source (-> m/blank
                    (assoc :nodes {1 {:pos [-10 0] :elem :O} 2 {:pos [0 0]}

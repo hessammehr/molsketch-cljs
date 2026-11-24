@@ -363,6 +363,9 @@
                    {:stereo (get-in table [:bonds index :stereo])
                     :table (cond-> table (some? index) (update-in [:bonds index] dissoc :stereo))}))))))
 
+(defn- mirrored-branch-preview [document side preview]
+  (assoc side :preview preview :obstacles (arrange/mirrored-branch-obstacles document side preview)))
+
 (defn alkene-flips [document id]
   (let [sides (arrange/alkene-sides document id)
         ends (m/ends (get-in document [:bonds id]))
@@ -379,7 +382,7 @@
                                                      (assoc-in [:bonds id :clear-source-stereo?] true))
                                         preview (:document (reaction-geometry/reflow-edited-participants document mirrored))]
                                     (.then (signature preview)
-                                           #(when (= expected %) (assoc side :preview preview)))))]
+                                           #(when (= expected %) (mirrored-branch-preview document side preview)))))]
                      (js/Promise.all (into-array (map verify sides))))
                    (throw (ex-info "This bond has no assigned alkene geometry to flip" {})))))
         (.then (fn [verified]
@@ -398,7 +401,8 @@
                    (let [verify (fn [side]
                                   (let [reflected (arrange/reflect-branch-side document id side)
                                         preview (reaction-geometry/follow-edited-participants document reflected)]
-                                    (.then (signature preview) #(when (= expected %) (assoc side :preview preview)))))]
+                                    (.then (signature preview)
+                                           #(when (= expected %) (mirrored-branch-preview document side preview)))))]
                      (js/Promise.all (into-array (map verify sides))))))
           (.then (fn [verified]
                    (or (not-empty (filterv some? (array-seq verified)))
