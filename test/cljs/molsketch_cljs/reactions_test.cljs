@@ -3237,6 +3237,34 @@
     (is (= changed (editor/document (editor/redo (editor/undo saved)))))
     (is (= (:schemes changed) (:schemes (cdxml/read (cdxml/write changed)))))))
 
+(deftest scheme-participant-edits-reconcile-only-their-own-separators
+  (let [nodes (into {} (map-indexed (fn [i x] [(inc i) {:pos [x 60] :elem :N}])) [20 70 120 250 300 470])
+        signs (into {} (map (fn [[id x]] [id {:kind :plus :pos [x 60]}])) [[21 45] [22 95] [23 275] [24 530]])
+        steps (mapv reactions/normalize-step
+                    [{:id 31 :arrows [10] :reactants [[1] [2] [3]] :products [[4] [5]]
+                      :pluses [23 21 24 22] :atom-map [[1 4] [2 5]] :manual-map [[1 4] [2 5]]}
+                     {:id 32 :arrows [11] :reactants [[4] [5]] :products [[6]] :pluses [23]}])
+        document (assoc m/blank :nodes nodes :schemes {30 steps}
+                        :objects (assoc signs 10 {:kind :arrow :from [160 60] :to [210 60]}
+                                              11 {:kind :arrow :from [343 60] :to [410 60]}))
+        draft (edit/start document #{[:objects 10]})
+        pick-middle #(edit/pick % [:nodes 2])
+        removed (pick-middle draft)
+        moved (-> draft (edit/choose-role :products) pick-middle)
+        retain-manual (-> removed (edit/choose-role :pluses) (edit/pick [:objects 23])
+                          (edit/choose-role :reactants) pick-middle)
+        reversed (-> removed edit/reverse-route (edit/choose-role :products) pick-middle)
+        saved (reactions/apply-draft document 30 (:steps removed))
+        [first-step second-step] (get-in saved [:schemes 30])]
+    (is (= [23 24] (:pluses (edit/current-step removed)) (:pluses (edit/current-step moved)) (:pluses first-step)))
+    (is (= [[1 4]] (:atom-map first-step) (:manual-map first-step)))
+    (is (= [23 21 24 22] (:pluses (edit/current-step (pick-middle removed)))
+           (:pluses (edit/current-step reversed))))
+    (is (= [21 24 22] (:pluses (edit/current-step retain-manual))))
+    (is (= (second steps) second-step))
+    (is (empty? (meta first-step)))
+    (is (= (:objects document) (:objects saved)))))
+
 (deftest a-map-preview-exposes-exactly-the-pairs-it-will-replace
   (let [document (assoc m/blank :nodes {1 {:elem :C} 2 {:elem :C} 3 {:elem :C} 4 {:elem :C} 5 {:elem :N}})
         step (reactions/normalize-step {:reactants [[1 2]] :products [[3 4 5]]

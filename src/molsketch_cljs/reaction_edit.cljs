@@ -145,7 +145,31 @@
 (defn toggle-entry [entries match? value]
   (if (some match? entries) (into [] (remove match?) entries) (conj entries value)))
 
-(defn toggle-molecule [step document role atom]
+(defn- with-separators [step order pairs]
+  (let [step (assoc step :pluses (filterv (complement pairs) order))]
+    ;; Keep the sign order while a draft can still restore detached links.
+    (if (seq pairs)
+      (vary-meta step assoc ::detached-pluses {:order order :pairs pairs})
+      (vary-meta step dissoc ::detached-pluses))))
+
+(defn- toggle-plus [step id]
+  (if-let [{:keys [order pairs]} (::detached-pluses (meta step))]
+    (with-separators step (if (pairs id) order (toggle-entry order #{id} id)) (dissoc pairs id))
+    (update step :pluses toggle-entry #{id} id)))
+
+(defn- reconcile-separators [document before after]
+  (let [{:keys [order pairs] :or {order (:pluses before)}} (::detached-pluses (meta before))]
+    (if (seq order)
+      (let [arrow (when (seq (:pluses before)) (reactions/participant-arrow document before))
+            linked (when arrow (geometry/step-separators document (geometry/participant-boxes document)
+                                                        before (get-in document [:objects arrow])))
+            neighbours (into (or pairs {}) (map (fn [[id {:keys [pair]}]] [id pair])) linked)
+            lanes (mapv #(reactions/molecule-sets after %) m/reaction-molecule-roles)
+            together? (fn [[_ pair]] (some #(every? % pair) lanes))]
+        (with-separators after order (into {} (remove together?) neighbours)))
+      after)))
+
+(defn- toggle-molecule [step document role atom]
   (let [opposite (opposite-role role)
         same? #(some #{atom} %)
         participant (or (first (filter same? (get step opposite))) (reactions/molecule document atom))
@@ -466,7 +490,7 @@
       (or (nil? map-start) (= side (atom-side step map-start))) (assoc draft :map-start atom)
       :else (apply-map draft (preview-map draft map-start atom)))))
 
-(defn pick [{:keys [base role active steps] :as draft} [kind id]]
+(defn- pick-role [{:keys [base role active steps] :as draft} [kind id]]
   (let [object (when (= kind :objects) (get-in (preview-artwork draft) [:objects id]))
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)
         arrow? (and object (reactions/step-arrow? base id))
@@ -489,7 +513,7 @@
                                        "Click a caption or molecule"))))
       :pluses
       (cond
-        (reactions/plus-sign? object) (update-step draft update :pluses toggle-entry #{id} id)
+        (reactions/plus-sign? object) (update-step draft toggle-plus id)
         (some? arrow-step) (choose-step draft arrow-step)
         :else (assoc draft :error "Click a plus sign"))
       :arrows
@@ -510,9 +534,17 @@
         :else (assoc draft :error "Click the atom itself"))
       draft)))
 
+(defn pick [{:keys [role active] :as draft} item]
+  (let [next (pick-role draft item)
+        before (current-step draft)]
+    (if (and (#{:reactants :products} role) (= active (:active next))
+             (not= (get before role) (get (current-step next) role)))
+      (update-step next (partial reconcile-separators (preview-artwork draft) before))
+      next)))
+
 (defn role-preview [{:keys [role] :as draft} [kind :as item]]
   (when (and item (or (member-roles role) (= kind :objects)))
-    (let [next (pick draft item)]
+    (let [next (pick-role draft item)]
       (if (not= (:active draft) (:active next))
         {:action :step :entry (second item) :index (:active next)}
         (when (member-roles role)

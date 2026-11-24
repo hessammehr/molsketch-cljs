@@ -1093,6 +1093,14 @@
                   [(v/distance-squared position gap) [a b] gap])]
     (rest (first (sort-by first matches)))))
 
+(defn step-separators [document boxes step arrow]
+  (into {} (keep (fn [id]
+                   (when (reactions/plus-sign? (get-in document [:objects id]))
+                     (let [box (drawing/bounds document [] [id])
+                           [pair] (separator-pair boxes step arrow (v/box-center box))]
+                       (when pair [id {:pair pair :box box}])))))
+        (:pluses step)))
+
 (defn- translate-box [[l t r b] [dx dy]]
   [(+ l dx) (+ t dy) (+ r dx) (+ b dy)])
 
@@ -1256,11 +1264,8 @@
         role ((removable-participants step) molecule)]
     (if-not (and box role)
       {:molecule-box box :error "Choose a side with another reactant or product to keep"}
-      (let [detached (into {} (keep (fn [id]
-                                      (when (reactions/plus-sign? (get-in document [:objects id]))
-                                        (let [box (drawing/bounds document [] [id])
-                                              [pair] (separator-pair boxes step arrow (v/box-center box))]
-                                          (when (some #{molecule} pair) [id box]))))) (:pluses step))
+      (let [detached (into {} (keep (fn [[id {:keys [pair box]}]] (when (some #{molecule} pair) [id box])))
+                           (step-separators document boxes step arrow))
             revised (-> step (update role #(filterv (fn [atoms] (not= molecule (set atoms))) %))
                         (update :pluses #(filterv (complement detached) %)))
             roles (reactions/atom-roles revised)

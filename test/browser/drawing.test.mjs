@@ -40083,6 +40083,7 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   assert.deepEqual(await identity(), before);
   await canvas.press("Control+Shift+z");
   assert.deepEqual(await identity(), after);
+  await tool("Select");
   await click(1080, 460);
   await screenshot(page, "co-reactant-linked.png");
   const files = [await save("cdxml", true), await save("cdx", true)];
@@ -40094,7 +40095,6 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   assert.ok(!second.getAttribute("ReactionStepPlusses"));
 
   // The toolbar sign can be unlinked before it has ever been saved as a caption.
-  await tool("Select");
   await page.mouse.click(...sign, { button: "right" });
   await page.getByRole("menuitem", { name: "Unlink plus sign", exact: true }).click();
   await page.getByRole("status").getByText("Plus sign unlinked", { exact: true }).waitFor();
@@ -40102,6 +40102,57 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   const detached = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
   assert.ok(!detached.getElementsByTagName("step")[0].getAttribute("ReactionStepPlusses"));
   await canvas.press("ControlOrMeta+z");
+
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = scheme.getByLabel("Reaction step", { exact: true });
+  const separator = canvas.locator('[data-reaction-role="pluses"]');
+  const openScheme = async () => {
+    await tool("Select");
+    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...shaft);
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await step.selectOption("0");
+  };
+  await openScheme();
+  await separator.waitFor();
+  await click(108, 270);
+  await separator.waitFor({ state: "detached" });
+  await click(108, 270);
+  await separator.waitFor();
+  await click(108, 270);
+  await separator.waitFor({ state: "detached" });
+  await screenshot(page, "co-reactant-unlinked-in-scheme.png");
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  assert.deepEqual(await identity(), before);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await identity(), after);
+  await openScheme();
+  await separator.waitFor();
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await identity(), before);
+  const unlinkedFiles = [];
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    unlinkedFiles.push(await saveChainFixture(page, tools, "scheme-removed-co-reactant", format));
+  }
+  const unlinked = new DOMParser().parseFromString(unlinkedFiles[1].buffer.toString(), "application/xml");
+  const [unlinkedFirst, untouchedSecond] = Array.from(unlinked.getElementsByTagName("step"));
+  assert.ok(!unlinkedFirst.getAttribute("ReactionStepPlusses"));
+  assert.equal(new XMLSerializer().serializeToString(untouchedSecond), new XMLSerializer().serializeToString(second));
+  assert.equal(Array.from(unlinked.getElementsByTagName("t")).find(t => t.getAttribute("id") === id)?.textContent, "+");
+  for (const file of unlinkedFiles) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    assert.deepEqual(await identity(), before);
+    await openScheme();
+    assert.equal(await separator.count(), 0);
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
 
   files.push({ name: "added-co-reactant-native.cdx", mimeType: "application/octet-stream",
     buffer: await readFile(new URL("../fixtures/native/added-co-reactant.cdx", import.meta.url)) });
@@ -40113,21 +40164,11 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
     await tools.locator("input[type=file]").setInputFiles(file);
     await countBonds(22);
     assert.deepEqual(await identity(), after);
-    await tool("Select");
-    const shaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
-      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
-      return [p.x, p.y];
-    });
-    await page.mouse.click(...shaft);
-    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
-    const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-    const step = scheme.getByLabel("Reaction step", { exact: true });
-    const role = canvas.locator('[data-reaction-role="pluses"]');
-    await step.selectOption("0");
-    await role.waitFor();
-    assert.equal(await role.count(), 1);
+    await openScheme();
+    await separator.waitFor();
+    assert.equal(await separator.count(), 1);
     await step.selectOption("1");
-    await role.waitFor({ state: "detached" });
+    await separator.waitFor({ state: "detached" });
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
   }
 });
