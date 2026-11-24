@@ -769,17 +769,26 @@
                  [id (v/translate to (v/rotate-degrees (v/scale (v/displacement from (positions id)) scale) turn))]))
           (remove #{a b} resized))))
 
-(defn- pin-ring-junctions [document ring original resized positions {:keys [shared-edge shared-edges shared-atom shared-atoms length]}]
+(defn- pin-ring-junctions [document ring original resized positions
+                           {:keys [shared-edge shared-edges shared-atom shared-atoms length]}
+                           {:keys [turn length-factor] :or {turn 0}} anchor]
   (let [spiro (or shared-atoms (when shared-atom [shared-atom]))
+        seams (or shared-edges (when shared-edge [shared-edge]))
         positions (cond
+                    length-factor
+                    (or (fit-edited-arc ring original resized (into (set spiro) cat seams) (* length length-factor))
+                        (throw (ex-info "This ring cannot fit between its fixed junctions" {:ring-size (count resized)})))
                     (or shared-edges (< 2 (count spiro)))
                     (or (fit-edited-arc ring original resized (into (set spiro) cat shared-edges) length true)
                         (throw (ex-info "This ring cannot fit between its fixed junctions" {:ring-size (count resized)})))
                     shared-atom (pin-spiro-ring ring original resized positions shared-atom)
                     shared-atoms (or (fit-edited-arc ring original resized shared-atoms length)
                                      (fit-spiro-chord original resized positions shared-atoms))
-                    :else positions)]
-    (doseq [edge (or shared-edges (when shared-edge [shared-edge]))]
+                    :else positions)
+        pivot (if shared-atom (original shared-atom) anchor)
+        positions (if (zero? turn) positions
+                    (update-vals positions #(v/translate pivot (v/rotate-degrees (v/displacement pivot %) turn))))]
+    (doseq [edge seams]
       (check-fused-rotation document ring original resized positions edge))
     (check-spiro-rotation document ring original resized positions spiro)
     positions))
@@ -864,15 +873,16 @@
         offset (if fixed (v/displacement (polygon (if (= a fixed) 0 2)) (original fixed)) [0 0])]
     (zipmap expanded (mapv #(v/translate % offset) polygon))))
 
-(defn- expand-ring [document id element {:keys [ring branches length shared-edge shared-edges shared-atom shared-atoms] :as site} fixed]
+(defn- expand-ring [document id element {:keys [ring branches length shared-edge shared-edges shared-atom shared-atoms] :as site} fixed fit]
   (let [[a b] ring
         original (ring-positions document ring)
         to (original b)
         [rewired atom] (split-insertion-bond document id element b to)
         expanded (into [a atom] (rest ring))
+        anchor (or (original fixed) (v/scale (v/translate (original a) to) 0.5))
         positions (if shared-edge (fused-ring-positions ring original expanded shared-edge)
                       (expanded-ring-positions ring original expanded length (when-not (or shared-atom shared-atoms) fixed)))
-        positions (pin-ring-junctions document ring original expanded positions site)
+        positions (pin-ring-junctions document ring original expanded positions site fit anchor)
         moved (carry-ring-branches rewired ring original expanded positions branches)
         moved (m/transform-selection moved #{[:nodes atom]} #(v/translate % (v/displacement to (positions atom))) false)
         moved (finish-ring-resize document moved ring expanded branches)
@@ -889,6 +899,30 @@
       (if (= :mechanism-clearance (:feature (ex-data error)))
         (throw (ex-info (ex-message error) (merge (ex-data error) (select-keys result [:fixed :bend :ring-size])) error))
         (throw error)))))
+
+(defn- fit-resized-ring [before site build]
+  (let [initial (build nil)
+        clear? (fn [{:keys [document]}]
+                 (let [{:keys [document blocked? separator-blocked?]}
+                       (reaction-geometry/reflow-edited-participants before (mechanism-arrows/reflow-edited-ink before document))]
+                   (and (not (or blocked? separator-blocked?)) (nil? (ring-resize-obstacles before document)))))
+        candidate (fn [fit]
+                    (try
+                      (let [proposal (build fit)]
+                        (when (and (zero? (:conflicts proposal)) (clear? proposal))
+                          (assoc proposal :clear-fit? true)))
+                      (catch cljs.core.ExceptionInfo error
+                        (when-not (or (:ring-size (ex-data error))
+                                      (= :mechanism-clearance (:feature (ex-data error))))
+                          (throw error)))))]
+    (if (clear? initial)
+      initial
+      ;; Keep the edit centred. When two or more points pin the ring, adjust
+      ;; only the edited arc and keep its edges all the same length.
+      (let [options (if (some site [:shared-edge :shared-edges :shared-atoms])
+                      (map #(hash-map :length-factor %) [0.95 1.05 0.9 1.1])
+                      (map #(hash-map :turn %) [7.5 -7.5 15 -15]))]
+        (or (some candidate options) initial)))))
 
 (defn insert-atom-into-bond [document id {:keys [element fixed bend] :or {element :C}}]
   (let [{:keys [sides ring shared-edge shared-edges shared-atom shared-atoms] :as site} (insertion-site document id)
@@ -908,11 +942,11 @@
       (throw (ex-info "Choose a carbon, nitrogen, oxygen or sulfur atom" {:element element})))
     (when-not (contains? #{nil :left :right} bend)
       (throw (ex-info "Choose a left or right bend" {:bend bend})))
-    (refit-insertion-arrows
-     document id
-     (if ring
-       (do (when bend (throw (ex-info "A ring expansion follows its existing winding" {:bond id})))
-           (expand-ring document id element site fixed))
+    (if ring
+      (do (when bend (throw (ex-info "A ring expansion follows its existing winding" {:bond id})))
+          (fit-resized-ring document site #(refit-insertion-arrows document id (expand-ring document id element site fixed %))))
+      (refit-insertion-arrows
+       document id
        (let [crossings (crossing-pairs document)
              initial (insert-on-side document id element side (or bend :left) crossings)]
          (if (and (nil? bend) (pos? (:conflicts initial)))
@@ -994,12 +1028,13 @@
         polygon (construction/polygon-from-edge start (v/translate start axis) (count contracted) (ring-side ring original))]
     (zipmap contracted polygon)))
 
-(defn- contract-ring [document id {:keys [ring contracted branches length bonds shared-edge shared-edges shared-atom shared-atoms] :as site} fixed]
+(defn- contract-ring [document id {:keys [ring contracted branches length bonds shared-edge shared-edges shared-atom shared-atoms] :as site} fixed fit]
   (let [[a b] contracted
         original (ring-positions document ring)
         positions (if shared-edge (fused-ring-positions ring original contracted shared-edge)
                       (contracted-ring-positions ring original contracted length (when-not (or shared-atom shared-atoms) fixed)))
-        positions (pin-ring-junctions document ring original contracted positions site)
+        anchor (or (original fixed) (v/scale (v/translate (original a) (original b)) 0.5))
+        positions (pin-ring-junctions document ring original contracted positions site fit anchor)
         kept (if (= b fixed) b a)
         rewired (reconnect-linker document id kept (if (= kept a) b a) bonds)
         moved (carry-ring-branches rewired ring original contracted positions branches)
@@ -1024,7 +1059,7 @@
     (cond
       side (shorten-chain document id bonds side)
       (and contracted (or (nil? fixed) (= shared-atom fixed) (some #{fixed} shared-atoms) (some #{fixed} (take 2 contracted))))
-      (contract-ring document id site fixed)
+      (fit-resized-ring document site #(contract-ring document id site fixed %))
       :else (throw (ex-info "Choose an atom joining two single bonds in an eligible chain or ring" {:atom id :fixed fixed})))))
 
 (defn selected-branch [document selection]

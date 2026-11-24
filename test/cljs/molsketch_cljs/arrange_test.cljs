@@ -314,6 +314,24 @@
     (is (nil? (arrange/ring-resize-obstacles before split)))
     (is (nil? (arrange/ring-resize-obstacles split before)))))
 
+(deftest a-contraction-can-turn-its-new-chord-clear-of-foreground-artwork
+  (let [{:keys [document atoms]} (construction/ring m/blank {:at [100 100] :size 7})
+        atom (first atoms)
+        panel (assoc (shapes/from-corners :rectangle [106.05 105] [106.45 105.4]) :filled? true)
+        id (m/next-id document)
+        before (assoc-in document [:objects id] panel)
+        standard (:document (arrange/remove-linker document atom nil))
+        {fitted :document bond :bond :keys [clear-fit?]} (arrange/remove-linker before atom nil)
+        chord (fn [drawing]
+                (mapv #(get-in drawing [:nodes % :pos]) (m/ends (get-in drawing [:bonds bond]))))
+        midpoint (fn [[a b]] (v/scale (v/translate a b) 0.5))]
+    (is (= #{id} (:objects (arrange/ring-resize-obstacles before (assoc-in standard [:objects id] panel)))))
+    (is clear-fit?)
+    (is (nil? (arrange/ring-resize-obstacles before fitted)))
+    (is (= panel (get-in fitted [:objects id])))
+    (is (close? 0 (v/distance (midpoint (chord standard)) (midpoint (chord fitted)))))
+    (is (close? (apply v/distance (chord standard)) (apply v/distance (chord fitted))))))
+
 (deftest contracting-a-ring-keeps-the-old-chord-midpoint-and-fill
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         [a b] (m/ends (get-in document [:bonds (first bonds)]))

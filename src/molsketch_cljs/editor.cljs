@@ -311,10 +311,11 @@
                                           (assoc :before? true :preview nil :pending-label (ex-message error)))))
       (throw error))))
 
-(defn- ring-resize-summary [{:keys [ring-size shared-edge shared-edges shared-atom shared-atoms]} action]
+(defn- ring-resize-summary [{:keys [ring-size shared-edge shared-edges shared-atom shared-atoms clear-fit?]} action]
   (when ring-size
     (str ring-size "-membered ring · "
          (cond
+           clear-fit? "Fitted around nearby artwork"
            (and shared-edges (or shared-atom shared-atoms)) "Fused and spiro junctions stay fixed"
            shared-edges "Shared edges stay fixed"
            shared-edge "Shared edge stays fixed"
