@@ -37388,6 +37388,82 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
   }
 });
 
+test("keep a reaction condition near its baseline when its editor needs extra clearance", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const field = name => page.getByRole("textbox", { name, exact: true });
+  const stored = canvas.locator("text").filter({ hasText: /^K2CO3, 20 °C$/ });
+  const guide = canvas.locator("[data-caption-placement-preview]");
+  const status = page.getByRole("status");
+  await page.mouse.move(...await point([500, 300]));
+  await page.mouse.wheel(0, -700);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a > 5);
+  await tool("Benzene");
+  await click(375, 300);
+  await click(625, 300);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([375, 300], [625, 300]);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const midpoint = await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const bonds = await lineGeometry(canvas);
+  const topOfRing = await canvas.locator("[data-bond]").evaluateAll(groups =>
+    Math.min(...groups.map(group => group.getBoundingClientRect().top)));
+  const shaftPath = await shaft.getAttribute("d");
+  await tool("Select");
+  await page.mouse.click(...midpoint);
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  async function nearCaption(entry) {
+    await guide.waitFor({ state: "attached" });
+    const [edit, placement] = await Promise.all([entry.boundingBox(), guide.boundingBox()]);
+    near(edit.x + edit.width / 2, placement.x + placement.width / 2, 2);
+    assert.ok(edit.y + edit.height <= topOfRing - 2, "The field stays clear of the rings");
+    assert.ok(edit.y + edit.height >= placement.y + placement.height * 0.7,
+      "The field stays anchored to the intended caption area");
+    assert.equal(await guide.getAttribute("stroke"), "none");
+    assert.equal(await canvas.locator("text").count(), 0);
+    return placement;
+  }
+  const fresh = field("Reaction condition");
+  await fresh.pressSequentially("K2CO3, 20 °C");
+  const placement = await nearCaption(fresh);
+  await screenshot(page, "near-reaction-condition-baseline.png");
+  await fresh.press("Enter");
+  await stored.waitFor();
+  const placed = await stored.boundingBox();
+  await stored.hover();
+  await canvas.press("t");
+  const edit = field("Caption");
+  await edit.waitFor();
+  const editing = await nearCaption(edit);
+  near(editing.x + editing.width / 2, placement.x + placement.width / 2, 1);
+  near(editing.y, placement.y, 1);
+  await edit.press("Escape");
+  assert.deepEqual(await stored.boundingBox(), placed);
+  await canvas.press("ControlOrMeta+z");
+  await stored.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await stored.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await shaft.getAttribute("d"), shaftPath);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "anchored-condition-field", format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await stored.waitFor();
+    await countBonds(12);
+    const xml = new DOMParser().parseFromString((await saveChainFixture(page, tools, "condition-step", "cdxml"))
+      .buffer.toString(), "application/xml");
+    const id = xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok([...xml.getElementsByTagName("t")].some(node => node.getAttribute("id") === id &&
+      node.textContent === "K2CO3, 20 °C"));
+  }
+});
+
 test("edit a linked condition at page fit without changing its drawing size", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 240], ["Ring", 540], ["5-ring", 840]]) {

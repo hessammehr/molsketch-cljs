@@ -1709,7 +1709,7 @@
     (cond-> rooms (< end floor) (conj [end floor]))))
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork
-                              {:keys [compact-widths minimum-height] :or {minimum-height 76}}]
+                              {:keys [compact-widths minimum-height allow-field-overlap?] :or {minimum-height 76}}]
   (let [gap 6
         widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
@@ -1719,7 +1719,8 @@
         y (if (number? (:top controls))
             (:top controls)
             (- canvas-height (:bottom controls) height))
-        padded (mapv #(mapv + % [(- gap) (- gap) gap gap]) (conj artwork field))
+        padded (mapv #(mapv + % [(- gap) (- gap) gap gap])
+                     (cond-> artwork (not allow-field-overlap?) (conj field)))
         field-gap (fn [column row width height]
                     (let [horizontal-gap (max 0 (- left column width) (- column right))
                           vertical-gap (max 0 (- top row height) (- row bottom))]
@@ -1752,18 +1753,19 @@
                :max-height (if above? (- bottom ceiling) (- floor row))))
       controls)))
 
-(defn- clear-inline-entry [size [x y :as position] [width height :as bounds] ink artwork]
+(defn- clear-inline-entry [size [x y :as position] [width height :as bounds] ink artwork allow-ink-overlap?]
   (when (entry-over-artwork? artwork position bounds)
     (let [{:keys [left top bottom max-width]}
           (clear-inline-controls size {:left x :top y :max-height height} [width height] ink artwork
-                                 {:minimum-height height})]
+                                 {:minimum-height height :allow-field-overlap? allow-ink-overlap?})]
       (when max-width
         [left (if (number? top) top (- (second size) bottom height))]))))
 
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width rotated-caption
                                   avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?
-                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink]}]
+                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink
+                                  entry-replaces-caption?]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
@@ -1805,6 +1807,7 @@
         desired-height (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height))
         height (min height-limit desired-height)
         screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
+        caption-box (when caption-ink (into [] (mapcat screen-point) caption-ink))
         [screen-x screen-y] (screen-point [anchor-x anchor-y])
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
         left (- screen-x align-offset)
@@ -1837,10 +1840,12 @@
         (inline-control-position canvas-height visible-top visible-height dock control-options)
         clear-entry (when entry-clears-artwork?
                       (clear-inline-entry size [visible-left top-with-reserve] [visible-width visible-height]
-                                          (or ink (when caption-ink (into [] (mapcat screen-point) caption-ink))
-                                              [screen-x screen-y screen-x screen-y])
-                                          obstacles))
+                                          (or ink caption-box [screen-x screen-y screen-x screen-y])
+                                          obstacles (and entry-replaces-caption? (nil? ink))))
         [visible-left visible-top] (or clear-entry [visible-left top-with-reserve])
+        entry-box [visible-left visible-top (+ visible-left visible-width) (+ visible-top visible-height)]
+        caption-outside? (when caption-box
+                           (not (every? (partial picking/inside-box? entry-box) (v/box-corners caption-box))))
         controls (if clear-entry
                    (:controls (inline-control-position canvas-height visible-top visible-height nil
                                                        (dissoc control-options :reserve)))
@@ -1849,16 +1854,15 @@
         controls (assoc controls :left (max 6 (min visible-left (- canvas-width control-width))))
         controls (if obstacles
                    (clear-inline-controls size controls [(min 330 control-width) control-height]
-                     [visible-left visible-top (+ visible-left visible-width) (+ visible-top visible-height)]
-                     obstacles {:compact-widths compact-control-widths})
+                     entry-box obstacles {:compact-widths compact-control-widths})
                    controls)]
     {:clipped? (or (some? fit-width) (< width desired-width) (< height desired-height))
      :fit-wrap? (some? fit-width)
      :entry-relocated? (some? clear-entry)
-     :caption-outside-entry? (when caption-ink
-                               (let [[[left top] [right bottom]] (map screen-point caption-ink)]
-                                 (not (and (<= visible-left left right (+ visible-left visible-width))
-                                           (<= visible-top top bottom (+ visible-top visible-height))))))
+     :caption-outside-entry? caption-outside?
+     :show-caption-guide? (if (and entry-replaces-caption? caption-box)
+                            (not (v/boxes-intersect? entry-box caption-box))
+                            caption-outside?)
      :text-style style
      :entry {:left (+ left (- visible-left box-left)) :top (+ top (- visible-top box-top))
              :width width :height height :line-height (str line-height "px")
@@ -2158,6 +2162,7 @@
                                     :control-obstacles (inline-control-boxes base id)
                                     :compact-control-widths (when settings? [246 218 172 132 104])
                                     :entry-clears-artwork? true
+                                    :entry-replaces-caption? condition-caption?
                                     :caption-ink caption-ink
                                     :reserve-controls? true
                                     :wrap-to-view? true
@@ -4167,7 +4172,7 @@
                                       :preview-bond (:bond existing-bond-preview)}]
           (when-let [[[left top] [right bottom]] (:caption-placement caption-input)]
             [:rect {:x left :y top :width (- right left) :height (- bottom top)
-                    :rx (/ 2 zoom) :fill "none" :stroke (if (:caption-outside-entry? caption-input) "#367d80" "none")
+                    :rx (/ 2 zoom) :fill "none" :stroke (if (:show-caption-guide? caption-input) "#367d80" "none")
                     :stroke-width (/ 1 zoom)
                     :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                     :pointer-events "none" :aria-hidden true :data-caption-placement-preview true}])
