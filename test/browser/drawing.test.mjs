@@ -7356,6 +7356,89 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
   }
 });
 
+test("preview linked arrow dimensions without covering a nearby frame", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Benzene");
+  await click(200, 320);
+  await tool("Ring");
+  await click(570, 320);
+  await countBonds(12);
+  const bonds = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([200, 320], [570, 320]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const original = await shaft.getAttribute("stroke-width");
+  const aim = () => shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...await aim());
+  const field = page.getByRole("textbox", { name: "Reaction condition" });
+  await field.fill("H2O");
+  await field.press("Enter");
+  const water = canvas.getByText("H2O", { exact: true });
+  await water.waitFor();
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([342, 268], [455, 312]);
+  const frame = canvas.locator("[data-shape]");
+  await frame.waitFor();
+  const originalFrame = await frame.getAttribute("d");
+  await tool("Select");
+  await click(730, 520);
+  const save = (stage, format) => saveChainFixture(page, tools, stage, format);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("arrow-appearance-before", "cdx");
+
+  const dialog = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const width = dialog.getByRole("spinbutton", { name: "Line width (pt)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const obstacle = canvas.locator("[data-arrow-artwork]");
+  const overlap = dialog.getByRole("button", { name: "Allow overlap", exact: true });
+  const atWidth = w => shaft.and(canvas.locator(`[stroke-width="${w}"]`));
+  await page.mouse.move(...await aim());
+  await canvas.press("Enter");
+  await openArrowSettings(dialog);
+  await width.fill("10");
+  await dialog.getByRole("alert").filter({ hasText: /would cross foreground artwork/ }).waitFor();
+  await obstacle.waitFor();
+  assert.equal(await shaft.getAttribute("stroke-width"), original);
+  assert.ok(await apply.isDisabled());
+  await screenshot(page, "blocked-arrow-appearance.png");
+  await overlap.click();
+  await atWidth(10).waitFor({ state: "attached" });
+  await obstacle.waitFor({ state: "detached" });
+  await overlap.click();
+  await obstacle.waitFor();
+  assert.ok(await apply.isDisabled());
+  await width.fill("3");
+  await atWidth(3).waitFor({ state: "attached" });
+  await obstacle.waitFor({ state: "detached" });
+  await width.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await atWidth(original).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await atWidth(3).waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await frame.getAttribute("d"), originalFrame);
+  await screenshot(page, "clear-arrow-appearance.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save("arrow-appearance-clear", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await atWidth(3).waitFor({ state: "attached" });
+    await water.waitFor();
+    await countBonds(12);
+    assert.equal((await save("arrow-appearance-clear", "smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+  }
+});
+
 test("edit bonds and shafts without covering neighbouring reactions", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

@@ -968,9 +968,9 @@
     state))
 
 (defn- preview-arrow-fields [state fields]
-  (let [{:keys [id base styled initial]} (:arrow-edit state)
+  (let [{:keys [id base styled initial allow-overlap?]} (:arrow-edit state)
         source (or styled base)
-        state (assoc-in state [:arrow-edit :fields] fields)
+        state (update state :arrow-edit #(-> % (dissoc :pending-type :error :obstacles) (assoc :fields fields)))
         object (get-in source [:objects id])]
     (try
       (let [settings (into {} (keep (fn [[key value]]
@@ -978,32 +978,39 @@
                                         [key (if (arrows/appearance-options key) value (js/Number value))])))
                            (dissoc fields :path-kind))
             shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)
-            updated (mechanism-arrows/refit-appearance
-                     source id (arrows/edit-appearance shape (drawing/style source shape) settings))
-            preview (reaction-geometry/update-arrow source id updated true)]
-        (update state :arrow-edit #(-> % (assoc :preview preview) (dissoc :error))))
+            updated (arrows/edit-appearance shape (drawing/style source shape) settings)
+            preview (reaction-geometry/update-arrow-appearance
+                     source id updated {:clearance-base base :allow-overlap? allow-overlap?})]
+        (assoc-in state [:arrow-edit :preview] preview))
       (catch :default error
-        (update state :arrow-edit #(-> % (dissoc :preview) (assoc :error (.-message error))))))))
+        (update state :arrow-edit #(-> % (dissoc :preview)
+                                       (assoc :error (.-message error) :obstacles (:obstacles (ex-data error)))))))))
 
 (defn preview-arrow [state field value]
   (preview-arrow-fields state (assoc (get-in state [:arrow-edit :fields]) field value)))
 
 (defn preview-arrow-type [state type]
-  (let [{:keys [base id fields initial styled] :as draft} (:arrow-edit state)]
+  (let [{:keys [base id fields initial styled allow-overlap?] :as draft} (:arrow-edit state)]
     (try
       (if (= type (get-in (or styled base) [:objects id :arrow-type] :normal))
         (preview-arrow-fields state fields)
-        (let [styled (reaction-geometry/set-arrow-type base id type)
+        (let [styled (reaction-geometry/set-arrow-type base id type allow-overlap?)
               defaults (arrow-fields styled id)
               ;; The new type supplies its heads and arms. Keep the user's shaft finish.
               shaft-fields (cond-> [:line-width] (not= :wavy type) (conj :line-type))
               kept (into {} (keep #(when (not= (fields %) (initial %)) [% (fields %)])) shaft-fields)
               next (assoc state :arrow-edit
-                          (-> draft (dissoc :error)
+                          (-> draft (dissoc :error :obstacles :pending-type)
                               (assoc :styled styled :preview styled :fields defaults :initial defaults)))]
           (if (seq kept) (preview-arrow-fields next (merge defaults kept)) next)))
       (catch :default error
-        (assoc-in state [:arrow-edit :error] (.-message error))))))
+        (update state :arrow-edit assoc :error (.-message error) :pending-type type
+                :obstacles (:obstacles (ex-data error)))))))
+
+(defn toggle-arrow-overlap [state]
+  (let [{:keys [fields pending-type]} (:arrow-edit state)
+        state (update-in state [:arrow-edit :allow-overlap?] not)]
+    (if pending-type (preview-arrow-type state pending-type) (preview-arrow-fields state fields))))
 
 (defn apply-arrow [state]
   (let [{:keys [preview error base]} (:arrow-edit state)]

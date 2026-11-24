@@ -1586,6 +1586,7 @@
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
    (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
+                               (get-in state [:arrow-edit :obstacles])
                                (get-in state [:nudge :obstacles])
                                (when-not (get-in state [:transform-edit :allow-overlap?])
                                  (get-in state [:transform-edit :obstacles]))
@@ -2819,7 +2820,8 @@
                :on-click #(change! choice)}
       (preview-icon choice)])])
 
-(defn arrow-editor [{:keys [app-state] :as session} {:keys [id base styled preview fields panel error type-options]}]
+(defn arrow-editor [{:keys [app-state] :as session}
+                    {:keys [id base styled preview fields panel error obstacles allow-overlap? type-options]}]
   (let [state @app-state
         short? (< (second (:size state)) 240)
         document (or preview styled base)
@@ -2832,7 +2834,7 @@
                 :types (max toolbar-width (+ 10 (* 36 (count type-options))))
                 :heads 274
                 toolbar-width)
-        height (+ 40 (case panel :settings 260 nil 0 42) (if error 52 0))
+        height (+ 40 (case panel :settings 260 nil 0 42) (if (or error allow-overlap?) 52 0))
         minimum-height (case panel
                          :settings (if short? 74 126)
                          nil 40
@@ -2877,6 +2879,13 @@
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (boolean error)}
         (tool-icons/icon :apply)]]
+      (when (or error allow-overlap?)
+        [:div.caption-controls.arrow-clearance
+         (when error [:p.atom-error {:role "alert"} error])
+         (when (or allow-overlap? (seq obstacles))
+           [:button {:type "button" :aria-label "Allow overlap" :title "Allow nearby artwork to overlap this arrow"
+                     :aria-pressed (boolean allow-overlap?) :on-click #(swap! app-state editor/toggle-arrow-overlap)}
+            (tool-icons/icon :overlap)])])
       (case panel
         :types [arrow-edit-options "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
                 #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %)]
@@ -2885,8 +2894,7 @@
                 [arrow-edit-options "Arrowhead shapes" arrowheads head head-icon #(change! :head %)]
                 [arrow-edit-options "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %)]]
         :settings [arrow-editor-settings session arrow-type fields]
-        nil)
-      (when error [:p.atom-error {:role "alert"} error])]]))
+        nil)]]))
 
 (defn selection-colour-items [document selection]
   (let [items (m/expand-selection document selection)

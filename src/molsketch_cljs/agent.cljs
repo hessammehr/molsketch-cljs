@@ -381,13 +381,13 @@
    "shape" [:id :shape :from :to :properties :style :corner-radius] "set-shape" [:id :properties :style :corner-radius]
    "brackets" [:id :shape :from :to :style]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
-   "set-arrow" [:id :properties]
+   "set-arrow" [:id :properties :allow-overlap]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
    "attach-arrow" [:id :end :atom :bond :pair :electron :fraction]
    "link-arrow" [:arrow :reactant :product :scheme]
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
-   "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
+   "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing :allow-overlap]
    "translate" [:items :delta :follow-conditions :allow-overlap :snap-angle] "rotate" [:items :center :angle :allow-overlap]
    "scale" [:items :center :factor :allow-overlap]
    "rotate-branch" [:bond :fixed :angle :allow-overlap]
@@ -761,9 +761,12 @@
                 (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
       "set-arrow" (let [_ (known-keys! properties (cons :arrow-type arrows/appearance-fields))
                         id (reference context :objects id)
+                        allow-overlap? (:allow-overlap command false)
+                        _ (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                        base document
                         document (if (contains? properties :arrow-type)
                                    (reaction-geometry/set-arrow-type
-                                    document id (choice (:arrow-type properties) arrows/arrow-types "arrow type"))
+                                    document id (choice (:arrow-type properties) arrows/arrow-types "arrow type") allow-overlap?)
                                    document)
                         object (get-in document [:objects id])
                         _ (require! (= :arrow (:kind object)) "Select an arrow to edit its appearance")
@@ -773,18 +776,21 @@
                                        (dissoc properties :arrow-type))]
                     (assoc context :document
                            (if (seq settings)
-                             (reaction-geometry/update-arrow
-                              document id (mechanism-arrows/refit-appearance
-                                           document id (arrows/edit-appearance object (drawing/style document object) settings)) true)
+                             (reaction-geometry/update-arrow-appearance
+                              document id (arrows/edit-appearance object (drawing/style document object) settings)
+                              {:clearance-base base :allow-overlap? allow-overlap?})
                              document)))
       "set-equilibrium" (let [id (reference context :objects id)
                               object (get-in document [:objects id])
+                              allow-overlap? (:allow-overlap command false)
                               settings (select-keys command [:equilibrium-ratio :shaft-spacing])]
                           (require! (= :equilibrium (:arrow-type object)) "Select an equilibrium arrow to edit its shafts")
                           (require! (seq settings) "Supply an equilibrium ratio or shaft gap")
+                          (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                           (assoc context :document
-                                 (reaction-geometry/update-arrow
-                                  document id (arrows/shaft-settings object (drawing/style document object) settings) true)))
+                                 (reaction-geometry/update-arrow-appearance
+                                  document id (arrows/shaft-settings object (drawing/style document object) settings)
+                                  {:allow-overlap? allow-overlap?})))
       "set-arrow-handle" (let [id (reference context :objects id)
                                object (get-in document [:objects id])
                                handle (:handle command)

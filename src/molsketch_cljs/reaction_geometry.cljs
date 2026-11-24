@@ -1846,6 +1846,18 @@
         rows (when (and follow? (not= arrow updated)) (condition-rows document #{id} #{}))]
     (follow-participants document (follow-step-arrow document document id updated rows) selection)))
 
+(defn- check-arrow-appearance! [document id updated allow-overlap?]
+  (when (and (not allow-overlap?) (not= updated (get-in document [:objects id])))
+    (when-let [blocked? (bend-clearance document id)]
+      (when-let [obstacles (blocked? updated true)]
+        (throw (ex-info (str "This arrow would cross " (mechanism-arrows/obstruction-description obstacles))
+                        {:feature :reaction-arrow-clearance :arrow id :obstacles obstacles}))))))
+
+(defn update-arrow-appearance [document id updated & [{:keys [allow-overlap? clearance-base]}]]
+  (let [fitted (mechanism-arrows/refit-appearance document id updated)]
+    (check-arrow-appearance! (or clearance-base document) id fitted allow-overlap?)
+    (update-arrow document id fitted true)))
+
 (defn arrow-type-options [document id]
   (let [arrow (get-in document [:objects id])
         linked (reactions/linked-step document id)
@@ -1856,7 +1868,7 @@
                   (seq (:anchors arrow)) (disj :equilibrium :retrosynthetic))]
     (conj (if (and shared-shaft? (reactions/retrosynthetic? arrow)) #{} allowed) (:arrow-type arrow :normal))))
 
-(defn set-arrow-type [document id type]
+(defn set-arrow-type [document id type & [allow-overlap?]]
   (let [arrow (get-in document [:objects id])]
     (when-not (and (= :arrow (:kind arrow)) ((arrow-type-options document id) type))
       (throw (ex-info "This arrow style is unavailable for the current attachments or reaction step" {:arrow id})))
@@ -1868,10 +1880,7 @@
             basis (if reverse? (assoc-in document [:objects id] (arrows/reverse-direction arrow)) document)
             updated (if reverse? (arrows/reverse-direction updated) updated)
             fitted (mechanism-arrows/refit-appearance basis id updated)]
-        (when-let [blocked? (bend-clearance document id)]
-          (when-let [obstacles (blocked? fitted true)]
-            (throw (ex-info (str "This arrow style would cross " (mechanism-arrows/obstruction-description obstacles))
-                            {:arrow id :obstacles obstacles}))))
+        (check-arrow-appearance! document id fitted allow-overlap?)
         ;; Keep the reactant and product roles, and measure condition clearance from the same physical path.
         (update-arrow basis id fitted true)))))
 

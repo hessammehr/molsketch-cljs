@@ -27,6 +27,27 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest linked-arrow-appearance-commands-check-new-overlaps
+  (let [arrow {:kind :arrow :from [10 0] :to [90 0]}
+        frame (shapes/from-corners :rectangle [30 -18] [60 -3])
+        document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [100 0]}}
+                        :objects {3 arrow 4 frame}
+                        :schemes {5 [{:id 6 :reactants [[1]] :products [[2]] :arrows [3]}]})
+        source {:document document :selection #{} :ids {}}
+        width {:op "set-arrow" :id 3 :properties {:line-width 10}}
+        type {:op "set-arrow" :id 3 :properties {:arrow-type "equilibrium"}}
+        equilibrium (agent/execute source type)
+        gap {:op "set-equilibrium" :id 3 :shaft-spacing 16}]
+    (doseq [[context command property expected] [[source width [:style :line-width] 10]
+                                                 [equilibrium gap [:shaft-spacing] 16]]]
+      (is (thrown-with-msg? js/Error #"would cross foreground artwork" (agent/execute context command)))
+      (is (thrown-with-msg? js/Error #"allow-overlap must be true or false"
+                            (agent/execute context (assoc command :allow-overlap 1))))
+      (let [updated (:document (agent/execute context (assoc command :allow-overlap true)))]
+        (is (= expected (get-in updated (into [:objects 3] property))))
+        (is (= frame (get-in updated [:objects 4])))
+        (is (= (:schemes document) (:schemes updated)))))))
+
 (deftest arrangement-commands-accept-an-explicit-arrow-overlap-override
   (let [context {:document ethanol :selection (m/all-items ethanol) :ids {}}]
     (doseq [command [{:op "scale" :factor 1.3} {:op "transform" :factor 1.3} {:op "reflect" :axis "y"}]]
