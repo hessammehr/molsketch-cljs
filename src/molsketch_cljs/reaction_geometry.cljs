@@ -1101,7 +1101,7 @@
 
       :else (merge result (reconnect-step document target boxes ends previous replacement)))))
 
-(defn- snapped-ends [participants origin axis gap]
+(defn- snapped-ends [participants origin axis lane-fraction gap]
   (let [normal (arrows/normal axis)
         height #(v/inner-product normal (v/displacement origin %))
         boxes (mapv #(padded-box % gap) participants)
@@ -1112,16 +1112,42 @@
                     boxes)
         low (apply max (map first spans))
         high (apply min (map second spans))
-        ;; Use a lane through both boxes when possible, or split the cross-track gap.
-        lane (if (<= low high) (max low (min 0 high)) (/ (+ low high) 2))
-        point (v/translate origin (v/scale normal lane))]
-    (mapv (fn [box end direction]
-            (or (edge-on-axis point axis box 0 end)
-                (let [nearest (juxt #(abs (- lane (height %)))
-                                    #(* direction (v/inner-product axis (v/displacement origin %))))
-                      corner (first (sort-by nearest (v/box-corners box)))]
-                  (v/translate corner (v/scale normal (- lane (height corner)))))))
-          boxes [second first] [-1 1])))
+        ;; The preferred lane can split the cross-track gap. An alternate
+        ;; lane must reach both padded molecule bounds at the same angle.
+        lane (if (<= low high)
+               (let [centre (max low (min 0 high))
+                     limit (if (neg? lane-fraction) low high)]
+                 (+ centre (* (abs lane-fraction) (- limit centre))))
+               (when (zero? lane-fraction) (/ (+ low high) 2)))]
+    (when lane
+      (let [point (v/translate origin (v/scale normal lane))]
+        (mapv (fn [box end direction]
+                (or (edge-on-axis point axis box 0 end)
+                    (let [nearest (juxt #(abs (- lane (height %)))
+                                        #(* direction (v/inner-product axis (v/displacement origin %))))
+                          corner (first (sort-by nearest (v/box-corners box)))]
+                      (v/translate corner (v/scale normal (- lane (height corner)))))))
+              boxes [second first] [-1 1])))))
+
+(defn- fit-snapped-reaction-arrow [document boxes arrow source product]
+  (let [participants (mapv boxes [source product])
+        [from to] (mapv v/box-center participants)
+        axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
+        origin (curves/interpolate from to 0.5)
+        attempt (fn [fraction]
+                  (when-let [ends (fit-ends document arrow axis #(snapped-ends participants origin axis fraction %))]
+                    (check-arrow-fit document boxes source product (fit-arrow arrow ends))))
+        preferred (when (not= from to) (attempt 0))]
+    (assoc (if (:arrow preferred)
+             preferred
+             (or (when preferred
+                   (some (fn [fraction]
+                           (let [alternate (attempt fraction)]
+                             (when (:arrow alternate) alternate)))
+                         [-0.33 0.33 -0.67 0.67 -1 1]))
+                 preferred
+                 (check-arrow-fit document boxes source product nil)))
+           :angle-snap? true)))
 
 (defn fit-open-reaction-arrow [document boxes arrow source product snap-angle?]
   (let [[from to :as points] (participant-endpoints boxes arrow [source product])
@@ -1138,8 +1164,7 @@
       (arrow-between document boxes source product arrow points))))
 
 (defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle?]
-  (let [offset (first offsets)
-        participants (mapv boxes [source product])]
+  (let [offset (first offsets)]
     (cond
       (not (and source product))
       (fit-open-reaction-arrow document boxes arrow source product snap-angle?)
@@ -1148,19 +1173,13 @@
       (let [updated (m/transform-object arrow #(v/translate % offset))]
         (check-arrow-fit document boxes source product updated))
 
-      (not-every? some? participants) nil
+      (not (and (boxes source) (boxes product))) nil
 
       (not snap-angle?)
-      (arrow-between document boxes source product arrow (mapv v/box-center participants))
+      (arrow-between document boxes source product arrow (mapv (comp v/box-center boxes) [source product]))
 
       :else
-      (let [[from to] (mapv v/box-center participants)
-            axis (v/normalize (arrows/snap-direction (v/displacement from to)) 1)
-            origin (curves/interpolate from to 0.5)
-            ends (when (not= from to)
-                   (fit-ends document arrow axis #(snapped-ends participants origin axis %)))]
-        (assoc (check-arrow-fit document boxes source product (when ends (fit-arrow arrow ends)))
-               :angle-snap? true)))))
+      (fit-snapped-reaction-arrow document boxes arrow source product))))
 
 (defn reflow-participants [before document selection & [snap-angle?]]
   (let [steps (for [[scheme steps] (:schemes before)

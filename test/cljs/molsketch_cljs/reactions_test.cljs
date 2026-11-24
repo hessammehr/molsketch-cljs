@@ -422,6 +422,29 @@
       (let [next (arrange/translate restored move [0 -10])]
         (is (not= (get-in restored [:objects 7 :to]) (get-in next [:objects 7 :to])))))))
 
+(deftest a-blocked-snapped-arrow-keeps-its-last-pose-and-link
+  (let [barrier (assoc (shapes/from-corners :rectangle [112 102] [120 155]) :filled? true)
+        arrow {:kind :arrow :from [44 80] :to [143 80]}
+        before (-> m/blank
+                   (assoc :nodes {1 {:pos [23 80]} 2 {:pos [37 80]}
+                                  3 {:pos [150 80]} 4 {:pos [164 80]}}
+                          :objects {7 arrow 8 barrier})
+                   (connected 5 [[1 2] [3 4]]))
+        [document] (reactions/save-scheme before nil
+                     [{:reactants [[1 2]] :products [[3 4]] :arrows [7] :follow-participants? true}])
+        selection #{[:nodes 3] [:nodes 4]}
+        options {:snap-reaction-angle? true}
+        clear (arrange/translation (update document :objects dissoc 8) selection [0 70] options)
+        blocked (arrange/translation document selection [0 70] options)
+        moved (:document blocked)]
+    (is (:angle-snap? clear))
+    (is (not= arrow (get-in clear [:document :objects 7])))
+    (is (:covered-arrow? blocked))
+    (is (= arrow (get-in moved [:objects 7])))
+    (is (= (:schemes document) (:schemes moved)))
+    (is (= [150 150] (get-in moved [:nodes 3 :pos])))
+    (is (= barrier (get-in moved [:objects 8])))))
+
 (deftest native-resaves-preserve-live-reaction-linkage
   (async done
     (let [file "test/fixtures/native/follow-reaction-molecules"

@@ -385,7 +385,7 @@
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing]
-   "translate" [:items :delta :follow-conditions :allow-overlap] "rotate" [:items :center :angle :allow-overlap]
+   "translate" [:items :delta :follow-conditions :allow-overlap :snap-angle] "rotate" [:items :center :angle :allow-overlap]
    "scale" [:items :center :factor :allow-overlap]
    "rotate-branch" [:bond :fixed :angle :allow-overlap]
    "reflect-branch" [:bond :fixed :allow-overlap]
@@ -840,10 +840,13 @@
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)
                         allow-overlap? (:allow-overlap command false)
+                        snap? (:snap-angle command false)
                         _ (require! (boolean? follow?) "follow-conditions must be true or false")
                         _ (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                        _ (require! (boolean? snap?) "snap-angle must be true or false")
                         selection (cond->> selection follow? (reaction-geometry/with-conditions document))]
-                    (update context :document arrange/translate selection delta {:allow-overlap? allow-overlap?}))
+                    (update context :document arrange/translate selection delta
+                            {:allow-overlap? allow-overlap? :snap-reaction-angle? snap?}))
       "rotate" (let [selection (targets context command)
                      origin (some-> (:center command) point)
                      angle (finite-number (:angle command) "Angle")

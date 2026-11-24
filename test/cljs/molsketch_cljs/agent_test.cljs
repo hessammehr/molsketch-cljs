@@ -672,7 +672,10 @@
                        :objects {7 {:kind :arrow :from [52 80] :to [127 80]}})
         step {:reactants [1] :products [3] :arrows [7] :follow-participants true}
         linked (agent/execute {:document document :selection #{}} {:op "reaction" :steps [step]})
-        moved (:document (agent/execute linked {:op "translate" :items [["nodes" 3] ["nodes" 4]] :delta [0 -28]}))
+        move {:op "translate" :items [["nodes" 3] ["nodes" 4]] :delta [0 -28]}
+        moved (:document (agent/execute linked move))
+        snapped (:document (agent/execute linked (assoc move :snap-angle true)))
+        {:keys [from to]} (get-in snapped [:objects 7])
         first-step (first (mapcat val (:schemes moved)))]
     (doseq [role [:above :below]]
       (is (thrown-with-msg? js/Error #"cannot also be its condition"
@@ -682,6 +685,10 @@
     (is (= [[1 2]] (:reactants first-step)))
     (is (= [[3 4]] (:products first-step)))
     (is (= [135 52] (get-in moved [:nodes 3 :pos])))
+    (is (= (:nodes moved) (:nodes snapped)))
+    (is (< (abs (- (v/angle (v/displacement from to)) 15)) 1e-8))
+    (is (thrown-with-msg? js/Error #"snap-angle must be true or false"
+          (agent/execute linked (assoc move :snap-angle "yes"))))
     (is (< (second (get-in moved [:objects 7 :to])) (second (get-in moved [:objects 7 :from])) 80))))
 
 (deftest headless-steps-can-follow-multiple-participants-and-a-separator

@@ -10968,6 +10968,118 @@ test("snap both reaction arrows while dragging their shared molecule and release
   assert.equal(buffer.toString().trim(), "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1");
 });
 
+test("keep a snapped arrow following its molecule when a frame blocks the centre lane", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const shaft = 'path[fill="none"][stroke-width]:not([data-shape])';
+  const arrows = canvas.locator(shaft);
+  const frame = canvas.locator("[data-shape]");
+  const status = page.getByRole("status");
+  const pathData = () => arrows.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const from = [520, 290], to = [580, 423];
+  for (const [ring, x] of [["Benzene", 190], ["Ring", from[0]], ["5-ring", 850]]) {
+    await tool(ring);
+    await click(x, from[1]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([190, 290], from);
+  await drag(from, [850, 290]);
+  await tool("Text");
+  await click(355, 290);
+  const condition = page.getByRole("textbox", { name: "Reaction condition" });
+  await condition.fill("H2O");
+  await condition.press("Enter");
+  const caption = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  await caption.waitFor();
+
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tools.getByRole("button", { name: "Rectangle", exact: true }).click();
+  await drag([250, 318], [264, 327]);
+  await frame.waitFor();
+  const outline = await frame.getAttribute("d");
+  await tool("Select");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "clear-snapped-reaction-start", "svg");
+  }
+  const original = await pathData();
+  assert.equal(original.length, 2);
+  const bonds = await lineGeometry(canvas);
+  const captionY = () => caption.getAttribute("y").then(Number);
+  const originalCaption = await captionY();
+  async function move() {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to), { steps: 6 });
+  }
+  const pose = () => arrows.first().evaluate(path => {
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    return [a.x, a.y, b.x, b.y];
+  });
+  const waitForAngle = value => page.waitForFunction(({ shaft, value }) => {
+    const path = document.querySelector(`svg.canvas ${shaft}`);
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    return Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI - value) < 0.02;
+  }, { shaft, value });
+  await move();
+  await waitForAngle(15);
+  await status.getByText("Reaction arrows snap to 15° · ⌘/Ctrl frees the angle", { exact: true }).waitFor();
+  const [x1, y1, x2, y2] = await pose();
+  const box = await frame.evaluate(shape => {
+    const { x, y, width, height } = shape.getBBox();
+    return { x, y, right: x + width, bottom: y + height };
+  });
+  const height = x => y1 + (x - x1) * (y2 - y1) / (x2 - x1);
+  assert.ok(Math.max(height(box.x), height(box.right)) < box.y ||
+            Math.min(height(box.x), height(box.right)) > box.bottom);
+  const routed = await pathData();
+  const movedBonds = await lineGeometry(canvas);
+  const delta = [to[0] - from[0], to[1] - from[1]];
+  movedBonds.forEach((line, index) => line.forEach((value, axis) => {
+    const expected = index >= 9 && index < 15 ? delta[axis % 2] / 2.5 : 0;
+    near(value - bonds[index][axis], expected, 0.00005);
+  }));
+  const routedCaption = await captionY();
+  assert.notEqual(routedCaption, originalCaption);
+  const freeAngle = Math.atan2(to[1] - from[1], to[0] - 190) * 180 / Math.PI;
+  await page.keyboard.down("Control");
+  await waitForAngle(freeAngle);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await page.keyboard.up("Control");
+  await waitForAngle(15);
+  assert.deepEqual(await pathData(), routed);
+  await screenshot(page, "clear-snapped-reaction-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForAngle(0);
+  assert.deepEqual(await pathData(), original);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  near(await captionY(), originalCaption, 0.0001);
+  await move();
+  await waitForAngle(15);
+  await page.mouse.up();
+  assert.deepEqual(await pathData(), routed);
+  assert.equal(await frame.getAttribute("d"), outline);
+  await canvas.press("ControlOrMeta+z");
+  await waitForAngle(0);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForAngle(15);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await screenshot(page, "clear-snapped-reaction.png");
+
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  const save = format => saveChainFixture(page, tools, "clear-snapped-reaction", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByText("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await waitForAngle(15);
+    near(await captionY(), routedCaption, 0.012);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("preview the selected curved arrow in clear space and leave attachment targets available", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const guide = page.locator("svg.arrow-placement-preview");
@@ -33695,8 +33807,17 @@ test("link a reaction through an SVG opening and show a painted obstruction", as
   await page.mouse.move(...grip);
   await page.mouse.down();
   await page.mouse.move(grip[0], grip[1] + 32, { steps: 6 });
-  await status.getByText("Foreground artwork blocks the linked arrow · ⌘/Ctrl frees the arrow angle", { exact: true }).waitFor();
-  assert.equal(await shafts.nth(1).getAttribute("d"), originalShaft);
+  await status.getByText("Reaction arrows snap to 15° · ⌘/Ctrl frees the angle", { exact: true }).waitFor();
+  const movedShaft = shafts.nth(1);
+  assert.notEqual(await movedShaft.getAttribute("d"), originalShaft);
+  const y = await movedShaft.evaluate(path => {
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    if (Math.abs(a.y - b.y) > 0.001) return NaN;
+    return a.matrixTransform(path.getScreenCTM()).y;
+  });
+  const box = await panel.boundingBox();
+  assert.ok(y < box.y || (box.y + 0.3 * box.height < y && y < box.y + 0.7 * box.height) ||
+            y > box.y + box.height, "The horizontal shaft leaves both painted bars clear");
   assert.notDeepEqual((await lineGeometry(canvas)).slice(12), rings.slice(12));
   await page.mouse.up();
   await canvas.press("ControlOrMeta+z");
