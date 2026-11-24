@@ -115,22 +115,24 @@
       blocked? (assoc :blocked? true)
       (seq artwork) (assoc :obstructing-artwork artwork))))
 
-(defn- automatic-placement [{:keys [unit direction] :as plan}]
-  (first (remove :blocked?
-                 (for [extra [0 2 4]
-                       turn [0 30 -30 60 -60 90 -90 120 -120 150 -150 180]]
-                   (check-placement plan
-                                    (geometry plan (v/rotate-degrees direction turn) 0 (* extra unit)))))))
+(defn- automatic-placement [{:keys [unit direction] :as plan} snap?]
+  (let [direction (if snap? (v/normalize (arrows/snap-direction direction) 1) direction)
+        increment (if snap? 15 30)
+        turns (concat [0] (mapcat (fn [turn] [turn (- turn)]) (range increment 180 increment)) [180])]
+    (first (remove :blocked?
+                   (for [extra [0 2 4]
+                         turn turns]
+                     (check-placement plan
+                                      (geometry plan (v/rotate-degrees direction turn) 0 (* extra unit))))))))
 
 (defn preview
   ([plan point snap?] (preview plan point snap? false))
   ([{:keys [fragment center box] :as plan} point snap? allow-overlap?]
-   (let [[x y :as raw] (when point (v/displacement center point))
+   (let [raw (when point (v/displacement center point))
          length (if raw (v/len raw) 0)
          placement (if (< length 1e-8)
-                     (automatic-placement plan)
-                     (let [angle (* (/ js/Math.PI 6) (js/Math.round (/ (js/Math.atan2 y x) (/ js/Math.PI 6))))
-                           axis (if snap? [(js/Math.cos angle) (js/Math.sin angle)] (v/normalize raw 1))
+                     (automatic-placement plan snap?)
+                     (let [axis (v/normalize (if snap? (arrows/snap-direction raw) raw) 1)
                            candidate (geometry plan axis length 0)]
                        (if allow-overlap? candidate (check-placement plan candidate))))]
      (when-let [{:keys [offset arrow]} placement]

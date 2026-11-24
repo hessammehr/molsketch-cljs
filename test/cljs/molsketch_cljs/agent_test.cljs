@@ -922,7 +922,16 @@
     (is (= #{[:nodes a] [:nodes b] (ids "bond")} selection))
     (is (< (first from) (first to) 60))
     (is (thrown-with-msg? js/Error #"clear position"
-          (agent/execute context (assoc operation :at [157 90]))))))
+          (agent/execute context (assoc operation :at [157 90]))))
+    (let [angled (assoc operation :at [0 66])
+          direction (fn [command]
+                      (let [{:keys [document ids]} (agent/execute context command)
+                            {:keys [from to]} (get-in document (ids "first"))]
+                        (v/angle (v/displacement from to))))]
+      (is (< (abs (- (direction angled) (v/angle [67 24]))) 1e-8))
+      (is (< (abs (+ 15 (direction (assoc angled :snap-angle true)))) 1e-8))
+      (is (thrown-with-msg? js/Error #"snap-angle must be true or false"
+            (agent/execute context (assoc angled :snap-angle 15)))))))
 
 (deftest command-comparison-frames-follow-edits-and-reaction-metadata
   (let [before (-> ethanol

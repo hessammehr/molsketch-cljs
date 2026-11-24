@@ -441,19 +441,21 @@
   (-> state (assoc :selection #{[:objects id]} :hover nil) begin-reaction
       (update :reaction-edit reaction-edit/choose-role :atom-map)))
 
-(declare reaction-target)
+(declare movement reaction-target)
 
-(defn preview-extension [state point modifiers]
-  (let [{:keys [base target preview operation] :as plan} (:reaction-extension state)
+(defn preview-extension [state point {:keys [alt align shift] :as modifiers}]
+  (let [{:keys [base center target preview operation] :as plan} (:reaction-extension state)
+        snap? (not (or alt align))
         edit (if (= :unlink-participant operation) reaction-geometry/unlink-participant reaction-geometry/insert-intermediate)
         preview (if-not target
-                  (extension/preview plan point (:shift modifiers) (:alt modifiers))
+                  (let [aim (if (and point shift) (v/translate center (movement center point modifiers)) point)]
+                    (extension/preview plan aim snap? alt))
                   (when-let [molecule (some->> (when point (reaction-target base point (get-in state [:view :zoom])))
                                                (reaction-geometry/participant base))]
                     (if (= molecule (:molecule preview)) preview
                       (assoc (edit base target molecule) :molecule molecule))))]
     (-> state (assoc :cursor point)
-        (update :reaction-extension assoc :point point :error nil :preview preview))))
+        (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?))))
 
 (defn- prepare-extension [state selection side]
   (try
@@ -491,7 +493,7 @@
 (defn extension-ready? [{:keys [target preview error]}]
   (and (not error) (if target (:document preview) (extension/placeable? preview))))
 
-(defn extension-status [{:keys [target side preview error operation]}]
+(defn extension-status [{:keys [target side preview error operation snap-angle?]}]
   (or error (:error preview)
       (cond
         (= :unlink-participant operation)
@@ -504,7 +506,8 @@
                  "Point at a molecule to preview the two steps · Esc cancels")
         (seq (:obstructing-artwork preview)) "Foreground artwork blocks the new molecule or arrow · Alt places freely"
         (:blocked? preview) "Leave room for the molecule and arrow · Alt places freely"
-        preview (str "Click or press Enter to place the " (name side) " · Shift snaps the arrow · Esc cancels")
+        preview (str "Click or press Enter to place the " (name side)
+                     (if snap-angle? " · 15° stops · ⌘/Ctrl frees the angle" " · Free angle") " · Esc cancels")
         :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
 
 (defn place-extension [state]

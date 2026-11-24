@@ -395,7 +395,7 @@
    "transform" [:items :at :angle :factor :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "reverse-reaction" [:scheme] "map-reaction" [:scheme :step]
-   "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap]
+   "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap :snap-angle]
    "insert-intermediate" [:id :arrow :atom]
    "unlink-reaction-participant" [:arrow :atom]
    "repeat-unit" [:items :shape :label :connectivity]
@@ -911,11 +911,13 @@
       "extend-reaction" (let [side (when (contains? command :side)
                                     (choice (:side command) #{:precursor :product} "extension side"))
                               overlap? (:allow-overlap command false)
+                              snap? (:snap-angle command false)
                               _ (require! (boolean? overlap?) "allow-overlap must be true or false")
+                              _ (require! (boolean? snap?) "snap-angle must be true or false")
                               plan (reaction-extension/prepare document (targets context command) side)
                               position (when (contains? command :at) (point (:at command)))
                               {:keys [document selection scheme arrow copy bonds]}
-                              (reaction-extension/place plan (reaction-extension/preview plan position false overlap?))]
+                              (reaction-extension/place plan (reaction-extension/preview plan position snap? overlap?))]
                           (-> context (assoc :document document :selection selection)
                               (bind-id id :schemes scheme)
                               (bind-id (:arrow command) :objects arrow)

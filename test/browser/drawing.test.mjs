@@ -39138,6 +39138,17 @@ test("extend a linked reaction through the clear opening in foreground artwork",
   const obstruction = canvas.locator("[data-extension-artwork]");
   const save = format => saveChainFixture(page, tools, "extension-through-artwork", format);
   const artwork = canvas.locator("[data-svg-artwork]");
+  const previewShaft = '[data-reaction-placement="ready"] path[fill="none"][stroke-width]';
+  const shaftAngle = path => {
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+  };
+  const waitForAngle = degrees => page.waitForFunction(({ selector, degrees }) => {
+    const path = document.querySelector(selector);
+    if (!path) return false;
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    return Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI - degrees) < 0.01;
+  }, { selector: previewShaft, degrees });
   async function drop(source, at, count) {
     const [clientX, clientY] = await point(at);
     const transfer = await page.evaluateHandle(source => {
@@ -39173,15 +39184,32 @@ test("extend a linked reaction through the clear opening in foreground artwork",
   await drop(frame, [470, 315], 1);
   await drop(patch, [310, 246], 2);
   await start();
-  await page.mouse.move(...await point([445, 113]));
+  const aim = [445, 113];
+  const freeAngle = Math.atan2(aim[1] - 400, aim[0] - 310) * 180 / Math.PI;
+  await page.mouse.move(...await point(aim));
   await ready.waitFor();
+  await waitForAngle(-60);
+  await status.getByText(/15° stops/).waitFor();
   assert.equal(await obstruction.count(), 0);
+  await page.keyboard.down("Control");
+  await waitForAngle(freeAngle);
+  await status.getByText(/Free angle/).waitFor();
+  await page.keyboard.up("Control");
+  await waitForAngle(-60);
+  await page.keyboard.down("Shift");
+  await blocked.waitFor();
+  await obstruction.waitFor();
+  await page.keyboard.up("Shift");
+  await waitForAngle(-60);
   await page.mouse.move(...await point([310, 113]));
   await blocked.waitFor();
   await obstruction.waitFor();
   assert.equal(await obstruction.count(), 1);
   await status.getByText(/Foreground artwork blocks/).waitFor();
   await screenshot(page, "reaction-extension-obstruction.png");
+  await page.keyboard.down("Control");
+  await blocked.waitFor();
+  await page.keyboard.up("Control");
   await page.keyboard.down("Alt");
   await ready.waitFor();
   await obstruction.waitFor({ state: "detached" });
@@ -39197,10 +39225,21 @@ test("extend a linked reaction through the clear opening in foreground artwork",
   await page.mouse.move(...await point([310, 113]));
   await ready.waitFor();
   await screenshot(page, "reaction-extension-clear-opening.png");
-  await page.mouse.click(...await point([310, 113]));
+  await page.mouse.move(...await point(aim));
+  await waitForAngle(-60);
+  await page.mouse.click(...await point(aim));
   await extension.waitFor({ state: "detached" });
   await countBonds(18);
   const after = await lineGeometry(canvas);
+  const placedShafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape])');
+  const checkAngles = async () => {
+    const angles = await Promise.all((await placedShafts.all()).map(shaft => shaft.evaluate(shaftAngle)));
+    assert.equal(angles.length, 2);
+    angles.sort((a, b) => a - b);
+    near(angles[0], -60, 0.01);
+    near(angles[1], 0, 0.01);
+  };
+  await checkAngles();
   assert.deepEqual(after.slice(0, before.length), before);
   await canvas.press("Control+z");
   await countBonds(12);
@@ -39222,6 +39261,7 @@ test("extend a linked reaction through the clear opening in foreground artwork",
     await tools.locator("input[type=file]").setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(18);
+    await checkAngles();
     if (source.name.endsWith(".svg")) assert.equal(await artwork.count(), 2);
     assert.equal((await save("smiles")).buffer.toString(), chemistry);
   }

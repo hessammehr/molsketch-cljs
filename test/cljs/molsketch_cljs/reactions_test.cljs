@@ -1819,8 +1819,9 @@
         original (assoc (editor/create document) :selection #{[:objects 10]})
         armed (editor/begin-extension original)
         pointer [215 135]
-        preview (editor/pointer-move armed pointer {:shift true})
-        placed (editor/pointer-down preview pointer {:shift true})
+        axis-locked (editor/pointer-move armed pointer {:shift true})
+        preview (editor/refresh-modifiers axis-locked {})
+        placed (editor/pointer-down preview pointer {})
         drawing (editor/document placed)
         previous (mapv reactions/normalize-step (get-in document [:schemes 16]))
         steps (get-in drawing [:schemes 16])
@@ -1828,6 +1829,8 @@
         [a b] (first products)
         updated (editor/commit placed (assoc-in drawing [:nodes a :elem] :Se))
         edited (editor/document updated)]
+    (is (get-in axis-locked [:reaction-extension :preview :blocked?]))
+    (is (editor/extension-ready? (:reaction-extension preview)))
     (is (= [[4 5]] reactants))
     (is (= [[4 a] [5 b]] auto-map))
     (is (= previous (pop steps)))
@@ -1902,6 +1905,18 @@
     (is (not (extension/placeable? blocked)))
     (is (= first-preview (extension/preview (plan occupied) aim false true)))
     (is (= first-preview (extension/preview (plan (assoc-in occupied [:objects 5 :layer] -1)) aim false)))))
+
+(deftest automatic-extension-checks-the-next-fifteen-degree-stop
+  (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}})
+                   (m/connect 1 2))
+        patch (assoc (shapes/from-corners :rectangle [42 -1] [44 1]) :filled? true)
+        base (assoc-in source [:objects 4] patch)
+        plan (extension/prepare base #{[:nodes 1]})
+        snapped (extension/preview plan nil true)
+        {:keys [from to]} (:arrow snapped)]
+    (is (:blocked? (extension/preview plan [100 0] true)))
+    (is (extension/placeable? snapped))
+    (is (< (abs (- 15 (v/angle (v/displacement from to)))) 1e-8))))
 
 (defn native-steps [tree]
   (filter #(= 0x800e (:tag %)) (source/objects tree)))
