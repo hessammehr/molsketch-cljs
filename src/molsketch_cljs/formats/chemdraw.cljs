@@ -1549,6 +1549,10 @@
     (some :reaction-center-explicit? (abbreviations/chemical-bonds document))
     (conj "ChemDraw retains the reacting-centre type without the separate MDL centre bit.")))
 
+(defn curve-warnings [document]
+  (when (some #(= :hatched (:fill-effect %)) (vals (:objects document)))
+    ["ChemDraw 18 can save hatched curves as outlines. Use SVG to retain the hatch appearance."]))
+
 (defn export-warnings [document]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
@@ -1559,7 +1563,8 @@
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (cdx-caption-warnings document tree) (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
-                         (mol-annotation-warnings document) (labels/warnings document) (drawing/artwork-placeholder-notice document)))
+                         (mol-annotation-warnings document) (labels/warnings document) (curve-warnings document)
+                         (drawing/artwork-placeholder-notice document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))

@@ -333,7 +333,7 @@
     (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
-                         (chemdraw/mol-annotation-warnings document) (labels/warnings document)
+                         (chemdraw/mol-annotation-warnings document) (labels/warnings document) (chemdraw/curve-warnings document)
                          (drawing/artwork-placeholder-notice document)))
       (some #(re-find #"[−₋⁻]" (:text % "")) (vals converted))
       (conj "CDXML uses an en dash for Unicode minus signs in converted captions.")

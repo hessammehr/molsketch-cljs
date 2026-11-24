@@ -9099,7 +9099,10 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   const chemistry = await lineGeometry(canvas);
   const originalFills = await fills();
   assert.equal(originalFills[3], "pattern");
-  for (const id of [2, 4]) assert.match(originalFills[id], /^#[0-9a-f]{6}$/i);
+  for (const id of [2, 4]) assert.equal(originalFills[id], "none");
+  const shadeBands = canvas.locator("[data-curve-shade] g[clip-path] path");
+  assert.equal(await shadeBands.count(), 64);
+  assert.equal(await shadeBands.nth(31).getAttribute("fill"), "#ffffff");
   await canvas.locator("pattern").waitFor({ state: "attached" });
   const original = await hatch.getAttribute("d");
   const [x, y] = await centre();
@@ -9118,6 +9121,23 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   assert.deepEqual(await fills(), originalFills);
   assert.equal(await hatch.getAttribute("d"), moved);
 
+  const shaded = canvas.locator('[data-shape="2"]');
+  const shadePath = await shaded.getAttribute("d");
+  const shadeTransform = await shadeBands.nth(31).getAttribute("transform");
+  const [sx, sy] = await shaded.evaluate(path => {
+    const box = path.getBBox();
+    const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 18, sy + 27, { steps: 4 });
+  await page.mouse.up();
+  assert.notEqual(await shaded.getAttribute("d"), shadePath);
+  assert.notEqual(await shadeBands.nth(31).getAttribute("transform"), shadeTransform);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(path => document.querySelector('[data-shape="2"]')?.getAttribute("d") === path, shadePath);
+  assert.equal(await shadeBands.nth(31).getAttribute("transform"), shadeTransform);
   await screenshot(page, "closed-curve-fills.png");
   const editedBounds = await hatch.evaluate(path => {
     const { x, y, width, height } = path.getBBox();
@@ -9127,7 +9147,9 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   for (const format of ["svg", "emf", "cdx", "cdxml"]) {
     const source = await saveChainFixture(page, tools, "edited-closed-curve-fills", format);
     if (format === "svg" || format === "emf") {
-      await status.getByText(/approximate.*shaded and hatched/i).waitFor();
+      await status.getByText(/approximate.*hatched/i).waitFor();
+    } else {
+      await status.getByText(/ChemDraw 18 can save hatched curves as outlines/i).waitFor();
     }
     if (format === "svg") {
       assert.match(source.buffer.toString(), /<pattern\b/);
@@ -9143,6 +9165,7 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   for (const source of saved) {
     await open(source);
     assert.deepEqual(await fills(), originalFills);
+    assert.equal(await shadeBands.count(), 64);
     assert.deepEqual(await lineGeometry(canvas), chemistry);
     const actualBounds = await hatch.evaluate(path => {
       const { x, y, width, height } = path.getBBox();

@@ -259,6 +259,29 @@
       (is (seq (drawing/artwork-warnings doubled)))
       (is (str/includes? (cdxml/write doubled) "CurveType=\"513\"")))))
 
+(deftest shaded-curves-follow-the-native-highlight-contours
+  (let [source "test/fixtures/native/shaded-closed-curve"
+        document (cdxml/read (fs/readFileSync (str source ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str source ".svg") "utf8"))
+        native-bands (array-seq (.getElementsByTagName (.item (.getElementsByTagName native "g") 0) "path"))
+        [_ _ _ [_ _ & bands] [_ outline]] (drawing/object document 10)
+        object (get-in document [:objects 10])
+        vertices (curves/bounds-points (shapes/path object (drawing/style document object)))]
+    (is (= 32 (count bands) (count native-bands)))
+    (is (= 0.05 (:stroke-width outline)))
+    (is (= "none" (:fill outline)))
+    (doseq [[[tag attrs] expected] (map vector bands native-bands)]
+      (let [[scale _ _ _ x y] (map js/parseFloat (re-seq #"[\d.\-]+" (:transform attrs)))
+            painted (map #(v/translate (v/scale % scale) [x y]) vertices)
+            native-points (partition 2 (map #(* 0.05 (js/parseFloat %))
+                                            (re-seq #"[\d.\-]+" (.getAttribute expected "d"))))]
+        (is (= :path tag))
+        (is (= (.getAttribute expected "fill") (:fill attrs)))
+        ;; ChemDraw flattens the shaded silhouettes. Compare their bounds with the cubic curves.
+        (is (every? #(< (abs %) 0.02)
+                    (map - (v/points-box painted) (v/points-box native-points))))))
+    (is (empty? (drawing/artwork-warnings document)))))
+
 (deftest native-curve-fills-survive-shape-edits
   (let [input (fs/readFileSync "test/fixtures/transfer/closed-curve-fills.cdxml" "utf8")
         document (cdxml/read input)
@@ -271,6 +294,8 @@
     (is (= input (cdxml/write document)))
     (is (= [nil [4 0] [3 0]] (mapv (partial fill-fields document) [2 3 4])))
     (is (empty? (:warnings document)))
+    (doseq [warnings [chemdraw/export-warnings cdxml/export-warnings]]
+      (is (some #(str/includes? % "hatched curves as outlines") (warnings document))))
     (doseq [restored (reopens edited)]
       (is (= 1 (count (drawing/artwork-warnings restored))))
       (is (= [nil [4 0] [3 0]] (mapv (partial fill-fields restored) [2 3 4])))

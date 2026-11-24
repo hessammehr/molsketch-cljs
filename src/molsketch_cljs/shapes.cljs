@@ -16,7 +16,7 @@
 (defn stroke-width [shape style]
   (cond
     (:bold? shape) (:bold-width style)
-    (and (:filled? shape) (nil? (:fill-effect shape))) 0.05
+    (and (:filled? shape) (not= :hatched (:fill-effect shape))) 0.05
     :else (:line-width style)))
 
 (defn with-appearance [shape flags]
@@ -79,14 +79,33 @@
 (defn artwork [object {:keys [color hash-spacing] :as style}]
   [:path (cond-> {:d (str (curves/data (path object style)) " Z")
                   :fill (if (:filled? object)
-                          (case (:fill-effect object)
-                            :shaded (tint color 0.22)
-                            :hatched (tint color 0.06)
-                            color)
+                          (if (= :hatched (:fill-effect object)) (tint color 0.06) color)
                           "none")
                   :stroke color
                   :stroke-width (stroke-width object style)}
            (:dashed? object) (assoc :stroke-dasharray (str hash-spacing " " hash-spacing)))])
+
+(defn- shade-colour [^js rgb fraction]
+  (let [weight (* (- 1 fraction) (- 1 fraction))
+        channel #(js/Math.floor (* (/ 65535 256) (+ (* weight (/ % 255)) (- 1 weight))))]
+    (.toHex (colour/colord #js {:r (channel (.-r rgb)) :g (channel (.-g rgb)) :b (channel (.-b rgb))}))))
+
+(defn shade [object style [tag {:keys [d stroke] :as attrs}] id]
+  (let [[left top right bottom] (v/points-box (curves/bounds-points (path object style)))
+        ;; Measured ChemDraw 18 highlight position, relative to the outline bounds.
+        [x y] (curves/interpolate [left top] [right bottom] 0.228854)
+        rgb (.toRgb (colour/colord stroke))]
+    [:g {:data-curve-shade true}
+     [:defs [:clipPath {:id id} [:path {:d d}]]]
+     (into [:g {:clip-path (str "url(#" id ")")}]
+           (for [band (range 32)
+                 :let [fraction (/ band 32)
+                       inset (* fraction (/ 11 12))
+                       scale (- 1 inset)]]
+             ^{:key band}
+             [:path {:d d :fill (shade-colour rgb fraction) :stroke "none"
+                     :transform (str "matrix(" scale " 0 0 " scale " " (* inset x) " " (* inset y) ")")}]))
+     [tag (assoc attrs :fill "none")]]))
 
 (defn hatch [object style [tag {:keys [d fill stroke] :as attrs}] id]
   (let [[left top right bottom] (v/points-box (curves/bounds-points (path object style)))
