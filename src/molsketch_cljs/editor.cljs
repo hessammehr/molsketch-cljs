@@ -875,8 +875,9 @@
         (.set label-pick-cache document boxes)
         boxes)))
 
-(defn- atom-centre-hits [document point radius pick?]
-  (for [[id {:keys [pos]}] (:nodes document)
+(defn- atom-centre-hits [document [x y :as point] radius pick?]
+  (for [[id {[a b :as pos] :pos}] (:nodes document)
+        :when (and (< (abs (- x a)) radius) (< (abs (- y b)) radius))
         :let [distance (v/distance point pos)]
         :when (and (< distance radius)
                    (or (not pick?) (< distance (atom-pick-radius document id pos radius))))]

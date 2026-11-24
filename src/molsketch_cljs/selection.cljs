@@ -122,8 +122,17 @@
         (map (fn [[id distance]] [distance id]))
         sort)))
 
+(defonce ^:private object-box-cache (js/WeakMap.))
+
 (defn object-box [document id]
-  (drawing/bounds document [] [id]))
+  (let [boxes (or (.get object-box-cache document)
+                  (let [boxes (js/Map.)]
+                    (.set object-box-cache document boxes)
+                    boxes))]
+    (or (.get boxes id)
+        (let [box (drawing/bounds document [] [id])]
+          (.set boxes id box)
+          box))))
 
 (defn painted-svg-outline [object]
   (when (= :svg-artwork (:kind object))
