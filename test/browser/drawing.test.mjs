@@ -8980,6 +8980,100 @@ test("open different versions of a route without refitting the saved arrow", asy
   assert.deepEqual(await geometry(), shiftedOnBlank);
 });
 
+test("copy native geometry only with its complete basis and preserve it on paste", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByText("File", { exact: true });
+  const status = page.getByRole("status");
+  const caption = canvas.getByText("Ethanol", { exact: true });
+  const parse = text => new DOMParser().parseFromString(text, "application/xml");
+  const elements = (xml, tag) => [...xml.getElementsByTagName(tag)];
+  const id = node => node.getAttribute("id");
+  const bases = node => node.getAttribute("BasisObjects").split(/\s+/);
+  const omission = /omitted because their basis objects or display are missing/i;
+  async function open(source, bonds) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(bonds);
+  }
+  async function copy() {
+    await file.click();
+    await tools.getByRole("button", { name: "Copy for ChemDraw", exact: true }).click();
+    await status.getByText(/CDXML copied/).waitFor();
+    return page.evaluate(() => navigator.clipboard.readText());
+  }
+  const save = format => saveChainFixture(page, tools, "native-geometry-and-name", format);
+  function completeCopies(xml, copies) {
+    const geometries = elements(xml, "geometry"), constraints = elements(xml, "constraint");
+    const properties = elements(xml, "chemicalproperty");
+    assert.equal(geometries.length, copies * 2);
+    assert.equal(constraints.length, copies * 2);
+    assert.equal(properties.length, copies);
+    for (const property of properties) {
+      const fragment = elements(xml, "fragment").find(node => id(node) === bases(property)[0]);
+      const [left, middle, oxygen] = elements(fragment, "n").map(id);
+      const label = elements(xml, "t").find(node => id(node) === property.getAttribute("ChemicalPropertyDisplayID"));
+      assert.equal(label.textContent, "Ethanol");
+      assert.equal(property.getAttribute("ChemicalPropertyType"), "ChemicalName");
+      assert.equal(property.getAttribute("ChemicalPropertyIsActive"), "yes");
+      const point = geometries.find(node => bases(node).join(" ") === [middle, oxygen].join(" "));
+      const centre = geometries.find(node => bases(node).join(" ") === [left, middle].join(" "));
+      assert.equal(point.getAttribute("RelationValue"), "37.5");
+      assert.equal(centre.getAttribute("GeometricFeature"), "CentroidFromPoints");
+      const distance = constraints.find(node => bases(node).join(" ") === [id(point), left].join(" "));
+      const angle = constraints.find(node => bases(node).join(" ") === [left, middle, oxygen].join(" "));
+      assert.equal(distance.getAttribute("ConstraintMax"), "3.5");
+      assert.equal(angle.getAttribute("ConstraintMin"), "104.25");
+    }
+  }
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const name = "native-geometry-and-name.cdxml";
+  await open({ name, mimeType: "application/xml",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/transfer", name)) }, 2);
+
+  const cc = await canvas.locator('[data-bond="21"] line').evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.click(...cc);
+  await caption.click({ modifiers: ["Shift"] });
+  const partial = parse(await copy());
+  await status.getByText(omission).waitFor();
+  assert.deepEqual(elements(partial, "geometry").map(id), ["41"]);
+  assert.equal(elements(partial, "constraint").length, 0);
+  assert.equal(elements(partial, "chemicalproperty").length, 0);
+  assert.equal(elements(partial, "t")[0].textContent, "Ethanol");
+
+  await canvas.press("ControlOrMeta+a");
+  const complete = await copy();
+  completeCopies(parse(complete), 1);
+  const box = await canvas.boundingBox();
+  await page.mouse.move(box.x + box.width * 0.78, box.y + 260);
+  await canvas.press("ControlOrMeta+v");
+  await countBonds(4);
+  await caption.nth(1).waitFor();
+  const withCopies = await save("cdxml");
+  completeCopies(parse(withCopies.buffer.toString()), 2);
+  for (const format of ["svg", "cdx"]) {
+    await open(await save(format), 4);
+    completeCopies(parse((await save("cdxml")).buffer.toString()), 2);
+  }
+
+  await canvas.press("Escape");
+  await page.getByRole("button", { name: "Eraser", exact: true }).click();
+  await canvas.locator("text").filter({ hasText: /^(OH|HO)$/ }).first().click();
+  await countBonds(3);
+  const cut = parse((await save("cdxml")).buffer.toString());
+  await status.getByText(omission).waitFor();
+  assert.equal(elements(cut, "geometry").length, 3);
+  assert.equal(elements(cut, "constraint").length, 2);
+  const ids = new Set(elements(cut, "*").map(id));
+  assert.ok(elements(cut, "constraint").every(node => bases(node).every(id => ids.has(id))));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(4);
+  completeCopies(parse((await save("cdxml")).buffer.toString()), 2);
+});
+
 test("edit an imported closed shape from its fill and outline", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const shape = canvas.locator('[data-shape="4"]');

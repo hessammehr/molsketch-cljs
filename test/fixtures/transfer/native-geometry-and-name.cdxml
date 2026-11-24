@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BondLength="14.4">
+  <page id="1">
+    <fragment id="8">
+      <n id="10" p="60 140"/>
+      <n id="11" p="72.47077 132.8"/>
+      <n id="12" Element="8" p="84.94153 140"/>
+      <b id="21" B="10" E="11"/>
+      <b id="22" B="11" E="12"/>
+    </fragment>
+    <t id="30" p="72 158" Justification="Center"><s>Ethanol</s></t>
+    <geometry id="40" GeometricFeature="PointFromPointPointPercentage" BasisObjects="11 12" RelationValue="37.5"/>
+    <geometry id="41" GeometricFeature="CentroidFromPoints" BasisObjects="10 11"/>
+    <constraint id="42" ConstraintType="Angle" BasisObjects="10 11 12" ConstraintMin="104.25" ConstraintMax="115.5"/>
+    <constraint id="43" ConstraintType="Distance" BasisObjects="40 10" ConstraintMin="1.25" ConstraintMax="3.5"/>
+    <chemicalproperty id="44" ChemicalPropertyType="ChemicalName" ChemicalPropertyIsActive="yes"
+                      BasisObjects="8" ChemicalPropertyDisplayID="30"/>
+  </page>
+</CDXML>

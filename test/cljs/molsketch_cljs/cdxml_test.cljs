@@ -34,6 +34,31 @@
 
 (defn parsed [source] (xml/element-tree (.-documentElement (xml/parse source))))
 
+(deftest scope-native-geometry-and-property-definitions
+  (let [input (fs/readFileSync "test/fixtures/transfer/native-geometry-and-name.cdxml" "utf8")
+        document (cdxml/read input)
+        partial (m/copy-document document #{[:bonds 21] [:objects 30]})
+        erased (m/delete-selection document #{[:nodes 12]})
+        tags #{0x8021 0x8022 0x8026}
+        definitions (fn [tree] (into (sorted-map) (keep #(when (tags (:tag %)) [(:id %) %])) (source-tree/objects tree)))
+        original (definitions (get-in document [:cdx-source :tree]))
+        binary #(cdx/read (chemdraw/write-binary %))
+        text #(get-in (cdxml/read (cdxml/write-for-transfer %)) [:cdx-source :tree])
+        payloads #(update-vals (definitions %) :properties)]
+    (is (= input (cdxml/write document)))
+    (is (empty? (:warnings document)))
+    (is (= [40 41 42 43 44] (vec (keys original))))
+    (is (= 37.5 (cdx/read-double (get-in original [40 :properties 0xb81]))))
+    (is (= [1 0 0 0] (get-in original [44 :properties 0xbb0])))
+    (doseq [export [binary text]]
+      (is (= (update-vals original :properties) (payloads (export document))))
+      (is (= (select-keys (update-vals original :properties) [41]) (payloads (export partial))))
+      (is (= (select-keys (update-vals original :properties) [41 44]) (payloads (export erased)))))
+    (doseq [warnings [cdxml/export-warnings chemdraw/export-warnings]]
+      (is (not-any? #(str/includes? % "basis objects") (warnings document)))
+      (doseq [cut [partial erased]]
+        (is (some #(str/includes? % "basis objects") (warnings cut)))))))
+
 (deftest portable-drawings-reserve-hidden-ids-when-pasting-then-drawing
   (let [host (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
                               "<n id='3' p='45 54'/><n id='4' p='60 54'/><b id='5' B='3' E='4'/>"

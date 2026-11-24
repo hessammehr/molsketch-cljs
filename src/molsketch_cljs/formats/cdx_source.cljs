@@ -30,6 +30,14 @@
                                              (partition 4 (if (= tag 0x432) (drop 2 data) data)))))
           (:properties object)))
 
+(defn- definition-dependencies [{:keys [tag] :as object}]
+  (when (#{0x8021 0x8022 0x8026} tag)
+    (remove zero? (references (update object :properties select-keys [0xb82 0xbb1])))))
+
+(defn definition-warnings [tree]
+  (when (:omitted-native-definitions? tree)
+    ["Some ChemDraw geometry, constraints or chemical properties were omitted because their basis objects or display are missing."]))
+
 (defn replace-reference [tree from to]
   (let [replace-id #(if (= from %) to %)]
     (letfn [(visit [object]
@@ -111,13 +119,17 @@
         below #(get items-below % #{})
         visible (set (vals paths))
         kept (set/intersection visible present)
-        linked-graphics (bracket-graphics tree)]
+        linked-graphics (bracket-graphics tree)
+        incomplete (volatile! #{})
+        omitted-definitions? (volatile! false)]
     (letfn [(slice [object path full?]
               (when object
                 (let [descendants (below path) item (get paths path)
                       complete? (and (seq descendants) (set/subset? descendants kept))
                       retained? (seq (set/intersection descendants kept))
                       linked-graphic? (and (bracket-graphic? object) (linked-graphics (:id object)))]
+                  (when (and partial? retained? (not complete?))
+                    (vswap! incomplete conj (:id object)))
                   (cond
                     item (when (kept item) object)
                     (and (seq descendants) (not retained?) (not linked-graphic?) (not (empty? path))) nil
@@ -134,6 +146,8 @@
             (clean [object ids graphics]
               (let [refs (remove zero? (references object))
                     missing (remove ids refs)
+                    dependencies (definition-dependencies object)
+                    cut-definition? (some #(or (not (ids %)) (@incomplete %)) dependencies)
                     properties (reduce-kv
                                 (fn [props tag data]
                                   (if (reference-property? tag)
@@ -141,7 +155,10 @@
                                       (assoc props tag data) props)
                                     (assoc props tag data))) {} (:properties object))
                     children (vec (keep #(clean % ids graphics) (:children object)))]
-                (when-not (or (and (= 0x800e (:tag object)) (seq missing) (not (retained-steps (:id object))))
+                (when (and cut-definition? (some ids dependencies))
+                  (vreset! omitted-definitions? true))
+                (when-not (or cut-definition?
+                              (and (= 0x800e (:tag object)) (seq missing) (not (retained-steps (:id object))))
                               ;; A partially retained repeat would describe different chemistry.
                               (and (bracket-parts (:tag object))
                                    (or (seq missing) (not= (count children) (count (:children object)))))
@@ -159,7 +176,9 @@
         ;; scheme. Iterate to a fixed point rather than leaving dangling IDs.
         (loop [current sliced]
           (let [next (clean current (set (map :id (objects current))) (bracket-graphics current))]
-            (if (= current next) next (recur next))))))))
+            (if (= current next)
+              (cond-> next @omitted-definitions? (assoc :omitted-native-definitions? true))
+              (recur next))))))))
 
 (def ^:private default-palette-entries [[255 255 255 255 255 255] [0 0 0 0 0 0]])
 

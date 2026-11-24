@@ -1564,7 +1564,7 @@
                          (cdx-caption-warnings document tree) (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (curve-warnings document)
-                         (drawing/artwork-placeholder-notice document)))
+                         (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
@@ -1935,7 +1935,8 @@
                      ;; and discards the schemes inside it on its next save.
                      children (mapv #(dissoc % :xml-index)
                                     (mapcat #(if (= 0x8001 (:tag %)) (:children %) [%]) (:children imported)))
-                     tree (update-in merged (conj page :children) into children)
+                     tree (cond-> (update-in merged (conj page :children) into children)
+                            (:omitted-native-definitions? imported) (assoc :omitted-native-definitions? true))
                      additions (reduce-kv
                                 (fn [result [kind id :as item] new-id]
                                   (if (and (#{:nodes :bonds :objects} kind) (not (contains? shared item)))

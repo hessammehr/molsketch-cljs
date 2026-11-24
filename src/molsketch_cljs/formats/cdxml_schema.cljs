@@ -11,7 +11,8 @@
    "t" 0x8006 "graphic" 0x8007 "curve" 0x8008 "embeddedobject" 0x8009 "altgroup" 0x800a
    "templategrid" 0x800b "regnum" 0x800c "scheme" 0x800d "step" 0x800e "objectdefinition" 0x800f
    "spectrum" 0x8010 "objecttag" 0x8011 "bracketedgroup" 0x8017 "bracketattachment" 0x8018
-   "crossingbond" 0x8019 "border" 0x8020 "geometry" 0x8021 "constraint" 0x8022 "arrow" 0x8027})
+   "crossingbond" 0x8019 "border" 0x8020 "geometry" 0x8021 "constraint" 0x8022
+   "chemicalproperty" 0x8026 "arrow" 0x8027})
 
 (def justification {-1 "Right" 0 "Left" 1 "Center" 2 "Full" 3 "Above" 4 "Below" 5 "Auto" 6 "BestInitial"})
 (def alignment {0 "Auto" 1 "Left" 2 "Center" 3 "Right" 4 "Above" 5 "Below" 6 "BestInitial"})
@@ -101,7 +102,15 @@
    [0xa38 "Closed" :bool] [0xa3b "NoGo" :enum8 {0 "Unspecified" 1 "None" 2 "Cross" 3 "Hash"}]
    [0xa3c "CornerRadius" :i16]
    [0xb00 "TextFrame" :rectangle] [0xb01 "GroupFrame" :rectangle] [0xb02 "Valence" :i16]
-   [0xb82 "BasisObjects" :ids] [0xbb1 "ChemicalPropertyDisplayID" :u32]
+   [0xb80 "GeometricFeature" :enum8 {0 "Undefined" 1 "PointFromPointPointDistance" 2 "PointFromPointPointPercentage"
+                                    3 "PointFromPointNormalDistance" 4 "LineFromPoints" 5 "PlaneFromPoints"
+                                    6 "PlaneFromPointLine" 7 "CentroidFromPoints" 8 "NormalFromPointPlane"}]
+   [0xb81 "RelationValue" :f64] [0xb82 "BasisObjects" :ids]
+   [0xb83 "ConstraintType" :enum8 {0 "Undefined" 1 "Distance" 2 "Angle" 3 "ExclusionSphere"}]
+   [0xb84 "ConstraintMin" :f64] [0xb85 "ConstraintMax" :f64]
+   [0xb86 "IgnoreUnconnectedAtoms" :implied] [0xb87 "DihedralIsChiral" :implied] [0xb88 "PointIsDirected" :implied]
+   [0xbb0 "ChemicalPropertyType" :enum32 {0 "Unspecified" 1 "ChemicalName"}]
+   [0xbb1 "ChemicalPropertyDisplayID" :u32] [0xbb2 "ChemicalPropertyIsActive" :bool]
    [0xc00 "ReactionStepAtomMap" :ids]
    [0xc01 "ReactionStepReactants" :ids] [0xc02 "ReactionStepProducts" :ids] [0xc03 "ReactionStepPlusses" :ids]
    [0xc04 "ReactionStepArrows" :ids] [0xc05 "ReactionStepObjectsAboveArrow" :ids] [0xc06 "ReactionStepObjectsBelowArrow" :ids]
@@ -141,9 +150,11 @@
         (throw (ex-info "Invalid CDXML boolean" {:value value}))))
 
 (defn encode [[tag name kind values] value]
-  (let [size (if (#{:enum8 :u8 :i8 :bool :implied} kind) 1 (if (#{:u32 :i32} kind) 4 2))]
+  (let [size (cond (#{:enum8 :u8 :i8 :bool :implied} kind) 1
+                   (#{:enum32 :u32 :i32} kind) 4
+                   :else 2)]
     (case kind
-      (:enum :enum8) (let [n (or (get (set/map-invert values) value)
+      (:enum :enum8 :enum32) (let [n (or (get (set/map-invert values) value)
                                 (when (re-matches #"-?\d+(?:\.0+)?" value) (number value))
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))
@@ -203,7 +214,7 @@
 
 (defn decode [[_ _ kind values] data charset]
   (case kind
-    (:enum :enum8) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
+    (:enum :enum8 :enum32) (or (get values (cdx/integer data false)) (get values (cdx/integer data true)) (str (cdx/integer data false)))
     :bond-order (let [n (cdx/integer data false)]
                   (or (values n)
                       (when (pos? n)

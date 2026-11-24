@@ -15,6 +15,7 @@
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
+            [molsketch-cljs.formats.cdx-source :as source-tree]
             [molsketch-cljs.formats.cdx-spacing :as spacing]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.formats.cdx-symbols :as symbols]
@@ -334,7 +335,7 @@
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
                          (chemdraw/mol-annotation-warnings document) (labels/warnings document) (chemdraw/curve-warnings document)
-                         (drawing/artwork-placeholder-notice document)))
+                         (source-tree/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
       (some #(re-find #"[−₋⁻]" (:text % "")) (vals converted))
       (conj "CDXML uses an en dash for Unicode minus signs in converted captions.")
       (some changed-run-metadata? objects)
