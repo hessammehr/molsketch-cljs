@@ -394,6 +394,28 @@
     (is (every? #(close? (first lengths) %) lengths))
     (is (= 3 (count (ring-fills/faces contracted))))))
 
+(deftest resizing-a-ring-keeps-three-spiro-junctions-fixed
+  (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
+        [a _ b _ c] atoms
+        spiro-a (construction/ring document {:atom a :size 4})
+        spiro-b (construction/ring (:document spiro-a) {:atom b :size 4})
+        spiro-c (construction/ring (:document spiro-b) {:atom c :size 4})
+        original (:document spiro-c)
+        fixed (into #{} (mapcat :atoms) [spiro-a spiro-b spiro-c])
+        {expanded :document junctions :shared-atoms inserted :atom size :ring-size conflicts :conflicts}
+        (arrange/insert-atom-into-bond original (first bonds) {:element :O})
+        {restored :document restored-junctions :shared-atoms}
+        (arrange/remove-linker expanded inserted nil)]
+    (is (= #{a b c} (set junctions) (set restored-junctions)))
+    (is (= 7 size))
+    (is (zero? conflicts))
+    (is (= 4 (count (ring-fills/faces expanded))))
+    (is (= (select-keys (:nodes original) fixed)
+           (select-keys (:nodes expanded) fixed)
+           (select-keys (:nodes restored) fixed)))
+    (doseq [atom atoms]
+      (is (< (v/distance (get-in original [:nodes atom :pos]) (get-in restored [:nodes atom :pos])) 1e-6)))))
+
 (deftest editing-an-outer-ring-leaves-the-fused-core-untouched
   (let [{:keys [document atoms bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         lower (construction/ring document {:bond (nth bonds 3) :size 6})

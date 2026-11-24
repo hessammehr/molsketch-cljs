@@ -487,23 +487,17 @@
         pinned (into #{} (keep (fn [[root branch]] (when (< 1 (count (filter members branch))) root))) branches)
         seams (filterv #(and (every? pinned %) (= 2 (count (ring-fills/edge-faces document %))))
                        (aromatic/paired ring))
-        length #(m/median-bond-length (assoc document :bonds bonds))]
-    (cond
-      (empty? pinned)
-      (let [spiro (spiro-junctions cut ring)
-            anchors (when (<= (count spiro) 2) spiro)]
-        {:branches (apply dissoc branches anchors)
-         :shared-atom (when (= 1 (count anchors)) (first anchors))
-         :shared-atoms (when (= 2 (count anchors)) anchors)
-         :length (length)})
-      ;; Each shared boundary stays in place. A bridge that also touches
-      ;; unshared vertices does not describe a set of fused edges.
-      (= pinned (into #{} cat seams))
-      (if (= 1 (count seams))
-        (let [[edge] seams]
-          {:branches (apply dissoc branches edge) :shared-edge edge
-           :length (apply v/distance (ring-fills/points document edge))})
-        {:branches (apply dissoc branches pinned) :shared-edges seams :length (length)}))))
+        spiro (filterv (complement pinned) (spiro-junctions cut ring))]
+    ;; A bridge spanning unshared vertices does not describe a set of fused edges.
+    (when (= pinned (into #{} cat seams))
+      (let [edge (when (and (= 1 (count seams)) (empty? spiro)) (first seams))]
+        (cond-> {:branches (apply dissoc branches (into pinned spiro))
+                 :length (if edge (apply v/distance (ring-fills/points document edge))
+                             (m/median-bond-length (assoc document :bonds bonds)))}
+          edge (assoc :shared-edge edge)
+          (and (nil? edge) (seq seams)) (assoc :shared-edges seams)
+          (= 1 (count spiro)) (assoc :shared-atom (first spiro))
+          (< 1 (count spiro)) (assoc :shared-atoms spiro))))))
 
 (defn- resize-ring-bond? [bond seams]
   (case (:order bond 1)
@@ -721,16 +715,18 @@
           (remove #{a b} resized))))
 
 (defn- pin-ring-junctions [document ring original resized positions {:keys [shared-edge shared-edges shared-atom shared-atoms length]}]
-  (let [positions (cond
-                    shared-edges (or (fit-edited-arc ring original resized (into #{} cat shared-edges) length true)
-                                     (throw (ex-info "This ring cannot fit between its fixed shared edges" {:ring-size (count resized)})))
+  (let [spiro (or shared-atoms (when shared-atom [shared-atom]))
+        positions (cond
+                    (or shared-edges (< 2 (count spiro)))
+                    (or (fit-edited-arc ring original resized (into (set spiro) cat shared-edges) length true)
+                        (throw (ex-info "This ring cannot fit between its fixed junctions" {:ring-size (count resized)})))
                     shared-atom (pin-spiro-ring ring original resized positions shared-atom)
                     shared-atoms (or (fit-edited-arc ring original resized shared-atoms length)
                                      (fit-spiro-chord original resized positions shared-atoms))
                     :else positions)]
     (doseq [edge (or shared-edges (when shared-edge [shared-edge]))]
       (check-fused-rotation document ring original resized positions edge))
-    (check-spiro-rotation document ring original resized positions (or shared-atoms (when shared-atom [shared-atom])))
+    (check-spiro-rotation document ring original resized positions spiro)
     positions))
 
 (defn- carry-ring-branches [document old-ring old-pos new-ring new-pos branches]
@@ -849,7 +845,7 @@
     (when (and shared-atom fixed (not= shared-atom fixed))
       (throw (ex-info "The shared atom stays fixed" {:bond id :fixed fixed :shared-atom shared-atom})))
     (when (and shared-atoms fixed (not (some #{fixed} shared-atoms)))
-      (throw (ex-info "Both shared atoms stay fixed" {:bond id :fixed fixed :shared-atoms shared-atoms})))
+      (throw (ex-info "The shared atoms stay fixed" {:bond id :fixed fixed :shared-atoms shared-atoms})))
     (when-not (or side (and ring (or (nil? fixed) (= shared-atom fixed)
                                     (some #{fixed} shared-atoms) (some #{fixed} (take 2 ring)))))
       (throw (ex-info "Choose a single branch bond or an eligible single bond on the outside of a ring" {:bond id})))
@@ -969,7 +965,7 @@
     (when (and shared-atom fixed (not= shared-atom fixed))
       (throw (ex-info "The shared atom stays fixed" {:atom id :fixed fixed :shared-atom shared-atom})))
     (when (and shared-atoms fixed (not (some #{fixed} shared-atoms)))
-      (throw (ex-info "Both shared atoms stay fixed" {:atom id :fixed fixed :shared-atoms shared-atoms})))
+      (throw (ex-info "The shared atoms stay fixed" {:atom id :fixed fixed :shared-atoms shared-atoms})))
     (cond
       side (shorten-chain document id bonds side)
       (and contracted (or (nil? fixed) (= shared-atom fixed) (some #{fixed} shared-atoms) (some #{fixed} (take 2 contracted))))
