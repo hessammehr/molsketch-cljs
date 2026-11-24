@@ -37773,6 +37773,7 @@ test("pick and preview reaction roles from unfilled ring faces", async t => {
   await page.keyboard.down("Alt");
   await drag([240, 350], [431, 350]);
   await drag([571, 350], [829, 350]);
+  await drag([885, 495], [1015, 495]);
   await page.keyboard.up("Alt");
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
   await shafts.nth(1).waitFor({ state: "attached" });
@@ -37780,6 +37781,9 @@ test("pick and preview reaction roles from unfilled ring faces", async t => {
   await click(1150, 540);
   await canvas.press("r");
   await action("Click an arrow to add a step").waitFor();
+  await page.mouse.move(...await point([334, 350]));
+  await action("Click to add Step 1").waitFor();
+  assert.equal(await preview.getAttribute("data-reaction-role-preview"), "new-step");
   await click(334, 350);
   await click(...left);
   await reactants.waitFor();
@@ -37822,12 +37826,37 @@ test("pick and preview reaction roles from unfilled ring faces", async t => {
   assert.equal(await canvas.locator("[data-atom-map]").count(), 0);
 
   await scheme.getByRole("button", { name: "Add step", exact: true }).click();
+  await page.mouse.move(...await point([334, 350]));
+  await action("Click to select Step 1").waitFor();
+  await page.mouse.move(...await point([700, 350]));
+  await action("Click to add Step 2").waitFor();
+  assert.equal(await preview.getAttribute("data-reaction-role-preview"), "new-step");
+  await screenshot(page, "add-reaction-step-preview.png");
   await click(700, 350);
   await click(...middle);
   await reactants.waitFor();
   await canvas.press("2");
   await click(...right);
   await products.waitFor();
+
+  await scheme.getByRole("button", { name: "Arrows", exact: true }).click();
+  const arrowRole = canvas.locator('[data-reaction-role="arrows"]');
+  await page.mouse.move(...await point([700, 350]));
+  await action("Each step needs an arrow").waitFor();
+  assert.equal(await preview.getAttribute("data-reaction-role-preview"), "blocked");
+  assert.equal(await canvas.evaluate(node => getComputedStyle(node).cursor), "not-allowed");
+  await page.mouse.move(...await point([334, 350]));
+  await action("Use Add step to bring in a linked arrow").waitFor();
+  await page.mouse.move(...await point([960, 495]));
+  await action("Click to add this arrow").waitFor();
+  assert.equal(await arrowRole.count(), 1);
+  await click(960, 495);
+  await action("Click to remove this arrow").waitFor();
+  assert.equal(await arrowRole.count(), 2);
+  await click(960, 495);
+  await action("Click to add this arrow").waitFor();
+  assert.equal(await arrowRole.count(), 1);
+
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
   await scheme.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), ink);
@@ -47738,8 +47767,14 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await step.selectOption("0");
     await role.waitFor();
     await scheme.getByRole("button", { name: "Plus signs", exact: true }).click();
+    await plus.hover();
+    const preview = canvas.locator("[data-reaction-role-preview]");
+    await scheme.getByText("Click to remove this plus sign", { exact: true }).waitFor();
+    assert.equal(await preview.getAttribute("data-reaction-role-preview"), "remove");
     await plus.click();
     await role.waitFor({ state: "detached" });
+    await scheme.getByText("Click to add this plus sign", { exact: true }).waitFor();
+    assert.equal(await preview.getAttribute("data-reaction-role-preview"), "add");
     await scheme.getByRole("button", { name: "Apply scheme" }).click();
     await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
     await canvas.press("Control+z");

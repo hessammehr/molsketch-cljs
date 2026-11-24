@@ -542,22 +542,36 @@
       (update-step next (partial reconcile-separators (preview-artwork draft) before))
       next)))
 
-(defn role-preview [{:keys [role] :as draft} [kind :as item]]
-  (when (and item (or (member-roles role) (= kind :objects)))
-    (let [next (pick-role draft item)]
-      (if (not= (:active draft) (:active next))
-        {:action :step :entry (second item) :index (:active next)}
-        (when (member-roles role)
-          (let [current (current-step draft)
-                updated (current-step next)
-                before (get current role)
-                after (get updated role)]
-            (if-let [entry (first (remove (set after) before))]
-              {:action :remove :entry entry}
-              (when-let [entry (first (remove (set before) after))]
-                (let [opposite (opposite-role role)
-                      moved? (not= (get current opposite) (get updated opposite))]
-                  {:action (if moved? :move :add) :entry entry})))))))))
+(defn- assignment-preview [role current updated]
+  (let [before (get current role)
+        after (get updated role)
+        opposite (opposite-role role)]
+    (if-let [entry (first (remove (set after) before))]
+      {:action :remove :slot role :entry entry}
+      (when-let [entry (first (remove (set before) after))]
+        {:action (if (not= (get current opposite) (get updated opposite)) :move :add)
+         :slot role :entry entry}))))
+
+(defn role-preview [{:keys [role base steps active scheme] :as draft} [kind id :as item]]
+  (let [arrow-role? (#{:arrows :new-step} role)]
+    (when (and item (if arrow-role?
+                      (and (= kind :objects) (reactions/step-arrow? base id))
+                      (or (member-roles role) (= kind :objects))))
+      (let [updated (pick-role draft item)
+            arrow-preview (fn [action] {:action action :entry id :slot :arrows :index (:active updated)})]
+        (cond
+          (and arrow-role? (:error updated))
+          (assoc (arrow-preview :blocked) :message (:error updated))
+
+          (= role :new-step)
+          (arrow-preview (cond
+                           (and (nil? scheme) (:scheme updated)) :open-scheme
+                           (= (count steps) (count (:steps updated))) :step
+                           :else :new-step))
+
+          (not= active (:active updated)) (arrow-preview :step)
+          (or (member-roles role) (#{:arrows :pluses} role))
+          (assignment-preview role (current-step draft) (current-step updated)))))))
 
 (defn active-bond-review [{:keys [bond-review active]}]
   (get-in bond-review [:results active]))

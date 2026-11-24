@@ -413,6 +413,7 @@
 :where(.molsketch-editor) .reaction-pointer-hint { position: absolute; inset: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :where(.molsketch-editor) .canvas.reaction-pick { cursor: crosshair; }
 :where(.molsketch-editor) .canvas.reaction-condition-pick { cursor: text; }
+:where(.molsketch-editor) .canvas.reaction-blocked-pick { cursor: not-allowed; }
 
 :where(.molsketch-editor) .transform-grip { pointer-events: all; }
 :where(.molsketch-editor) :is(.rotate-grip, .round-grip) { cursor: grab; }

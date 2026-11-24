@@ -2538,8 +2538,8 @@
             caption {:caption-hover caption}
             (and (= role :atom-map) (= kind :nodes))
             {:map-hover (reaction-edit/map-pick-preview reaction-edit id)}
-            (reaction-edit/step-picking-roles role)
-            {:role-preview (reaction-edit/role-preview reaction-edit item)}))))))
+            :else (when-let [preview (reaction-edit/role-preview reaction-edit item)]
+                    {:role-preview preview})))))))
 
 (declare edit-reaction-caption)
 

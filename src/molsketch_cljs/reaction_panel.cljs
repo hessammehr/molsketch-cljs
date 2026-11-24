@@ -95,6 +95,22 @@
         :blocked error
         (if (:active? edge-pan) "Panning at canvas edge" "Drag to an atom on the other side of the step")))))
 
+(defn- role-pick-hint [{:keys [action slot index message]}]
+  (case action
+    :blocked message
+    :step (str "Click to select Step " (inc index))
+    :new-step (str "Click to add Step " (inc index))
+    :open-scheme "Click to open the linked scheme"
+    :move (case slot
+            :reactants "Click to make this molecule a reactant"
+            :products "Click to make this molecule a product"
+            :above "Click to assign this condition above the arrow"
+            :below "Click to assign this condition below the arrow")
+    (:add :remove)
+    (str "Click to " (name action) " this "
+         (case slot :reactants "reactant" :products "product" :arrows "arrow" :pluses "plus sign" "condition"))
+    nil))
+
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback] :as draft}
              gesture {:keys [change! finish! fit! review! focus! copy! caption!]}]
@@ -111,6 +127,7 @@
                         (focus!))))
         message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft)) attachment-warning)
         shifted? (and layout-offset (not= [0 0] layout-offset))
+        role-hint (role-pick-hint role-preview)
         prompt (cond
                  message message
                  (= role :new-step) "Click an arrow to add a step"
@@ -124,18 +141,12 @@
                        (and (= role :atom-map) (:map-dragged? gesture)) (map-drag-hint gesture)
                        layout-error nil
                        caption-hover "Click to edit condition · T"
-                       (= :step (:action role-preview)) (str "Click to select Step " (inc (:index role-preview)))
-                       (or message (= role :new-step)) nil
+                       (or (= :step (:action role-preview)) (#{:arrows :pluses :new-step} role)) role-hint
+                       message nil
                        (= :source (:action map-hover)) (str "Click or drag from this "
                                                            (if (= :reactants (:side map-hover)) "reactant" "product") " atom")
                        (or map-start shifted?) nil
-                       (= :move (:action role-preview)) (case role
-                                                          :reactants "Click to make this molecule a reactant"
-                                                          :products "Click to make this molecule a product"
-                                                          :above "Click to assign this condition above the arrow"
-                                                          :below "Click to assign this condition below the arrow")
-                       role-preview (str "Click to " (name (:action role-preview)) " this "
-                                         (case role :reactants "reactant" :products "product" "condition")))]
+                       :else role-hint)]
     [:section.reaction-panel.reaction-scheme {:aria-label "Reaction scheme editor"}
      [:div.reaction-row
       [:div.scheme-steps
@@ -276,18 +287,20 @@
                :stroke color :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
                :data-reaction-role (name slot)}])
-     (when-let [{:keys [action entry]} role-preview]
-       (let [slot (if (= :step action) :arrows role)
-             [left top right bottom] (arrange/bounds document (set (entry-items slot entry)))
-             inset (/ 8 zoom)
-             removing? (= :remove action)
-             colour (if removing? "#A86B00"
-                        (some (fn [[role _ colour]] (when (= slot role) colour)) role-controls))]
-         [:rect {:x (- left inset) :y (- top inset) :width (+ (- right left) (* 2 inset))
-                 :height (+ (- bottom top) (* 2 inset)) :rx (/ 4 zoom)
-                 :stroke colour :fill (if removing? "none" colour) :fill-opacity 0.07
-                 :stroke-dasharray (when removing? (str (/ 3 zoom) " " (/ 2 zoom)))
-                 :data-reaction-role-preview (name action)}]))
+     (when-let [{:keys [action slot entry]} role-preview]
+       (let [caution? (#{:remove :blocked} action)
+             colour (if caution? "#A86B00"
+                        (some (fn [[role _ colour]] (when (= slot role) colour)) role-controls))
+             attrs {:data-reaction-role-preview (name action)}]
+         (if (= slot :arrows)
+           (let [arrow (get-in document [:objects entry])]
+             [:g attrs (arrows/render arrow (assoc (drawing/style document arrow) :color colour))])
+           (let [[left top right bottom] (arrange/bounds document (set (entry-items slot entry)))
+                 inset (/ 8 zoom)]
+             [:rect (assoc attrs :x (- left inset) :y (- top inset) :width (+ (- right left) (* 2 inset))
+                           :height (+ (- bottom top) (* 2 inset)) :rx (/ 4 zoom)
+                           :stroke colour :fill (if caution? "none" colour) :fill-opacity 0.07
+                           :stroke-dasharray (when caution? (str (/ 3 zoom) " " (/ 2 zoom))))]))))
      (when caption-hover
        [:g {:data-reaction-condition-hover caption-hover :fill "#367d80" :fill-opacity 0.12}
         (map-indexed (fn [index corners]

@@ -4783,6 +4783,7 @@
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
                                  (:caption-hover reaction) "reaction-condition-pick"
+                                 (= :blocked (get-in reaction [:role-preview :action])) "reaction-blocked-pick"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
                                  (= :erase (:tool state)) "erase"
                                  (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state))) "ring-interior"
