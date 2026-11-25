@@ -259,6 +259,15 @@
 (defn step-objects [step]
   (concat (mapcat step reaction-object-roles) (keep :object (mapcat step reaction-condition-roles))))
 
+(defn retain-detached-participant [document {:keys [detached-participant] :as step}]
+  (if-let [{:keys [role atoms]} detached-participant]
+    (if (and (some #{role} reaction-molecule-roles) (empty? (get step role))
+             (step-participants? step) (vector? atoms) (seq atoms) (every? (:nodes document) atoms)
+             (not-any? (set (step-atoms step)) atoms))
+      step
+      (dissoc step :detached-participant))
+    step))
+
 (defn map-scheme-steps [document f]
   (if-not (:schemes document) document
     (let [schemes (into {} (keep (fn [[id steps]]
@@ -270,7 +279,7 @@
        (every? (:objects document) (step-objects step))))
 
 (defn retain-schemes [document]
-  (map-scheme-steps document #(when (step-present? document %) %)))
+  (map-scheme-steps document #(when (step-present? document %) (retain-detached-participant document %))))
 
 (defn- retain-selected-schemes [document omitted-edges copy?]
   (let [intact? (fn [atoms]
@@ -293,7 +302,7 @@
          (when (and (step-assigned? step) (step-present? document step)
                     (every? intact? (mapcat step reaction-molecule-roles))
                     (or copy? (every? condition-present? (mapcat step reaction-condition-roles))))
-           step))))))
+           (retain-detached-participant document step)))))))
 
 (defn- component-membership [document]
   (into {} (for [component (components document) id component] [id component])))
@@ -328,13 +337,13 @@
            ;; An empty side is an open end that can be connected again.
            (when (and (seq (:arrows step)) (step-assigned? step)
                       (empty? (set/intersection left right)))
-             step)))))))
+             (retain-detached-participant document step))))))))
 
 (defn remap-step-items [step node object]
   (let [condition (fn [ref] (if (:atoms ref) (update ref :atoms #(mapv node %)) (update ref :object object)))]
     (reduce (fn [step [roles remap]]
               (reduce (fn [step role] (cond-> step (contains? step role) (update role #(mapv remap %)))) step roles))
-            step
+            (cond-> step (:detached-participant step) (update-in [:detached-participant :atoms] #(mapv node %)))
             [[(concat reaction-molecule-roles reaction-map-roles) #(mapv node %)]
              [reaction-object-roles object] [reaction-condition-roles condition]])))
 

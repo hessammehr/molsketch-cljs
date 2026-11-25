@@ -1488,6 +1488,7 @@
             target (geometry/prepare-step-edit document 11 :unlink-participant)
             rejected (geometry/unlink-participant document target #{remaining})]
         (is open-end?)
+        (is (= {:role role :atoms [removed]} (:detached-participant step)))
         (is (empty? (step role)))
         (is (= [[remaining]] (step opposite)))
         (is (empty? (reactions/mapped-pairs step)))
@@ -3743,6 +3744,68 @@
     (is (= {6 [(native 4)]} (reopen (native 4) #{5})))
     (is (= {6 [mapped]} (reopen mapped #{5})))
     (is (= {6 [(native 3)]} (reopen (native 3) #{})))))
+
+(deftest explicit-detachment-recovers-only-the-unchanged-molecule
+  (let [document (assoc m/blank :nodes {1 {:pos [10 60]} 2 {:pos [100 60]} 3 {:pos [170 60]}}
+                        :objects {5 {:kind :arrow :from [32 60] :to [84 60]}})
+        translation (fn [[x y]] [(+ x 13.25) (- y 9.53)])]
+    (doseq [[role occupied] [[:reactants :products] [:products :reactants]]
+            :let [detached {:role role :atoms [2]}
+                  saved (reactions/normalize-step {:id 7 :arrows [5] occupied [[1]] :detached-participant detached})
+                  authored (assoc document :schemes {6 [saved]})
+                  native (dissoc saved :detached-participant)
+                  inferred (assoc native role [[2]])
+                  marks (map (fn [[owner tag]] [owner (route-witness/decode (subs tag (count route-witness/tag-prefix)))])
+                             (route-witness/tags authored))
+                  reopen (fn [candidate step]
+                           (or (get-in (route-witness/restore candidate {6 [step]} marks (delay #{}) []) [:schemes 6 0])
+                               step))
+                  mapped (assoc inferred :manual-map [(if (= role :reactants) [2 1] [1 2])])
+                  move-atom #(update-in authored [:nodes % :pos] translation)
+                  move-tip #(update-in authored [:objects 5 %] translation)
+                  read-binary #(-> % chemdraw/write-binary cdx/read chemdraw/read)]]
+      (is (= saved (reopen authored native)))
+      (is (= saved (reopen authored inferred)))
+      (is (= saved (reopen (m/transform-selection authored #{} translation) inferred)))
+      (is (= inferred (reopen (move-atom 2) inferred)))
+      (is (= inferred (reopen (move-tip :to) inferred)))
+      (is (= mapped (reopen authored mapped)))
+      (is (= (assoc native role [[3]]) (reopen authored (assoc native role [[3]]))))
+      (is (= (assoc native role [[2] [3]]) (reopen authored (assoc native role [[2] [3]]))))
+      (doseq [reopened [(read-binary authored) (cdxml/read (cdxml/write-for-transfer authored))
+                        (svg/read (svg/write authored))]
+              :let [step (first (mapcat val (:schemes reopened)))]]
+        (is (= detached (:detached-participant step)))
+        (is (empty? (step role))))
+      (is (nil? (get-in (m/copy-document authored #{[:nodes 1] [:objects 5]})
+                        [:schemes 6 0 :detached-participant])))
+      (is (nil? (get-in (m/delete-selection authored #{[:nodes 2]}) [:schemes 6 0 :detached-participant])))
+      (is (= (assoc detached :role occupied) (:detached-participant (reactions/reverse-step saved)))))))
+
+(deftest native-resaves-recover-an-explicitly-detached-shared-product
+  (let [base "test/fixtures/native/detached-shared-product-resaved."
+        original (cdxml/read (fs/readFileSync "test/fixtures/transfer/detached-shared-product.cdxml" "utf8"))
+        binary (cdx/read (fs/readFileSync (str base "cdx")))
+        xml (fs/readFileSync (str base "cdxml") "utf8")
+        steps #(first (vals (:schemes %)))
+        positions #(sort (map :pos (vals (:nodes %))))
+        ends (fn [document] (mapcat #(let [shaft (get-in document [:objects (first (:arrows %))])]
+                                       [(:from shaft) (:to shaft)]) (steps document)))
+        roles #(mapv (fn [step] (select-keys step [:reactants :products :detached-participant])) (steps %))]
+    (is (some #(seq (get-in % [:properties 0xc02])) (take 1 (native-steps binary))))
+    (is (= 2 (count (re-seq #"ReactionStepProducts=" xml))))
+    (doseq [document [(chemdraw/read binary) (cdxml/read xml)]
+            :let [[open downstream :as route] (steps document)
+                  [condition] (:above open)]]
+      (is (= 1 (count (:schemes document))))
+      (is (= 2 (count route)))
+      (is (= [17 17] [(count (:nodes document)) (count (:bonds document))]))
+      (is (= (roles original) (roles document)))
+      (is (= (:reactants downstream) [(get-in open [:detached-participant :atoms])]))
+      (is (= "Heat" (get-in document [:objects (:object condition) :text])))
+      (is (every? #(< % 0.006) (map v/distance (positions original) (positions document))))
+      (is (every? #(< % 0.006) (map v/distance (ends original) (ends document))))
+      (is (some #(= :restored-reaction-roles (:kind %)) (:warnings document))))))
 
 (deftest restore-a-caption-only-step-after-chemdraw-drops-its-step-table
   (let [base "test/fixtures/native/arrow-first-condition."

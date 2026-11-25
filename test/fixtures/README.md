@@ -284,6 +284,8 @@ native/ecdysteroid-unknown.cdx and .svg come from ChemDraw 18 after marking that
 
 native/added-co-reactant.cdx and .svg record the ChemDraw 18 re-save of a standalone route after adding a co-reactant and a centred separator. The re-save retains both step identities, the separator's link and position, and every atom position.
 
+transfer/detached-shared-product.cdxml is the standalone Unlink participant export with the detached intermediate still beside the first arrow. Both native/detached-shared-product-resaved files retain the artwork and reassign the intermediate as the first step's product in their native tables. Tests check Molsketch's restoration of the deliberately open end, the still-linked second step, the Heat condition and the original positions.
+
 transfer/dragged-coproduct.cdxml and native/dragged-coproduct.cdx record a two-step route with a free 12 pt text plus dragged into its product gap. The ChemDraw 18 re-save preserves the sign's baseline and size, every atom position, and both step identities. Molsketch reads the second step's separator association from the saved tag.
 
 transfer/split-intermediate.cdxml and native/split-intermediate.cdx record a route after erasing a bond in its shared intermediate and repositioning the two pieces. ChemDraw saved the connected steps as separate schemes in reverse order. On import Molsketch joins the uniquely tagged, still-connected steps and restores their order. Both conditions and both molecular fragments remain assigned.

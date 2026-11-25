@@ -789,7 +789,7 @@
                             {:atoms atoms}))))))))
 
 (defn step-tree [index step original]
-  (if (and original (= (dissoc step :follow-participants?) (read-step index original))) original
+  (if (and original (= (dissoc step :follow-participants? :detached-participant) (read-step index original))) original
     (let [participant #(participant-ids index %)
           condition #(if-let [atoms (:atoms %)] (participant atoms) [(:object %)])
           writers [[m/reaction-molecule-roles #(mapcat participant %)]

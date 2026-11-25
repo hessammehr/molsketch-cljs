@@ -48460,12 +48460,17 @@ test("detach a shared product without deleting the molecule or unlinking the nex
   assert.equal((await save("reattached-product", "smiles")).buffer.toString().trim(),
     "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1");
 
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `detached-shared-product-resaved.${format}`;
+    open.push({ name, mimeType: `chemical/x-${format}`,
+      buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
+  }
   for (const input of open) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(input);
     await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(17);
-    verify(await save("detached-product-reopened", "cdxml"), true);
+    verify(await save(`reopened-${input.name}`, "cdxml"), true);
   }
 });
 

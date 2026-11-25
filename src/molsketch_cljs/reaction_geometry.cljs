@@ -1371,7 +1371,9 @@
                         (fit-reaction-step document (assoc target :step revised) boxes next-ends))))
             manual? (boolean (:error refit))]
         {:document (or (:document refit)
-                       (assoc-in document path (cond-> revised manual? (dissoc :follow-participants?))))
+                       (assoc-in document path (cond-> revised
+                                                 manual? (dissoc :follow-participants?)
+                                                 open-end? (assoc :detached-participant {:role role :atoms (vec (sort molecule))}))))
          :role role :molecule-box box :detached-boxes detached :manual? manual? :open-end? open-end?
          :selection #{[:objects (:id target)]}}))))
 

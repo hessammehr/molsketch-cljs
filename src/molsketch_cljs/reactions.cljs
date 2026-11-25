@@ -159,7 +159,8 @@
                      (update-in [:objects arrow] dissoc :free-reaction-arrow?)))
                  document (mapcat :arrows steps))
          (assoc-in [:schemes scheme-id]
-                   (mapv #(assoc (normalize-step %) :id (or (:id %) (previous (:arrows %)) (swap! fresh-id inc))) steps)))
+                   (mapv #(assoc (normalize-step (m/retain-detached-participant document %))
+                                 :id (or (:id %) (previous (:arrows %)) (swap! fresh-id inc))) steps)))
      scheme-id]))
 
 (defn atom-roles [step]
@@ -264,8 +265,10 @@
     {:document updated :removed-maps? (not= (:schemes reconciled) (:schemes updated))}))
 
 (defn reverse-step [{:keys [reactants products] :as step}]
-  (-> step (assoc :reactants products :products reactants)
-      (update-maps #(mapv (fn [[a b]] [b a]) %))))
+  (cond-> (-> step (assoc :reactants products :products reactants)
+              (update-maps #(mapv (fn [[a b]] [b a]) %)))
+    (:detached-participant step)
+    (update-in [:detached-participant :role] {:reactants :products :products :reactants})))
 
 (defn atom-identity [node]
   (when node [(:elem node :C) (:isotope node 0)]))

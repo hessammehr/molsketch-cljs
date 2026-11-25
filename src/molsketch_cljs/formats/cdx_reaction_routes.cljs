@@ -28,7 +28,7 @@
   (let [schemes (:schemes (m/retain-schemes document))
         steps (mapcat val schemes)
         arrows (mapcat :arrows steps)
-        items (into (sorted-set) (mapcat step-items) steps)
+        items (into (sorted-set) (mapcat #(concat (step-items %) (get-in % [:detached-participant :atoms]))) steps)
         positions (mapv #(coordinates document %) items)]
     (when (and (seq steps) (every? seq positions) (apply distinct? arrows) (every? (comp seq :arrows) steps))
       (concat (map (fn [id position]
@@ -37,15 +37,19 @@
                        [id (print-tag [0 id rounded (vec neighbours)])]))
                    items positions)
               (for [[scheme route] (sort-by key schemes)
-                    [rank {:keys [arrows] :as step}] (map-indexed vector route)]
+                    [rank {:keys [arrows detached-participant] :as step}] (map-indexed vector route)]
                 [(first arrows)
-                 (print-tag [1 (count steps) scheme rank
-                             (mapv (fn [role]
-                                     (let [entries (or (get step role) [])]
-                                       (if (some #{role} m/reaction-condition-roles)
-                                         (mapv #(or (:object %) (:atoms %)) entries)
-                                         entries)))
-                                   roles)])])))))
+                 (print-tag
+                  (cond-> [1 (count steps) scheme rank
+                           (mapv (fn [role]
+                                   (let [entries (or (get step role) [])]
+                                     (if (some #{role} m/reaction-condition-roles)
+                                       (mapv #(or (:object %) (:atoms %)) entries)
+                                       entries)))
+                                 roles)]
+                    detached-participant
+                    (conj [(.indexOf m/reaction-molecule-roles (:role detached-participant))
+                           (:atoms detached-participant)])))])))))
 
 (defn decode [value]
   (when (re-matches #"\[[0-9.,eE+\-\[\]]+\]" value)
@@ -60,14 +64,20 @@
                             (map - deltas (cycle [dx dy]))))
         [dx dy]))))
 
-(defn- recorded-step [ids [total scheme rank lists]]
+(defn- recorded-step [ids [total scheme rank lists detached]]
   (let [ids-in (fn [values] (mapv ids values))
         conditions (fn [entries] (mapv #(if (vector? %) {:atoms (ids-in %)} {:object (ids %)}) entries))
         entries (concat (map (partial mapv ids-in) (take 2 lists))
                         (map ids-in (take 2 (drop 2 lists)))
                         (map conditions (take 2 (drop 4 lists)))
                         (map (partial mapv ids-in) (drop 6 lists)))
-        step (zipmap roles entries)]
+        step (zipmap roles entries)
+        [side atoms] (when (vector? detached) detached)
+        role (when (#{0 1} side) (get m/reaction-molecule-roles side))
+        detached-atoms (when (vector? atoms) (ids-in atoms))
+        step (cond-> step
+               (and role (seq detached-atoms) (every? some? detached-atoms))
+               (assoc :detached-participant {:role role :atoms detached-atoms}))]
     (when (and (every? #(and (integer? %) (<= 0 %)) [total scheme rank])
                (= (count roles) (count lists))
                (every? vector? lists)
@@ -96,6 +106,13 @@
   (let [{joined true separate false} (group-by #(boolean (some items %)) scopes)]
     (conj (vec separate) (into items cat joined))))
 
+(defn- same-shift? [shifts reference items]
+  (and reference
+       (every? (fn [id]
+                 (when-let [shift (shifts id)]
+                   (every? #(<= (abs %) 0.015) (map - shift reference))))
+               items)))
+
 (defn- intact-witnesses [document models marks]
   (let [marks (group-by (comp first second) marks)
         {:keys [ids shifts]} (resolve-items document (map #(update % 1 subvec 1) (marks 0)))
@@ -118,15 +135,14 @@
             scopes (reduce merge-scope [] (concat saved (map route-items (vals models))))
             owners (into {} (for [[scope items] (map-indexed vector scopes) id items] [id scope]))
             by-scope (group-by #(owners (first (get-in % [:step :arrows]))) recorded)]
-        (into [] cat (for [entries (vals by-scope)
-                           :let [items (route-items (map :step entries))
-                                 reference (shifts (first items))]
-                           :when (and reference
-                                      (every? (fn [id]
-                                                (when-let [shift (shifts id)]
-                                                  (every? #(<= (abs %) 0.015) (map - shift reference))))
-                                              items))]
-                       entries))))))
+        (vec (for [entries (vals by-scope)
+                   :let [items (route-items (map :step entries))
+                         reference (shifts (first items))]
+                   :when (same-shift? shifts reference items)
+                   {:keys [step] :as entry} entries]
+               (if (same-shift? shifts reference (get-in step [:detached-participant :atoms]))
+                 (update entry :step (partial m/retain-detached-participant document))
+                 (update entry :step dissoc :detached-participant))))))))
 
 (defn- matches-participants? [component-of step]
   (let [molecules (concat (mapcat step m/reaction-molecule-roles)
@@ -306,6 +322,24 @@
                             (every? #(distant-from-open-tip? document (get-in document [:objects id]) missing %) additions))]
              [(:id native) (assoc native missing [])])))
 
+(defn- keep-detached-participants [document recorded keyed component-of]
+  ;; A native save can infer the connection again from the picture. Recover
+  ;; only the explicitly detached molecule while its original geometry agrees.
+  (into {} (for [{saved :step} recorded
+                 :let [{:keys [role atoms] :as detached} (:detached-participant saved)
+                       [native & others] (keyed (:arrows saved))]
+                 :when (and detached native (empty? others) (empty? (reactions/mapped-pairs native))
+                            (= (:pluses saved) (:pluses native))
+                            (matches-participants? component-of {role [atoms]}))
+                 :let [occupied (first (remove #{role} m/reaction-molecule-roles))
+                       added (set (mapcat identity (native role)))
+                       reopened (m/retain-detached-participant document
+                                  (assoc native role [] :detached-participant detached))]
+                 :when (and (= (reactions/molecule-sets saved occupied) (reactions/molecule-sets native occupied))
+                            (or (empty? added) (= added (set atoms)))
+                            (:detached-participant reopened))]
+             [(:id native) reopened])))
+
 (defn- repair-condition-only-steps [document models recorded keyed unassigned]
   (let [claims (frequencies (mapcat (comp set m/step-atoms) (mapcat val models)))
         unattached? (fn [atoms] (every? #(and (= 1 (claims %)) (@unassigned %)) atoms))
@@ -359,7 +393,8 @@
             open-ends (when (and intact? (seq following)) (repair-open-ends document recorded keyed following))
             role-repairs (merge grouped open-ends)
             annotations (when intact? (repair-condition-only-steps document models recorded keyed unassigned))
-            repairs (merge role-repairs annotations)
+            detached (when intact? (keep-detached-participants document recorded keyed component-of))
+            repairs (merge role-repairs annotations detached)
             apply-repair (fn [step] (get repairs (:id step) step))
             models (if (seq repairs) (update-vals models #(mapv apply-repair %)) models)
             keyed (if (seq repairs) (update-vals keyed #(mapv apply-repair %)) keyed)
