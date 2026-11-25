@@ -4252,29 +4252,56 @@
                          :preview (arrange/resize-artwork base id next-size {:allow-overlap? allow-overlap?}))
       ratio (assoc-in [:fields sibling] (display-size (nth next-size (if (= :width sibling) 0 1)))))))
 
+(defn- transform-preview-bounds [base preview selection]
+  (let [selection (m/expand-selection preview selection)
+        changed (fn [kind]
+                  (let [original (kind base)]
+                    (keep (fn [[id item]] (when (not= item (original id)) id)) (kind preview))))
+        atoms (into (m/selection-nodes preview selection) (changed :nodes))
+        objects (into (set (keep (fn [[kind id]] (when (= kind :objects) id)) selection))
+                      (changed :objects))
+        bonds (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id)) (:bonds preview))]
+    (drawing/bounds-with-bond-ink preview atoms objects bonds base)))
+
+(defn- frame-transform-preview [state]
+  (let [{:keys [base preview selection framed-view frame-bounds]} (:transform-edit state)]
+    (cond
+      ;; Keep a deliberate pan or zoom, including while a field is invalid.
+      (and framed-view (not= (:view state) framed-view)) state
+      (and preview (not= preview base))
+      (let [bounds (transform-preview-bounds base preview selection)
+            {view :view :as framed} (frame-layout state :transform-edit bounds)]
+        (when-not (and (pos? (:zoom view)) (every? js/Number.isFinite (vals view)))
+          (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
+        framed)
+      frame-bounds (unframe-layout state :transform-edit)
+      :else state)))
+
 (defn- preview-transform-draft [state {:keys [base selection fields center edited atom-id allow-overlap?] :as draft} field]
   (let [draft (dissoc draft :preview :error :error-field :obstacles)]
     (try
-      (assoc state :transform-edit
-             (if (= :artwork-size (:kind draft))
-               (preview-artwork-size draft field)
-               (let [at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
-                              [:x :y] center)
-                     options {:allow-overlap? allow-overlap?}
-                     preview (if atom-id
-                               (let [delta (v/displacement center at)]
-                                 (when-not (every? js/Number.isFinite delta)
-                                   (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
-                                 (arrange/translate base selection delta options))
-                               (arrange/transform base selection
-                                                  (assoc options :at at :angle (transform-number :angle (:angle fields))
-                                                         :factor (/ (transform-number :percent (:percent fields)) 100))))]
-                 (assoc draft :preview preview))))
+      (frame-transform-preview
+       (assoc state :transform-edit
+              (if (= :artwork-size (:kind draft))
+                (preview-artwork-size draft field)
+                (let [at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
+                               [:x :y] center)
+                      options {:allow-overlap? allow-overlap?}
+                      preview (if atom-id
+                                (let [delta (v/displacement center at)]
+                                  (when-not (every? js/Number.isFinite delta)
+                                    (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
+                                  (arrange/translate base selection delta options))
+                                (arrange/transform base selection
+                                                   (assoc options :at at :angle (transform-number :angle (:angle fields))
+                                                          :factor (/ (transform-number :percent (:percent fields)) 100))))]
+                  (assoc draft :preview preview)))))
       (catch :default error
         (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]
-          (assoc state :transform-edit (assoc draft :error (.-message error)
-                                                   :obstacles obstacles
-                                                   :error-field (or marked-field (when (= :mechanism-clearance feature) field)))))))))
+          (frame-transform-preview
+           (assoc state :transform-edit (assoc draft :error (.-message error)
+                                                    :obstacles obstacles
+                                                    :error-field (or marked-field (when (= :mechanism-clearance feature) field))))))))))
 
 (defn preview-transform-edit [state field input]
   (let [draft (:transform-edit state)

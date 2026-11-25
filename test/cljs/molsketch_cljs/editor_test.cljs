@@ -1313,6 +1313,27 @@
     (is (= base (e/document (e/cancel wide-gap)) (e/document invalid)))
     (is (= (e/document wide-gap) (e/document (e/apply-transform-edit wide-gap))))))
 
+(deftest framing-an-exact-transform-respects-resize-and-manual-navigation
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [80 20]}})
+                 (m/connect 1 2))
+        view {:x 0 :y 0 :zoom 2}
+        initial (assoc (e/create base) :view view :size [220 100] :selection (m/all-items base))
+        opened (e/begin-transform-edit initial)
+        preview (e/preview-transform-edit opened :x "450")
+        resized (e/change-view preview (:view preview) [90 80] true)
+        manual (update (:view preview) :y + 12)
+        panned (e/change-view preview manual (:size preview))
+        invalid (e/preview-transform-edit panned :x "")
+        repaired (e/preview-transform-edit invalid :x "460")]
+    (is (= view (:view opened)))
+    (is (= (:zoom view) (get-in preview [:view :zoom])))
+    (is (> (get-in preview [:view :x]) 350))
+    (is (< (get-in resized [:view :zoom]) (:zoom view)))
+    (is (= view (:view (e/cancel preview)) (:view (e/cancel resized))))
+    (is (= manual (:view invalid) (:view repaired) (:view (e/cancel repaired))))
+    (is (= base (e/document invalid) (e/document (e/cancel repaired))))
+    (is (= (e/document preview) (e/document (e/apply-transform-edit preview))))))
+
 (deftest changing-the-view-targets-the-artwork-now-under-the-pointer
   (let [doc (-> (assoc m/blank :nodes {1 {:pos [0 10]} 2 {:pos [20 10]}
                                       3 {:pos [60 10]} 4 {:pos [80 10]}})

@@ -46,18 +46,25 @@
 
 (defn canvas-ref [{:keys [svg-element app-state] :as session} fit-initial?]
   (let [observer (atom nil)
+        viewport (volatile! nil)
         fit? (atom (boolean fit-initial?))
-        wheel! #(core/canvas-wheel! session %)]
+        wheel! (fn [event]
+                 (let [target (.-target event)]
+                   (when (or (some-> @svg-element (.contains target))
+                             (and (= target @viewport)
+                                  (#{:transform :artwork-size :spacing} (get-in @app-state [:transform-edit :kind]))))
+                     (core/canvas-wheel! session event))))]
     (fn [element]
-      (when-let [previous @svg-element]
+      (when-let [previous @viewport]
         (.removeEventListener previous "wheel" wheel!))
+      (vreset! viewport (some-> element .-parentElement))
       (some-> @observer .disconnect)
       (reset! observer nil)
       (reset! svg-element element)
       (when (= :waiting @fit?) (reset! fit? true))
-      (when-let [parent (some-> element .-parentElement)]
-        ;; Consume canvas navigation before the page can scroll or zoom.
-        (.addEventListener element "wheel" wheel! #js {:passive false})
+      (when-let [parent @viewport]
+        ;; Exact previews disable drawing clicks. Their viewport still takes wheel navigation.
+        (.addEventListener parent "wheel" wheel! #js {:passive false})
         (let [pane (.-parentElement parent)
               measure! (fn []
                          (let [before (:view @app-state)

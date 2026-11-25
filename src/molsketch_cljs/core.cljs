@@ -2540,7 +2540,7 @@
                      (= (:view before) framed-view) (get-in before [:canvas-layout :compact?]))]
     (if reveal?
       (do
-        ;; The drawing toolbar returns after a compact spacing edit.
+        ;; The drawing toolbar returns after a compact edit.
         (flushSync (fn [] (reset! app-state after) (r/flush)))
         (swap! app-state (fn [state]
                            (let [svg @svg-element
@@ -4959,14 +4959,18 @@
          (if placement-warning "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
-                         {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles allow-overlap? ratio]}]
+                         {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles allow-overlap? ratio]}
+                         docked?]
   (let [state @app-state
         sizing? (= :artwork-size kind)
         overlap? (or (seq obstacles) allow-overlap?)
         control-height (cond sizing? (if (< (first (:size state)) 240) 70 40) atom-id 40 :else 66)
         height (+ control-height (if error 48 0) (if overlap? 24 0))
         width (cond sizing? 264 atom-id 244 :else 296)
-        style (artwork-formatting-style state base selection width height control-height)
+        document (or preview base)
+        style (when-not docked?
+                (artwork-formatting-style state document selection width height control-height
+                                           {:ink (delay (formatting-ink document)) :top-positioned? true}))
         [label toolbar controls]
         (cond
           sizing? ["Size artwork" "Artwork dimensions" [[:width "Width (pt)" "W"] [:height "Height (pt)" "H"]]]
@@ -4974,7 +4978,9 @@
           :else ["Transform selection" "Exact transform" [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
                                                           [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]]])
         finish! (partial finish-transform! session)]
-    [:form.inline-text-editor (floating-edit-form label finish!)
+    [:form.inline-text-editor (assoc (floating-edit-form label finish!)
+                                     :class (when docked? "docked-formatting")
+                                     :style (when-not docked? {:top (get-in state [:canvas-layout :top] 0)}))
      [:div.inline-text-tools.exact-transform-tools
       {:style style :class (when atom-id "atom-position-tools")
        :on-click #(focus-inline-button! app-state :transform-edit %)}
@@ -5127,7 +5133,7 @@
         alignment (:alignment state)
         docked-alignment? (and alignment short-pane?)
         compact-inline? (or docked-alignment?
-                            (and (or (#{:artwork-size :spacing} transform-kind) circle-edit
+                            (and (or (#{:transform :artwork-size :spacing} transform-kind) circle-edit
                                      (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
                                  pane-height
                                  (< pane-height (if (< pane-width 300) 305 240))))
@@ -5179,6 +5185,7 @@
        :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
      (when spacing [spacing-editor session spacing compact-inline?])
+     (when exact-transform? [transform-editor session (:transform-edit state) compact-inline?])
      (when alignment [alignment-controls session alignment docked-alignment?])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
@@ -5382,10 +5389,8 @@
       (when linker-preview? [linker-preview-controls session structure-preview])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
-      (when-let [draft (when-not spacing (:transform-edit state))]
-        (case (:kind draft)
-          :reflect [reflection-controls session state draft]
-          [transform-editor session draft]))
+      (when (= :reflect transform-kind)
+        [reflection-controls session state (:transform-edit state)])
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
       (when branch [branch-controls session branch])
       (when placement [extension-controls session placement])

@@ -867,7 +867,7 @@ test("set the dimensions of rotated vector and raster artwork beside a two-step 
   const toolbar = size.getByRole("toolbar", { name: "Artwork dimensions", exact: true });
   const [bar, area] = await Promise.all([toolbar.boundingBox(), canvas.boundingBox()]);
   assert.ok(bar.height <= 40 && bar.x >= area.x && bar.x + bar.width <= area.x + area.width);
-  assert.ok(bar.y >= area.y && bar.y + bar.height <= area.y + area.height);
+  assert.ok(bar.y + bar.height <= area.y && area.height >= 150);
   await screenshot(page, "artwork-size-shallow.png");
   await page.keyboard.press("Escape");
   await size.waitFor({ state: "detached" });
@@ -51445,6 +51445,129 @@ test("open exact transforms from a selection grip in a narrow drawing", async t 
     const name = `condition-only-roundtrip.${format}`;
     const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
     await reopen({ name, mimeType: "application/octet-stream", buffer }, 0.012);
+  }
+});
+
+test("keep an exact reaction transform visible as it leaves the original view", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, click, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const save = (format, name = "framed-transform") => saveChainFixture(page, tools, name, format);
+  const identity = (await save("smiles")).buffer;
+  const before = await save("cdx", "before-framed-transform");
+  await page.mouse.move(...await midpoint(0));
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  const original = await canvasMatrix(canvas);
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const x = dialog.getByRole("spinbutton", { name: "Centre X (pt)", exact: true });
+  const y = dialog.getByRole("spinbutton", { name: "Centre Y (pt)", exact: true });
+  const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  const documentInk = canvas.locator("[data-canvas-layer] > g[shape-rendering]");
+
+  const visible = async () => {
+    const [area, ink] = await Promise.all([canvas.boundingBox(), documentInk.boundingBox()]);
+    assert.ok(ink.x >= area.x && ink.y >= area.y && ink.x + ink.width <= area.x + area.width &&
+      ink.y + ink.height <= area.y + area.height, `Route ${JSON.stringify(ink)} must fit in ${JSON.stringify(area)}`);
+    return ink;
+  };
+  const begin = async () => {
+    await canvas.press("Shift+d");
+    await x.waitFor();
+    await x.fill("1450");
+    await y.fill("580");
+    await angle.fill("15");
+    await scale.fill("110");
+  };
+  const cancel = async () => {
+    await y.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+  };
+  const waitView = view => page.waitForFunction(expected => {
+    const { a, b, c, d, e, f } = document.querySelector("[data-canvas-layer]").getScreenCTM();
+    return [a, b, c, d, e, f].every((value, index) => Math.abs(value - expected[index]) < 0.001);
+  }, view);
+
+  await begin();
+  await visible();
+  assert.notDeepEqual(await canvasMatrix(canvas), original);
+  await y.fill("");
+  await dialog.getByRole("alert").getByText("Enter a finite number.", { exact: true }).waitFor();
+  await waitView(original);
+  await y.fill("580");
+  await visible();
+  await cancel();
+  await waitView(original);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin();
+  const beforePan = await canvasMatrix(canvas);
+  const panAt = await canvas.evaluate(svg => {
+    const area = svg.getBoundingClientRect();
+    for (const dx of [15, area.width - 15]) {
+      for (const dy of [15, area.height - 15]) {
+        const [x, y] = [area.x + dx, area.y + dy];
+        if (document.elementFromPoint(x, y) === svg.parentElement) return [x, y];
+      }
+    }
+  });
+  assert.ok(panAt, "The preview leaves room to pan the canvas");
+  await page.mouse.move(...panAt);
+  await page.mouse.wheel(37, 0);
+  await page.waitForFunction(previous => document.querySelector("[data-canvas-layer]").getScreenCTM().e !== previous, beforePan[4]);
+  const manual = await canvasMatrix(canvas);
+  await y.fill("581");
+  await waitView(manual);
+  await cancel();
+  await waitView(manual);
+
+  await begin();
+  await page.setViewportSize({ width: 320, height: 216 });
+  await page.locator(".molsketch-editor[data-compact-inline-edit]").waitFor();
+  await page.waitForFunction(() => {
+    const svg = document.querySelector("svg.canvas");
+    return svg?.clientWidth <= 320 && svg?.getBoundingClientRect().top > 35;
+  });
+  const ink = await visible();
+  const controls = await dialog.boundingBox();
+  assert.ok(controls.y + controls.height <= ink.y, "Dock the controls clear of the reaction");
+  assert.ok((await canvas.boundingBox()).height >= 130);
+  await screenshot(page, "framed-exact-transform.png");
+  const proposed = await lineGeometry(canvas);
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.locator(".molsketch-editor[data-compact-inline-edit]").waitFor({ state: "detached" });
+  await visible();
+  const placed = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), proposed);
+  assert.deepEqual((await save("cdx")).buffer, placed.buffer);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const positions = async () => {
+    const saved = await save("cdxml", "framed-transform-coordinates");
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p").split(" ").map(Number));
+  };
+  const expectedPositions = await positions();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+    (await positions()).forEach((pos, i) => pos.forEach((value, j) => near(value, expectedPositions[i][j], 0.00003)));
+    // CDX and CDXML round the adjusted inner-stroke spacing to 0.1%.
+    const precision = format === "svg" ? 0.0001 : 0.008;
+    (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, j) => near(value, proposed[i][j], precision)));
   }
 });
 
