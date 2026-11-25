@@ -4164,16 +4164,18 @@
                              (mapv to-screen obstacles) {:minimum-height height})
       style)))
 
-(defn bridge-controls [{:keys [app-state svg-element]} state]
+(defn bridge-controls [{:keys [app-state svg-element]} state docked?]
   (let [{:keys [start end result]} (:bridge state)
-        document (or (:document result) (editor/document state))
-        anchored? (and start end)
-        style (if anchored? (floating-tools-style state (drawing/bounds document (into [start end] (:atoms result)) []) 222 42)
-                {:left 6 :top 6})
+        style (when-not docked?
+                (if (and start end)
+                  (let [document (or (:document result) (editor/document state))]
+                    (floating-tools-style state (drawing/bounds document (into [start end] (:atoms result)) []) 222 42))
+                  {:left 6 :top 6}))
         change! (fn [property value]
                   (swap! app-state editor/bridge-option property value)
                   (some-> @svg-element .focus))]
-    [:div.inline-text-tools.caption-tools.bridge-tools {:role "group" :aria-label "Bridge options" :style style}
+    [:div.bridge-tools {:class (if docked? "docked-bridge-tools" "inline-text-tools caption-tools")
+                        :role "group" :aria-label "Bridge options" :style style}
      [:div.caption-controls
       [:label "Atoms"
        [:select {:aria-label "New atoms" :title "Number of new atoms" :value (:bridge-length state 1)
@@ -5004,14 +5006,14 @@
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
-(defn- editor-footer [{:keys [captured-height short? room]} controls message review]
+(defn- editor-footer [{:keys [captured-height short? room direct-controls?]} controls message review]
   ;; Keep the canvas edge in place while controls and live hints change.
   [:footer {:class (when short? "short-editor-footer") :data-captured (when captured-height true)
             :style (cond-> {}
                      captured-height (assoc :height captured-height)
                      short? (assoc "--toolbox-room" (str (max 0 (- room 8)) "px")))}
    [:div.editor-footer-content
-    (if short?
+    (if (and short? (not direct-controls?))
       (when controls
         [toolbox-menu [tool-icons/icon :tool-options] "footer-tool-options"
          [:div.toolbox-popover controls]
@@ -5045,6 +5047,8 @@
         transform-kind (get-in state [:transform-edit :kind])
         narrow-toolbar? (< (first (:size state)) 320)
         short-pane? (and (:pane-height state) (< (:pane-height state) (if narrow-toolbar? 300 208)))
+        bridge? (= :bridge (:tool state))
+        docked-bridge? (and bridge? short-pane?)
         compact-inline? (and (or (= :artwork-size transform-kind) circle-edit
                                  (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
                              (:pane-height state)
@@ -5317,7 +5321,7 @@
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit compact-inline?)])
-      (when (= :bridge (:tool state)) [bridge-controls session state])
+      (when (and bridge? (not docked-bridge?)) [bridge-controls session state false])
       [charge-notation-control session state]
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]
@@ -5358,9 +5362,9 @@
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when (or (not reaction) destination-choice)
        [editor-footer {:captured-height (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
-                       :short? short-pane? :room (second (:size state))}
+                       :short? short-pane? :room (second (:size state)) :direct-controls? docked-bridge?}
         (when-not (or inspector? alignment branch placement destination-choice (:structure-preview state) (:alternative-edit state))
-          (active-tool-controls session state))
+          (if docked-bridge? [bridge-controls session state true] (active-tool-controls session state)))
         (or (when destination-choice (reaction-panel/destination-status destination-choice (:error reaction)))
              (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))

@@ -25243,6 +25243,101 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   }
 });
 
+test("pick both bridgeheads and adjust an oxygen bridge in a 280 by 184 pane", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 740, height: 460 },
+  });
+  const rings = [[138, 158], [350, 158], [570, 158]];
+  await tool("Ring");
+  for (const centre of rings) await click(...centre);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag(rings[0], rings[1]);
+  await drag(rings[1], rings[2]);
+  await tool("Select");
+  await drag([525, 116], [617, 200]);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const originalGeometry = await lineGeometry(canvas);
+  const save = format => saveChainFixture(page, tools, "compact-oxygen-bridge", format);
+  const status = page.getByRole("status");
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator(".molsketch-editor[data-short-pane]").waitFor();
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight >= 90);
+  await canvas.press("Shift+f");
+
+  const file = tools.getByLabel("File", { exact: true });
+  const openBridge = async () => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tool("Build bridge");
+  };
+  const vertices = async () => {
+    const points = await Promise.all(Array.from({ length: 6 }, (_, n) => lineEnd(canvas, 12 + n, 1)));
+    points.sort((a, b) => Math.abs(a[1] - b[1]) < 1 ? a[0] - b[0] : a[1] - b[1]);
+    return [points[0], points.at(-1)];
+  };
+  const before = await canvas.boundingBox();
+  const start = canvas.locator('[data-bridgehead="start"]');
+  const preview = canvas.locator("[data-bridge-preview]");
+  const options = page.getByRole("group", { name: "Bridge options", exact: true });
+  await openBridge();
+  const [first, second] = await vertices();
+  assert.ok(second[1] - first[1] >= 32, "Fit should keep the product large enough to edit");
+  assert.ok(await canvas.evaluate((element, [x, y]) => element.contains(document.elementFromPoint(x, y)), first),
+    "The first bridgehead should be reachable on the canvas");
+  await page.mouse.click(...first);
+  await start.waitFor();
+  await page.mouse.move(...second);
+  await preview.waitFor();
+  await page.mouse.click(...second);
+  await options.getByRole("button", { name: "Place bridge", exact: true }).waitFor();
+  const [bar, area] = await Promise.all([options.boundingBox(), canvas.boundingBox()]);
+  assert.deepEqual(area, before);
+  assert.ok(bar.y >= area.y + area.height && bar.height <= 25);
+  assert.ok((await tools.boundingBox()).height <= 73);
+
+  await options.getByLabel("Bridge element").selectOption("O");
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), originalGeometry);
+
+  await openBridge();
+  await page.mouse.click(...first);
+  await page.mouse.move(...second);
+  await page.mouse.click(...second);
+  await preview.waitFor();
+  await canvas.getByText("O", { exact: true }).waitFor();
+  const place = options.getByRole("button", { name: "Place bridge", exact: true });
+  await place.and(options.locator("button:enabled")).waitFor();
+  await page.setViewportSize({ width: 740, height: 460 });
+  await page.locator(".molsketch-editor:not([data-short-pane])").waitFor();
+  assert.equal(await options.locator("xpath=ancestor::footer").count(), 0);
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator(".molsketch-editor[data-short-pane]").waitFor();
+  await options.locator("xpath=ancestor::footer").waitFor();
+  await preview.waitFor();
+  await screenshot(page, "compact-oxygen-bridge-preview.png");
+  await place.click();
+  await status.getByText("Bridge added", { exact: true }).waitFor();
+  await countBonds(20);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 18), originalGeometry);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(20);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "C1CCCCC1>>C1CCCCC1\nC1CCCCC1>>C1CC2CCC1O2");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(20);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("close a diaryl ether macrocycle with three consecutive Bridge drags", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 720, height: 580 } });
   const status = page.getByRole("status");
