@@ -203,7 +203,7 @@
     (when-let [placed (bitmap/prepare item image warn!)] [(bitmap-record page-project placed)])
     (warn! (if (contains? images source) "embedded images that could not be decoded" "embedded raster images"))))
 
-(defn- embedded-records [{:keys [page-project raster-gradient! warn!] :as frame}
+(defn- embedded-records [{:keys [page-project sampled-paint! warn!] :as frame}
                          {:keys [kind matrix style segments text paths items] :as item}]
   (case kind
     :path (let [evenodd? (= "evenodd" (:fill-rule style))
@@ -218,9 +218,9 @@
     :text (cons (transform-record frame matrix) (text-records frame style text))
     :image (concat [(transform-record (assoc frame :origin embedded-svg/identity-matrix) embedded-svg/identity-matrix)]
                    (image-records frame item))
-    :raster-gradient (do (raster-gradient!)
-                         [(transform-record (assoc frame :origin embedded-svg/identity-matrix) embedded-svg/identity-matrix)
-                          (bitmap-record page-project (bitmap/prepare-gradient item warn!))])
+    :sampled-paint (do (sampled-paint! (:effect item))
+                       [(transform-record (assoc frame :origin embedded-svg/identity-matrix) embedded-svg/identity-matrix)
+                        (bitmap-record page-project (bitmap/prepare-paint item warn!))])
     :clip (let [identity embedded-svg/identity-matrix
                 untransformed (transform-record (assoc frame :origin identity) identity)
                 contours (mapcat (fn [{:keys [matrix segments]}]
@@ -270,11 +270,11 @@
   (let [{:keys [left top width height]} (drawing/export-frame document)
         bounds [0 0 (units width) (units height)]
         omitted (volatile! #{})
-        raster-gradient? (volatile! false)
+        sampled-paints (volatile! #{})
         needs-outlines (volatile! false)
         frame {:bounds bounds :origin (embedded-svg/translation (- left) (- top)) :images images
                :outline-fonts outlines :need-outlines! #(vreset! needs-outlines true)
-               :raster-gradient! #(vreset! raster-gradient? true)
+               :sampled-paint! #(vswap! sampled-paints conj %)
                :project (fn [[x y]] [(units (- x left)) (units (- y top))])
                :warn! (fn [description] (vswap! omitted conj description) nil)}
         physical (fn [pt] (js/Math.round (* pt (/ 2540 72))))
@@ -289,7 +289,8 @@
     (reduce (fn [offset bytes] (.set file bytes offset) (+ offset (.-length bytes))) 0 (cons header records))
     (cond-> {:bytes file
              :warnings (cond-> []
-                         @raster-gradient? (conj "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients.")
+                         (@sampled-paints :gradient) (conj "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients.")
+                         (@sampled-paints :solid) (conj "EMF sampled partly transparent SVG solid paint into transparent images. Save SVG to retain the vector artwork.")
                          (seq @omitted) (conj (str "EMF could not fully preserve " (str/join ", " (sort @omitted))
                                                    ". Save SVG for the complete artwork.")))}
       @needs-outlines (assoc :needs-outlines? true))))

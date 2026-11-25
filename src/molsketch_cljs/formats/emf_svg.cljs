@@ -167,7 +167,7 @@
   (merge style (into {} (remove (fn [[_ value]] (= value "inherit"))) (select-keys attrs inherited-style))))
 
 (defn- alpha [value]
-  (if (nil? value) 1 (length-in value 1)))
+  (if (nil? value) 1 (min 1 (max 0 (length-in value 1)))))
 
 (defn- paint-owner [context key]
   (let [parent-key (case (some-> (get-in context [:style key]) str/lower-case)
@@ -185,17 +185,19 @@
       (get-in owner [:style :color])
       source)))
 
-(defn- paint-colour [{:keys [style warn!] :as context} key]
-  (let [source (paint-source (paint-owner context key))
-        opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
-    (when (and source (not= "none" source) (pos? opacity))
-      (let [paint (colour/colord source)]
-        (cond
-          (str/starts-with? source "url(") (do (warn! "SVG gradients or patterns") nil)
-          (not (.isValid paint)) (do (warn! "unsupported SVG colours") nil)
-          (pos? (.alpha paint))
-          (do (when (< (* opacity (.alpha paint)) 1) (warn! "partial SVG opacity"))
-              (subs (.toHex paint) 0 7)))))))
+(defn- rgb-channels [^js paint]
+  (let [rgb (.toRgb paint)]
+    [(aget rgb "r") (aget rgb "g") (aget rgb "b")]))
+
+(defn- paint-colour [source opacity warn!]
+  (when (and source (not= "none" source) (pos? opacity))
+    (let [paint (colour/colord source)
+          opacity (* opacity (.alpha paint))]
+      (cond
+        (str/starts-with? source "url(") (do (warn! "SVG gradients or patterns") nil)
+        (not (.isValid paint)) (do (warn! "unsupported SVG colours") nil)
+        (= opacity 1) (.toHex paint)
+        (pos? opacity) {:rgb (rgb-channels paint) :opacity opacity}))))
 
 (def ^:private gradient-attributes
   [:gradientUnits :gradientTransform :spreadMethod :x1 :y1 :x2 :y2 :cx :cy :r :fx :fy :fr])
@@ -225,11 +227,10 @@
                   paint (colour/colord source)
                   [previous-offset] (peek result)
                   offset (min 1 (max (or previous-offset 0) (length-in (:offset attrs) 1)))
-                  alpha (* opacity (.alpha paint) (min 1 (max 0 (alpha (:stop-opacity style)))))
-                  rgb (.toRgb paint)]
+                  alpha (* opacity (.alpha paint) (alpha (:stop-opacity style)))]
               (when-not (.isValid paint)
                 (throw (ex-info "unsupported SVG gradient stop colours" {})))
-              (conj result [offset [(aget rgb "r") (aget rgb "g") (aget rgb "b")] alpha])))
+              (conj result [offset (rgb-channels paint) alpha])))
           [] stops))
 
 (defn- gradient-paint-stops [stops]
@@ -416,7 +417,8 @@
 
 (defn- path-paint [{:keys [style warn!] :as context} key]
   (let [[owner :as reference] (paint-owner context key)
-        [_ id] (some->> (paint-source reference) (re-matches #"url\(#([^)]+)\)"))
+        source (paint-source reference)
+        [_ id] (some->> source (re-matches #"url\(#([^)]+)\)"))
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (if (and id (pos? opacity))
       (try
@@ -429,7 +431,7 @@
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error))
           nil))
-      (when-let [colour (paint-colour context key)] {key colour}))))
+      (when-let [colour (paint-colour source opacity warn!)] {key colour}))))
 
 (defn- stroke-scale [viewport]
   (/ (v/len viewport) (js/Math.sqrt 2)))

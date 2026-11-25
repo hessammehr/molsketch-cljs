@@ -250,6 +250,21 @@
     (is (= 2 (.-length (.getElementsByTagName parsed "use"))))
     (is (= document (svg/read output)))))
 
+(deftest portable-svg-writes-percentage-opacity-as-fractions
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='40'>"
+                    "<defs><linearGradient id='tone'><stop stop-color='#777' stop-opacity='35%'/></linearGradient></defs>"
+                    "<circle cx='15' cy='20' r='10' opacity=' 60% ' fill='url(#tone)'"
+                    " fill-opacity='45%' stroke='#000' stroke-opacity='25%'/></svg>")
+        document (svg/read source)
+        output (svg/write document)
+        parsed (xml/parse output)
+        circle (.item (.getElementsByTagName parsed "circle") 0)
+        stop (.item (.getElementsByTagName parsed "stop") 0)]
+    (is (= ["0.6" "0.45" "0.25"]
+           (mapv #(.getAttribute circle %) ["opacity" "fill-opacity" "stroke-opacity"])))
+    (is (= "0.35" (.getAttribute stop "stop-opacity")))
+    (is (= document (svg/read output)))))
+
 (deftest portable-svg-converts-only-visible-webp-payloads
   (async done
     (let [webp (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.webp"))

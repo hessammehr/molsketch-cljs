@@ -1287,7 +1287,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
 });
 
 async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
-  minimumColours = 0, textRuns, alphaImages = 0, dropAt = [600, 320] }) {
+  minimumColours = 0, textRuns, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320] }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   await tool("Benzene");
@@ -1311,9 +1311,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
     await file.click();
     await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
-    const message = format === "emf" && alphaImages
-      ? "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients."
-      : "Drawing exported";
+    const message = format === "emf" ? emfNotice : "Drawing exported";
     await page.getByRole("status").getByText(message, { exact: true }).waitFor();
     const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (artifacts) await download.saveAs(resolve(artifacts, `${filename}.${format}`));
@@ -1385,7 +1383,15 @@ test("export SVG type, hard gradient stops and repeated stencils as vector masks
 test("export SVG gradient fades with vector chemistry and live labels", t => checkVectorClipExport(t, {
   fixture: "alpha-gradient-artwork.svg", filename: "Benzene with gradient fades",
   sourceSelector: "linearGradient stop[stop-opacity='0']", clipCount: 2, fillColours: [0xbcd9e5],
+  emfNotice: "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients.",
   alphaImages: 3, textRuns: ["Linear fade", "Focal radial fade"], dropAt: [750, 320],
+}));
+
+test("export translucent SVG fills and strokes with vector chemistry and live labels", t => checkVectorClipExport(t, {
+  fixture: "alpha-paint-artwork.svg", filename: "Benzene with translucent paint",
+  sourceSelector: "path[fill-opacity='50%']", clipCount: 2, fillColours: [0xd6e9ed],
+  emfNotice: "EMF sampled partly transparent SVG solid paint into transparent images. Save SVG to retain the vector artwork.",
+  alphaImages: 3, textRuns: ["Translucent fill", "Translucent stroke"], dropAt: [750, 320],
 }));
 
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {

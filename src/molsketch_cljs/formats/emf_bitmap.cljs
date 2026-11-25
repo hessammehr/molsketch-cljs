@@ -97,7 +97,7 @@
       (aset coverage column (+ (aget coverage column)
                                (- (min right (inc column)) (max left column)))))))
 
-(defn prepare-gradient [{{:keys [paths bounds]} :region :keys [sample]} warn!]
+(defn prepare-paint [{{:keys [paths bounds]} :region :keys [sample effect]} warn!]
   (let [[left top right bottom] bounds
         wanted-width (js/Math.ceil (* 4 (- right left)))
         wanted-height (js/Math.ceil (* 4 (- bottom top)))
@@ -108,7 +108,8 @@
         coverage (js/Float32Array. width)
         pixels (js/Uint32Array. (* width height))]
     (when (or (< width wanted-width) (< height wanted-height))
-      (warn! "the full resolution of large SVG gradients"))
+      (warn! (if (= effect :gradient) "the full resolution of large SVG gradients"
+                 "the full resolution of large areas of translucent SVG paint")))
     (dotimes [row height]
       (.fill coverage 0)
       ;; Fractional spans on four subrows keep clipped edges and holes antialiased.

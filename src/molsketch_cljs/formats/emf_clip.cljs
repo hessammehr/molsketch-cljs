@@ -329,6 +329,10 @@
 (defn- clipped-region [polygons clip]
   (if clip (intersection polygons (:paths clip) nil) polygons))
 
+(defn- sampled-ink [polygons sample effect]
+  (when (seq polygons)
+    [{:kind :sampled-paint :region (region polygons) :sample sample :effect effect}]))
+
 (defn- gradient-ink [polygons gradient matrix]
   (let [gradient (update gradient :matrix #(svg/multiply matrix %))]
     (cond
@@ -337,7 +341,7 @@
         (when-not (svg/inverse (:matrix gradient))
           (throw (ex-info "singular SVG gradient transforms" {})))
         (when-let [sample (svg/gradient-sample gradient)]
-          [{:kind :raster-gradient :region (region polygons) :sample sample}]))
+          (sampled-ink polygons sample :gradient)))
       (:circles gradient) (radial-region polygons gradient)
       :else (linear-region polygons gradient))))
 
@@ -433,6 +437,7 @@
 
 (defn- mask-paint-layers [polygons matrix colour gradient pattern type options]
   (cond
+    (map? colour) (throw (ex-info "SVG masks with partly transparent solid paint" {}))
     colour [[(mask-operation type colour) polygons]]
     gradient (mapcat #(mask-layers % type options)
                      (gradient-ink polygons (mask-gradient gradient type) matrix))
@@ -489,12 +494,13 @@
   (cond
     pattern (pattern-ink polygons pattern matrix options)
     gradient (gradient-ink polygons gradient matrix)
+    (map? colour) (sampled-ink polygons (constantly [(:rgb colour) (:opacity colour)]) :solid)
     :else (when-let [ink (polygon-ink polygons colour)] [ink])))
 
 (defn- fill-items [{:keys [style matrix] :as item} clip {:keys [warn!] :as options}]
   (let [{:keys [fill fill-gradient fill-pattern fill-rule]} style]
     (cond
-      (or fill-gradient fill-pattern (and fill clip))
+      (or fill-gradient fill-pattern (map? fill) (and fill clip))
       (try
         (let [polygons (clipped-region (region-paths (assoc item :rule fill-rule)) clip)]
           (paint-items polygons matrix fill fill-gradient fill-pattern options))
@@ -511,7 +517,7 @@
   (let [{:keys [stroke stroke-gradient stroke-pattern]} style]
     (try
       (cond
-        (or stroke-gradient stroke-pattern (and stroke (or clip outline-stroke?)))
+        (or stroke-gradient stroke-pattern (map? stroke) (and stroke (or clip outline-stroke?)))
         (paint-items (clipped-region (stroke-region item) clip) matrix stroke stroke-gradient stroke-pattern options)
         stroke [(update item :style dissoc :fill :fill-gradient :fill-pattern)])
       (catch cljs.core.ExceptionInfo error
@@ -523,7 +529,8 @@
     (when (or (nil? clip) (v/boxes-intersect? (:bounds clip) bounds))
       (let [clip (when (and clip (not (covers? clip bounds))) clip)
             outline-stroke? (or (:non-scaling-stroke? style) (vector-dashes? style))]
-        (if (or clip outline-stroke? (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
+        (if (or clip outline-stroke? (map? (:fill style)) (map? (:stroke style))
+                (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
           (let [fills (fill-items item clip options)
                 strokes (stroke-items item clip outline-stroke? options)]
             (if (:stroke-first? style) (concat strokes fills) (concat fills strokes)))
@@ -592,7 +599,7 @@
         (do
           (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
             (warn! (str (if outlined? "outlined" "clipped") " SVG text in fonts or scripts without vector outlines")))
-          (when (:fill style)
+          (when (string? (:fill style))
             ;; A live-text fallback needs the native clip even in a pattern tile.
             (if (and clip pattern-tile?) [{:kind :clip :paths (polygon-clip-path (:paths clip)) :items [item]}]
               [item]))))))
@@ -602,7 +609,8 @@
   (let [{ink :box :as measurement} (measure-text style text)]
     (when ink
       (let [{:keys [x y]} style
-            outlined? (some style [:stroke :fill-gradient :stroke-gradient :fill-pattern :stroke-pattern])
+            outlined? (or (map? (:fill style))
+                          (some style [:stroke :fill-gradient :stroke-gradient :fill-pattern :stroke-pattern]))
             bounds (v/points-box (map #(svg/project matrix (v/translate [x y] %))
                                       (v/box-corners (into (vec (first ink)) (second ink)))))]
         (cond

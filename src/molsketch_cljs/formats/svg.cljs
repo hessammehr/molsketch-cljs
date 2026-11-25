@@ -66,11 +66,20 @@
             (when (and (.isValid paint) (< alpha 1))
               [(subs (.toHex paint) 0 7) alpha])))))))
 
-(defn- stop-opacity [value]
+(defn- opacity-number [value]
   (if (nil? value)
     1
-    (when-let [[_ amount percent] (re-matches #"([+-]?(?:\d*\.\d+|\d+\.?)(?:[eE][+-]?\d+)?)(%?)" (str value))]
+    (when-let [[_ amount percent] (re-matches #"([+-]?(?:\d*\.\d+|\d+\.?)(?:[eE][+-]?\d+)?)(%?)" (str/trim (str value)))]
       (max 0 (min 1 (/ (js/Number amount) (if (= "%" percent) 100 1)))))))
+
+(defn- portable-opacity [attrs]
+  ;; Some SVG readers expect the SVG 1.1 numeric form of opacity.
+  (reduce (fn [attrs key]
+            (let [value (attrs key)]
+              (if (and (string? value) (str/ends-with? (str/trim value) "%"))
+                (if-some [opacity (opacity-number value)] (assoc attrs key opacity) attrs)
+                attrs)))
+          attrs [:opacity :fill-opacity :stroke-opacity :stop-opacity]))
 
 (defn- solid-gradient [[[rgb alpha] id]]
   (let [stop {:stop-color rgb :stop-opacity alpha}]
@@ -79,7 +88,7 @@
 
 (defn- portable-stop [attrs]
   (or (when-let [[rgb alpha] (translucent-colour (:stop-color attrs))]
-        (when-let [opacity (stop-opacity (:stop-opacity attrs))]
+        (when-let [opacity (opacity-number (:stop-opacity attrs))]
           (assoc attrs :stop-color rgb :stop-opacity (* alpha opacity))))
       attrs))
 
@@ -95,16 +104,18 @@
         tree (walk/postwalk
               (fn [node]
                 (if (and (vector? node) (map? (second node)))
-                  (let [[tag attrs] node]
-                    (if (= tag :stop)
-                      (assoc node 1 (portable-stop attrs))
-                      (reduce (fn [node key]
-                                (if-let [[_ alpha :as colour] (translucent-colour (attrs key))]
-                                  ;; Keep alpha with its paint so an opaque
-                                  ;; child can override the inherited fill.
-                                  (assoc-in node [1 key] (if (zero? alpha) "none" (paint-url colour)))
-                                  node))
-                              node [:fill :stroke])))
+                  (let [[tag attrs] node
+                        attrs (portable-opacity attrs)]
+                    (assoc node 1
+                           (if (= tag :stop)
+                             (portable-stop attrs)
+                             (reduce (fn [attrs key]
+                                       (if-let [[_ alpha :as colour] (translucent-colour (attrs key))]
+                                         ;; Keep alpha with its paint so an opaque
+                                         ;; child can override the inherited fill.
+                                         (assoc attrs key (if (zero? alpha) "none" (paint-url colour)))
+                                         attrs))
+                                     attrs [:fill :stroke]))))
                   node))
               tree)]
     [(when (seq @paints) (into [:defs] (map solid-gradient) (sort-by val @paints))) tree]))

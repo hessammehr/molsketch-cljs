@@ -361,18 +361,52 @@
         warn! #(throw (js/Error. %))
         scene (emf-svg/scene source warn! emf-svg/measure-text)
         [ink] (emf-clip/prepare scene warn! emf-svg/measure-text)
-        {:keys [pixels width height]} (emf-bitmap/prepare-gradient ink warn!)
+        {:keys [pixels width height]} (emf-bitmap/prepare-paint ink warn!)
         at (fn [[x y]]
              (let [packed (aget pixels (+ (* (js/Math.floor (* 4 y)) width) (js/Math.floor (* 4 x))))]
                (mapv #(bit-and 255 (unsigned-bit-shift-right packed %)) [16 8 0 24])))
         edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
     (is (= [160 80] [width height]))
-    (is (= :raster-gradient (:kind ink)))
+    (is (= [:sampled-paint :gradient] ((juxt :kind :effect) ink)))
     (is (= [63 0 64 126] (at [15 2])) "At mid-ramp both channels fade at the same rate as alpha")
     (doseq [position [[15 10] [34 10]]]
       (is (= [0 0 0 0] (at position)) (str position))
       (is (not (v/inside-polygon? edges position)) (str position)))
     (is (v/inside-polygon? edges [27 10]))))
+
+(deftest solid-paint-opacity-keeps-clipping-holes-and-dashes
+  (let [source [:g
+                [:defs [:clipPath {:id "card"} [:rect {:x 2 :y 2 :width 24 :height 16}]]]
+                [:g {:clip-path "url(#card)" :fill-opacity "50%"}
+                 [:path {:d "M0 0H35V20H0Z M8 5H12V11H8Z" :fill-rule "evenodd"
+                         :fill "rgba(148, 36, 81, .6)"}]]
+                [:path {:d "M0 10H32" :transform "translate(0 18) scale(1 2)" :fill "none"
+                        :stroke "#407d8880" :stroke-opacity "75%" :stroke-width 2 :stroke-dasharray "4 3"}]
+                [:rect {:x 40 :y 0 :width 6 :height 7 :fill "rgba(0, 0, 0, .4)" :fill-opacity "200%"}]
+                [:rect {:x 50 :y 0 :width 6 :height 7 :fill "black" :fill-opacity "0"}]
+                [:rect {:x 60 :y 0 :width 6 :height 7 :fill "#12345600"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! emf-svg/measure-text)
+        [clipped stroke clamped :as ink] (emf-clip/prepare scene warn! emf-svg/measure-text)
+        fill (first (:items clipped))
+        at (fn [item [x y]]
+             (let [{[left top right bottom] :bounds :keys [width height pixels]} (emf-bitmap/prepare-paint item warn!)
+                   column (js/Math.floor (* width (/ (- x left) (- right left))))
+                   row (js/Math.floor (* height (/ (- y top) (- bottom top))))
+                   packed (aget pixels (+ (* row width) column))]
+               (mapv #(bit-and 255 (unsigned-bit-shift-right packed %)) [16 8 0 24])))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
+    (is (= [:clip :sampled-paint :sampled-paint] (mapv :kind ink)))
+    (is (= [2 2 26 18] (get-in fill [:region :bounds])))
+    (is (= [44 11 24 77] (at fill [4 4])))
+    (is (= [0 0 0 0] (at fill [9 8])))
+    (is (= [24 47 51 96] (at stroke [2 38])))
+    (is (= [0 0 0 0] (at stroke [5 38])))
+    (is (= [0 0 0 102] (at clamped [42 3])))
+    (doseq [point [[4 4] [2 38] [42 3]]]
+      (is (v/inside-polygon? edges point) (str point)))
+    (doseq [point [[1 1] [9 8] [5 38] [52 3] [62 3]]]
+      (is (not (v/inside-polygon? edges point)) (str point)))))
 
 (deftest a-transformed-focal-gradient-keeps-linear-light-and-reflected-alpha
   (let [sample (emf-svg/gradient-sample
@@ -545,15 +579,17 @@
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40'><defs>"
                     "<mask id='gray'><rect width='50' height='40' fill='#808080'/></mask>"
                     "<mask id='fade' mask-type='alpha'><rect width='50' height='40' opacity='.5'/></mask>"
+                    "<mask id='translucent' mask-type='alpha'><rect width='50' height='40' fill-opacity='.5'/></mask>"
                     "<mask id='cycle'><rect width='50' height='40' fill='white' mask='url(#cycle)'/></mask>"
                     "</defs><rect width='44' height='40' fill='#407d88' mask='url(#gray)'/>"
                     "<rect width='41' height='38' fill='#407d88' mask='url(#fade)'/>"
+                    "<rect width='43' height='38' fill='#407d88' mask='url(#translucent)'/>"
                     "<rect width='39' height='34' fill='#407d88' mask='url(#cycle)'/>"
                     "<rect x='70' width='30' height='40' fill='#ad7c24'/></svg>")
         {:keys [bytes warnings]} (emf/export (svg/read source))
         types (map first (records bytes))]
     (is (= 1 (count warnings)))
-    (doseq [reason ["intermediate colours" "partial SVG opacity" "circular SVG mask references"]]
+    (doseq [reason ["intermediate colours" "partial SVG opacity" "partly transparent solid paint" "circular SVG mask references"]]
       (is (some #(str/includes? % reason) warnings) reason))
     (is (= 1 (count (filter #{(emf/record-types :fill-path)} types))))))
 

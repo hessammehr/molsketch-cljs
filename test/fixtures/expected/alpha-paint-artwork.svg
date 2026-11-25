@@ -1,0 +1,20 @@
+<svg height="93.75pt" viewBox="-6 -6 177 93.75" width="177pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="109" viewBox="0 0 220 109" width="220" x="0" y="0">
+  <defs>
+    <clipPath id="svg-artwork--1-0"><rect height="68" rx="8" width="102" x="8" y="14"></rect></clipPath>
+  </defs>
+  <g clip-path="url(#svg-artwork--1-0)">
+    <rect fill="#ede9d6" height="42" width="102" x="8" y="40"></rect>
+    <path d="M8 53H110" fill="none" stroke="#484f55" stroke-width="1.5"></path>
+    <path d="M8 14H110V82H8Z M34 36H57V63H34Z" fill="rgba(148, 36, 81, .6)" fill-opacity="50%" fill-rule="evenodd"></path>
+  </g>
+  <path d="M124 57H206" fill="none" stroke="#484f55" stroke-width="1.5"></path>
+  <path d="M0 0C18-21 47 18 78-3" fill="none" stroke="#407d8880" stroke-dasharray="9 5" stroke-linecap="round" stroke-opacity="75%" stroke-width="5" transform="translate(128 55) scale(.92 1.4)"></path>
+  <g font-family="Arial" text-anchor="middle">
+    <text fill="#355cab" fill-opacity=".45" font-size="22" x="169" y="77">O</text>
+    <g fill="#384844" font-size="10">
+      <text x="59" y="99">Translucent fill</text>
+      <text x="166" y="99">Translucent stroke</text>
+    </g>
+  </g>
+  <rect fill="#000000" fill-opacity="0" height="68" width="89" x="123" y="14"></rect>
+</svg></g></g></svg>
