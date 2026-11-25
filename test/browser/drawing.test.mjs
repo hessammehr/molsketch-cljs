@@ -23423,6 +23423,84 @@ test("draw a substituted ring as a chair from its context menu", async t => {
   }
 });
 
+test("render continuous solid and hashed stereobond junctions at different scales", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  async function open(drawing, bonds) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await page.getByRole("status").getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(bonds);
+  }
+
+  for (const name of ["glucose-chair-projection", "stereo-controls"]) {
+    const buffer = await readFile(new URL(`../fixtures/transfer/${name}.cdxml`, import.meta.url));
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const bonds = xml.getElementsByTagName("b").length;
+    await open({ name: `${name}.cdxml`, mimeType: "application/xml", buffer }, bonds);
+    const joins = canvas.locator("[data-stereo-junction]");
+    await joins.first().waitFor();
+    const svg = await saveChainFixture(page, tools, `${name}-joined`, "svg");
+    const measurements = await page.evaluate(async source => {
+      const parse = () => new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+      const separated = parse();
+      separated.querySelectorAll("[data-stereo-junction]").forEach(shape => shape.remove());
+      const joined = separated.cloneNode(true);
+      const paths = Array.from(joined.querySelectorAll('[data-bond] > polygon[fill="#000000"]:not([stroke])'), polygon => {
+        const points = polygon.getAttribute("points").split(/\s+/).map(pair => pair.split(",").map(Number));
+        const area = points.reduce((sum, [x, y], i) => {
+          const [nextX, nextY] = points[(i + 1) % points.length];
+          return sum + x * nextY - nextX * y;
+        }, 0);
+        if (area < 0) points.reverse();
+        polygon.remove();
+        return "M" + points.join(" L") + " Z";
+      });
+      const ink = joined.ownerDocument.createElementNS(joined.namespaceURI, "path");
+      ink.setAttribute("d", paths.join(" "));
+      joined.querySelector("g[shape-rendering]").prepend(ink);
+
+      async function raster(root, width) {
+        const [, , w, h] = root.getAttribute("viewBox").split(/\s+/).map(Number);
+        const surface = document.createElement("canvas");
+        surface.width = width;
+        surface.height = Math.ceil(width * h / w);
+        root.setAttribute("width", surface.width);
+        root.setAttribute("height", surface.height);
+        const image = new Image();
+        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+        await image.decode();
+        const ctx = surface.getContext("2d");
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, surface.width, surface.height);
+        ctx.drawImage(image, 0, 0);
+        return ctx.getImageData(0, 0, surface.width, surface.height).data;
+      }
+
+      const results = [];
+      for (const width of [420, 900]) {
+        const [actual, baseline, expected] = await Promise.all([parse(), separated, joined].map(root => raster(root, width)));
+        let before = 0, after = 0, outside = 0;
+        for (let i = 0; i < expected.length; i += 4) {
+          if (expected[i] === 0) {
+            before += baseline[i];
+            after += actual[i];
+          } else if (expected[i] === 255 && actual[i] < baseline[i]) outside++;
+        }
+        results.push({ width, before, after, outside });
+      }
+      return results;
+    }, svg.buffer.toString());
+    for (const result of measurements) {
+      assert.ok(result.before > 0 && result.after < result.before * 0.35, JSON.stringify({ name, ...result }));
+      assert.equal(result.outside, 0, `${name} at ${result.width}px adds ink outside the silhouette`);
+    }
+    await open(svg, bonds);
+    await joins.first().waitFor();
+    await screenshot(page, `${name}-joined.png`);
+  }
+});
+
 test("choose a clear chair projection beside artwork in a drawn reaction", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, drag, point, countBonds } = context;

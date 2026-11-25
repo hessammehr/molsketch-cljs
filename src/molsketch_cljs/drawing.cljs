@@ -820,7 +820,8 @@
                 [inner outer] (when wedge? (wedge-widths ink))
                 width (if wedge? (if narrow? inner outer)
                         (/ (if (= :bold display) (:bold-width ink) (:line-width ink)) 2))]
-            {:opposite opposite :axis axis :width width :length length :narrow? narrow? :wedge? wedge?
+            {:opposite opposite :axis axis :width width :length length :color (:color ink)
+             :narrow? narrow? :wedge? wedge?
              :slope (if wedge? (/ (* (if narrow? 1 -1) (- outer inner)) length) 0)}))))))
 
 (defn- junction-edge [{:keys [axis width slope]} side]
@@ -845,6 +846,27 @@
 
 (defonce ^:private stereo-junction-cache (js/WeakMap.))
 
+(defn- seam-underlay [origin spokes corners caps through-atom?]
+  (let [n (count spokes)
+        interior (fn [{:keys [opposite axis length width]}]
+                   (let [cap (caps opposite)
+                         reach (reduce max 0 (map #(crossings/projection origin axis %) cap))]
+                     (v/translate origin (v/scale axis (min (* 0.5 length) (+ reach (* 1.5 width)))))))
+        patches (keep-indexed
+                 (fn [i left]
+                   (let [right (spokes (mod (inc i) n))
+                         color (:color left)]
+                     (when (and (= color (:color right)) (string? color)
+                                (re-matches #"(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$" color)
+                                (or through-atom? (zero? i)))
+                       (let [a (corners i) b (if through-atom? origin (corners 1))]
+                         ;; Each half of the patch lies inside its stroke. Painting
+                         ;; the seam once underneath avoids a light antialias crack.
+                         (with-meta [:polygon {:fill color :points (points [a (interior left) b (interior right)])}]
+                           {:key i})))))
+                 spokes)]
+    (when (seq patches) [:g {:data-stereo-junction true} patches])))
+
 (defn- stereo-junction [document atom]
   (cached-geometry stereo-junction-cache document atom
     #(let [bonds (m/incident-bonds document atom)]
@@ -862,13 +884,14 @@
                ;; Both sides of each seam use the same point. Keep the
                ;; original caps when a very acute join exceeds a bond's reach.
                (when (every? some? seams)
-                 (let [corners (mapv (partial v/translate origin) seams)]
-                   (into {} (map-indexed
-                             (fn [i {:keys [opposite]}]
-                               [opposite (cond-> [(corners (mod (dec i) n))]
-                                           through-atom? (conj origin)
-                                           true (conj (corners i)))])
-                             spokes)))))))))))
+                 (let [corners (mapv (partial v/translate origin) seams)
+                       caps (into {} (map-indexed
+                                      (fn [i {:keys [opposite]}]
+                                        [opposite (cond-> [(corners (mod (dec i) n))]
+                                                    through-atom? (conj origin)
+                                                    true (conj (corners i)))])
+                                      spokes))]
+                   {:caps caps :underlay (seam-underlay origin spokes corners caps through-atom?)})))))))))
 
 (defn- shared-bond-cap [document id normal]
   (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
@@ -892,8 +915,8 @@
               (if (pos? (v/inner-product outer normal)) [inside outside] [outside inside]))))))))
 
 (defn- axial-stroke [document a z from to normal {:keys [stroke-width stroke] :as attrs}]
-  (let [start (or (get (stereo-junction document a) z) (shared-bond-cap document a normal))
-        end (or (some-> (get (stereo-junction document z) a) reverse) (shared-bond-cap document z normal))]
+  (let [start (or (get-in (stereo-junction document a) [:caps z]) (shared-bond-cap document a normal))
+        end (or (some-> (get-in (stereo-junction document z) [:caps a]) reverse) (shared-bond-cap document z normal))]
     (if (or start end)
       (let [edge (v/scale normal (/ stroke-width 2))
             cap (fn [p] [(v/displacement edge p) (v/translate p edge)])
@@ -986,8 +1009,8 @@
               cap (fn [side]
                     (let [x (wedge-shoulder cap-joins (v/invert axis) normal side outer (- slope) limit)]
                       (point (- length x) (* side (- outer (* slope x))))))
-              joint (when (filled-wedges display) (get (stereo-junction document wide) narrow))
-              tip (when (filled-wedges display) (get (stereo-junction document narrow) wide))]
+              joint (when (filled-wedges display) (get-in (stereo-junction document wide) [:caps narrow]))
+              tip (when (filled-wedges display) (get-in (stereo-junction document narrow) [:caps wide]))]
           [(into (if joint (vec (reverse joint))
                    (cond-> [(cap -1)] (> (count cap-joins) 1) (conj q) true (conj (cap 1))))
                  (if tip (reverse tip) [(shoulder 1) p (shoulder -1)]))])
@@ -1416,7 +1439,8 @@
 (defn- atom-artwork [document previous changed]
   (into (sorted-map)
         (map (fn [id] [id (or (when-not (changed id) (previous id))
-                              (into [(outside-bond-join document id) (or (attachment-marker document id) (atom-label document id))]
+                              (into [(or (:underlay (stereo-junction document id)) (outside-bond-join document id))
+                                     (or (attachment-marker document id) (atom-label document id))]
                                     (map #(symbols/artwork % (style document %))) (atom-symbols document id)))]))
         (keys (:nodes document))))
 
@@ -1611,10 +1635,14 @@
 
 (defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
-        {:keys [aromatic atoms bonds]} (bond-layout document base)
+        {:keys [aromatic atoms bonds gaps]} (bond-layout document base)
+        ;; Keep join ink out of a crossing cutout or a translucent bond preview.
+        clipped-ends (into (get-in document [:bonds preview-bond :nodes] #{})
+                           (mapcat #(get-in document [:bonds % :nodes])) (keys gaps))
         {:keys [number query]} (atom-note-layouts document)
         shapes (concat
-                (for [[id [join]] atoms :when join]
+                (for [[id [join]] atoms
+                      :when (and join (or (not (get-in join [1 :data-stereo-junction])) (not (clipped-ends id))))]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
                 (for [[id shape] bonds
                       :let [shape (cond-> shape
