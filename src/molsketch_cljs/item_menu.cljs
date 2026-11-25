@@ -310,7 +310,7 @@
                   :on-click #(choose (fn [] (stereo! center :unknown)) false)}
          "Mark stereochemistry unknown"]])
      (when (seq (m/stereo-targets document stereo-items))
-       [:button {:type "button" :role "menuitem" :title "Shift+S"
+       [:button {:type "button" :role "menuitem" :title "Alt+S" :aria-keyshortcuts "Alt+S"
                  :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
         "Stereo groups…"])
      (let [cip-target (or (when center [:nodes center])

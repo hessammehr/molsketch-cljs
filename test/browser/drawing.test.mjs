@@ -150,7 +150,7 @@ async function openArrowSettings(dialog) {
   if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
 }
 
-async function selectArrowOption(dialog, trigger, group, label) {
+async function selectFormatOption(dialog, trigger, group, label) {
   const button = dialog.getByRole("button", { name: trigger, exact: true });
   if (await button.getAttribute("aria-expanded") !== "true") await button.click();
   await dialog.getByRole("group", { name: group, exact: true })
@@ -3328,11 +3328,14 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   const named = text => markers.filter({ hasText: text });
   const groupNumber = dialog.getByLabel("Group number", { exact: true });
   const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const toolbar = dialog.getByRole("toolbar", { name: "Stereo group formatting", exact: true });
+  const group = kind => selectFormatOption(dialog, "Group type", "Stereo group types", kind === "or" ? "Relative (or)" : "Mixture (&)");
+  const visibility = action => selectFormatOption(dialog, "Label visibility", "Stereo label visibility", action);
   const chooseGroup = async (type, number, centres, count, useEnter = false) => {
-    await dialog.getByText(centres, { exact: true }).waitFor();
-    await dialog.getByLabel("Group", { exact: true }).selectOption(type);
+    assert.equal(await toolbar.getAttribute("aria-description"), centres);
+    await group(type);
     await groupNumber.fill(number);
-    await dialog.getByLabel("Label visibility", { exact: true }).selectOption("show");
+    await visibility("Show label");
     const marker = named((type === "or" ? "or" : "&") + number).nth(count - 1);
     await marker.waitFor();
     assert.equal(await canvas.locator("[data-stereo-preview-target]").count(), count);
@@ -3348,10 +3351,10 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await page.keyboard.down("Shift");
   await click(314, 214);
   await page.keyboard.up("Shift");
-  await chooseAt([314, 214], "Stereo groups…");
+  await canvas.press("Alt+s");
   assert.equal(await dialog.getAttribute("aria-modal"), null);
   const strokes = await lineGeometry(canvas);
-  await dialog.getByLabel("Group", { exact: true }).selectOption("or");
+  await group("or");
   await groupNumber.fill("65536");
   await dialog.getByRole("alert").waitFor();
   assert.equal(await apply.isDisabled(), true);
@@ -3382,9 +3385,9 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await page.mouse.move(...where);
   await canvas.locator("[data-stereo-highlight]").waitFor();
   await page.mouse.dblclick(...where);
-  await dialog.getByText("1 centre", { exact: true }).waitFor();
+  assert.equal(await toolbar.getAttribute("aria-description"), "1 centre");
   assert.equal(await dialog.getByLabel("Group number").inputValue(), "7");
-  await dialog.getByLabel("Label visibility", { exact: true }).selectOption("hide");
+  await visibility("Hide label");
   await relative.nth(1).waitFor({ state: "detached" });
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await relative.nth(1).waitFor({ state: "detached" });
@@ -3426,16 +3429,32 @@ test("edit stereochemical groups directly from wedges and their visible labels",
 });
 
 test("keep stereo group controls beside their marker in a shallow pane", async t => {
-  const { page, canvas, tools } = await drawing(t, { viewport: { width: 360, height: 224 } });
+  const { page, canvas, tools } = await drawing(t, { viewport: { width: 320, height: 196 } });
   await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/lactic-acid.cdxml"));
   await page.getByRole("status").getByText(/Opened lactic-acid/).waitFor();
   const marker = canvas.locator("[data-stereo-label]");
-  await marker.dblclick();
+  await canvas.press("f");
+  const markerPosition = await marker.evaluate(text => {
+    const box = text.getBBox();
+    const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(text.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.dblclick(...markerPosition);
   const dialog = page.getByRole("dialog", { name: "Stereo groups", exact: true });
+  const toolbar = dialog.getByRole("toolbar", { name: "Stereo group formatting", exact: true });
   await page.locator("[data-compact-inline-edit]").waitFor();
   const entry = dialog.getByRole("textbox", { name: "Group number", exact: true });
   const original = await entry.inputValue();
+  const group = toolbar.getByRole("button", { name: "Group type", exact: true });
+  const visibility = toolbar.getByRole("button", { name: "Label visibility", exact: true });
+  const focused = control => control.evaluate(el => el === document.activeElement);
+  const allReachable = () => dialog.locator("button:not([disabled]), input").evaluateAll(elements =>
+    elements.every(element => {
+      const r = element.getBoundingClientRect();
+      return [r.top + 5, r.bottom - 5].every(y => element.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+    }));
+  const strokes = await lineGeometry(canvas);
   await entry.fill("17");
   await marker.filter({ hasText: /^&17$/ }).waitFor();
   const panel = await dialog.locator(".stereo-tools").boundingBox();
@@ -3445,18 +3464,38 @@ test("keep stereo group controls beside their marker in a shallow pane", async t
             panel.y + panel.height <= pane.y + pane.height + 0.1);
   assert.ok(panel.x >= text.x + text.width || panel.x + panel.width <= text.x ||
             panel.y >= text.y + text.height || panel.y + panel.height <= text.y);
-  const visibility = dialog.getByLabel("Label visibility", { exact: true });
-  assert.ok(await visibility.evaluate(element => {
-    const r = element.getBoundingClientRect();
-    return element === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-  }));
+  assert.ok(panel.height <= 40 && panel.width <= 198);
+  assert.equal(await toolbar.getByRole("button").count(), await toolbar.locator("button > svg").count());
+  assert.equal(await dialog.getByRole("combobox").count(), 0);
+  assert.ok(await allReachable());
   await screenshot(page, "stereo-groups-shallow-pane.png");
-  await visibility.selectOption("hide");
+  await group.focus();
+  await page.keyboard.press("ArrowDown");
+  const mixture = dialog.getByRole("button", { name: "Mixture (&)", exact: true });
+  await mixture.waitFor();
+  assert.equal(await focused(mixture), true);
+  assert.ok(await allReachable(), "the entire group drawer should respond to pointer input");
+  await page.keyboard.press("Space");
+  assert.equal(await entry.inputValue(), "17");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(group), true);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(visibility), true);
+  await page.keyboard.press("ArrowDown");
+  const hide = dialog.getByRole("button", { name: "Hide label", exact: true });
+  await hide.waitFor();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(hide), true);
+  assert.ok(await allReachable(), "the visibility choices should remain in the pane");
+  await screenshot(page, "stereo-visibility-shallow-pane.png");
+  await hide.click();
   await marker.waitFor({ state: "detached" });
   await entry.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await marker.filter({ hasText: `&${original}` }).waitFor();
   await page.locator("[data-compact-inline-edit]").waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), strokes);
 });
 
 test("drag a selected ethyl branch without stretching its attachment", async t => {
@@ -14360,7 +14399,7 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
     const dialog = page.getByRole("dialog", { name: edit, exact: true });
     if (kind === "Atom") await dialog.getByRole("textbox", { name: "Atom or label" }).fill("N");
     if (kind === "Bond") await dialog.getByRole("button", { name: "Bold", exact: true }).click();
-    if (kind === "Arrow") await selectArrowOption(dialog, "Shaft style", "Shaft styles", "Dashed");
+    if (kind === "Arrow") await selectFormatOption(dialog, "Shaft style", "Shaft styles", "Dashed");
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
   }
@@ -34939,7 +34978,7 @@ test("change the style of a curved linked reaction arrow in place", async t => {
   }
   await edit();
   assert.equal(await toolbar.getByRole("button", { name: "Arrow style", exact: true }).isEnabled(), true);
-  await selectArrowOption(inspector, "Arrow style", "Arrow types", "Equilibrium");
+  await selectFormatOption(inspector, "Arrow style", "Arrow types", "Equilibrium");
   await openArrowSettings(inspector);
   await shafts.nth(2).waitFor({ state: "attached" });
   await inspector.getByLabel("Forward to reverse ratio").fill("0.7");
@@ -34949,7 +34988,7 @@ test("change the style of a curved linked reaction arrow in place", async t => {
   assert.deepEqual((await readDrawing()).objects, before.objects);
 
   await edit();
-  await selectArrowOption(inspector, "Arrow style", "Arrow types", "Equilibrium");
+  await selectFormatOption(inspector, "Arrow style", "Arrow types", "Equilibrium");
   await openArrowSettings(inspector);
   await inspector.getByLabel("Forward to reverse ratio").fill("0.7");
   await apply.click();
@@ -34968,7 +35007,7 @@ test("change the style of a curved linked reaction arrow in place", async t => {
   assert.deepEqual((await readDrawing()).objects, equilibrium.objects);
 
   await edit();
-  await selectArrowOption(inspector, "Arrow style", "Arrow types", "Retrosynthesis");
+  await selectFormatOption(inspector, "Arrow style", "Arrow types", "Retrosynthesis");
   await openArrowSettings(inspector);
   await inspector.getByLabel("Shaft gap (pt)").waitFor();
   await apply.click();
@@ -37228,18 +37267,18 @@ test("pick arrowhead fill and target a bond through a dashed shaft", async t => 
   await canvas.press("ControlOrMeta+z");
   await head.waitFor();
 
-  await editArrow(editor => selectArrowOption(editor, "Arrowhead options", "Arrowhead fills", "Hollow"));
+  await editArrow(editor => selectFormatOption(editor, "Arrowhead options", "Arrowhead fills", "Hollow"));
   await eraseAt(headHit, "objects");
   await head.waitFor({ state: "detached" });
   await countBonds(12);
   await canvas.press("ControlOrMeta+z");
   await head.waitFor();
-  await editArrow(editor => selectArrowOption(editor, "Arrowhead options", "Arrowhead fills", "Open"));
+  await editArrow(editor => selectFormatOption(editor, "Arrowhead options", "Arrowhead fills", "Open"));
   await eraseAt(headHit, "bonds");
   await countBonds(11);
   assert.equal(await head.getAttribute("fill"), "none");
 
-  await editArrow(editor => selectArrowOption(editor, "Shaft style", "Shaft styles", "Dashed"));
+  await editArrow(editor => selectFormatOption(editor, "Shaft style", "Shaft styles", "Dashed"));
   const [x, y] = await shaft.evaluate(path => {
     const gapCentre = parseFloat(path.getAttribute("stroke-dasharray")) * 15.5;
     const at = path.getPointAtLength(gapCentre).matrixTransform(path.getScreenCTM());
@@ -47759,8 +47798,8 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   await selectShaft();
   await (await openColours(tools, "Selection colour")).getByRole("button", { name: originalInk, exact: true }).click();
   await canvas.press("Enter");
-  await selectArrowOption(arrow, "Shaft style", "Shaft styles", "Bold");
-  await selectArrowOption(arrow, "Arrowhead options", "Arrowhead fills", "Hollow");
+  await selectFormatOption(arrow, "Shaft style", "Shaft styles", "Bold");
+  await selectFormatOption(arrow, "Arrowhead options", "Arrowhead fills", "Hollow");
   await page.keyboard.press("Enter");
   await arrow.waitFor({ state: "detached" });
   await click(340, 400);

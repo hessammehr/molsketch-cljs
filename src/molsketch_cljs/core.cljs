@@ -1072,6 +1072,8 @@
                           (change-stereocentre! session center :invert)
                           (message! session "Choose a stereocentre with a wedge or hashed wedge"))))))
                 true)
+            (and alt? (not (.-shiftKey event)) (or (= lower "s") (= "KeyS" (.-code event))))
+            (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
@@ -2168,58 +2170,6 @@
 (defn- screen-ink-box [{:keys [x y zoom]} box]
   (into [] (mapcat #(v/scale (v/displacement [x y] %) zoom)) (partition 2 box)))
 
-(defn- stereo-editor-layout [{:keys [view size]} {:keys [base preview ids error]}]
-  (let [screen-box (partial screen-ink-box view)
-        document (or preview base)
-        [left _ _ bottom :as target] (screen-box (drawing/bounds document ids []))
-        [width height] size
-        panel-width (max 0 (min 245 (- width 12)))
-        panel-height (max 0 (min (if error 158 112) (- height 12)))
-        preferred {:left (max 6 (min left (- width panel-width 6)))
-                   :top (max 6 (min (+ bottom 8) (- height panel-height 6)))
-                   :max-width panel-width :max-height (- height 12)}]
-    (clear-inline-controls size preferred [panel-width panel-height] target
-                           (mapv screen-box (inline-control-boxes document nil))
-                           {:compact-widths [200 165]})))
-
-(defn stereo-editor [session {:keys [ids kind number visibility preview pending error]} controls]
-  [:form.inline-text-editor {:role "dialog" :aria-label "Stereo groups"
-                            :on-submit #(do (.preventDefault %) (apply-stereo! session))
-                            :on-key-down #(do (.stopPropagation %)
-                                              (when (= "Escape" (.-key %))
-                                                (.preventDefault %) (close-stereo! session)))}
-   [:div.inline-text-tools.atom-label-tools.stereo-tools {:style controls}
-    [:div.caption-controls
-     [:span (count ids) (if (= 1 (count ids)) " centre" " centres")]
-     [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
-               :on-click #(close-stereo! session)} [:span {:aria-hidden true} "×"]]
-     [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter"
-               :disabled (and (nil? preview) (not pending))} [:span {:aria-hidden true} "✓"]]]
-    [:div.caption-settings
-     [:label.caption-size "Group"
-      [:select {:aria-label "Group" :auto-focus true :value (name kind)
-                :on-change #(change-stereo! session editor/change-stereo-kind (keyword (.. % -target -value)))}
-       [:option {:value "keep"} "Keep current"]
-       [:option {:value "none"} "No group"]
-       [:option {:value "absolute"} "Absolute (abs)"]
-       [:option {:value "or"} "Relative (or)"]
-       [:option {:value "and"} "Mixture (&)"]]]
-     (when (#{:or :and} kind)
-       [:label.caption-size {:title "Group number"} [:span {:aria-hidden true} "#"]
-        [:input {:type "text" :input-mode "numeric" :aria-label "Group number" :value number :placeholder "Auto"
-                 :on-key-down (fn [^js event]
-                                (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))
-                                  (.preventDefault event) (apply-stereo! session)))
-                 :on-change #(change-stereo! session assoc-in [:stereo-edit :number] (.. % -target -value))}]])
-     [:label.caption-size "Label"
-      [:select {:aria-label "Label visibility" :value (name visibility)
-                :on-change #(change-stereo! session assoc-in [:stereo-edit :visibility] (keyword (.. % -target -value)))}
-       [:option {:value "keep"} "Keep current"]
-       [:option {:value "show"} "Show"]
-       [:option {:value "hide"} "Hide"]]]]
-    (when pending [:p {:role "status"} "Checking stereochemistry…"])
-    (when error [:p.atom-error {:role "alert"} error])]])
-
 (defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition
                                           base id preview remove? settings?]}
                              compact?]
@@ -2862,14 +2812,85 @@
        (when (:head-center fields) [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)])
        (when (:head-width fields) [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)])]])])
 
-(defn- arrow-edit-options [drawer label options current preview-icon change! focus?]
+(defn- format-drawer-options [drawer label options current preview-icon change! focus?]
   (let [focused (when focus? (if (some #(= current (first %)) options) current (ffirst options)))]
-    [:div.caption-controls.arrow-edit-options {:role "group" :aria-label label :data-format-options (some-> drawer name)}
+    [:div.caption-controls.format-drawer-options {:key label :role "group" :aria-label label :data-format-options (some-> drawer name)}
      (for [[choice text] options]
        ^{:key choice}
        [:button {:type "button" :aria-label text :title text :aria-pressed (= current choice)
                  :auto-focus (= focused choice) :on-click #(change! choice)}
         (preview-icon choice)])]))
+
+(def ^:private stereo-group-options
+  [[:keep "Keep current groups"] [:none "No group"] [:absolute "Absolute (abs)"]
+   [:or "Relative (or)"] [:and "Mixture (&)"]])
+
+(def ^:private stereo-label-options
+  [[:keep "Keep label visibility"] [:show "Show label"] [:hide "Hide label"]])
+
+(defn- stereo-group-icon [kind]
+  (case kind
+    :keep (tool-icons/icon :reset)
+    :none (tool-icons/icon :ungroup-stereo)
+    (tool-icons/element-icon ({:absolute "abs" :or "or" :and "&"} kind))))
+
+(defn- stereo-label-icon [choice]
+  (tool-icons/icon (case choice :keep :reset :show :compare :hide :hide-label)))
+
+(defn- stereo-editor [{:keys [app-state] :as session}
+                      {:keys [base ids kind number visibility preview pending error panel focus-drawer?]}]
+  (let [state @app-state
+        row-height (if (< (first (:size state)) 208) 70 38)
+        drawer-height (if panel 34 0)
+        controls (artwork-formatting-style state (or preview base) (map #(vector :nodes %) ids)
+                                           198 (+ row-height drawer-height (cond error 52 pending 30 :else 0))
+                                           (+ row-height drawer-height) {:comparison base :gap 4})
+        toggle! (partial toggle-format-drawer! app-state :stereo-edit)
+        count-label (str (count ids) (if (= 1 (count ids)) " centre" " centres"))]
+    [:form.inline-text-editor
+     {:role "dialog" :aria-label "Stereo groups"
+      :on-submit #(do (.preventDefault %) (apply-stereo! session))
+      :on-key-down (fn [^js event]
+                     (.stopPropagation event)
+                     (case (.-key event)
+                       "Escape" (do (.preventDefault event) (close-stereo! session))
+                       "Enter" (when-not (.. event -nativeEvent -isComposing)
+                                 (.preventDefault event) (apply-stereo! session))
+                       (when (= "BUTTON" (.. event -target -tagName))
+                         (or (inline-drawer-navigation! event toggle!) (inline-toolbar-navigation! event)))))}
+     [:div.inline-text-tools.stereo-tools
+      {:style controls :on-click #(focus-inline-button! app-state :stereo-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar
+       {:role "toolbar" :aria-label "Stereo group formatting" :aria-description count-label}
+       [:button {:type "button" :aria-label "Group type"
+                 :title (str (get (into {} stereo-group-options) kind) " · " count-label)
+                 :data-format-drawer "groups" :aria-expanded (= panel :groups) :auto-focus true
+                 :on-click #(toggle! :groups)}
+        (stereo-group-icon kind)]
+       (when (#{:or :and} kind)
+         [:input.stereo-group-number {:type "text" :input-mode "numeric" :aria-label "Group number"
+                                      :title "Group number · Clear for automatic" :value number :placeholder "Auto"
+                                      :auto-complete "off" :spell-check false :aria-invalid (boolean error)
+                                      :on-change #(change-stereo! session assoc-in [:stereo-edit :number] (.. % -target -value))}])
+       [:button {:type "button" :aria-label "Label visibility"
+                 :title (get (into {} stereo-label-options) visibility)
+                 :data-format-drawer "visibility" :aria-expanded (= panel :visibility)
+                 :on-click #(toggle! :visibility)}
+        (stereo-label-icon (if (= visibility :keep) :show visibility))]
+       [:button.stereo-cancel {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+                              :on-click #(close-stereo! session)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter"
+                 :disabled (and (nil? preview) (not pending))}
+        (tool-icons/icon :apply)]]
+      (case panel
+        :groups [format-drawer-options :groups "Stereo group types" stereo-group-options kind stereo-group-icon
+                 #(when (not= kind %) (change-stereo! session editor/change-stereo-kind %)) focus-drawer?]
+        :visibility [format-drawer-options :visibility "Stereo label visibility" stereo-label-options visibility stereo-label-icon
+                     #(when (not= visibility %) (change-stereo! session assoc-in [:stereo-edit :visibility] %)) focus-drawer?]
+        nil)
+      (when pending [:p {:role "status"} "Checking stereochemistry…"])
+      (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn arrow-editor [{:keys [app-state] :as session}
                     {:keys [id base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]}]
@@ -2942,13 +2963,13 @@
                      :aria-pressed (boolean allow-overlap?) :on-click #(swap! app-state editor/toggle-arrow-overlap)}
             (tool-icons/icon :overlap)])])
       (case panel
-        :types [arrow-edit-options :types "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
+        :types [format-drawer-options :types "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
                 #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %) focus-drawer?]
-        :shafts [arrow-edit-options :shafts "Shaft styles" arrow-shaft-styles line-type shaft-icon
+        :shafts [format-drawer-options :shafts "Shaft styles" arrow-shaft-styles line-type shaft-icon
                  #(change! :line-type %) focus-drawer?]
         :heads [:div.arrow-edit-head-options {:data-format-options "heads"}
-                [arrow-edit-options nil "Arrowhead shapes" arrowheads head head-icon #(change! :head %) focus-drawer?]
-                [arrow-edit-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]]
+                [format-drawer-options nil "Arrowhead shapes" arrowheads head head-icon #(change! :head %) focus-drawer?]
+                [format-drawer-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]]
         :settings [arrow-editor-settings session arrow-type fields]
         nil)]]))
 
@@ -3274,7 +3295,7 @@
          (when (seq (m/inversion-targets document (:selection state)))
            [menu-action session "Invert selected stereocentres…" #(invert-selection! session) {:title "Shift-I"}])
          (when (seq (editor/stereo-selection state))
-           [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Shift-S"}])
+           [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Alt+S"}])
          (when expandable?
            [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]))
 
@@ -5001,7 +5022,7 @@
           (arrows/render arrow-placement (drawing/style document arrow-placement))]])
       (when atom-input [atom-editor session atom-input])
       (when condensation [condensation-editor session condensation (condensation-input-layout state condensation)])
-      (when stereo [stereo-editor session stereo (stereo-editor-layout state stereo)])
+      (when stereo [stereo-editor session stereo])
       (when-let [draft (:number-edit state)] [number-editor session draft])
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when ring-fill-edit [ring-fill-editor session (:structure-preview state)])
