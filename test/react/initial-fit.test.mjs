@@ -26,10 +26,11 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
     },
     bundle: true, write: false, format: "esm", logLevel: "error",
   });
-  const html = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css">
+  const html = `<!doctype html><link rel="stylesheet" href="/style.css">
     <main style="width:280px;height:184px"></main><script type="module" src="/editor.js"></script>`;
   const routes = new Map([
-    ["/", ["text/html", html]], ["/style.css", ["text/css", css]],
+    ["/", ["text/html; charset=utf-8", html]], ["/legacy", ["text/html; charset=windows-1252", html]],
+    ["/style.css", ["text/css", css]],
     ["/editor.js", ["application/javascript", bundle.contents]],
   ]);
   const server = createServer((request, response) => {
@@ -41,20 +42,43 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
   await new Promise(ready => server.listen(0, "127.0.0.1", ready));
   const browser = await (process.env.MOLSKETCH_BROWSER_ENGINE === "webkit" ? webkit : chromium).launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  const canvas = page.getByRole("application", { name: "Chemical structure editor" });
-  const layer = canvas.locator("[data-canvas-layer]");
-  await page.waitForFunction(() => {
-    const editor = document.querySelector(".molsketch-editor[data-short-pane]");
-    const layer = editor?.querySelector("[data-canvas-layer]");
-    const matrix = layer?.getScreenCTM();
-    return matrix && matrix.a !== 2.5 && layer.querySelectorAll("[data-bond]").length === 32;
-  });
-  const fitted = await layer.getAttribute("transform");
-  const drawingWidth = await layer.evaluate(element => element.getBoundingClientRect().width);
-  assert.ok(drawingWidth > 70, "The first fit should make the structures large enough to inspect");
-  await canvas.press("f");
-  assert.equal(await layer.getAttribute("transform"), fitted);
-  assert.equal(await page.evaluate(() => window.drawingChanges), 0);
+  for (const [path, encoding] of [["/", "UTF-8"], ["/legacy", "windows-1252"]]) {
+    await t.test(`use the compact toolbar in a ${encoding} host`, async t => {
+      const page = await browser.newPage();
+      t.after(() => page.close());
+      await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
+      assert.equal(await page.evaluate(() => document.characterSet), encoding);
+      const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+      const layer = canvas.locator("[data-canvas-layer]");
+      const tools = page.getByRole("navigation", { name: "Drawing tools" });
+      await page.waitForFunction(() => {
+        const editor = document.querySelector(".molsketch-editor[data-short-pane]");
+        const layer = editor?.querySelector("[data-canvas-layer]");
+        const matrix = layer?.getScreenCTM();
+        return matrix && matrix.a !== 2.5 && layer.querySelectorAll("[data-bond]").length === 32;
+      });
+      assert.equal((await tools.boundingBox()).height, 67);
+      assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
+      const fitted = await layer.getAttribute("transform");
+      const drawingWidth = await layer.evaluate(element => element.getBoundingClientRect().width);
+      assert.ok(drawingWidth > 70, "The first fit should make the structures large enough to inspect");
+      await canvas.press("f");
+      assert.equal(await layer.getAttribute("transform"), fitted);
+
+      await tools.getByLabel("Ring options", { exact: true }).click();
+      const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
+      const marker = () => alternating.evaluate(element => getComputedStyle(element, "::before").content);
+      assert.equal(await marker(), '"○"');
+      await alternating.click();
+      await tools.getByRole("switch", { name: "Alternating double bonds", exact: true, checked: true }).waitFor();
+      assert.equal(await marker(), '"✓"');
+      await alternating.press("Escape");
+      await alternating.waitFor({ state: "hidden" });
+
+      await page.locator("main").evaluate(host => { host.style.width = "320px"; });
+      await tools.getByRole("button", { name: "Build bridge", exact: true }).waitFor();
+      assert.equal((await tools.boundingBox()).height, 73);
+      assert.equal(await page.evaluate(() => window.drawingChanges), 0);
+    });
+  }
 });

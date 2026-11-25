@@ -20,7 +20,7 @@
 :where(.molsketch-editor) .toolbox-menu { position: relative; }
 :where(.molsketch-editor) .toolbox-menu > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; }
 :where(.molsketch-editor) .toolbox-menu > summary::-webkit-details-marker { display: none; }
-:where(.molsketch-editor) .toolbox-menu > summary::after { content: '▾'; font-size: 10px; }
+:where(.molsketch-editor) .toolbox-menu > summary::after { content: '\25be'; font-size: 10px; }
 :where(.molsketch-editor) .toolbox-popover { position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; display: grid; gap: 2px; width: 238px; max-height: min(68dvh, 530px, var(--toolbox-room, 530px)); overflow-y: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
 :where(.molsketch-editor) .edit-menu .toolbox-popover { left: auto; right: 0; }
 :where(.molsketch-editor) .tools-menu { position: static; }
@@ -87,8 +87,8 @@
 :where(.molsketch-editor) .toolbox-choice { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 5px 8px; font-size: 13px; }
 :where(.molsketch-editor) .toolbox-check { padding: 4px 7px; }
 :where(.molsketch-editor) label.toolbox-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-:where(.molsketch-editor) button[role=switch]::before { content: '○'; display: inline-block; width: 1.2em; color: #52605c; }
-:where(.molsketch-editor) button[role=switch][aria-checked=true]::before { content: '✓'; color: #21773f; }
+:where(.molsketch-editor) button[role=switch]::before { content: '\25cb'; display: inline-block; width: 1.2em; color: #52605c; }
+:where(.molsketch-editor) button[role=switch][aria-checked=true]::before { content: '\2713'; color: #21773f; }
 :where(.molsketch-editor) .toolbox-choice select { min-width: 0; width: 100%; color: inherit; font: inherit; padding: 4px; border: 1px solid #cdd6d2; border-radius: 4px; background: white; }
 :where(.molsketch-editor) .colour-chip { display: inline-block; flex: 0 0 auto; width: 15px; height: 15px; border: 1px solid #26383b38; border-radius: 3px; vertical-align: middle; }
 :where(.molsketch-editor) .colour-chip.mixed-colour { background: linear-gradient(135deg, #527069 50%, #e1ece6 50%); }
