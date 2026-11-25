@@ -919,7 +919,8 @@
                      angle (finite-number (:angle command) "Angle")
                      allow-overlap? (:allow-overlap command false)]
                  (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
-                 (update context :document arrange/rotate selection angle origin {:allow-overlap? allow-overlap?}))
+                 (update context :document arrange/pivot-transform selection {:operation :rotate :value angle :pivot origin}
+                         {:allow-overlap? allow-overlap?}))
       "rotate-branch" (let [bond (reference context :bonds (:bond command))
                             fixed (when (contains? command :fixed) (reference context :nodes (:fixed command)))
                             sides (arrange/branch-sides document bond)
@@ -964,7 +965,8 @@
                     allow-overlap? (:allow-overlap command false)]
                 (require! (pos? factor) "Scale must be positive")
                 (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
-                (update context :document arrange/scale selection factor origin {:allow-overlap? allow-overlap?}))
+                (update context :document arrange/pivot-transform selection {:operation :scale :value factor :pivot origin}
+                        {:allow-overlap? allow-overlap?}))
       "transform" (let [selection (targets context command)
                         angle (finite-number (:angle command 0) "Angle")
                         factor (finite-number (:factor command 1) "Scale")

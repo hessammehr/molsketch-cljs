@@ -1517,20 +1517,40 @@
                     (drawing/paint-contacts ink @(:after b) drawing/ink-overlap?))))
           @(:after a))))
 
+(defn- placement-bounds [document base atoms bonds]
+  (drawing/bounds-with-bond-ink document atoms [] bonds base {:crossing-gaps? false}))
+
+(defonce ^:private placement-source-cache (js/WeakMap.))
+
+(defn- placement-source [document]
+  (or (.get placement-source-cache document)
+      (let [source (mapv (fn [atoms]
+                           (let [bonds (delay (m/bonds-in-selection document (map #(vector :nodes %) atoms)))]
+                             {:atoms atoms :id (apply min atoms) :bonds bonds
+                              :bounds (delay (placement-bounds document nil atoms @bonds))
+                              :paint (delay (molecule-paint document nil atoms @bonds))}))
+                         (m/components document))]
+        (.set placement-source-cache document source)
+        source)))
+
 (defn- placement-molecules [before after]
   (let [old (:nodes before) placed (:nodes after)
+        original-bonds (:bonds before) proposed-bonds (:bonds after)
+        same-style? (and (= (:style before) (:style after)) (= (:aromatic before) (:aromatic after)))
         displacement (fn [id] (v/displacement (:pos (old id)) (:pos (placed id))))]
-    (mapv (fn [atoms]
-            (let [id (apply min atoms)
-                  bonds (delay (m/bonds-in-selection before (map #(vector :nodes %) atoms)))
-                  offset (displacement id)
-                  translated? (every? #(< (v/distance-squared offset (displacement %)) 1e-12) atoms)]
-              {:id id :atoms atoms :offset (when translated? offset)
-               :moved? (or (not translated?) (> (v/len-squared offset) 1e-12))
-               :bounds (delay (drawing/bounds-with-bond-ink after atoms [] @bonds before))
-               :before (delay (molecule-paint before nil atoms @bonds))
-               :after (delay (molecule-paint after before atoms @bonds))}))
-          (m/components before))))
+    (mapv (fn [{:keys [id atoms bonds bounds paint]}]
+            (let [offset (displacement id)
+                  translated? (every? #(< (v/distance-squared offset (displacement %)) 1e-12) atoms)
+                  moved? (or (not translated?) (> (v/len-squared offset) 1e-12))
+                  unchanged? (and same-style? (not moved?) (every? #(= (old %) (placed %)) atoms)
+                                  (or (identical? original-bonds proposed-bonds)
+                                      (every? #(= (original-bonds %) (proposed-bonds %)) @bonds)))]
+              ;; In this check the ink is measured before any crossing gaps are cut.
+              ;; Other components can move without changing these stationary outlines.
+              {:id id :atoms atoms :offset (when translated? offset) :moved? moved?
+               :bounds (if unchanged? bounds (delay (placement-bounds after before atoms @bonds)))
+               :before paint :after (if unchanged? paint (delay (molecule-paint after before atoms @bonds)))}))
+          (placement-source before))))
 
 (defn- new-molecule-overlaps [molecules]
   (let [contacts (mapcat identity
@@ -1588,10 +1608,21 @@
   (check-placement-clearance before (check-mechanism-clearance before layout options)
                              options molecule-message artwork-message))
 
-(defn transform-layout [document selection options]
-  (check-placement-clearance document (transformed-selection document selection options) options
+(defn- check-transform-placement [document layout options]
+  (check-placement-clearance document layout options
                              "The transform would overlap another molecule"
                              "The transform would put a molecule under foreground artwork"))
+
+(defn pivot-transform-layout [document selection {:keys [operation value pivot]} options]
+  (let [transform (case operation :rotate rotate :scale scale)
+        proposal (transform document selection value pivot options)]
+    (check-transform-placement document {:document proposal} options)))
+
+(defn pivot-transform [document selection transform options]
+  (apply-layout (pivot-transform-layout document selection transform options)))
+
+(defn transform-layout [document selection options]
+  (check-transform-placement document (transformed-selection document selection options) options))
 
 (defn transform [document selection options]
   (apply-layout (transform-layout document selection options)))

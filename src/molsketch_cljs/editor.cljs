@@ -22,6 +22,7 @@
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.pick-bounds :as pick-bounds]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
@@ -3661,26 +3662,35 @@
 
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture
-        state (update state :gesture dissoc :error :on-pivot? :preview :transformation :curve-obstacles)]
-    (if-let [{:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)]
-      (try
-        (let [preview (case operation
-                        :rotate (arrange/rotate base selection value pivot {:allow-overlap? (:align modifiers)})
-                        :scale (arrange/scale base selection value pivot {:allow-overlap? (:align modifiers)})
-                        :wrap (arrange/wrap-caption base selection value)
-                        :stretch (brackets/stretch-pair base (:pair frame) value pivot)
-                        :round-shape (arrange/round-shape base (get-in frame [:shape :item]) value
-                                                         {:allow-overlap? (:align modifiers)})
-                        :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot
-                                                           {:allow-overlap? (:align modifiers)}))]
-          (update state :gesture assoc :transformation transform :preview preview))
-        (catch :default error
-          (let [{:keys [feature obstacles]} (ex-data error)]
-            (if (= :mechanism-clearance feature)
-              (update state :gesture assoc :curve-obstacles obstacles
-                      :error (cond-> (.-message error) obstacles (str " · ⌘/Ctrl allows overlap")))
-              (throw error)))))
-      (assoc-in state [:gesture :on-pivot?] true))))
+        {:keys [pivot operation value] :as transform} (arrange/frame-transform frame grip start point modifiers)
+        options {:allow-overlap? (boolean (:align modifiers))}
+        input [transform options (raster-ink/revision)]]
+    ;; Pointer events inside the same snap interval leave the proposal intact.
+    (if (= input (:transform-input gesture)) state
+      (let [state (update state :gesture #(-> (dissoc % :error :on-pivot? :preview :transformation :curve-obstacles
+                                                     :molecule-overlap :artwork-overlap)
+                                              (assoc :transform-input input)))]
+        (if transform
+          (try
+            (let [layout (if (#{:rotate :scale} operation)
+                           (arrange/pivot-transform-layout base selection transform options)
+                           {:document (case operation
+                                        :wrap (arrange/wrap-caption base selection value)
+                                        :stretch (brackets/stretch-pair base (:pair frame) value pivot)
+                                        :round-shape (arrange/round-shape base (get-in frame [:shape :item]) value options)
+                                        :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot options))})
+                  error (arrange/layout-error layout)]
+              (update state :gesture merge
+                      (select-keys layout [:molecule-overlap :artwork-overlap])
+                      {:transformation transform :preview (:document layout)}
+                      (when error {:error (str (.-message error) " · ⌘/Ctrl allows overlap")})))
+            (catch :default error
+              (let [{:keys [feature obstacles]} (ex-data error)]
+                (if (= :mechanism-clearance feature)
+                  (update state :gesture assoc :curve-obstacles obstacles
+                          :error (cond-> (.-message error) obstacles (str " · ⌘/Ctrl allows overlap")))
+                  (throw error)))))
+          (assoc-in state [:gesture :on-pivot?] true))))))
 
 (defn transform-status [state]
   (let [{:keys [mode transformation error on-pivot?]} (:gesture state)

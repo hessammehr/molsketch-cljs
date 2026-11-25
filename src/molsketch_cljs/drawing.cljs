@@ -2311,11 +2311,12 @@
 
 (defn bounds-with-bond-ink
   "Arrangement bounds for complete molecules and drawing objects, including painted joins and artwork."
-  [document atom-ids object-ids bond-ids base]
+  [document atom-ids object-ids bond-ids base & [{:keys [crossing-gaps?] :or {crossing-gaps? true}}]]
   (let [box (bounds document atom-ids object-ids painted-artwork-points)]
     (if (seq bond-ids)
-      (let [{:keys [atoms bonds]} (bond-layout document base)
-            strokes (keep #(bond-ink-box (bonds %)) bond-ids)
+      (let [{:keys [atoms bonds shapes]} (bond-layout document base)
+            ink (if crossing-gaps? bonds shapes)
+            strokes (keep #(bond-ink-box (ink %)) bond-ids)
             joins (keep #(bond-ink-box (first (atoms %))) atom-ids)]
         (v/points-box (mapcat v/box-corners (cons box (concat strokes joins)))))
       box)))

@@ -820,7 +820,12 @@
       (is (empty? (get-in clicked [:history :past]))))))
 
 (deftest rotation-grip-previews-its-snapped-pose-and-commits-once
-  (let [drawing (assoc-in area-document [:objects 7] {:kind :text :text "Unaffected" :pos [150 50]})
+  (let [drawing (-> area-document
+                    (assoc-in [:objects 7] {:kind :text :text "Unaffected" :pos [150 50]})
+                    (m/connect 1 2)
+                    (m/connect 2 4)
+                    (m/connect 4 3)
+                    (m/connect 3 1))
         picked (disj (m/all-items drawing) [:objects 7])
         before (assoc (editor/create drawing) :selection picked)
         {:keys [center handles]} (editor/selection-frame before)
@@ -830,12 +835,14 @@
         aim (turn 31)
         held (editor/pointer-down before start {})
         snapped (editor/pointer-move held aim {})
+        same-snap (editor/pointer-move snapped (turn 34) {})
         coarse (editor/pointer-move snapped aim {:shift true})
         free (editor/pointer-move snapped aim {:alt true})
         placed (editor/pointer-up free aim {:shift true})
         expected (arrange/rotate drawing picked 45 center)]
     (is (= :transform (get-in held [:gesture :mode])))
     (is (= "Rotation 30°" (editor/transform-status snapped)))
+    (is (identical? (editor/document snapped) (editor/document same-snap)))
     (is (= "Rotation 45°" (editor/transform-status coarse)))
     (is (= "Rotation 31°" (editor/transform-status free)))
     (is (= drawing (get-in coarse [:history :present]) (editor/document (editor/cancel coarse))))

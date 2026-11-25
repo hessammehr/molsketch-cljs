@@ -5276,11 +5276,12 @@
                   posed (cond-> posed drawn-ring? (assoc-in [:style :color] (editor/drawing-colour state)))]
               [:g {:opacity 0.45 :pointer-events "none" :data-template-free-preview true}
                (drawing/structure posed nil (str id-prefix "-placement"))]))
-          (when exact-transform?
-            (let [{:keys [base arrow-artwork]} (:transform-edit state)]
-              [:<> [layout-overlap-overlay base document (:transform-edit state) zoom]
-               (when (seq arrow-artwork)
-                 [obstruction-overlay document {:objects arrow-artwork} nil :data-reaction-arrow-artwork zoom])]))
+          (when-let [{:keys [base arrow-artwork] :as transform}
+                     (cond exact-transform? (:transform-edit state)
+                           (= :transform (get-in state [:gesture :mode])) (:gesture state))]
+            [:<> [layout-overlap-overlay base document transform zoom]
+             (when (seq arrow-artwork)
+               [obstruction-overlay document {:objects arrow-artwork} nil :data-reaction-arrow-artwork zoom])])
           (cond
             stereo [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
                     (for [id (sort (:ids stereo))]

@@ -51348,6 +51348,126 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), second);
 });
 
+test("recover from overlaps while rotating and scaling a reaction with its grips", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = session;
+  const { caption, midpoint, shafts } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  const middleOf = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  async function selectRoute() {
+    await page.mouse.move(...await midpoint(0));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    await frame.waitFor();
+  }
+  await selectRoute();
+  const pivot = await middleOf(frame);
+  const product = await point([920, 300]);
+  const localOrigin = await point([0, 0]);
+  const turn = ([x, y], angle) => {
+    const cos = Math.cos(angle * Math.PI / 180), sin = Math.sin(angle * Math.PI / 180);
+    const dx = x - pivot[0], dy = y - pivot[1];
+    return [pivot[0] + cos * dx - sin * dy, pivot[1] + sin * dx + cos * dy];
+  };
+  const scaled = (at, factor) => at.map((value, i) => pivot[i] + factor * (value - pivot[i]));
+  const local = at => at.map((value, i) => value - localOrigin[i]);
+  const scaleTarget = local(scaled(product, 1.45));
+  await tool("Ring");
+  await click(...local(turn(product, 45)));
+  await countBonds(23);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([scaleTarget[0], scaleTarget[1] - 74], [scaleTarget[0] + 110, scaleTarget[1] + 74]);
+  await tool("Select");
+  const object = canvas.locator("[data-shape]");
+  await page.waitForFunction(() => Math.abs(document.querySelector("svg.canvas [data-shape]")
+    ?.getBoundingClientRect().width - 110) < 1);
+  const originalObject = await object.getAttribute("d");
+  const save = (format, name = "reaction-grip-clearance") => saveChainFixture(page, tools, name, format);
+  const before = await save("cdx", "before-reaction-grip-clearance");
+  const identity = (await save("smiles")).buffer;
+  const original = await lineGeometry(canvas);
+  const originalShafts = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const molecule = canvas.locator("[data-layout-molecule-overlap]");
+  const artwork = canvas.locator("[data-layout-artwork-overlap]");
+  const originalHighlight = canvas.locator("[data-layout-original-position]");
+  await selectRoute();
+  const rotationGrip = await middleOf(canvas.locator('[data-transform-handle="rotate"]'));
+  async function beginRotation() {
+    await page.mouse.move(...rotationGrip);
+    await page.mouse.down();
+    await page.mouse.move(...turn(rotationGrip, 45), { steps: 4 });
+    await status.getByText(/overlap another molecule.*allows overlap/).waitFor();
+    await molecule.waitFor({ state: "attached" });
+  }
+  await beginRotation();
+  assert.notDeepEqual(await lineGeometry(canvas), original, "Show the proposed rotation under the warning");
+  assert.deepEqual((await lineGeometry(canvas)).slice(-6), original.slice(-6));
+  await originalHighlight.waitFor();
+  await screenshot(page, "rotation-grip-overlapping-molecule.png");
+  await page.mouse.up();
+  await molecule.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await selectRoute();
+  await beginRotation();
+  await page.keyboard.down("Control");
+  await status.getByText("Rotation -45°", { exact: true }).waitFor();
+  await molecule.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await molecule.waitFor({ state: "detached" });
+  assert.notDeepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await selectRoute();
+  const scaleGrip = await middleOf(canvas.locator('[data-transform-handle="2"]'));
+  await page.mouse.move(...scaleGrip);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(...scaled(scaleGrip, 1.45), { steps: 4 });
+  await status.getByText(/under foreground artwork.*allows overlap/).waitFor();
+  await artwork.waitFor({ state: "attached" });
+  assert.equal(await object.getAttribute("d"), originalObject);
+  await screenshot(page, "scale-grip-overlapping-frame.png");
+  await page.mouse.move(...scaled(scaleGrip, 1.15), { steps: 3 });
+  await artwork.waitFor({ state: "detached" });
+  await status.getByText("Scale 115%", { exact: true }).waitFor();
+  const preview = await lineGeometry(canvas);
+  const previewShafts = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  assert.notDeepEqual(previewShafts, originalShafts);
+  assert.deepEqual(preview.slice(-6), original.slice(-6));
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const after = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const sketch = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(sketch);
+    await status.getByText("Opened " + sketch.name, { exact: false }).waitFor();
+    await countBonds(23);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+  await screenshot(page, "scaled-reaction-clear-of-frame.png");
+});
+
 test("preview molecule and painted artwork overlaps during an exact reaction transform", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, drag, countBonds } = session;

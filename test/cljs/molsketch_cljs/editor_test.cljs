@@ -187,11 +187,14 @@
         shift {:shift true}
         start (e/pointer-down state point shift)
         picked (e/pointer-up start point shift)
-        dragged (e/pointer-up start [34 -22] shift)]
+        blocked (e/pointer-up start [34 -22] shift)
+        dragged (e/pointer-up start [34 -22] (assoc shift :align true))]
     (is (= [:bonds 6] (e/target state point)))
     (is (= :transform (get-in start [:gesture :mode])))
     (is (= #{[:bonds 5] [:bonds 6]} (:selection picked)))
     (is (= document (e/document picked)))
+    (is (= document (e/document blocked)))
+    (is (empty? (get-in blocked [:history :past])))
     (is (= #{[:bonds 5]} (:selection dragged)))
     (is (not= (:nodes document) (:nodes (e/document dragged))))
     (is (= document (e/document (e/undo dragged))))))
