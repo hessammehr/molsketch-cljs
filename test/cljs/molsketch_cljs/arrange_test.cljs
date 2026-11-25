@@ -703,6 +703,17 @@
                                  nodes)]]
       (is (= expected (selection/lasso document polygon))))))
 
+(deftest enclosing-an-offset-atom-label-selects-its-atom
+  (let [document (assoc-in m/blank [:nodes 1]
+                           {:elem :O :pos [20 20] :label-pos [57 22] :label-alignment :left
+                            :label-runs [{:text "OH"}] :label-box [[57 12] [71 22]]})
+        outer [[55 10] [73 10] [73 24] [55 24]]
+        notch [[55 10] [73 10] [73 24] [65 24] [65 17] [63 17] [63 24] [55 24]]]
+    (is (= [[57 12] [71 22]] (:box (drawing/label-layout document 1))))
+    (is (= #{[:nodes 1]} (selection/rectangle document [55 10] [73 24])))
+    (is (= #{[:nodes 1]} (selection/lasso document outer)))
+    (is (empty? (selection/lasso document notch)))))
+
 (deftest a-concave-lasso-selects-an-arrow-by-its-shaft-and-head
   (let [arrow (arrows/set-handle {:kind :arrow :from [0 0] :to [108 0]} :bend [54 21.6])
         document (assoc m/blank :nodes {1 {:pos [54 4]}} :objects {2 arrow})

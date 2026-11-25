@@ -18600,6 +18600,92 @@ test("lasso and box a two-step drawing near the edge without moving the canvas",
   await screenshot(page, "edge-selected-fused-route.png");
 });
 
+test("box and lasso a clipped bond without enclosing its atom centres", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const source = await canvas.locator("[data-bond]").evaluateAll(bonds => {
+    const candidates = bonds.slice(6, 12).map(group => {
+      const line = group.querySelector("line");
+      const ends = [0, line.getTotalLength()].map(length => line.getPointAtLength(length).matrixTransform(line.getScreenCTM()))
+        .sort((a, b) => a.x - b.x);
+      return { id: group.getAttribute("data-bond"), ends: ends.map(({x, y}) => [x, y]) };
+    });
+    return candidates.filter(({ends: [a,b]}) => Math.abs(a[1] - b[1]) < 0.01)
+      .sort((a, b) => a.ends[0][1] - b.ends[0][1])[0];
+  });
+  const [a,b] = source.ends;
+  for (const [at, key, label] of [[a, "o", /^O$/], [b, "n", /^(N|NH|HN)$/]]) {
+    await page.mouse.move(...at);
+    await canvas.press(key);
+    await canvas.getByText(label).waitFor();
+  }
+  const painted = canvas.locator(`[data-bond="${source.id}"] > line`);
+  const clipped = await painted.evaluate(line => line.getBoundingClientRect().toJSON());
+  assert.ok(clipped.x - a[0] > 4 && b[0] - clipped.x - clipped.width > 4, "both ends leave a visible label margin");
+  const selected = canvas.locator("[data-bond-highlight]");
+  const save = (format, selection) => saveChainFixture(page, tools, "area-picked-bond", format, selection);
+  const original = await save("cdx");
+  const chemistry = (await save("smiles")).buffer.toString();
+
+  async function select(mode, left = clipped.x - 2, right = clipped.x + clipped.width + 2) {
+    await tool(mode);
+    const top = clipped.y - 13, bottom = clipped.y + 12;
+    const start = [left, top], end = [right, bottom];
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    for (const point of mode === "Lasso" ? [[right, top], end, [left, bottom], start] : [end])
+      await page.mouse.move(...point, { steps: 4 });
+    await page.mouse.up();
+  }
+  for (const mode of ["Select", "Lasso"]) {
+    await select(mode, clipped.x + 3, clipped.x + clipped.width - 3);
+    assert.equal(await selected.count(), 0, "ink cut by the trace stays out of the selection");
+    await select(mode);
+    await selected.first().waitFor({ state: "attached" });
+    assert.deepEqual(await selected.evaluateAll(items => items.map(item => item.getAttribute("data-bond-highlight"))), [source.id]);
+    const xml = new DOMParser().parseFromString((await save("cdxml", true)).buffer.toString(), "application/xml");
+    const bonds = [...xml.getElementsByTagName("b")];
+    assert.equal(bonds.length, 1);
+    assert.equal(bonds[0].getAttribute("id"), source.id);
+    assert.deepEqual([...xml.getElementsByTagName("n")].map(atom => atom.getAttribute("Element")).sort(), ["7", "8"]);
+    assert.equal(xml.getElementsByTagName("step").length, 0);
+    await canvas.press("Escape");
+    await selected.waitFor({ state: "detached" });
+  }
+  await select("Select");
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await openBondSettings(edit);
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Line width (pt)", { exact: true }).fill("1.45");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const stroke = () => painted.getAttribute("stroke-width").then(Number);
+  near(await stroke(), 1.45, 0.001);
+  await screenshot(page, "area-picked-bond.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  near(await stroke(), 1.45, 0.001);
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    near(await stroke(), 1.45, 0.001);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.equal((await save("smiles")).buffer.toString(), chemistry);
+  }
+});
+
 test("keep a fast box selection when the browser counts the release as a double-click", async t => {
   const { page, canvas, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 850, height: 560 } });
   const frame = canvas.locator("[data-transform-frame]");

@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.arrows :as arrows]
@@ -685,10 +686,15 @@
         hit (when point (editor/hover-target state point))
         select? (= :select (:tool state))
         face (when select? (:face (editor/ring-interior-at state point hit)))
+        selected (:selection state)
+        picked-face-bond? (and face (not circle?) (seq selected) (every? #(= :bonds (first %)) selected)
+                               (let [edges (set (aromatic/edges face))
+                                     document (editor/document state)]
+                                 (some #(edges (get-in document (conj % :nodes))) selected)))
         circle (when (and select? circle? point) (editor/circle-face-at state point hit face))]
     (cond circle (swap! app-state editor/begin-circle-edit circle)
-          face (swap! app-state editor/begin-ring-fill-edit face)
-          :else (do
+          (and face (not picked-face-bond?)) (swap! app-state editor/begin-ring-fill-edit face)
+          :else (let [hit (when-not picked-face-bond? hit)]
                   ;; Double-click and Space can change the selection without a pointer move.
                   (when (and point (not= hit (:hover state)))
                     (swap! app-state assoc :hover hit))

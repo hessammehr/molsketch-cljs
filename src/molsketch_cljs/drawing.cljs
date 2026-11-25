@@ -1939,7 +1939,7 @@
         [_ points] (crossings/ink line true)]
     (paint-region points)))
 
-(defn- bond-shape-regions [shape]
+(defn bond-shape-regions [shape]
   (for [primitive (bond-primitives shape)
         [paint points] (crossings/ink primitive true)
         :when (and paint (not= paint "none") (seq points))]

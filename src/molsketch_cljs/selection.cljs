@@ -151,18 +151,52 @@
 
 (def box-corners v/box-corners)
 
-(defn enclosed-items [document point-inside? object-inside?]
-  (set (concat (for [[id node] (:nodes document) :when (point-inside? (:pos node))] [:nodes id])
-               (for [[id object] (:objects document)
-                     :when (and (not (:bracket-members object)) (object-inside? id object))]
-                 [:objects id]))))
+(defn- painted-ink [regions]
+  (let [polygons (vec regions)]
+    (when (seq polygons)
+      {:polygons polygons
+       :box (v/points-box (mapcat (fn [{[l t r b] :box}] [[l t] [r b]]) polygons))})))
+
+(defonce ^:private area-targets-cache (js/WeakMap.))
+
+(defn- area-targets [document]
+  (or (.get area-targets-cache document)
+      (let [labels (into {} (for [id (keys (:nodes document))
+                                  :let [{:keys [runs box]} (drawing/label-layout document id)]
+                                  :when (seq runs)]
+                              [id (apply into box)]))
+            shapes (delay (drawing/bond-artwork document))
+            ;; A label can clip both ends out of the painted bond. Cache
+            ;; these shapes and defer their contours until a lasso reaches one.
+            bonds (into [] (for [[id {:keys [nodes]}] (:bonds document)
+                                 :when (some labels nodes)
+                                 :let [shape (get @shapes id)
+                                       box (drawing/bond-ink-box shape)]
+                                 :when box]
+                             {:id id :nodes nodes :box box :ink (delay (painted-ink (drawing/bond-shape-regions shape)))}))
+            targets {:labels labels :bonds bonds}]
+        (.set area-targets-cache document targets)
+        targets)))
+
+(defn- enclosed-items [document point-inside? label-inside? bond-inside? object-inside?]
+  (let [{:keys [labels bonds]} (area-targets document)
+        atoms (into #{} (keep (fn [[id {:keys [pos]}]]
+                                (when (or (point-inside? pos) (some-> (labels id) label-inside?)) id))) (:nodes document))]
+    (into (into #{} (map #(vector :nodes %)) atoms)
+          (concat (for [{:keys [id nodes] :as bond} bonds
+                        :when (and (not-every? atoms nodes) (bond-inside? bond))]
+                    [:bonds id])
+                  (for [[id object] (:objects document)
+                        :when (and (not (:bracket-members object)) (object-inside? id object))]
+                    [:objects id])))))
 
 (defn rectangle [document [x1 y1] [x2 y2]]
   (let [box [(min x1 x2) (min y1 y2) (max x1 x2) (max y1 y2)]
-        inside? (partial inside-box? box)]
-    (enclosed-items document inside?
+        inside? (partial inside-box? box)
+        box-inside? #(every? inside? (box-corners %))]
+    (enclosed-items document inside? box-inside? (comp box-inside? :box)
       (fn [id object]
-        (every? inside? (box-corners (or (:box (painted-artwork-outline object)) (object-box document id))))))))
+        (box-inside? (or (:box (painted-artwork-outline object)) (object-box document id)))))))
 
 (defn subtract-items [document selected enclosed]
   ;; Explicitly selected bonds carry both endpoints into copies and transforms.
@@ -183,12 +217,6 @@
   (when (seq points)
     {:points points :box (v/points-box points)
      :segments (bound-segments (partition 2 1 points) 0)}))
-
-(defn- painted-ink [regions]
-  (let [polygons (vec regions)]
-    (when (seq polygons)
-      {:polygons polygons
-       :box (v/points-box (mapcat (fn [{[l t r b] :box}] [[l t] [r b]]) polygons))})))
 
 (defn- object-picking [document]
   ;; Pointer and lasso hit tests reuse the sampled ink of each immutable drawing.
@@ -465,6 +493,11 @@
           inside? (lasso-hit-test prepared bounds)
           layout (object-picking document)]
       (enclosed-items document inside?
+                      (fn [box]
+                        (painted-outline-inside? {:box box :contours [(box-corners box)]} polygon bounds inside? prepared))
+                      (fn [{:keys [box ink]}]
+                        (and (every? #(inside-box? bounds %) (box-corners box))
+                             (painted-ink-inside? @ink polygon bounds inside? prepared)))
                       (fn [id object]
                         (let [{:keys [ink paths]} (layout id)
                               outline (painted-artwork-outline object)]
