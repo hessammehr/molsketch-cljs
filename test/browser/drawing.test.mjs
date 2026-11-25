@@ -13533,7 +13533,10 @@ test("keep a snapped arrow following its molecule when a frame blocks the centre
   await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
   await tools.getByRole("button", { name: "Rectangle", exact: true }).click();
   await drag([250, 318], [264, 327]);
-  await frame.waitFor();
+  await page.waitForFunction(() => {
+    const box = document.querySelector("svg.canvas [data-shape]")?.getBBox();
+    return box && Math.abs(box.width - 5.6) < 0.001 && Math.abs(box.height - 3.6) < 0.001;
+  });
   const outline = await frame.getAttribute("d");
   await tool("Select");
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
@@ -14147,6 +14150,94 @@ test("use a neighbouring snapped angle when every lane at the nearest stop is bl
     await countBonds(18);
     near(Number(await caption.getAttribute("y")), Number(movedCaption), 0.02);
     assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>c1ccccc1\nc1ccccc1>>c1ccccc1");
+  }
+});
+
+test("keep a linked arrow snapped when the centre lane is too short", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const selector = '[data-canvas-layer] path[fill="none"][stroke-width]';
+  const shaft = canvas.locator(selector);
+  const caption = canvas.getByText("H2O", { exact: true });
+  const from = [210, 260], product = [470, 260], crowded = [290, 340];
+  const save = format => saveChainFixture(page, tools, "reaction-short-centre-lane", format);
+  const waitForAngle = angle => page.waitForFunction(({ selector, angle }) => {
+    const path = document.querySelector(selector);
+    if (!path) return false;
+    const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+    return Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI - angle) < 0.02;
+  }, { selector, angle });
+  const pose = async () => ({ shaft: await shaft.getAttribute("d"), caption: await caption.getAttribute("y") });
+
+  await tool("Benzene");
+  await click(...from);
+  await tool("Ring");
+  await click(...product);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag(from, product);
+  await tool("Text");
+  await click(340, 260);
+  const entry = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await entry.fill("H2O");
+  await entry.press("Enter");
+  await caption.waitFor();
+  await tool("Select");
+  await waitForAngle(0);
+  const original = await pose();
+  const originalBonds = await lineGeometry(canvas);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "reaction-short-centre-lane-start", "cdx");
+  }
+
+  async function move() {
+    await page.mouse.move(...await point(product));
+    await page.mouse.down();
+    await page.mouse.move(...await point(crowded), { steps: 8 });
+    await waitForAngle(45);
+  }
+  await move();
+  await status.getByText(/Reaction arrows snap to 15°/).waitFor();
+  const fitted = await pose();
+  assert.notEqual(fitted.caption, original.caption);
+  const movedBonds = await lineGeometry(canvas);
+  movedBonds.forEach((line, i) => line.forEach((value, axis) =>
+    near(value - originalBonds[i][axis], i < 9 ? 0 : [-72, 32][axis % 2], 0.00005)));
+
+  await page.keyboard.down("Control");
+  await status.getByText(/Leave more space between the molecules/).waitFor();
+  assert.deepEqual(await pose(), original);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  await page.keyboard.up("Control");
+  await waitForAngle(45);
+  assert.deepEqual(await pose(), fitted);
+  await screenshot(page, "reaction-short-centre-lane.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForAngle(0);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.deepEqual(await pose(), original);
+
+  await move();
+  await page.mouse.up();
+  assert.deepEqual(await pose(), fitted);
+  await canvas.press("ControlOrMeta+z");
+  await waitForAngle(0);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForAngle(45);
+  assert.deepEqual(await lineGeometry(canvas), movedBonds);
+  assert.deepEqual(await pose(), fitted);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await waitForAngle(45);
+    await countBonds(12);
+    near(Number(await caption.getAttribute("y")), Number(fitted.caption), 0.02);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
   }
 });
 
@@ -36896,8 +36987,8 @@ test("a curved reaction follows a dragged product after toggling and reopening",
       return [center.x, center.y];
     });
     const before = await paths();
-    const start = await product.boundingBox();
-    const label = await caption.boundingBox();
+    const start = await svgScreenBox(product);
+    const label = await svgScreenBox(caption);
     await page.mouse.dblclick(x, y);
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -36909,10 +37000,10 @@ test("a curved reaction follows a dragged product after toggling and reopening",
     const preview = await paths();
     await page.mouse.up();
     await waitForPaths(preview);
-    const end = await product.boundingBox();
+    const end = await svgScreenBox(product);
     near(end.x - start.x, delta[0], 1);
     near(end.y - start.y, delta[1], 1);
-    const updatedLabel = await caption.boundingBox();
+    const updatedLabel = await svgScreenBox(caption);
     assert.ok(Math.hypot(updatedLabel.x - label.x, updatedLabel.y - label.y) > 8);
     return preview;
   };

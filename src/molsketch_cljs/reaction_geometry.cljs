@@ -1498,8 +1498,10 @@
                                (when (:arrow candidate) candidate)))
                            fractions))
         other-lanes [-0.33 0.33 -0.67 0.67 -1 1]
-        preferred (when (not= from to) (attempt axis true 0))
-        alternate (when (and preferred (nil? (:arrow preferred)))
+        distinct-centres? (not= from to)
+        preferred (when distinct-centres? (attempt axis true 0))
+        ;; A short centre lane may have a longer path near the edge of each molecule.
+        alternate (when (and distinct-centres? (nil? (:arrow preferred)))
                     (or (clear-lane axis true other-lanes)
                         (some #(clear-lane % false (cons 0 other-lanes)) (neighbouring-axes axis chord))))]
     (assoc (or alternate preferred (check-arrow-fit document boxes source product nil clearance))
