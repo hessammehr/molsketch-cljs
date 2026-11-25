@@ -24785,7 +24785,11 @@ test("render continuous solid and hashed stereobond junctions at different scale
       bonds = 22;
       await countBonds(bonds);
     } else {
-      const buffer = await readFile(new URL(`../fixtures/transfer/${name}.cdxml`, import.meta.url));
+      let buffer = await readFile(new URL(`../fixtures/transfer/${name}.cdxml`, import.meta.url));
+      if (name === "acute-stereobond-joins") {
+        // Put one stroke of each junction above the surrounding frame in the paint order.
+        buffer = Buffer.from(buffer.toString().replace(/<b id="(17|27|36|46)"/g, '<b id="$1" Z="60"'));
+      }
       const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
       bonds = xml.getElementsByTagName("b").length;
       await open({ name: `${name}.cdxml`, mimeType: "application/xml", buffer }, bonds);

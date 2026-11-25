@@ -1176,18 +1176,23 @@
       (is (< (apply max (map #(v/distance centre %) outline)) 13)))))
 
 (deftest distant-depth-ordered-artwork-keeps-stereobond-junctions-merged
-  (let [document (-> (assoc m/blank :nodes {1 {:pos [32 32]} 2 {:pos [50 32]}
-                                           3 {:pos [23 17]} 4 {:pos [23 47]}})
-                     (m/connect 1 2)
-                     (m/connect 1 3)
-                     (m/connect 1 4 {:display :hash}))
-        frame (shapes/from-corners :rectangle [70 70] [90 90])
-        with-frame #(assoc-in document [:objects 8] (assoc frame :z-order %))]
-    (is (= (junction-paths document) (junction-paths (with-frame 15))))
-    (is (= (junction-paths document) (junction-paths (with-frame 0))))
-    (is (empty? (junction-paths (with-frame 5))) "Respect intervening artwork in the native paint order")
-    (is (= (junction-paths document)
-           (junction-paths (assoc-in (with-frame 5) [:objects 8 :layer] -1))))))
+  (doseq [display [:wedge :wedge-end :hash :hash-end]
+          :let [document (-> (assoc m/blank :nodes {1 {:pos [32 32]} 2 {:pos [50 32]}
+                                                   3 {:pos [23 17]} 4 {:pos [23 47]}})
+                             (m/connect 1 2)
+                             (m/connect 1 4 {:display display})
+                             (m/connect 1 3))
+                original (junction-paths document)
+                with-frame #(assoc-in document [:objects 8] (assoc %1 :z-order %2))
+                crossing (shapes/from-corners :rectangle [39 26] [45 38])]]
+    (is (= 1 (count original)))
+    (doseq [frame [(shapes/from-corners :rectangle [70 70] [90 90])
+                   (shapes/from-corners :rectangle [12 12] [60 54])]
+            depth [0 6 15]]
+      (is (= original (junction-paths (with-frame frame depth))) (str display " with artwork clear of the ink")))
+    (let [overlap (with-frame crossing 6)]
+      (is (not= original (junction-paths overlap)) "Respect intervening artwork over a bond away from the join")
+      (is (= original (junction-paths (assoc-in overlap [:objects 8 :layer] -1)))))))
 
 (deftest private-reference-crossed-bond-gap
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]

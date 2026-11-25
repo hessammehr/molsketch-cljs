@@ -1479,32 +1479,61 @@
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
-(defn- junction-owners [document bonds atoms]
-  (let [parents (groups/parent-index (:groups document))]
-    (if (uses-z-order? document)
-      ;; Merge strokes only within the same part of the paint stack.
-      ;; A separately painted graphic or atom label can sit between them.
-      (let [layers (m/artwork-layers document)
-            strokes (map #(vector :bonds %) (keys bonds))
-            objects (for [id (keys (:objects document)) :when (zero? (layers id 0))] [:objects id])
-            labels (for [[id [_ & marks]] atoms :when (some some? marks)] [:nodes id])
-            order (sort-by (partial z-order document) (concat strokes objects labels))]
-        (second (reduce (fn [[run owners] [kind :as item]]
-                          (if (= kind :bonds)
-                            [run (assoc owners item [(parents item) run])]
-                            [(inc run) owners]))
-                        [0 {}] order)))
-      parents)))
+(defn- junction-pieces [bonds]
+  (vec (for [[id shape] bonds
+             [index [_ {:keys [fill points]} :as primitive]] (map-indexed vector (bond-primitives shape))
+             :let [ends (::junction-ends (meta primitive))]
+             :when (and (seq ends) (opaque-bond-colour? fill))]
+         {:bond id :index index :fill fill :outline (crossings/coordinates points) :ends ends})))
 
-(defn- merge-junction-ink [document bonds owners preview]
+(declare object-ink-boxes)
+
+(defn- junction-blockers [document atoms]
+  (let [layers (m/artwork-layers document)]
+    (into (vec (for [id (keys (:objects document)) :when (zero? (layers id 0))]
+                 [[:objects id] (vec (object-ink-boxes document id))]))
+          (for [[id [_ label & marks]] atoms
+                :when (or label (some some? marks))
+                :let [{:keys [pos] :as node} (get-in document [:nodes id])
+                      label-box (when label
+                                  (if (m/attachment-point? node)
+                                    (v/segment-box [pos pos] attachment-radius)
+                                    (some-> (:box (label-layout document id)) v/points-box)))
+                      boxes (mapv (comp v/points-box symbols/bounds) (atom-symbols document id))]]
+            [[:nodes id] (cond-> boxes label-box (conj label-box))]))))
+
+(defn- junction-owners [document atoms pieces]
+  (when (seq pieces)
+    (let [parents (groups/parent-index (:groups document))
+          component (into {} (mapcat (fn [ids] (let [root (apply min ids)] (map #(vector % root) ids))))
+                          (m/components document))
+          owners (into {} (map (fn [{:keys [bond ends]}]
+                                 [bond [(component (first ends)) (parents [:bonds bond])]])) pieces)]
+      (if (uses-z-order? document)
+        (let [blockers (junction-blockers document atoms)]
+          (reduce-kv
+           (fn [result owner entries]
+             (let [ids (distinct (map :bond entries))
+                   boxes (mapv (comp v/points-box :outline) entries)
+                   ;; Only artwork near the strokes can change the result
+                   ;; when their outlines move to a common paint depth.
+                   barriers (for [[item extents] blockers
+                                  :when (some (fn [box] (some #(v/boxes-intersect? box %) extents)) boxes)]
+                              item)
+                   order (sort-by (partial z-order document) (concat barriers (map #(vector :bonds %) ids)))]
+               (second (reduce (fn [[run owners] [kind id]]
+                                 (if (= kind :bonds)
+                                   [run (assoc owners id (conj owner run))]
+                                   [(inc run) owners]))
+                               [0 result] order))))
+           {} (group-by (comp owners :bond) pieces)))
+        owners))))
+
+(defn- merge-junction-ink [bonds pieces owners preview]
   ;; Remove interior edges from the painted outline. Use the individual
   ;; strokes for picking and join them only after cutting crossing gaps.
-  (let [pieces (for [[id shape] bonds
-                     [index [_ {:keys [fill points]} :as primitive]] (map-indexed vector (bond-primitives shape))
-                     :let [ends (::junction-ends (meta primitive))]
-                     :when (and (seq ends) (opaque-bond-colour? fill))]
-                 {:bond id :index index :fill fill :points points :ends ends
-                  :owner (if (= id preview) :preview (owners [:bonds id]))})
+  (let [pieces (map (fn [{:keys [bond] :as piece}]
+                      (assoc piece :owner (if (= bond preview) :preview (owners bond)))) pieces)
         at-end (group-by first (for [piece pieces, end (:ends piece)] [[end (:fill piece)] piece]))
         joined (into #{} (keep (fn [[end members]]
                                  (let [strokes (map second members)]
@@ -1512,15 +1541,12 @@
                                               (not= :preview (:owner (first strokes)))
                                               (> (count (into #{} (map :bond) strokes)) 1))
                                      end)))) at-end)
-        component (when (seq joined)
-                    (into {} (mapcat (fn [ids] (let [root (apply min ids)] (map #(vector % root) ids))))
-                          (m/components document)))
-        patches (group-by (fn [{:keys [owner fill ends]}] [owner fill (component (first ends))])
+        patches (group-by (juxt :owner :fill)
                           (filter (fn [{:keys [fill ends]}] (some #(joined [% fill]) ends)) pieces))
         removed (reduce (fn [by-id {:keys [bond index]}] (update by-id bond (fnil conj #{}) index))
                         {} (mapcat val patches))
         paths (reduce-kv (fn [by-id [_ fill] parts]
-                           (let [strokes (map (comp positive-outline crossings/coordinates :points) parts)
+                           (let [strokes (map (comp positive-outline :outline) parts)
                                  data (str/join " " (map outline-path (polygon/union strokes)))]
                              (assoc by-id (:bond (first parts))
                                     (with-meta [:path {:fill fill :d data
@@ -1591,10 +1617,12 @@
             gaps (bond-intersections drawn shapes)
             bands (crossing-bands drawn shapes gaps)
             bonds (paint-bonds shapes bands)
-            owners (junction-owners drawn bonds atoms)
+            pieces (junction-pieces bonds)
+            owners (junction-owners drawn atoms pieces)
             layout {:aromatic aromatic :shapes shapes :atoms atoms :gaps gaps :junction-owners owners
+                    :junction-pieces pieces
                     :bands-by-end (bands-by-end drawn bands) :bonds bonds
-                    :junction-ink (merge-junction-ink drawn bonds owners nil)}]
+                    :junction-ink (merge-junction-ink bonds pieces owners nil)}]
         (.set bond-layouts document layout)
         layout)))
 
@@ -1762,9 +1790,9 @@
 
 (defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
-        {:keys [aromatic atoms bonds bands-by-end junction-ink junction-owners]} (bond-layout document base)
+        {:keys [aromatic atoms bonds bands-by-end junction-ink junction-owners junction-pieces]} (bond-layout document base)
         {joined :joined painted-bonds :bonds} (if preview-bond
-                                               (merge-junction-ink document bonds junction-owners preview-bond)
+                                               (merge-junction-ink bonds junction-pieces junction-owners preview-bond)
                                                junction-ink)
         preview-ends (get-in document [:bonds preview-bond :nodes] #{})
         {:keys [number query]} (atom-note-layouts document)
