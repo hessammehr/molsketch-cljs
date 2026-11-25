@@ -45556,7 +45556,7 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   const original = (await save("cdx")).buffer;
   const chemistry = await lineGeometry(canvas);
   const barrier = await panel.boundingBox();
-  const position = await label.boundingBox();
+  const position = await svgScreenBox(label);
   const guide = () => conditionPreviewBounds(canvas);
   const compact = box => {
     assert.ok(box.right < barrier.x - 4, "the condition clears the panel on its left");
@@ -45570,7 +45570,7 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   compact(await guide());
   await add.press("Escape");
   await add.waitFor({ state: "detached" });
-  await label.hover();
+  await page.mouse.move(...await svgGlyphPoint(label));
   await canvas.press("t");
   await captionInput.waitFor();
   await textSettings(edit);
@@ -45581,18 +45581,18 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
   await screenshot(page, "compact-condition-side-edit.png");
   await captionInput.press("Escape");
   await label.waitFor();
-  assert.deepEqual(await label.boundingBox(), position);
+  assert.deepEqual(await svgScreenBox(label), position);
 
   await tool("Select");
   await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
   await page.mouse.down();
   await page.mouse.move(x, y + 16, { steps: 6 });
   await canvas.locator('[data-condition-drop="below"]').waitFor();
-  const box = await label.boundingBox();
+  const box = await svgScreenBox(label);
   assert.ok(box.x + box.width < barrier.x - 3 && box.y > y && box.y < y + 36);
   await page.mouse.up();
   await page.getByRole("status").getByText("Reaction condition moved", { exact: true }).waitFor();
-  assert.deepEqual(await label.boundingBox(), box);
+  assert.deepEqual(await svgScreenBox(label), box);
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   await canvas.press("ControlOrMeta+z");
   assert.deepEqual((await save("cdx")).buffer, original);
@@ -46223,7 +46223,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
   const edit = page.getByRole("dialog", { name: "Edit caption" });
   const entry = edit.getByRole("textbox", { name: "Caption", exact: true });
   async function editOriginal() {
-    await oldCaption.hover();
+    await page.mouse.move(...await svgGlyphPoint(oldCaption));
     await canvas.press("t");
     await entry.waitFor();
   }
@@ -46281,7 +46281,7 @@ test("edit a linked reaction condition in place and keep long text clear", async
     assert.equal((await save("smiles")).toString().trim(), smiles);
   };
   await check();
-  await newCaption.hover();
+  await page.mouse.move(...await svgGlyphPoint(newCaption));
   await canvas.press("t");
   await textSettings(edit);
   await side.selectOption("below");
