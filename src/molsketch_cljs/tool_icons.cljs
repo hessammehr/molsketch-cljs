@@ -38,6 +38,8 @@
    :text "M3.5 3.6h9M8 3.6v9"
    :edit "M9.4 3.3 12.7 6.6M3 13l.8-4.1 6.9-6.8L14 5.4l-6.9 6.8Z"
    :keyboard "M2 4h12v8H2ZM4.5 6.8h.5m2.7 0h.5m2.8 0h.5M5.5 9.5h5"
+   :tool-options "M2 4h5m3 0h4M2 8h2m3 0h7M2 12h8m3 0h1M7 2.5v3M4 6.5v3M10 10.5v3"
+   :status-details "M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM8 7.5v3.5m0-6.1v.1"
    :math "M13 2.5H3L8 8l-5 5.5h10"
    :square-brackets "M5.5 2.5H3v11h2.5m5-11H13v11h-2.5"
    :round-brackets "M5.5 2.5C2 5 2 11 5.5 13.5m5-11C14 5 14 11 10.5 13.5"

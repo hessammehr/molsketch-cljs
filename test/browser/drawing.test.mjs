@@ -8753,6 +8753,11 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
     return Math.abs(e - x) < 0.1 && Math.abs(f - y) < 0.1;
   }, expected);
   const toolbarHeight = () => page.locator(".toolbox").evaluate(node => node.getBoundingClientRect().height);
+  const sizeReady = () => page.waitForFunction(() => {
+    const area = document.querySelector("svg.canvas");
+    const bar = document.querySelector(".toolbox");
+    return area?.clientWidth === 320 && area.clientHeight < 90 && bar && !bar.classList.contains("toolbox-narrow");
+  });
   await tool("Benzene");
   for (const x of [56, 244]) await click(x, 42);
   await countBonds(12);
@@ -8764,7 +8769,7 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
   const caption = canvas.locator("text").filter({ hasText: /EtOH, H2O/ });
   await tool("Text");
   await page.setViewportSize({ width: 320, height: 180 });
-  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight < 90);
+  await sizeReady();
   const originalOrigin = await origin();
   const originalToolbar = await toolbarHeight();
   const at = await shaft.evaluate(path => {
@@ -8830,7 +8835,7 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
   await caption.waitFor({ state: "attached" });
   assert.equal(await caption.count(), 1);
   await page.setViewportSize({ width: 320, height: 180 });
-  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight < 90);
+  await sizeReady();
   assert.equal(await toolbarHeight(), originalToolbar);
   await waitForOrigin(originalOrigin);
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
@@ -14541,6 +14546,179 @@ test("reach reaction drawing tools and selection exports inside a short embedded
   await inside(guide);
   assert.equal(await search.inputValue(), "");
   await page.keyboard.press("Escape");
+});
+
+test("open, draw and map a reaction in a 280 by 184 editor pane", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const details = page.getByLabel("Status details", { exact: true });
+  const options = page.getByLabel("Tool options", { exact: true });
+  const geometry = () => canvasMatrix(canvas);
+  const box = () => canvas.boundingBox();
+  const inside = async popup => {
+    const [overlay, work] = await Promise.all([popup.boundingBox(), box()]);
+    assert.ok(overlay && overlay.x >= work.x && overlay.x + overlay.width <= work.x + work.width);
+    assert.ok(overlay.y >= work.y && overlay.y + overlay.height <= work.y + work.height);
+  };
+  const save = format => saveChainFixture(page, tools, "short-pane-fused-reaction", format);
+  const editScheme = async () => {
+    const onShaft = await canvas.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...onShaft);
+    await options.click();
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  };
+  await page.locator("nav.toolbox-narrow").waitFor();
+  const initial = await box();
+  assert.ok(initial.height >= 90, `canvas height ${initial.height}`);
+  assert.ok((await tools.boundingBox()).height <= 68);
+
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/lactic-acid.cdxml"));
+  await status.getByText(/Opened lactic-acid/).waitFor();
+  assert.deepEqual(await box(), initial);
+  const fitted = await geometry();
+  const message = await status.textContent();
+  await details.click();
+  const messagePanel = page.locator(".footer-status-details .toolbox-popover");
+  await messagePanel.getByText(message, { exact: true }).waitFor();
+  await inside(messagePanel);
+  assert.deepEqual(await box(), initial);
+  assert.deepEqual(await geometry(), fitted);
+  await page.keyboard.press("Escape");
+  await messagePanel.waitFor({ state: "hidden" });
+  const marker = canvas.locator("[data-stereo-label]");
+  const markerPoint = await marker.evaluate(text => {
+    const b = text.getBBox();
+    const p = new DOMPoint(b.x + b.width / 2, b.y + b.height / 2).matrixTransform(text.getScreenCTM());
+    return [p.x, p.y];
+  });
+  assert.ok(markerPoint[1] > initial.y && markerPoint[1] < initial.y + initial.height);
+  await page.mouse.dblclick(...markerPoint);
+  const stereo = page.getByRole("dialog", { name: "Stereo groups" });
+  await stereo.waitFor();
+  await page.keyboard.press("Escape");
+  await stereo.waitFor({ state: "detached" });
+  await page.locator("[data-compact-inline-edit]").waitFor({ state: "detached" });
+  await page.waitForFunction(expected => {
+    const matrix = document.querySelector("[data-canvas-layer]").getScreenCTM();
+    return [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f]
+      .every((value, index) => Math.abs(value - expected[index]) < 0.02);
+  }, fitted);
+  await screenshot(page, "short-pane-import.png");
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  for (const action of ["Chain", "Build bridge", "Templates…"]) {
+    await tools.getByRole("button", { name: action, exact: true }).waitFor();
+  }
+  await tools.getByRole("button", { name: "Chain", exact: true }).click();
+  await status.getByText(/Drag to draw a chain/).waitFor();
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tools.getByRole("button", { name: "Nitrogen (N)", exact: true }).click();
+  const nitrogen = tools.getByRole("button", { name: "Element brush (N)", exact: true });
+  await nitrogen.waitFor();
+  assert.equal(await nitrogen.getAttribute("aria-pressed"), "true");
+  await tool("Ring");
+  await options.click();
+  const ringOptions = page.getByRole("group", { name: "Ring drawing options" });
+  await ringOptions.getByRole("combobox", { name: "On an atom" }).selectOption("auto");
+  await inside(page.locator(".footer-tool-options .toolbox-popover"));
+  assert.deepEqual(await box(), initial);
+  await page.keyboard.press("Escape");
+  await ringOptions.waitFor({ state: "hidden" });
+
+  const oldScale = (await geometry())[0];
+  await page.mouse.move(...await point([140, 45]));
+  await page.mouse.wheel(0, 510);
+  await page.waitForFunction(scale => document.querySelector("[data-canvas-layer]").getScreenCTM().a < scale * 0.65, oldScale);
+  await tool("Benzene");
+  await click(54, 57);
+  await click(211, 57);
+  await countBonds(12);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "5-membered ring", exact: true }).click();
+  await drag([216, 38], [216, 16]);
+  await countBonds(16);
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  await click(211, 57);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  assert.equal(await fill.getAttribute("fill"), "#E1ECF3");
+
+  await tool("Arrow");
+  await options.click();
+  const arrowOptions = page.getByRole("group", { name: "Arrow drawing options" });
+  await arrowOptions.getByRole("button", { name: "Plus sign", exact: true }).waitFor();
+  await inside(page.locator(".footer-tool-options .toolbox-popover"));
+  await page.keyboard.press("Escape");
+  await arrowOptions.waitFor({ state: "hidden" });
+  await drag([54, 57], [211, 57]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const beforeScheme = await lineGeometry(canvas);
+  await editScheme();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.waitFor();
+  assert.ok((await box()).height >= 86, "leave room to map atoms");
+  const roles = scheme.getByRole("group", { name: "Assign reaction roles" });
+  assert.equal(await roles.getByRole("button").count(), 7);
+  await roles.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await scheme.getByRole("button", { name: "Fit step", exact: true }).click();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const terminal = bond => canvas.locator("[data-bond]").nth(bond).locator("line").first().evaluate(line => {
+    const p = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...await terminal(0));
+  await canvas.locator("[data-map-source]").waitFor();
+  await page.mouse.click(...await terminal(6));
+  await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor();
+  await screenshot(page, "short-pane-map.png");
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), beforeScheme);
+  await countBonds(16);
+  await screenshot(page, "short-pane-fused-reaction.png");
+
+  for (const height of [208, 232, 300, 340]) {
+    await page.setViewportSize({ width: 280, height });
+    assert.ok((await tools.boundingBox()).height <= 68, "the toolbar stays in two rows as the pane grows");
+    assert.ok((await box()).height >= 90);
+  }
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator(".short-editor-footer").waitFor();
+  await page.locator(".molsketch-editor").evaluate(editor => {
+    editor.style.width = "280px";
+    editor.style.height = "184px";
+  });
+  await page.setViewportSize({ width: 720, height: 540 });
+  assert.deepEqual(await box(), initial);
+  assert.ok((await tools.boundingBox()).height <= 68);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const xml = new DOMParser().parseFromString(files[2].buffer.toString("utf8"), "application/xml");
+  const steps = Array.from(xml.getElementsByTagName("step"));
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 2);
+  for (const source of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+    await fill.waitFor();
+    await editScheme();
+    await scheme.waitFor();
+    await roles.getByRole("button", { name: "Atom maps", exact: true }).click();
+    await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor();
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
 });
 
 test("compact toolbar draws and reopens a filled fused ring reaction", async t => {

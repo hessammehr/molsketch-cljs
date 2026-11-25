@@ -3014,7 +3014,7 @@
                         (close-menu! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
                         (when-not dialog? (some-> @svg-element .focus)))}
-   label (when shortcut [:kbd.toolbox-shortcut {:aria-hidden true} shortcut])])
+   label (when shortcut [:kbd.toolbox-narrowcut {:aria-hidden true} shortcut])])
 
 (defn menu-choice [label value choices change!]
   [:label.toolbox-choice [:span label]
@@ -3598,7 +3598,7 @@
       {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
-(defn tools-menu [{:keys [app-state] :as session} state document compact?]
+(defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
   (let [arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
     [toolbox-menu [tool-icons/icon :more] "tools-menu"
      [:div.toolbox-popover.toolbox-columns
@@ -3611,6 +3611,11 @@
          [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
           {:title "?" :dialog? true}])
        [:h3 "Draw"]
+       (when narrow-toolbar?
+         [:<>
+          [menu-action session "Chain" #(swap! app-state select-tool :chain) {:title "Chain (J)"}]
+          [menu-action session "Build bridge" #(swap! app-state editor/arm-bridge) {:title "Build bridge (Shift+B)"}]
+          [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}]])
        [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
         {:title "⌘/Ctrl-K" :dialog? true}]
        [:div.toolbox-rule]
@@ -3683,12 +3688,13 @@
                            "Enter" (when (editing-text? event) (.preventDefault event))
                            nil)))}])))
 
-(defn toolbox [{:keys [app-state] :as session} {:keys [size selection] :as state} document inert?]
+(defn toolbox [{:keys [app-state] :as session} {:keys [size selection] :as state} document inert? narrow-toolbar?]
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")
                  ;; Use the measured canvas instead of the surrounding web page.
                  :style {"--toolbox-room" (str (max 0 (- (second size) 10)) "px")}
                  ;; Side menus need room for all the File entries.
-                 :class (when (< (second size) (if (seq selection) 270 204)) "toolbox-inline-file")}
+                 :class (str (when (< (second size) (if (seq selection) 270 204)) "toolbox-inline-file")
+                             (when narrow-toolbar? " toolbox-narrow"))}
    [:div.toolbox-row
     [file-menu session]
     [:div.toolbox-group {:role "group" :aria-label "Selection"}
@@ -3702,9 +3708,9 @@
       {:description "Double bond" :title "Double bond (2)"}]
      [bond-tool session state [tool-icons/icon :wedge] {:order 1 :display :wedge}
       {:description "Wedge bond" :title "Wedge bond (W)"}]
-     [tool-button session :chain "Chain" "J"]]
+     (when-not narrow-toolbar? [tool-button session :chain "Chain" "J"])]
     [:div.toolbox-group {:role "group" :aria-label "Atoms"}
-     [element-tool session state :N "Nitrogen (N)"]
+     (when-not narrow-toolbar? [element-tool session state :N "Nitrogen (N)"])
      [element-picker session state]
      [annotation-tool session state]]]
    [:div.toolbox-row
@@ -3712,11 +3718,13 @@
      [ring-drawer session state]
      [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
      [ring-fill-tool session state]
-     [toolbar-button session [tool-icons/icon :bridge] nil (= :bridge (:tool state)) editor/arm-bridge
-      {:description "Build bridge" :title "Build bridge (Shift+B)"}]
-     [:button {:type "button" :aria-label "Templates…" :title "Templates (Shift+T)"
-               :on-click #(template-panel/open! app-state)}
-      [tool-icons/icon :templates]]]
+     (when-not narrow-toolbar?
+       [:<>
+        [toolbar-button session [tool-icons/icon :bridge] nil (= :bridge (:tool state)) editor/arm-bridge
+         {:description "Build bridge" :title "Build bridge (Shift+B)"}]
+        [:button {:type "button" :aria-label "Templates…" :title "Templates (Shift+T)"
+                  :on-click #(template-panel/open! app-state)}
+         [tool-icons/icon :templates]]])]
     [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
      [arrow-tool session state]
      [shape-tool session state]
@@ -3725,7 +3733,7 @@
       [:div.toolbox-group.toolbox-more
        (when-not compact? ^{:key "edit"} [edit-menu session state document])
        ^{:key "colour"} [selection-colour-menu session state document]
-       ^{:key "tools"} [tools-menu session state document compact?]
+       ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
        ^{:key "shortcuts"} [shortcuts-menu]])]])
 
 (defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
@@ -4762,10 +4770,25 @@
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
-(defn- editor-footer [captured-height & content]
+(defn- editor-footer [{:keys [captured-height short? room]} controls message review]
   ;; Keep the canvas edge in place while controls and live hints change.
-  [:footer (when captured-height {:style {:height captured-height} :data-captured true})
-   (into [:div.editor-footer-content] content)])
+  [:footer {:class (when short? "short-editor-footer") :data-captured (when captured-height true)
+            :style (cond-> {}
+                     captured-height (assoc :height captured-height)
+                     short? (assoc "--toolbox-room" (str (max 0 (- room 8)) "px")))}
+   [:div.editor-footer-content
+    (if short?
+      (when controls
+        [toolbox-menu [tool-icons/icon :tool-options] "footer-tool-options"
+         [:div.toolbox-popover controls]
+         {:aria-label "Tool options" :title "Tool options"}])
+      controls)
+    [:span {:role "status" :title (when short? message)} message]
+    (if short?
+      [toolbox-menu [tool-icons/icon :status-details] "footer-status-details"
+       [:div.toolbox-popover [:p message] review]
+       {:aria-label "Status details" :title "Show the full status message"}]
+      review)]])
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
@@ -4786,6 +4809,8 @@
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
         transform-kind (get-in state [:transform-edit :kind])
+        narrow-toolbar? (< (first (:size state)) 320)
+        short-pane? (and (:pane-height state) (< (:pane-height state) (if narrow-toolbar? 300 208)))
         compact-inline? (and (or (= :artwork-size transform-kind)
                                  (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
                              (:pane-height state)
@@ -4813,6 +4838,7 @@
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
+                           :data-short-pane (when short-pane? true)
                            :data-reaction-edit (when reaction true)
                            :data-structure-search (when (:structure-search state) true)
                            :on-key-down #(key-down! session %)
@@ -4837,7 +4863,7 @@
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
-       :else [toolbox session state document (or inspector? alignment branch placement)])
+       :else [toolbox session state document (or inspector? alignment branch placement) narrow-toolbar?])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
@@ -5082,11 +5108,11 @@
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when-not (:reaction-edit state)
-       [editor-footer (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
+       [editor-footer {:captured-height (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
+                       :short? short-pane? :room (second (:size state))}
         (when-not (or inspector? alignment branch (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
-          [active-tool-controls session state])
-        [:span {:role "status"}
-         (or (when-let [drop (:import-drop state)] (import-drop-hint drop))
+          (active-tool-controls session state))
+        (or (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))
              (:error alignment)
              (when alignment
@@ -5157,7 +5183,10 @@
                  "Enter applies · Shift+Enter adds a line · Esc cancels"))
              (when (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
                "Drag to move · Enter edits ring fill")
-             (tool-hint state))]
+             (tool-hint state))
         (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
-          [:button.review-aromatic {:type "button" :on-click #(review-aromatic! session)}
+          [:button.review-aromatic {:type "button"
+                                    :on-click (fn [event]
+                                                (some-> (.-currentTarget event) (.closest "details") close-menu!)
+                                                (review-aromatic! session))}
            "Review aromatic bonds…"])])]))
