@@ -23260,9 +23260,17 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await tool("Select");
   await click(600, 250);
   const alcohol = await lineGeometry(canvas);
+  const destination = await point([338, 212]);
   await page.keyboard.down("Alt");
   await drag([347, 219], [338, 212]);
   await page.keyboard.up("Alt");
+  await page.waitForFunction(([x, y]) => [...document.querySelectorAll("svg.canvas [data-bond] line")].some(line => {
+    const matrix = line.getScreenCTM();
+    return [[line.x1, line.y1], [line.x2, line.y2]].some(([sx, sy]) => {
+      const point = new DOMPoint(sx.baseVal.value, sy.baseVal.value).matrixTransform(matrix);
+      return Math.hypot(x - point.x, y - point.y) < 1;
+    });
+  }), destination);
   const distorted = await lineGeometry(canvas);
   assert.notDeepEqual(distorted, alcohol);
   await tools.getByLabel("Tools", { exact: true }).click();
