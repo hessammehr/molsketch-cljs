@@ -247,6 +247,7 @@
 :where(.molsketch-editor) .artwork-size-unit { padding-inline: 2px; color: #526865; }
 :where(.molsketch-editor) .exact-transform-tools :is(.atom-error, .transform-overlap) { margin: 4px; }
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .brush-preview { width: 21px; height: 14px; }
+:where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .second-stroke-icon { width: 24px; height: 21px; }
 :where(.molsketch-editor) :is(.bond-strokes, .arrow-edit-options) { padding: 4px 0 0; margin-top: 3px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) :is(.bond-settings, .arrow-settings) { margin-top: 3px; }
 :where(.molsketch-editor) :is(.bond-tools, .arrow-edit-tools) .atom-error { margin: 5px 4px; }

@@ -172,17 +172,20 @@
                :on-click #(choose (fn [state] (editor/set-bond state properties)))}
       (previews label)])])
 
+(defn bond-screen-angle [document bond]
+  (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))]
+    (- (v/angle (v/displacement a b)))))
+
 (defn second-stroke-icon [angle position]
   (if (nil? position) "Auto"
-    [:svg {:viewBox "0 0 28 24" :width 28 :height 24 :aria-hidden true}
+    [:svg.second-stroke-icon {:viewBox "0 0 28 24" :width 28 :height 24 :aria-hidden true}
      [:g {:transform (str "rotate(" angle " 14 12)") :stroke "currentColor" :stroke-width 1.6
           :stroke-linecap "round"}
       (for [[y inset] (if (zero? position) [[10 0] [14 0]] [[12 0] [(+ 12 (* 5 position)) 4]])]
         ^{:key y} [:line {:x1 (+ 5 inset) :x2 (- 23 inset) :y1 y :y2 y}])]]))
 
 (defn- second-stroke-positions [app-state document target bond choose]
-  (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))
-        angle (- (v/angle (v/displacement a b)))
+  (let [angle (bond-screen-angle document bond)
         preview! (fn [option] (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :stroke-position] option) %)))]
     [:div.item-stroke-positions {:role "group" :aria-label "Second stroke position"
                                  :on-pointer-leave #(preview! nil)}

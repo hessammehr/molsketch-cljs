@@ -2703,7 +2703,7 @@
            [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
      [bond-dimension-controls session base dimensions error-field]]))
 
-(defn- bond-editor-positions [side initial-side change! focus-drawer?]
+(defn- bond-editor-positions [angle side initial-side change! focus-drawer?]
   [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position" :data-format-options "positions"}
    (for [[value label shortcut] (cond-> [[nil "Automatic placement" nil] [-1 "Left of bond" "L"]
                                        [0 "Centred on bond" "C"] [1 "Right of bond" "R"]]
@@ -2716,16 +2716,20 @@
       (case value
         nil (tool-icons/icon :reset)
         :mixed (tool-icons/icon :parallel)
-        (item-menu/second-stroke-icon 0 value))])])
+        (item-menu/second-stroke-icon angle value))])])
 
 (defn bond-editor [{:keys [app-state] :as session}
-                   {:keys [ids base preview double-ids initial-side shown-side fields panel error focus-drawer?] :as edit}]
+                   {:keys [id ids base preview double-ids initial-side shown-side fields panel error focus-drawer?] :as edit}]
   (let [{:keys [order query-order]} fields
         display (drawing/stroke-display fields 0)
         {:keys [shown-order bold-enabled? bold-state outline-enabled? outline-state]}
         (if ids (editor/selected-bond-format (or preview base) ids)
           {:shown-order (or query-order order) :bold-enabled? (editor/bold-stroke? fields) :bold-state (= display :bold)})
         side? (if ids (seq double-ids) (m/positionable-double? fields))
+        angle (if (and id side?)
+                (let [document (or preview base)]
+                  (item-menu/bond-screen-angle document (get-in document [:bonds id])))
+                0)
         stroke-control? (or (not ids) outline-enabled?)
         button-count (+ 7 (if stroke-control? 1 0) (if side? 1 0))
         displays (cond query-order (filter (comp m/query-bond-displays first) bond-display-options)
@@ -2778,7 +2782,7 @@
           (case side
             nil (tool-icons/icon :double)
             :mixed (tool-icons/icon :parallel)
-            (item-menu/second-stroke-icon 0 side))])
+            (item-menu/second-stroke-icon angle side))])
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]
@@ -2795,7 +2799,7 @@
                      :on-click #(change! :display value)}
             (bond-preview-icon {:order order :display value})])])
       (when (and side? (= panel :positions))
-        [bond-editor-positions side initial-side change! focus-drawer?])
+        [bond-editor-positions angle side initial-side change! focus-drawer?])
       (when (= panel :settings)
         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays]))
       (when error [:p.atom-error {:role "alert"} error])]]))
@@ -4956,8 +4960,6 @@
                            :height (+ (- b t) (* 2 pad)) :rx pad :fill "none"
                            :stroke "#367d80" :opacity 0.6 :stroke-width (/ 1.5 zoom)
                            :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-removable-participant true}])]))
-            (and (get-in state [:bond-edit :panel]) (get-in state [:bond-edit :id]))
-            [bond-end-labels document (get-in state [:bond-edit :id]) (get-in state [:bond-edit :fields :fixed]) zoom]
             :else [:<>
                    (when-not condensation
                      [overlay (or (:document branch-placement) ring-document document)
@@ -4972,6 +4974,9 @@
                               (or floating?
                                   (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
                       fill-target])
+                   (when-let [{:keys [id panel fields]} (:bond-edit state)]
+                     (when (and id (= :settings panel) (or (:fixed fields) (m/positionable-double? fields)))
+                       [bond-end-labels document id (:fixed fields) zoom]))
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))

@@ -7500,6 +7500,16 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   const centre = positions.getByRole("button", { name: "Centred on bond", exact: true });
   await left.click();
   await left.and(positions.locator('[aria-pressed="true"]')).waitFor();
+  assert.equal(await canvas.locator("[data-bond-end]").count(), 0);
+  await canvas.locator(`[data-bond-highlight="${id}"]`).waitFor();
+  const slant = await edge.locator("line").first().evaluate(line =>
+    Math.atan2(line.y2.baseVal.value - line.y1.baseVal.value, line.x2.baseVal.value - line.x1.baseVal.value));
+  const iconSlant = await left.locator(".second-stroke-icon g").evaluate(group =>
+    group.transform.baseVal.getItem(0).angle * Math.PI / 180);
+  assert.ok(Math.abs(Math.sin(slant)) > 0.2, "the bond is slanted in the drawing");
+  near(Math.sin(iconSlant - slant), 0, 0.001);
+  assert.equal(await placement.locator(".second-stroke-icon g").getAttribute("transform"),
+    await left.locator(".second-stroke-icon g").getAttribute("transform"));
   await page.keyboard.press("ArrowUp");
   assert.equal(await focused(placement), true);
   await page.keyboard.press("ArrowDown");
@@ -7541,6 +7551,8 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await page.keyboard.press("ArrowDown");
   const styles = dialog.getByRole("group", { name: "Stroke styles", exact: true });
   assert.equal(await focused(styles.getByRole("button", { name: "Solid", exact: true })), true);
+  assert.equal(await canvas.locator("[data-bond-end]").count(), 0);
+  await canvas.locator(`[data-bond-highlight="${id}"]`).waitFor();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   assert.equal(await focused(styles.getByRole("button", { name: "Dashed", exact: true })), true);
