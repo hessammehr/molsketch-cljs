@@ -2713,6 +2713,10 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   const formula = canvas.locator("[data-math-formula]");
+  const formulaCentre = () => formula.evaluate(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  });
   const latex = page.getByRole("textbox", { name: "LaTeX" });
   const initial = String.raw`k = \frac{k_{\mathrm B}T}{h}\exp\!\left(-\frac{\Delta G^{\ddagger}}{RT}\right)`;
   const multiline = String.raw`\begin{aligned}\Delta G &= -RT\ln K \\ k &= \sqrt{k_1k_2}\end{aligned}`;
@@ -2759,7 +2763,7 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   await formula.waitFor();
 
   const before = await formula.boundingBox();
-  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.move(...await formulaCentre());
   await canvas.press("t");
   await latex.waitFor();
   assert.equal(await latex.inputValue(), initial);
@@ -2768,8 +2772,12 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   assert.equal(await formula.getAttribute("aria-label"), initial);
   await latex.press("Escape");
   await latex.waitFor({ state: "detached" });
-  await formula.dblclick({ force: true });
+  await page.mouse.dblclick(...await formulaCentre());
+  assert.equal(await latex.evaluate(input => input === document.activeElement), true);
   await latex.fill(multiline);
+  await page.waitForFunction(tex => document.querySelector("[data-math-formula]")?.getAttribute("aria-label") === tex, multiline);
+  await page.mouse.click(...await formulaCentre());
+  assert.deepEqual(await latex.evaluate(input => [input === document.activeElement, input.value]), [true, multiline]);
   await latex.press("End");
   await latex.press("Shift+Enter");
   await page.waitForFunction(tex => document.querySelector("[data-math-formula]")?.getAttribute("aria-label") === tex, changed);
@@ -2840,7 +2848,14 @@ test("place, edit and export a vector math formula beside a molecule", async t =
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await formula.waitFor();
     await countBonds(6);
-    await formula.dblclick({ force: true });
+    if (name === "math.molsketch") {
+      await tools.getByLabel("More text tools").click();
+      await tool("Math formula");
+    } else {
+      await tool("Select");
+    }
+    await page.mouse.dblclick(...await formulaCentre());
+    assert.equal(await latex.evaluate(input => input === document.activeElement), true);
     assert.equal(await latex.inputValue(), changed);
     await settings.click();
     assert.equal(await size.inputValue(), "12");
@@ -10982,7 +10997,8 @@ test("apply formula text with Enter and grow mixed-size captions to fit", async 
   });
   const text = canvas.locator("text").filter({ hasText: /^aWWW2$/ });
   await text.waitFor();
-  await text.hover();
+  const run = await text.locator("tspan").filter({ hasText: /^WWW$/ }).boundingBox();
+  await page.mouse.move(run.x + run.width / 2, run.y + run.height / 2);
   await canvas.press("t");
   await field.waitFor();
   const sizes = await field.evaluate(el => {

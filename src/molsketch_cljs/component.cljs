@@ -4,6 +4,7 @@
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.core :as core]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.events :as events]
             [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
@@ -168,6 +169,12 @@
                             (when @svg-element (swap! app-state editor/place-ready-import)))))))
     #(remove-watch app-state :place-imports)))
 
+(defn- clicked-formula-preview? [state canvas event]
+  (when (identical? (.-target event) (.-parentElement canvas))
+    (when-let [point (events/svg-point canvas event)]
+      (= [:objects (get-in state [:math-edit :id])]
+         (editor/target state (editor/view-point (:view state) point))))))
+
 (defn listen-for-edit-dismissal! [{:keys [app-state svg-element caption-element]}]
   (let [dismiss (fn [event]
                   (when-let [canvas (when (= 0 (.-button event)) @svg-element)]
@@ -180,14 +187,20 @@
                               linker-canvas? (and (= key :structure-preview)
                                                   (editor/linker-preview? (:structure-preview state))
                                                   (instance? js/Node target) (.contains canvas target))]
-                          (when-not (or linker-canvas? (and form root (.contains root form)))
-                            ;; Let the browser finish composing before applying the caption draft.
-                            (when (= key :text-edit) (some-> @caption-element .blur))
-                            (swap! app-state editor/dismiss-item-edit key)
-                            (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
-                                       (identical? target (.-parentElement canvas)))
-                              (.preventDefault event)
-                              (.focus canvas #js {:preventScroll true}))))))))]
+                          (cond
+                            (or linker-canvas? (and form root (.contains root form))) nil
+                            (and (= key :math-edit) (clicked-formula-preview? state canvas event))
+                            ;; The preview and source field belong to the same edit.
+                            (.preventDefault event)
+                            :else
+                            (do
+                              ;; Let the browser finish composing before applying the caption draft.
+                              (when (= key :text-edit) (some-> @caption-element .blur))
+                              (swap! app-state editor/dismiss-item-edit key)
+                              (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
+                                         (identical? target (.-parentElement canvas)))
+                                (.preventDefault event)
+                                (.focus canvas #js {:preventScroll true})))))))))]
     (.addEventListener js/document "pointerdown" dismiss true)
     #(.removeEventListener js/document "pointerdown" dismiss true)))
 
