@@ -13708,19 +13708,15 @@ test("reveal a ring or template fused at the canvas edge while holding its drag"
   await page.waitForFunction(readRight, edge - 11);
   await panning.waitFor({ state: "detached" });
   await screenshot(page, "anchored-ring-resized-at-edge.png");
+  const resizedView = await canvasMatrix(canvas);
+  near(resizedView[0], originalView[0], 0.00001);
+  assert.ok(resizedView[4] < originalView[4]);
   await canvas.press("Escape");
   await page.mouse.up();
   await countBonds(18);
   assert.deepEqual((await save("cdx")).buffer, original.buffer);
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
-  const panned = await canvasMatrix(canvas);
-  near(panned[0], originalView[0], 0.00001);
-  const from = [bounds.x + bounds.width / 2, bounds.y + 36];
-  await page.mouse.move(...from);
-  await page.mouse.down({ button: "middle" });
-  await page.mouse.move(from[0] + originalView[4] - panned[4], from[1], { steps: 4 });
-  await page.mouse.up({ button: "middle" });
-  near((await canvasMatrix(canvas))[4], originalView[4], 1.1);
+  near((await canvasMatrix(canvas))[4], resizedView[4], 0.001);
 
   await tool("Templates…");
   const library = page.getByRole("dialog", { name: "Drawing templates" });
