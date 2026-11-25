@@ -2,16 +2,30 @@
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as smiles]
             [molsketch-cljs.transfer :as transfer]
-            [molsketch-cljs.visual-fixtures :as fixtures]))
+            [molsketch-cljs.visual-fixtures :as fixtures]
+            ["fs" :as fs]))
 
 (def oxidation
   "[13CH3:1001][C@@H:2]([OH:3])[CH2:4][CH3:5].[Cl-:93]>CC(=O)O>[13CH3:1001][C:2](=[O:3])[CH2:4][CH3:5]")
+
+(def mapped-stereo-reaction
+  "CO[C@H:10](Cl)[C@H:11](C)O.[Na+]>N[C@@H:29](F)C>O=C[C@@H:11](C)O |&1:2,4,o1:9,a:14|")
+
+(defn stereo-by-role [document]
+  (let [[step] (smiles/steps document)]
+    (mapv (fn [ids]
+            (into #{} (keep (fn [id]
+                              (let [{:keys [atom-map stereo-group]} (get-in document [:nodes id])]
+                                (when stereo-group [atom-map stereo-group])))) ids))
+          [(mapcat identity (:reactants step)) (mapcat :atoms (:above step)) (mapcat identity (:products step))])))
 
 (deftest reads-molecule-and-reaction-record-grammar
   (is (nil? (smiles/sections "N->[Cu] named molecule")))
@@ -21,7 +35,94 @@
   (is (= ["" "O" "CC=O"] (smiles/sections ">O>CC=O")))
   (is (thrown-with-msg? js/Error #"needs two separators" (smiles/sections "CCO>CC=O")))
   (is (thrown-with-msg? js/Error #"needs at least one" (smiles/sections ">O>")))
-  (is (thrown-with-msg? js/Error #"Reaction CXSMILES" (smiles/sections "CC>>CCC |a:1|"))))
+  (is (= ["CC" "" "CCC"] (smiles/sections "CC>>CCC |a:1| named reaction")))
+  (is (thrown-with-msg? js/Error #"closing" (smiles/sections "CC>>CCC |a:1")))
+  (is (thrown-with-msg? js/Error #"stereo groups" (smiles/sections "CC>>CCC |f:0.1|")))
+  (is (thrown-with-msg? js/Error #"repeated stereocentre" (smiles/sections "CC>>CCC |&1:0,a:0|"))))
+
+(deftest reaction-cxsmiles-reindexes-stereo-after-canonicalizing-each-role
+  (async done
+    (let [groups [#{[10 [:and 1]] [11 [:and 1]]} #{[29 [:or 1]]} #{[11 [:absolute]]}]
+          expected "CO[C@H:10](Cl)[C@H:11](C)O.[Na+]>C[C@@H:29](N)F>C[C@@H:11](O)C=O |a:13,o1:9,&1:2,4|"]
+      (-> (transfer/read-text mapped-stereo-reaction "mapped-stereo.smi")
+          (.then (fn [document]
+                   (let [[step] (smiles/steps document)]
+                     (is (= groups (stereo-by-role document)))
+                     (is (= 1 (count (:atom-map step))))
+                     (is (= [11 11] (mapv #(get-in document [:nodes % :atom-map]) (first (:atom-map step)))))
+                     (is (= [7 1] (mapv count (:reactants step))))
+                     (is (= [4] (mapv (comp count :atoms) (:above step))))
+                     (smiles/write document))))
+          (.then (fn [text]
+                   (is (= expected text))
+                   (transfer/read-text text)))
+          (.then (fn [document]
+                   (is (= groups (stereo-by-role document)))
+                   (smiles/write document)))
+          (.then (fn [reopened] (is (= expected reopened)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest reaction-cxsmiles-keeps-one-group-across-other-molecules
+  (async done
+    (let [text "F[C@H:1010](Br)OC.O[C@@H:11](C)Cl>[2H]O[C@@H:29](F)C>O[C@@H:1010](F)Br |&7:1,6,15,o5:11|"
+          signature (fn [document]
+                      (into {} (map (fn [[[kind] ids]]
+                                      [kind (set (map #(get-in document [:nodes % :atom-map]) ids))]))
+                            (m/stereo-groups document)))]
+      (-> (transfer/read-text text)
+          (.then (fn [document]
+                   (is (= {:and #{1010 11} :or #{29}} (signature document)))
+                   (is (= [3 1] (sort > (map count (vals (m/stereo-groups document))))))
+                   (smiles/write document)))
+          (.then transfer/read-text)
+          (.then (fn [document]
+                   (is (= {:and #{1010 11} :or #{29}} (signature document)))
+                   (is (= [3 1] (sort > (map count (vals (m/stereo-groups document))))))
+                   (is (= #{2} (set (keep :isotope (vals (:nodes document))))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-resave-keeps-stereo-groups-and-map-pair-from-a-cxsmiles-reaction
+  (async done
+    (let [path "test/fixtures/native/mapped-stereo-reaction-resave.cdx"
+          document (chemdraw/read (cdx/read (fs/readFileSync path)))
+          [[pair] :as maps] (mapv :atom-map (smiles/steps document))]
+      (is (= 1 (count maps) (count (first maps))))
+      (is (every? #(= :C (get-in document [:nodes % :elem])) pair))
+      (is (= [1 1 2] (sort (map count (vals (m/stereo-groups document))))))
+      (-> (smiles/write document)
+          (.then (fn [text]
+                   (is (= "CO[C@H](Cl)[C@H:1](C)O.[Na+]>C[C@@H](N)F>C[C@@H:1](O)C=O |a:13,&1:2,4,&2:9|" text))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest independent-legacy-mixtures-get-distinct-reaction-groups
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/transfer/legacy-stereo.sdf" "utf8")
+          mixture (chemistry/display-mol (second (molfile/sdf-records source)))
+          reaction (smiles/reaction-drawing [mixture nil mixture] nil)]
+      (is (empty? (m/stereo-groups reaction)))
+      (-> (smiles/write reaction)
+          (.then transfer/read-text)
+          (.then (fn [document]
+                   (let [[left _ right] (stereo-by-role document)]
+                     (is (= #{[nil [:and 1]]} left))
+                     (is (= #{[nil [:and 2]]} right))
+                     (is (= [2 2] (map count (vals (m/stereo-groups document))))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest rejects-missing-or-unassigned-reaction-cxsmiles-indices
+  (async done
+    (-> (js/Promise.all
+         #js [(-> (transfer/read-text "CC>>CCC |o1:5|")
+                  (.then (fn [_] (is false "Accepted an out-of-range index"))
+                         (fn [error] (is (re-find #"outside the reaction" (.-message error))))))
+              (-> (transfer/read-text "CC>>CCC |a:1|")
+                  (.then (fn [_] (is false "Accepted an unspecified atom"))
+                         (fn [error] (is (re-find #"without tetrahedral" (.-message error))))))])
+        (.then (fn [_] (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
 
 (deftest reaction-record-round-trips-molecules-agents-and-wide-maps
   (async done
@@ -98,6 +199,24 @@
 
 (defn linked-records [text]
   (transfer/read-text text "route.smi" nil {:link-steps? true}))
+
+(deftest links-only-self-contained-matching-stereo-intermediates
+  (async done
+    (let [standalone "C>>CO[C@H:10](Cl)[C@H:11](C)O |&1:3,5|"
+          correlated "C>>CO[C@H:10](Cl)[C@H:11](C)O.N[C@@H:29](F)C |&1:3,5,9|"
+          next-step "CO[C@H:10](Cl)[C@H:11](C)O>>O |&9:2,4|"]
+      (-> (js/Promise.all #js [(linked-records (str standalone "\n" next-step))
+                              (linked-records (str correlated "\n" next-step))
+                              (linked-records (str standalone "\n" (str/replace next-step "&9:" "o9:")))])
+          (.then (fn [[linked separate different]]
+                   (let [[a b] (smiles/steps linked)]
+                     (is (= 1 (count (:schemes linked))))
+                     (is (= (:products a) (:reactants b)))
+                     (is (= [2] (map count (vals (m/stereo-groups linked)))))
+                     (is (= 2 (count (:schemes separate)) (count (:schemes different))))
+                     (is (= [2 3] (sort (map count (vals (m/stereo-groups separate)))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest link-mapped-intermediates-with-different-input-atom-order
   (async done

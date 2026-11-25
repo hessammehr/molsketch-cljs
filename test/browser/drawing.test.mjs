@@ -40032,6 +40032,91 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   }
 });
 
+test("edit and copy enhanced stereochemistry on a mapped reaction", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  if (browser.browserType().name() === "chromium") {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const marks = text => canvas.locator("[data-stereo-label]").filter({ hasText: text });
+  const save = (format, selected = false) => saveChainFixture(page, tools, "mapped-stereo-reaction", format, selected);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+  };
+  await open({
+    name: "mapped-stereo-reaction.smi", mimeType: "text/plain",
+    buffer: await readFile(new URL("../fixtures/transfer/mapped-stereo-reaction.smi", import.meta.url)),
+  });
+  await marks(/^&1$/).nth(1).waitFor();
+  await marks(/^abs$/).waitFor();
+  const relative = marks(/^or1$/);
+  await page.mouse.dblclick(...await relative.evaluate(mark => {
+    const box = mark.getBBox();
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const editor = page.getByRole("dialog", { name: "Stereo groups" });
+  await selectFormatOption(editor, "Group type", "Stereo group types", "Mixture (&)");
+  await editor.getByLabel("Group number").fill("3");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await marks(/^&3$/).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await relative.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await marks(/^&3$/).waitFor();
+
+  await click(20, 100);
+  const source = "CO[C@H:10](Cl)[C@H:11](C)O.[Na+]>C[C@@H:29](N)F>C[C@@H:11](O)C=O |a:13,&1:2,4,&2:9|";
+  assert.equal((await save("smiles")).buffer.toString().trim(), source);
+  await screenshot(page, "mapped-stereo-reaction.png");
+  const [x, y] = await shaftMidpoint(canvas.locator('path[fill="none"][stroke-width]'));
+  await page.mouse.click(x, y);
+  await tools.getByLabel("File", { exact: true }).click();
+  await openFileSubmenu(tools, "Copy selection");
+  await page.evaluate(() => {
+    const clipboard = navigator.clipboard;
+    const write = clipboard.write.bind(clipboard);
+    clipboard.write = items => {
+      window.reactionText = items[0].getType("text/plain").then(blob => blob.text());
+      return write(items);
+    };
+  });
+  await tool("SMILES");
+  await status.getByText(/Reaction CXSMILES copied|Could not copy/).waitFor();
+  assert.match(await status.innerText(), /^Reaction CXSMILES copied/);
+  const clipboard = await page.evaluate(() => window.reactionText);
+  assert.equal(clipboard, source);
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, clipboard);
+  await countBonds(13);
+  await marks(/^&2$/).waitFor();
+  await click(20, 100);
+
+  const exports = [];
+  for (const format of ["smiles", "svg", "cdxml", "cdx"]) exports.push(await save(format));
+  const native = new DOMParser().parseFromString(exports[2].buffer.toString(), "application/xml");
+  assert.equal(native.getElementsByTagName("step")[0].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 2);
+  // Native files retain pairs and the stereo members, while deriving numeric SMILES map labels on export.
+  const asNative = source.replace(":10", "").replace(":29", "").replaceAll(":11", ":1");
+  for (const [i, exported] of exports.entries()) {
+    await open(exported);
+    await marks(/^&1$/).nth(1).waitFor();
+    await marks(/^&2$/).waitFor();
+    await marks(/^abs$/).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), i < 2 ? source : asNative);
+  }
+});
+
 test("export one mapped step of a drawn route as RXN and reopen it for editing", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

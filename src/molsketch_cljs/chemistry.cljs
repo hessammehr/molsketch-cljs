@@ -1227,16 +1227,16 @@
            (and (nil? mol-version) (map? properties)
                 (not-any? #(get-in graph [:nodes % :stereo-group]) nodes)))))
 
+(defn- molecule-tetrahedra [ids molecule]
+  (let [states (molecule-atoms molecule)]
+    (when-not (= (count ids) (count states))
+      (throw (ex-info "Could not match CTfile stereochemistry to the drawing atoms" {})))
+    (into #{} (keep (fn [[id atom]] (when (#{"cw" "ccw"} (:stereo atom)) id))) (map vector ids states))))
+
 (defn assigned-tetrahedra [graph]
-  (let [ids (sort (keys (:nodes graph)))]
-    ;; Force connection-table order to match the sorted drawing IDs.
-    (with-molecule (molfile/write (dissoc graph :mol-source))
-      (fn [molecule]
-        (let [states (molecule-atoms molecule)]
-          (when-not (= (count ids) (count states))
-            (throw (ex-info "Could not match CTfile stereochemistry to the drawing atoms" {})))
-          (into #{} (keep (fn [[id atom]] (when (#{"cw" "ccw"} (:stereo atom)) id)))
-                (map vector ids states)))))))
+  ;; Force connection-table order to match the sorted drawing IDs.
+  (with-molecule (molfile/write (dissoc graph :mol-source))
+                 (partial molecule-tetrahedra (sort (keys (:nodes graph))))))
 
 (defn resolve-relative-isotopes [graph]
   (let [relative (filter (fn [[_ node]] (and (:mass-difference node) (nil? (:isotope node)))) (:nodes graph))
@@ -1317,6 +1317,32 @@
 (defn export-smiles [document]
   (-> (retain-legacy-stereo (require-chemical-graph document) :smiles)
       (.then write-graph-smiles)))
+
+(defn- stereo-in-smiles-order [^js molecule ids groups original]
+  (let [order (when (.has_prop molecule "_smilesAtomOutputOrder")
+                (vec (js/JSON.parse (.get_prop molecule "_smilesAtomOutputOrder"))))
+        assigned (molecule-tetrahedra ids molecule)]
+    (when-not (and (= (count order) (count ids)) (= (set order) (set (range (count ids)))))
+      (throw (ex-info "Could not match SMILES output to its stereocentres" {})))
+    (when-not (every? assigned (mapcat val groups))
+      (throw (ex-info "Some enhanced stereo groups no longer have assigned stereochemistry" {})))
+    (let [positions (zipmap (map ids order) (range))]
+      (mapv (fn [[group members]]
+              {:group group :indices (mapv positions members) :inferred? (not (original group))}) groups))))
+
+(defn export-indexed-smiles
+  "Return the SMILES and the stereo groups in its atom order for a larger record."
+  [document]
+  (let [graph (require-chemical-graph document)
+        original (m/stereo-group-keys graph)]
+    (-> (retain-legacy-stereo graph :smiles)
+        (.then (fn [graph]
+                 (let [groups (m/stereo-groups graph)
+                       ids (vec (sort (keys (:nodes graph))))]
+                   (with-chemical-graph (cond-> graph (seq groups) (dissoc :mol-source))
+                     (fn [molecule]
+                       (cond-> {:text (smiles-of molecule) :atom-count (count ids)}
+                         (seq groups) (assoc :groups (stereo-in-smiles-order molecule ids groups original)))))))))))
 
 (defn- preserve-absolute-ctfile-stereo [graph]
   (if (and (not= 1 (:mol-chiral graph))

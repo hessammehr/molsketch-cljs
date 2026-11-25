@@ -29,7 +29,8 @@
             (for [version [:v2000 :v3000]
                   :let [source (fixture (str "native/chiral-reaction-" (name version) ".rxn"))
                         document (rxn/read source style)
-                        [step] (smiles/steps document)]]
+                        [step] (smiles/steps document)
+                        identity (cond-> identity (= version :v3000) (str " |a:3|"))]]
               (do
                 (is (= version (:rxn-version step)))
                 (is (= [6 5] (mapv #(count (first (% step))) [:reactants :products])))

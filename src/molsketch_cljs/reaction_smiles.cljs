@@ -9,19 +9,38 @@
             [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reactions :as reactions]))
 
-(defn sections [text]
+(defn- stereo-extension [suffix]
+  (let [[_ body] (re-matches #"\|([^|]*)\|(?:\s.*)?" suffix)]
+    (when-not body (throw (ex-info "Reaction CXSMILES needs a closing | for its annotations" {})))
+    (reduce (fn [members field]
+              (let [[_ kind number positions] (re-matches #"([ao&])([0-9]*):([0-9]+(?:,[0-9]+)*)" field)
+                    group (if (and (= kind "a") (empty? number)) [:absolute]
+                            (let [n (js/Number number)]
+                              (when (and (#{"o" "&"} kind) (js/Number.isSafeInteger n) (pos? n))
+                                [({"o" :or "&" :and} kind) n])))]
+                (when-not group
+                  (throw (ex-info "Reaction CXSMILES supports tetrahedral stereo groups. Open the other annotations as CDXML." {})))
+                (reduce (fn [index position]
+                          (let [i (js/Number position)]
+                            (when (or (not (js/Number.isSafeInteger i)) (contains? index i))
+                              (throw (ex-info "Reaction CXSMILES has an invalid or repeated stereocentre index" {})))
+                            (assoc index i group)))
+                        members (str/split positions #","))))
+            (sorted-map) (str/split body #",(?=[ao&][0-9]*:)"))))
+
+(defn- reaction-record [text]
   (let [[token suffix] (str/split (str/replace (str/trim text) #"\s*>\s*" ">") #"\s+" 2)
         ;; RDKit also reads coordinate bonds such as N->[Cu].
         separators (into [] (keep-indexed (fn [i ch] (when (and (= ch ">") (not= "-" (get token (dec i)))) i))) token)]
     (when (seq separators)
-      (when (str/starts-with? (or suffix "") "|")
-        (throw (ex-info "Reaction CXSMILES annotations are unsupported. Use reaction SMILES or CDXML." {})))
       (when-not (= 2 (count separators))
         (throw (ex-info "Reaction SMILES needs two separators: reactants>agents>products" {})))
       (let [[a b] separators parts [(subs token 0 a) (subs token (inc a) b) (subs token (inc b))]]
         (when (and (empty? (first parts)) (empty? (peek parts)))
           (throw (ex-info "Reaction SMILES needs at least one reactant or product" {})))
-        parts))))
+        {:parts parts :stereo (when (str/starts-with? (or suffix "") "|") (stereo-extension suffix))}))))
+
+(defn sections [text] (:parts (reaction-record text)))
 
 (defn multiple-reaction-records? [text]
   (try
@@ -54,7 +73,17 @@
         right (numbered-atoms document (mapcat identity products))]
     (into [] (for [[number atoms] (sort-by key (dissoc left nil)) a atoms b (right number)] [a b]))))
 
-(defn reaction-drawing [[left agents right] style & [[left-groups agent-groups right-groups]]]
+(defn- indexed-stereo [document members]
+  ;; Reaction CXSMILES counts atoms consecutively in reactant, agent and
+  ;; product order. Appending each input table preserves its atom order.
+  (let [ids (vec (sort (keys (:nodes document))))]
+    (reduce-kv (fn [doc index group]
+                 (if-let [id (get ids index)]
+                   (assoc-in doc [:nodes id :stereo-group] group)
+                   (throw (ex-info "Reaction CXSMILES refers to a stereocentre outside the reaction" {}))))
+               document members)))
+
+(defn reaction-drawing [[left agents right] style & [[left-groups agent-groups right-groups] members]]
   (let [style (m/inherit-style m/default-style style)
         unit (:bond-length style)
         canvas (m/with-import-style-mode (assoc m/blank :style style) :generated)
@@ -62,6 +91,7 @@
         x (if left (+ unit (nth (drawing/bounds canvas) 2)) 0)
         [canvas reagents] (place-component canvas agents (+ x unit) (* -2 unit) agent-groups)
         [canvas products] (place-component canvas right (+ x (* 4 unit)) 0 right-groups)
+        canvas (if (seq members) (indexed-stereo canvas members) canvas)
         arrow (m/next-id canvas)
         canvas (assoc-in canvas [:objects arrow] {:kind :arrow :from [x 0] :to [(+ x (* 3 unit)) 0]})
         [canvas left-pluses] (add-pluses canvas reactants)
@@ -71,12 +101,21 @@
         [canvas id] (reactions/save-scheme canvas nil [step])]
     (layout/arrange-reaction canvas (get-in canvas [:schemes id]))))
 
+(defn- checked-stereo [document]
+  (-> (chemistry/assigned-tetrahedra document)
+      (.then (fn [assigned]
+               (when-not (every? assigned (mapcat val (m/stereo-groups document)))
+                 (throw (ex-info "Reaction CXSMILES assigns a group to an atom without tetrahedral stereochemistry" {})))
+               document))))
+
 (defn read-record [line style]
   (-> (js/Promise.resolve nil)
       (.then (fn []
-               (if-let [parts (sections line)]
+               (if-let [{:keys [parts stereo]} (reaction-record line)]
                  (-> (js/Promise.all (into-array (map #(when (seq %) (chemistry/read-smiles % style)) parts)))
-                     (.then #(reaction-drawing (vec (array-seq %)) style)))
+                     (.then (fn [roles]
+                              (let [document (reaction-drawing (vec (array-seq roles)) style nil stereo)]
+                                (if (seq stereo) (checked-stereo document) document)))))
                  (chemistry/read-smiles line style))))))
 
 (defn steps [document] (mapcat val (sort-by key (:schemes document))))
@@ -117,30 +156,30 @@
 (defn molecule-doc [document ids]
   (m/selected-document document (into #{} (map #(vector :nodes %)) ids)))
 
-(defn write-role [document ids numbers]
-  (if (empty? ids)
-    (js/Promise.resolve "")
-    (let [part (molecule-doc document ids)
-          part (update part :nodes
-                       (fn [nodes] (into {} (map (fn [[id node]]
-                                                  [id (if-let [number (numbers id)] (assoc node :atom-map number)
-                                                          (dissoc node :atom-map))])) nodes)))]
-      (-> (js/Promise.resolve part)
-          (.then chemistry/export-smiles)
-          (.then (fn [text]
-                   (let [[plain extension] (str/split text #" \|" 2)]
-                     (when (and extension (not (re-matches #"a:[0-9]+(?:,[0-9]+)*\|" extension)))
-                       (throw (ex-info "Use CDXML or RXN to keep relative or mixture stereochemistry in a reaction" {})))
-                     plain)))))))
+(defn- atom-numbers [document ids]
+  (into {} (keep (fn [id] (when-let [number (get-in document [:nodes id :atom-map])] [id number]))) ids))
+
+(defn- mapped-role [document ids numbers]
+  (update (molecule-doc document ids) :nodes
+          (fn [nodes] (into {} (map (fn [[id node]]
+                                     [id (if-let [number (numbers id)] (assoc node :atom-map number)
+                                             (dissoc node :atom-map))])) nodes))))
+
+(defn- write-role [document ids numbers]
+  (if (seq ids)
+    (chemistry/export-indexed-smiles (mapped-role document ids numbers))
+    (js/Promise.resolve {:text "" :atom-count 0})))
 
 (defn- component-signatures [document]
-  (let [entries (for [[scheme [step]] (sort-by key (:schemes document))
-                      role m/reaction-molecule-roles atoms (role step)]
-                  {:scheme scheme :role role :atoms atoms
-                   :numbers (into {} (keep (fn [id] (when-let [number (get-in document [:nodes id :atom-map])]
-                                                       [id number]))) atoms)})]
+  (let [groups (m/correlated-stereo-groups document)
+        entries (for [[scheme [step]] (sort-by key (:schemes document))
+                      role m/reaction-molecule-roles atoms (role step)
+                      :let [ids (set atoms)]
+                      ;; A participant alone cannot describe a correlation to another molecule.
+                      :when (not-any? #(and (some ids %) (not (set/subset? % ids))) groups)]
+                  {:scheme scheme :role role :atoms atoms :numbers (atom-numbers document atoms)})]
     (-> (js/Promise.all (into-array (for [{:keys [atoms numbers] :as entry} entries]
-                                         (-> (write-role document atoms numbers)
+                                         (-> (chemistry/export-smiles (mapped-role document atoms numbers))
                                              (.then #(assoc entry :signature [% (count atoms)]))))))
         (.then #(group-by :signature (array-seq %))))))
 
@@ -222,14 +261,29 @@
                  (chemistry/combine-records
                   (cond-> (vec routes) (seq free) (conj (m/selected-document document free))))))))))))
 
+(defn- write-record [roles]
+  (let [offsets (reductions + 0 (map :atom-count roles))
+        members (for [[role offset] (map vector roles offsets)
+                      {:keys [group indices inferred?]} (:groups role)
+                      ;; Legacy mixtures inferred separately on each role are independent.
+                      :let [key (cond-> group (and inferred? (not= [:absolute] group)) (conj offset))]]
+                  [key (map #(+ offset %) indices)])
+        groups (reduce (fn [result [key indices]] (update result key (fnil into []) indices)) {} members)
+        by-type (group-by ffirst groups)
+        fields (for [[kind prefix] [[:absolute "a"] [:or "o"] [:and "&"]]
+                     [i positions] (map-indexed vector (sort-by first (map (comp sort val) (by-type kind))))]
+                 (str prefix (when-not (= kind :absolute) (inc i)) ":" (str/join "," positions)))]
+    (str (str/join ">" (map :text roles))
+         (when (seq fields) (str " |" (str/join "," fields) "|")))))
+
 (defn write-step [document step]
   (when-let [error (reactions/step-error document step)] (throw (ex-info error {})))
   (let [[left right :as sides] (reactions/atom-roles step)
         agents (set/difference (into #{} (mapcat :atoms) (mapcat step m/reaction-condition-roles)) left right)
         numbers (step-numbers document sides (reactions/mapped-pairs step))]
-    (-> (js/Promise.all (into-array [(write-role document left numbers) (write-role document agents {})
+    (-> (js/Promise.all (into-array [(write-role document left numbers) (write-role document agents (atom-numbers document agents))
                                    (write-role document right numbers)]))
-        (.then #(str/join ">" %)))))
+        (.then #(write-record (vec (array-seq %)))))))
 
 (defn write [document]
   (if-let [records (seq (chemical-steps document))]

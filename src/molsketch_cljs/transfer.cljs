@@ -389,7 +389,8 @@
           write (write-deferred-text clipboard text)]
       (-> (js/Promise.all #js [text write])
           (.then (fn [[text]]
-                   (str (cond (seq (:schemes document)) "Reaction SMILES copied"
+                   (str (cond (and (seq (:schemes document)) (str/includes? text " |")) "Reaction CXSMILES copied"
+                              (seq (:schemes document)) "Reaction SMILES copied"
                               (str/includes? text " |") "CXSMILES copied"
                               :else "SMILES copied")
                         (when-let [warnings (seq (reaction-smiles/warnings document))]
