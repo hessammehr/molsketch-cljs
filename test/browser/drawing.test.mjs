@@ -9894,6 +9894,48 @@ test("edit a rotated ChemDraw caption in place and reopen the exported drawing",
   }
 });
 
+test("keep caption controls steady while typing and clear the whole field without an extra line", async t => {
+  const { page, canvas, tool, click } = await drawing(t, { viewport: { width: 700, height: 480 } });
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  const formatting = page.getByRole("group", { name: "Text formatting" });
+  const value = () => caption.evaluate(element => element.textContent.replaceAll("\u200b", ""));
+  const positions = async () => {
+    const field = await caption.boundingBox();
+    const controls = await formatting.boundingBox();
+    return [field.x, field.y, field.height, controls.x, controls.y];
+  };
+
+  await tool("Text");
+  await click(340, 160);
+  await caption.waitFor();
+  const initial = await positions();
+  let typed = "";
+  for (const key of "AgWfy") {
+    await caption.press(key);
+    typed += key;
+    await page.waitForFunction(expected => document.querySelector(".caption-input")?.textContent === expected, typed);
+    assert.deepEqual(await positions(), initial);
+  }
+
+  await caption.press("Shift+Enter");
+  await caption.press("Shift+Enter");
+  await caption.press("O");
+  assert.equal(await value(), "AgWfy\n\nO", "intentional blank lines remain in the draft");
+  await caption.press("ControlOrMeta+a");
+  await caption.press("Backspace");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerHTML === "");
+  assert.equal(await value(), "");
+  assert.deepEqual(await positions(), initial);
+  assert.equal(await page.getByRole("button", { name: "Place", exact: true }).isDisabled(), true);
+  await caption.press("B");
+  await caption.press("Enter");
+  const committed = canvas.getByText("B", { exact: true });
+  await committed.waitFor();
+  await committed.dblclick();
+  await caption.waitFor();
+  assert.equal(await value(), "B");
+});
+
 test("format formulas and type superscripts directly in the caption", async t => {
   const { page, canvas, tools, tool, click, point } = await drawing(t);
   await tool("Text");

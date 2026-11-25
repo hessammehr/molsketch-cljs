@@ -1933,8 +1933,11 @@
                                            (max bottom (* text-zoom (+ y (* 0.3 size))))])
                                         [normal-top normal-bottom] (:runs layout))
         extra-top (- normal-top full-top)
+        ;; Captions grow with their line boxes and styled runs. An ordinary
+        ;; descender should leave the field and the toolbar at the same height.
         text-height (max (+ (* line-height line-count) extra-top (- full-bottom normal-bottom))
-                         (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size)))
+                         (if caption (- full-bottom full-top)
+                           (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size))))
         desired-height (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height))
         height (min height-limit desired-height)
         screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
@@ -2239,7 +2242,7 @@
               existing? (second (picking/object-box base id))
               :else (- y (:font-size style)))
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
-        layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
+        layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 72
                                    {:prefer-above? (= :above (:side condition))
                                     :control-height (if settings? 196 40)
                                     :control-width (if settings? 336 246)

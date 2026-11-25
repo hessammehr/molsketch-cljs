@@ -10,6 +10,12 @@
 
 (defn- without-empty-line [text] (str/replace text empty-line ""))
 
+(defn- field-text [input]
+  (let [value (.-innerText input)]
+    ;; Deleting the caption can leave a browser-inserted <br> for its caret.
+    (if (and (= value "\n") (empty? (.-textContent input))) ""
+      (without-empty-line value))))
+
 (defn- offset [input node index]
   (let [range (.createRange (.-ownerDocument input))]
     (.selectNodeContents range input)
@@ -137,7 +143,7 @@
                         (set! (.-current before) nil)
                         (set! (.-current painted) nil)
                         (set! (.-current pending) next)
-                        (on-change (without-empty-line (.-innerText input)) {:before previous :after next})))
+                        (on-change (field-text input) {:before previous :after next})))
         copy! (fn [event cut?]
                 (let [input (.-currentTarget event)]
                   (when-let [range (selection input)]
@@ -146,7 +152,7 @@
                       (.preventDefault event)
                       (when cut? (on-replace range []))))))
         insert! (fn [input text]
-                  (let [value (without-empty-line (.-innerText input))
+                  (let [value (field-text input)
                         [anchor focus :as range] (or (selection input) [(count value) (count value)])
                         start (min anchor focus)
                         end (max anchor focus)
