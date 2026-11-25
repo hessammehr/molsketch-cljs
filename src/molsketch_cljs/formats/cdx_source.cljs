@@ -273,7 +273,9 @@
                             (and (= 0x8005 (:tag object)) (get-in object [:properties 0x607])
                                  (not (get-in object [:properties 0x60f])))
                             (assoc 0x60f (get-in tree [:properties 0x60f] [1])))
-                    inherited (when (#{0x8003 0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object))
+                    ;; Preserve the imported defaults on the styled objects. ChemDraw
+                    ;; does not apply these properties from a fragment container.
+                    inherited (when (#{0x8004 0x8005 0x8007 0x8008 0x8021 0x8027} (:tag object))
                                 (cond-> style
                                   (and (contains? local 0x804) (not (neg? (cdx/integer (local 0x804) true)))
                                        (not (contains? local 0x822))) (dissoc 0x822)))

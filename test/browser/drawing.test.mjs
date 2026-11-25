@@ -22049,6 +22049,124 @@ test("join two native molecules with one bond and save one editable connection t
   assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C1CCCCC1", "c1ccccc1"]);
 });
 
+test("join molecules dropped from differently styled ChemDraw drawings", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const payload = (name, xml) => ({ name, mimeType: "application/xml", buffer: Buffer.from(xml) });
+  const read = output => new DOMParser().parseFromString(output.buffer.toString(), "application/xml");
+  const source = (style, content) => `<CDXML BondLength="24" ${style}>
+    <fonttable><font id="3" name="Helvetica" charset="iso-8859-1"/></fonttable>
+    <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/>
+      <color r="0.16" g="0.48" b="0.45"/></colortable>
+    <page id="1"><fragment id="2">${content}</fragment></page></CDXML>`;
+  const left = source('LineWidth="0.8" BoldWidth="2" MarginWidth="1.5" HashSpacing="2.1" BondSpacing="12"', `
+    <n id="3" p="90 175" Element="8"/><n id="4" p="114 175"/><n id="5" p="126 195.78"/>
+    <b id="6" B="3" E="4"/><b id="7" B="4" E="5" Order="2" DoublePosition="Center"/>`);
+  const rightStyle = 'LineWidth="1.37" BoldWidth="2.9" MarginWidth="2.9" HashSpacing="3.7" BondSpacing="20"';
+  const right = source(`${rightStyle} color="4" LabelSize="12"`, `
+    <n id="3" p="30 80"/><n id="4" p="42 100.78"/><n id="5" p="66 100.78" Element="7"/>
+    <b id="6" B="3" E="4" Display="WedgedHashBegin"/><b id="7" B="4" E="5"/>`);
+  async function open(output, count) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(count);
+  }
+  const pieces = canvas.locator("[data-bond]");
+  const strokeStyle = () => pieces.evaluateAll(bonds => bonds.map(bond =>
+    Array.from(bond.querySelectorAll("line, path, polygon"), stroke =>
+      ["stroke", "stroke-width", "fill"].map(key => stroke.getAttribute(key)))));
+  await open(payload("light-alcohol.cdxml", left), 2);
+  const [clientX, clientY] = await point([980, 520]);
+  await canvas.evaluate((element, { xml, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([xml], "wide-amine.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { xml: right, clientX, clientY });
+  await countBonds(4);
+  await tool("Select");
+  await click(850, 425);
+
+  const before = await save("styled-native-join-before", "cdxml");
+  const unjoined = read(before);
+  const tables = Array.from(unjoined.getElementsByTagName("fragment"));
+  assert.equal(tables.length, 2);
+  const atoms = table => Array.from(table.getElementsByTagName("n"));
+  const positions = tree => Array.from(tree.getElementsByTagName("n"), node => node.getAttribute("p").split(" ").map(Number));
+  const endPositions = [positions(tables[0]).at(-1), positions(tables[1])[0]];
+  const screen = points => canvas.locator("[data-canvas-layer]").evaluate((layer, points) =>
+    points.map(([x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+      return [p.x, p.y];
+    }), points);
+  const expectedStyles = await strokeStyle();
+  assert.equal(expectedStyles[0][0][0], "#000000");
+  near(Number(expectedStyles[0][0][1]), 0.8, 0.00002);
+  assert.equal(expectedStyles[3][0][0], "#297a73");
+  near(Number(expectedStyles[3][0][1]), 1.37, 0.00002);
+  const check = (output, expectedFragments, expectedBonds) => {
+    const parsed = read(output);
+    const tables = Array.from(parsed.getElementsByTagName("fragment"));
+    assert.equal(tables.length, expectedFragments, "a connected molecule needs one editable native table");
+    assert.equal(parsed.getElementsByTagName("n").length, 6);
+    assert.equal(parsed.getElementsByTagName("b").length, expectedBonds);
+    for (const table of tables) {
+      const ids = new Set(atoms(table).map(node => node.getAttribute("id")));
+      for (const bond of Array.from(table.getElementsByTagName("b"))) {
+        assert.ok(ids.has(bond.getAttribute("B")) && ids.has(bond.getAttribute("E")));
+      }
+    }
+    return parsed;
+  };
+  const join = async () => {
+    await tool("Bond");
+    const [start, end] = await screen(endPositions);
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 6 });
+    await page.mouse.up();
+    await countBonds(5);
+    await tool("Select");
+    await click(850, 425);
+    const styles = await strokeStyle();
+    assert.deepEqual(styles.slice(0, 4), expectedStyles);
+    assert.deepEqual(styles[4], expectedStyles[0], "a new bond uses the drawing defaults");
+  };
+  await join();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(4);
+  check(await save("styled-native-join-undone", "cdxml"), 2, 4);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(5);
+  const joined = await save("styled-native-join", "cdxml");
+  const table = check(joined, 1, 5);
+  assert.deepEqual(positions(table), positions(unjoined));
+  await screenshot(page, "styled-native-join.png");
+  assert.equal((await save("styled-native-join", "smiles")).buffer.toString().trim(), "NCC/C=C/O");
+  for (const copy of [joined, await save("styled-native-join", "cdx"), await save("styled-native-join", "svg")]) {
+    await open(copy, 5);
+    assert.deepEqual((await strokeStyle()).slice(0, 4), expectedStyles);
+    check(await save("styled-native-join-reopened", "cdxml"), 1, 5);
+    assert.equal((await save("styled-native-join-reopened", "smiles")).buffer.toString().trim(), "NCC/C=C/O");
+  }
+
+  // Earlier releases also wrote the inherited values onto the imported fragment.
+  const lastBond = tables[1].getElementsByTagName("b")[1];
+  for (const key of ["BondLength", "BondSpacing", "BoldWidth", "LineWidth", "MarginWidth", "HashSpacing", "color"]) {
+    tables[1].setAttribute(key, lastBond.getAttribute(key));
+  }
+  const width = unjoined.documentElement.getAttribute("LineWidth");
+  for (const item of [tables[0], ...atoms(tables[0]), ...Array.from(tables[0].getElementsByTagName("b"))]) {
+    item.setAttribute("LineWidth", width);
+  }
+  await open(payload("styled-native-join-legacy.cdxml", new XMLSerializer().serializeToString(unjoined)), 4);
+  await join();
+  const legacyJoined = check(await save("styled-native-join-legacy-joined", "cdxml"), 1, 5);
+  assert.equal(legacyJoined.getElementsByTagName("fragment")[0].hasAttribute("LineWidth"), false);
+});
+
 test("repeat the same template attachment at two sites with Shift", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const picker = page.getByRole("dialog", { name: "Drawing templates" });

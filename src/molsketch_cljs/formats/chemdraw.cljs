@@ -1889,22 +1889,43 @@
         (let [result (first (visit tree))]
           (cond-> result (seq @skipped) (assoc :unsplit-fragments @skipped)))))))
 
-(defn coalesce-joined-fragments [tree document targets]
+(defn- differing-fragment-styles [fragments]
+  (into #{} (remove (fn [tag] (apply = (map #(prop % tag) fragments)))) fragment-styles))
+
+(defn- redundant-fragment-styles? [fragment tags baseline]
+  (let [source-children (filter (fn [{:keys [tag id]}]
+                                  (get-in baseline [(if (= 0x8004 tag) :nodes :bonds) id :cdx-path]))
+                                (:children fragment))]
+    ;; Old exports duplicated imported drawing defaults onto the fragment.
+    ;; Drop a different default only when each original child already has its own.
+    (every? (fn [tag]
+              (or (nil? (prop fragment tag))
+                  (and (not= tag 0x302)
+                       (every? #(or (prop % tag)
+                                    (and (= tag 0x822) (m/relative-spacing? (:bond-spacing (relative-bond-spacing %)))))
+                               source-children))))
+            tags)))
+
+(defn coalesce-joined-fragments [tree document baseline targets]
   (reduce
    (fn [tree component]
      (if-let [target (first (sort (filter targets component)))]
        (let [host (fragment-containing tree 0x8004 target)
              paths (set (keep #(fragment-containing tree 0x8004 %) component))
-             style #(select-keys (get-in tree (conj % :properties)) fragment-styles)]
+             fragments (mapv #(get-in tree %) paths)
+             different (differing-fragment-styles fragments)]
          (cond
            (< (count paths) 2) tree
-           (and host (apply = (map style paths)) (every? #(= (pop host) (pop %)) paths)
-                (every? #(plain-connection-table? (get-in tree %)) paths))
+           (and host (every? #(= (pop host) (pop %)) paths)
+                (every? #(and (plain-connection-table? %)
+                              (redundant-fragment-styles? % different baseline)) fragments))
            (let [incoming (mapv #(get-in tree %) (sort (disj paths host)))
                  remove-ids (set (map :id incoming))
                  host-id (get-in tree (conj host :id))
                  combined (reduce #(append-connection-children %1 host %2 (:children %2)) tree incoming)
-                 combined (update-in combined host clear-fragment-bounds)]
+                 combined (-> combined
+                              (update-in host clear-fragment-bounds)
+                              (update-in (conj host :properties) #(apply dissoc % different)))]
              (-> (reduce #(source/replace-reference %1 %2 host-id) combined (sort remove-ids))
                  (update-in (pop host) #(filterv (fn [object] (not (remove-ids (:id object)))) %))))
            :else (assoc tree :cross-fragment-edits true)))
@@ -2150,7 +2171,7 @@
         tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
         tree (split-cut-fragments tree document baseline cut-ids modelled-steps)
-        tree (if (seq joined) (coalesce-joined-fragments tree document joined) tree)]
+        tree (if (seq joined) (coalesce-joined-fragments tree document baseline joined) tree)]
     (-> (reactions/write-schemes (alternatives/write-definitions tree document) document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
         (circular/write-circles document #(color-id resources %) aromatic-graphics (when single-source? baseline))
