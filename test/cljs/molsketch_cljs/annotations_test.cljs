@@ -12,7 +12,8 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
-            [molsketch-cljs.util :as v]))
+            [molsketch-cljs.util :as v]
+            ["fs" :as fs]))
 
 (defn- site [properties orders]
   (reduce (fn [document [pos order]]
@@ -217,6 +218,22 @@
     (let [duplicate-dot (-> document (assoc-in [:nodes 1 :label] "NH••")
                             (assoc-in [:nodes 1 :label-runs 0 :text] "NH••"))]
       (is (nil? (drawing/inline-doublet duplicate-dot 1))))))
+
+(deftest detaching-a-native-doublet-keeps-its-bond-clearance
+  (let [read-drawing #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
+        before (read-drawing "transfer/legacy-keyboard-doublet.cdxml")
+        native (read-drawing "native/moved-inline-doublet.cdxml")
+        {[a b] :box} (drawing/inline-doublet before 2)
+        mark (annotations/at before (v/box-center (into a b)) 2)
+        after (annotations/move-mark before mark [-8 -12])
+        axis #(drawing/visible-bond-axis % 1 2)
+        glyphs #(mapv :pos (drawing/label-glyphs % 2 (complement symbols/electron-glyph?)))
+        label-br #(get-in (drawing/label-layout % 2) [:native-box 1 0])]
+    (is (= :electron (:symbol mark)))
+    (is (= (glyphs before) (glyphs after)))
+    (is (= (axis before) (axis after)))
+    (is (< (label-br after) (label-br before)))
+    (is (< (v/distance (second (axis after)) (second (axis native))) 0.005))))
 
 (deftest separating-a-fixed-inline-charge-keeps-the-formula-in-place
   (doseq [[charge sign hydrogens symbol] [[1 "+" 3 :plus] [-1 "−" 1 :minus]]

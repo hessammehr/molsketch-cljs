@@ -259,11 +259,22 @@
 
 (defn- keep-label-position [document id node removed-glyph?]
   (if (:label-pos node)
-    (let [first-glyph-position #(:pos (first (drawing/label-glyphs % id (complement removed-glyph?))))
+    (let [with-node #(assoc-in document [:nodes id] %)
+          {:keys [pos native-pos]} (drawing/label-layout document id)
+          ;; When native bond clearance and visible ink have separate origins,
+          ;; keep the native cache with bounds for the remaining formula only.
+          node (cond-> node
+                 (and (get-in document [:nodes id :label-box]) (not= pos native-pos))
+                 (assoc :label-box (:native-box (drawing/label-layout (with-node node) id))))
+          first-glyph-position #(:pos (first (drawing/label-glyphs % id (complement removed-glyph?))))
           old (first-glyph-position document)
-          new (first-glyph-position (assoc-in document [:nodes id] node))]
+          new (first-glyph-position (with-node node))]
       ;; A fixed end or middle anchor depends on the width of the remaining glyphs.
-      (cond-> node (and old new (not= old new)) (update :label-pos v/translate (v/displacement new old))))
+      (if (and old new (not= old new))
+        (let [delta (v/displacement new old)]
+          (cond-> (update node :label-pos v/translate delta)
+            (:label-box node) (update :label-box #(mapv (fn [corner] (v/translate corner delta)) %))))
+        node))
     node))
 
 (defn- separate-charge [document id node {:keys [run symbol box]} offset]

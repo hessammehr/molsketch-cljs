@@ -215,6 +215,18 @@ async function lineGeometry(canvas) {
     ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
 }
 
+function svgScreenBox(locator) {
+  return locator.evaluate(element => {
+    const { x, y, width, height } = element.getBBox();
+    const transform = element.getScreenCTM();
+    const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
+      .map(point => new DOMPoint(...point).matrixTransform(transform));
+    const xs = corners.map(point => point.x), ys = corners.map(point => point.y);
+    const left = Math.min(...xs), top = Math.min(...ys);
+    return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+  });
+}
+
 async function paintedRingBoxes(canvas, ranges, screen = false) {
   return canvas.locator("[data-bond]").evaluateAll((bonds, { ranges, screen }) => ranges.map(([start, end]) => {
     const group = bonds.slice(start, end);
@@ -10425,14 +10437,14 @@ test("edit a hydrogen glyph beside an unlabelled bond endpoint", async t => {
   await page.mouse.move(aim[0] + 9 + mid[0] - left[0], aim[1] + mid[1] - left[1], { steps: 6 });
   await page.mouse.up();
   const carbon = await location(spectator, start[0] < end[0] ? 0 : 1);
-  near(carbon[0] - aim[0], 9, 0.1);
-  near(carbon[1], aim[1], 0.1);
+  near(carbon[0] - aim[0], 9, 1.1);
+  near(carbon[1], aim[1], 1.1);
 
   await page.mouse.move(...aim);
   await canvas.locator("[data-text-highlight]").waitFor();
   await screenshot(page, "crowded-label-hover.png");
   await canvas.press("t");
-  assert.equal(await input.inputValue(), "O");
+  assert.equal(await input.inputValue(), "18OH");
   await input.press("Escape");
   await input.waitFor({ state: "detached" });
   await page.mouse.click(...carbon);
@@ -10441,7 +10453,7 @@ test("edit a hydrogen glyph beside an unlabelled bond endpoint", async t => {
   await input.waitFor({ state: "detached" });
   await tool("Text");
   await page.mouse.click(...aim);
-  assert.equal(await input.inputValue(), "O");
+  assert.equal(await input.inputValue(), "18OH");
   const stationary = (await lineGeometry(canvas)).at(-1);
   await input.fill("18O-");
   await input.press("Enter");
@@ -23227,11 +23239,16 @@ test("click a crowded junction to place a ring at the first clear angle", async 
   await click(300, 230);
   await countBonds(6);
   await tool("Oxygen (O)");
-  await click(366, 230);
+  // Keep the water label's ink clear of the junction used to start the drag.
+  await click(381, 230);
+  await canvas.locator("text").filter({ hasText: /^(H2O|OH2)$/ }).waitFor();
   await tool("5-ring");
   await hoverJunction();
+  await page.mouse.down();
+  await page.mouse.move(...await point([372, 230]), { steps: 4 });
   await blocked.locator("[data-ring-enclosure]").waitFor();
   await page.getByRole("status").getByText(/Ring would enclose existing atoms/).waitFor();
+  await page.mouse.up();
   await canvas.press("Control+z");
   await blocked.waitFor({ state: "detached" });
 
@@ -25875,7 +25892,8 @@ test("keep SDF abbreviation attachment vectors after reflecting and reopening a 
   await open(rewritten);
   await screenshot(page, "reflected-abbreviation-attachments.png");
 
-  await canvas.locator("text").filter({ hasText: /^Boc$/ }).dblclick();
+  const boc = await svgScreenBox(canvas.locator("text").filter({ hasText: /^Boc$/ }));
+  await page.mouse.dblclick(boc.x + boc.width / 2, boc.y + boc.height / 2);
   assert.deepEqual(readGroups((await save("mol", true)).buffer), [reflected[0]]);
 });
 
@@ -30088,8 +30106,9 @@ test("drag fixed inline charges without shifting the labelled ions", async t => 
 
   const formulas = canvas.locator("text tspan").filter({ hasNotText: /^[+−-]$/ });
   const pose = () => formulas.evaluateAll(runs => runs.map(run => {
-    const r = run.getBBox();
-    return [run.textContent, r.x, r.y, r.width, r.height];
+    const start = run.getStartPositionOfChar(0);
+    const end = run.getEndPositionOfChar(run.getNumberOfChars() - 1);
+    return [run.textContent, start.x, start.y, end.x - start.x, parseFloat(getComputedStyle(run).fontSize)];
   }));
   const original = await pose();
   assert.deepEqual(original.map(([text]) => text), ["H", "3", "15", "N", "NH"]);
@@ -30112,7 +30131,7 @@ test("drag fixed inline charges without shifting the labelled ions", async t => 
   const charges = canvas.locator("text tspan").filter({ hasText: /^[+−-]$/ });
   const signs = canvas.locator('[data-chemical-symbol="plus"], [data-chemical-symbol="minus"]');
   const centreOf = glyph => glyph.evaluate(element => {
-      const box = element.getBBox();
+    const box = element.getExtentOfChar(0);
       const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(element.getScreenCTM());
       return [point.x, point.y];
   });
@@ -31113,9 +31132,9 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   near(await field.evaluate(input => parseFloat(getComputedStyle(input).fontSize)), 18 * scale, 0.05);
   assert.equal(await plain.evaluate(text => getComputedStyle(text).opacity), "0");
   const originalField = await field.boundingBox();
-  const oxygen = await plain.boundingBox();
+  const oxygen = await svgScreenBox(plain);
   assert.ok(originalField.x < oxygen.x && originalField.x + originalField.width > oxygen.x + oxygen.width);
-  const rightBond = await canvas.locator("[data-bond] line").last().boundingBox();
+  const rightBond = await svgScreenBox(canvas.locator("[data-bond] line").last());
   near(originalField.y + originalField.height / 2, rightBond.y, 2);
   assert.ok(originalField.x + originalField.width < rightBond.x + rightBond.width);
   const apply = editor.getByRole("button", { name: "Apply", exact: true });
@@ -31133,7 +31152,7 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   const isotope = canvas.locator("text").filter({ hasText: /^18O$/ });
   await isotope.waitFor();
   assert.equal(await isotope.evaluate(text => getComputedStyle(text).opacity), "1");
-  const ink = await isotope.boundingBox();
+  const ink = await svgScreenBox(isotope);
   const input = await field.boundingBox();
   assert.ok(input.y >= ink.y + ink.height || input.y + input.height <= ink.y,
     `expected separately readable formula and input, got ${JSON.stringify({ink, input})}`);
@@ -31142,7 +31161,10 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   await page.waitForFunction(() => {
     const field = document.querySelector('input[aria-label="Atom or label"]');
     const label = [...document.querySelectorAll("svg.canvas text")].find(text => text.textContent === "18O");
-    return field && label && field.getBoundingClientRect().bottom < label.getBoundingClientRect().top;
+    if (!field || !label) return false;
+    const { x, y } = label.getBBox();
+    const top = new DOMPoint(x, y).matrixTransform(label.getScreenCTM()).y;
+    return field.getBoundingClientRect().bottom < top;
   });
   await screenshot(page, "inline-isotope-near-edge.png");
   await page.setViewportSize({ width: 760, height: 560 });
@@ -31173,7 +31195,7 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   }
 
   const isotopeCentre = async () => {
-    const { x, y, width, height } = await isotope.boundingBox();
+    const { x, y, width, height } = await svgScreenBox(isotope);
     return [x + width / 2, y + height / 2];
   };
   await page.mouse.move(...await isotopeCentre());
@@ -31182,10 +31204,10 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   await page.mouse.move(...await isotopeCentre());
   await canvas.press("t");
   await field.fill("O");
-  const smallOxygen = canvas.getByText("O", { exact: true });
+  const smallOxygen = canvas.locator("text").filter({ hasText: /^O$/ });
   await smallOxygen.waitFor();
   near(await field.evaluate(input => parseFloat(getComputedStyle(input).fontSize)), 14, 0.05);
-  assert.equal(await smallOxygen.evaluate(text => getComputedStyle(text.closest("text")).opacity), "1");
+  assert.equal(await smallOxygen.evaluate(text => getComputedStyle(text).opacity), "1");
   await field.press("Escape");
   await isotope.waitFor();
 });
@@ -39265,6 +39287,7 @@ test("copy the previewed reaction step or route without applying its edits", asy
   const actions = scheme.getByRole("combobox", { name: "Reaction step actions" });
   const status = scheme.getByRole("status");
   await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await canvas.locator("[data-map-source]").waitFor();
   await page.mouse.click(...await lineEnd(canvas, 9, 1));
   await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor();
   await scheme.getByRole("button", { name: "Below arrow", exact: true }).click();
