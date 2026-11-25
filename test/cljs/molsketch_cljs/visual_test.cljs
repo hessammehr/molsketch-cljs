@@ -280,6 +280,27 @@
           (is (= [(:order before 1) (shape before) (mapping (m/wedged-atom before))]
                  [(:order after 1) (shape after) (m/wedged-atom after)])))))))
 
+(deftest chemdraw-resave-preserves-the-pointer-drawn-ecdysteroid
+  (async done
+    (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/standalone-ecdysteroid.cdxml" "utf8"))
+          resaved (-> (fs/readFileSync "test/fixtures/native/standalone-ecdysteroid-resaved.cdx") cdx/read chemdraw/read)
+          atoms #(update-vals (:nodes %) (juxt :elem :pos))
+          bonds (fn [document]
+                  (update-vals (:bonds document)
+                    (fn [{:keys [order display] :as bond}]
+                      [(m/ends bond) order display (m/wedged-atom bond)
+                       (when (= 2 order) (drawing/double-side document bond))])))]
+      (is (= 34 (count (:nodes resaved))))
+      (is (= 37 (count (:bonds resaved))))
+      (is (= (atoms original) (atoms resaved)))
+      (is (= (bonds original) (bonds resaved)))
+      (is (= (fixtures/artwork original) (fixtures/artwork resaved)) "Reopen with the same vector artwork")
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [original resaved])))
+          (.then (fn [smiles]
+                   (is (= (aget smiles 0) (aget smiles 1)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest ouabain-template-assembly-matches-the-reference-pose
   (when-let [filename (aget js/process.env "MOLSKETCH_REFERENCE_CDX")]
     (let [reference (-> (fs/readFileSync filename) cdx/read chemdraw/read)

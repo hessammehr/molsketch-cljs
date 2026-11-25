@@ -32232,6 +32232,9 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const nativeUnknown = "ecdysteroid-unknown.cdx";
   unknownFiles.push({ name: nativeUnknown, mimeType: "application/octet-stream",
     buffer: await readFile(new URL(`../fixtures/native/${nativeUnknown}`, import.meta.url)) });
+  const resaved = "standalone-ecdysteroid-resaved.cdx";
+  exported.push({ name: resaved, mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/native/${resaved}`, import.meta.url)) });
   for (const file of [...enantiomerFiles, ...exported, ...unknownFiles, ...epimerFiles]) {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
