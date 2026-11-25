@@ -2034,12 +2034,103 @@ test("paste SVG clipboard representations and retain independent files in a drop
   await canvas.evaluate((element, { svg, png, clientX, clientY }) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.setData("text/plain", svg);
+    dataTransfer.setData("image/svg+xml", svg.replace("#3b7e88", "#990000"));
     dataTransfer.items.add(new File([svg], "chart.svg", { type: "image/svg+xml" }));
     dataTransfer.items.add(new File([new Uint8Array(png)], "picture.png", { type: "image/png" }));
     element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
   }, { svg, png, clientX, clientY });
   await count("[data-svg-artwork]", 4);
   await count("[data-raster-artwork]", 2);
+  assert.equal(await vector.locator('rect[fill="#990000"]').count(), 0);
+});
+
+test("drop self-contained SVG from a vector drag and keep the receiving chemistry editable", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const artwork = canvas.locator("[data-svg-artwork]");
+  const dropGuide = canvas.locator("[data-import-drop]");
+  const svg = label => `<svg xmlns="http://www.w3.org/2000/svg" width="54" height="38">
+    <defs><linearGradient id="tone"><stop stop-color="#235b87"/><stop offset="1" stop-color="#63a396"/></linearGradient></defs>
+    <rect width="52" height="36" rx="3" fill="url(#tone)"/><text x="26" y="21" text-anchor="middle" fill="white" font-size="7">${label}</text></svg>`;
+  const linkRequests = [];
+  await page.route("**/unrelated-drop*.svg", route => {
+    linkRequests.push(route.request().url());
+    return route.abort();
+  });
+  await tool("Benzene");
+  await click(302, 235);
+  await countBonds(6);
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const bond = await canvas.locator("[data-bond] line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const data = formats => page.evaluateHandle(formats => {
+    const transfer = new DataTransfer();
+    for (const [type, value] of Object.entries(formats)) transfer.setData(type, value);
+    return transfer;
+  }, formats);
+  const dispatch = (type, dataTransfer, [clientX, clientY], shiftKey = false) =>
+    canvas.dispatchEvent(type, { dataTransfer, clientX, clientY, shiftKey });
+
+  const typed = await data({ "image/svg+xml": svg("Direct SVG"), "text/plain": "Chart" });
+  await dispatch("dragover", typed, bond, true);
+  await dropGuide.and(canvas.locator('[data-import-drop="free"]')).waitFor();
+  await dispatch("dragleave", typed, bond, true);
+  await dropGuide.waitFor({ state: "detached" });
+  await dispatch("drop", typed, bond, true);
+  await artwork.getByText("Direct SVG", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await artwork.waitFor({ state: "detached" });
+  await dispatch("drop", typed, bond, true);
+  await artwork.getByText("Direct SVG", { exact: true }).waitFor();
+  await page.mouse.move(...await point([437, 235]));
+  await page.keyboard.press("Enter");
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
+
+  const inline = await data({ "text/html": '<p><img src="/unrelated-drop-image.svg"></p>' + svg("Inline SVG") });
+  const urls = await data({
+    "text/uri-list": "# Exported vector artwork\r\n" + new URL("/unrelated-drop-link.svg", url) +
+      "\r\ndata:image/svg+xml;charset=utf-8," + encodeURIComponent(svg("SVG data URL")) + "\r\n",
+  });
+  for (const [transfer, x, label] of [[inline, 576, "Inline SVG"], [urls, 715, "SVG data URL"]]) {
+    const destination = await point([x, 235]);
+    await dispatch("dragover", transfer, destination);
+    await dropGuide.waitFor();
+    await dispatch("drop", transfer, destination);
+    await artwork.getByText(label, { exact: true }).waitFor();
+  }
+  await canvas.press("ControlOrMeta+z");
+  await artwork.getByText("SVG data URL", { exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await artwork.getByText("SVG data URL", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual(linkRequests, []);
+
+  const save = format => saveChainFixture(page, tools, "dropped-vector-data", format);
+  const source = await save("svg");
+  const exported = new DOMParser().parseFromString(source.buffer.toString(), "image/svg+xml");
+  const gradients = [...exported.getElementsByTagName("linearGradient")];
+  assert.equal(gradients.length, 3);
+  assert.equal(new Set(gradients.map(gradient => gradient.getAttribute("id"))).size, 3);
+  assert.equal(exported.getElementsByTagName("image").length, 0);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("emf");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(source);
+  await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+  assert.deepEqual(await artwork.locator("text").allTextContents(), ["Direct SVG", "Inline SVG", "SVG data URL"]);
+  await countBonds(6);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1");
+  const chemical = await data({
+    "text/plain": '<CDXML><page><fragment><n id="1" p="20 20"/><n id="2" p="34.4 20"/><b id="3" B="1" E="2"/></fragment></page></CDXML>',
+    "image/svg+xml": svg("Preview of compound"),
+  });
+  await dispatch("drop", chemical, await point([560, 400]));
+  await countBonds(7);
+  assert.equal(await artwork.count(), 3);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await screenshot(page, "dropped-vector-data.png");
 });
 
 test("keep ChemDraw swatches and black artwork when dropping one drawing into another", async t => {

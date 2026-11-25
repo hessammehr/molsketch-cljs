@@ -163,10 +163,14 @@
       {:source text :format "SDF" :filename "clipboard.sdf"}
       {:source text :format "MOL" :filename "clipboard.mol"})))
 
-(defn- clipboard-svg [data text]
+(defn- transferred-svg [data text]
   (let [text (str/trim text)]
     (or (when (or (svg/data-url? text) (re-find #"<svg\b" text)) text)
         (not-empty (.getData data "image/svg+xml"))
+        (some (fn [entry]
+                (let [source (str/trim entry)]
+                  (when (svg/data-url? source) source)))
+              (str/split-lines (.getData data "text/uri-list")))
         (when-let [html (not-empty (.getData data "text/html"))]
           ;; A detached template keeps linked images and scripts inert.
           (let [template (.createElement js/document "template")
@@ -202,7 +206,9 @@
                              (array-seq (.-items data)))]
         (if (and (seq file-types) (every? (some-fn raster-artwork/mime? pdf/mime?) file-types))
           :artwork :drawing))
-      (types "text/plain") :drawing)))
+      (types "image/svg+xml") :artwork
+      (types "text/plain") :drawing
+      (some types ["text/html" "text/uri-list"]) :artwork)))
 
 (defn read-data [data style & [clipboard?]]
   (when data
@@ -211,19 +217,25 @@
                          (keep (fn [item] (when (= "file" (.-kind item)) (.getAsFile item)))
                                (array-seq (.-items data)))))
           text (.getData data "text/plain")
+          ;; Files and a full drawing take precedence over alternate artwork.
+          dropped-svg (when (and (not clipboard?) (empty? files)
+                                 (not (str/starts-with? (str/triml text) "{"))
+                                 (not (clipboard-chemical-text text)))
+                        (transferred-svg data text))
           pdf-preview? (and clipboard? (= 2 (count files)) (some pdf-file? files) (some raster-file? files))
           formats (when clipboard?
                     (into [] (keep identity)
                           [(when (every? (some-fn raster-file? svg-file? pdf-file?) files)
                              (clipboard-chemical-text text))
                            (when (every? (some-fn raster-file? pdf-file?) files)
-                             (when-let [source (clipboard-svg data text)]
+                             (when-let [source (transferred-svg data text)]
                                {:source source :filename "clipboard.svg" :format "SVG"}))
                            (when pdf-preview?
                              {:files (filterv pdf-file? files) :format "PDF"})]))
           ordinary (cond
                      pdf-preview? #(read-files (filter raster-file? files) style)
                      (seq files) #(read-files files style)
+                     dropped-svg #(read-text dropped-svg "artwork.svg" style)
                      (and (not (str/blank? text))
                           (not-any? (fn [entry] (= (str/trim text) (str/trim (:source entry)))) formats))
                      #(read-text text nil style))]

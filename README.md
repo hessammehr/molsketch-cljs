@@ -257,7 +257,7 @@ Right-click an atom or bond and choose **SDF data…** to give its record a titl
 
 **Shift-drop** a molecule or salt above or below a linked arrow to preview it as a reagent. Move the pointer to switch sides or steps. Click or press **Enter** to place and link the drop in one edit, or hold **Alt** to place it freely. To move several reagents already on the same side of an arrow, select them together and drag to the new side or step.
 
-Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
+Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. A drag carrying SVG markup or an SVG data URL also places vector artwork. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
 
 Press **Enter** over an embedded graphic or right-click and choose **Size artwork…** to set its width and height in points. The lock keeps the current proportions. The preview keeps the centre and rotation fixed. Press **Enter** to apply or **Esc** to cancel.
 
