@@ -145,6 +145,7 @@
                              "Click the corresponding reactant atom")
                  shifted? "Shifted to clear nearby artwork · Apply scheme to keep it"
                  suggestion suggestion
+                 layout? "Arrangement preview · Apply scheme to keep it"
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))
         pointer-hint (cond
                        (and (= role :atom-map) (:map-dragged? gesture)) (map-drag-hint gesture)

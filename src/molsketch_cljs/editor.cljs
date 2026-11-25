@@ -197,6 +197,16 @@
   (let [{:keys [framed-view previous-view]} (state edit)]
     (if (= view framed-view) previous-view view)))
 
+(defn- frame-layout [state edit bounds]
+  (let [previous (view-before-frame state edit)
+        framed (reveal-bounds previous (:size state) bounds)]
+    (-> (assoc state :view framed)
+        (update edit assoc :frame-bounds bounds :framed-view framed :previous-view previous))))
+
+(defn- unframe-layout [state edit]
+  (-> (assoc state :view (view-before-frame state edit))
+      (update edit dissoc :frame-bounds :framed-view :previous-view)))
+
 (defn cancel [state]
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
@@ -526,13 +536,10 @@
         (try
           (let [{:keys [document offset]} (reaction-layout/preview-reaction base steps scheme)
                 items (into #{} (mapcat reactions/step-items) steps)
-                bounds (v/points-box (mapcat #(v/box-corners (arrange/bounds % items)) [base document]))
-                view (:view ready)
-                framed (reveal-bounds view (:size ready) bounds)]
-            (assoc ready :view framed
-                   :structure-preview (cond-> (assoc draft :preview document :summary "Reaction arranged"
-                                                     :previous-view view :framed-view framed)
-                                        (not= [0 0] offset) (assoc :hint "Shifted to clear nearby artwork"))))
+                bounds (v/points-box (mapcat #(v/box-corners (arrange/bounds % items)) [base document]))]
+            (-> (assoc ready :structure-preview (cond-> (assoc draft :preview document :summary "Reaction arranged")
+                                                 (not= [0 0] offset) (assoc :hint "Shifted to clear nearby artwork")))
+                (frame-layout :structure-preview bounds)))
           (catch :default error (assoc ready :structure-preview (assoc draft :error (.-message error))))))
       state)))
 
@@ -680,7 +687,8 @@
       destination-choice
       (finish-reaction-destination state (when apply? (or (reaction-edit/destination-candidate destination-choice) :separate)))
       (not apply?) (-> state (dissoc :reaction-edit)
-                       (assoc :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
+                       (assoc :view (view-before-frame state :reaction-edit)
+                              :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
       (not= base (get-in state [:history :present]))
       (-> state (dissoc :reaction-edit) (assoc :message "The drawing changed. Open the scheme again."))
       layout-error state
@@ -2533,7 +2541,16 @@
     gesture))
 
 (defn change-reaction [state edit & args]
-  (let [next (apply update state :reaction-edit reaction-edit/change edit args)]
+  (let [old (:reaction-edit state)
+        next (apply update state :reaction-edit reaction-edit/change edit args)
+        {:keys [steps layout-preview]} (:reaction-edit next)
+        next (cond
+               (identical? layout-preview (:layout-preview old)) next
+               (nil? layout-preview) (unframe-layout next :reaction-edit)
+               (or (nil? (:framed-view old)) (= (:view state) (:framed-view old)))
+               (let [items (into #{} (mapcat reactions/step-items) steps)]
+                 (frame-layout next :reaction-edit (arrange/bounds layout-preview items)))
+               :else next)]
     (if (and (map-gesture state) (not (map-gesture next)))
       (dissoc next :gesture)
       next)))
@@ -2587,7 +2604,7 @@
           (-> state (track-pointer point modifiers)
               (assoc :gesture {:mode :reaction-map :start point :last point :view view
                                :map-atom id :map-step step :map-index (:active reaction-edit)}))
-          :else (update state :reaction-edit reaction-edit/change reaction-edit/pick item))))))
+          :else (change-reaction state reaction-edit/pick item))))))
 
 (defn- preview-map-drag [state {:keys [map-atom map-dragged? start] :as gesture} point]
   (let [draft (:reaction-edit state)]
@@ -3837,11 +3854,23 @@
         (pointer-move state point (:pointer-modifiers state))
         (-> state pointer-leave (dissoc :cursor :last-insert))))))
 
-(defn change-view [state view size]
+(defn change-view [state view size & [measured?]]
   (let [placement (:reaction-extension state)
         reframe? (and (not= size (:size state)) (= view (:view state) (:framed-view placement))
-                      (nil? (:point placement)) (nil? (:gesture state)))]
-    (cond-> (assoc state :view view :size size)
+                      (nil? (:point placement)) (nil? (:gesture state)))
+        review (when (and measured? (nil? (:gesture state)))
+                 (some #(when (= (:view state) (get-in state [% :framed-view])) %)
+                       [:reaction-edit :structure-preview]))
+        updated (assoc state :view view :size size)
+        updated (if-let [bounds (get-in state [review :frame-bounds])]
+                  (let [previous (view-before-frame state review)
+                        screen-shift (* (- (:y view) (get-in state [:view :y])) (:zoom view))
+                        previous (update previous :y + (/ screen-shift (:zoom previous)))]
+                    ;; Resize compensation is measured in screen pixels at the framed zoom.
+                    ;; Restore that same offset at the original zoom when leaving the preview.
+                    (frame-layout (assoc updated :view previous) review bounds))
+                  updated)]
+    (cond-> updated
       reframe? frame-extension
       (nil? (:gesture state)) repoint)))
 
@@ -3990,8 +4019,8 @@
                           state (dissoc state :gesture)]
                       (if (active-map-gesture? (:reaction-edit state) gesture)
                         (if map-dragged?
-                          (update state :reaction-edit reaction-edit/change reaction-edit/apply-map map-preview)
-                          (update state :reaction-edit reaction-edit/change reaction-edit/pick [:nodes map-atom]))
+                          (change-reaction state reaction-edit/apply-map map-preview)
+                          (change-reaction state reaction-edit/pick [:nodes map-atom]))
                         state))
       :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error on-pivot?]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]

@@ -115,10 +115,10 @@
                "Copy data"]]]
        :else [:p {:role "status"} "Calculating…"])]))
 
-(defn- update-viewport [state svg view size]
+(defn- update-viewport [state svg view size & [measured?]]
   (let [client (get-in state [:pointer-modifiers :client])
         offset (when (and svg client) (events/svg-local-point svg client))]
-    (editor/change-view (assoc state :pointer-offset offset) view size)))
+    (editor/change-view (assoc state :pointer-offset offset) view size measured?)))
 
 (defn measure-viewport
   ([state svg] (measure-viewport state svg nil))
@@ -146,7 +146,7 @@
          (cond
            fit-bounds (fit state measured-size)
            (or (not= measured-size size) (not (zero? shift)))
-           (update-viewport state svg (update view :y + shift) measured-size)
+           (update-viewport state svg (update view :y + shift) measured-size true)
            :else state))
        (if fit-bounds (fit state size) state)))))
 
@@ -862,7 +862,7 @@
           (swap! app-state editor/cycle-reaction-destination (if (= direction "ArrowLeft") -1 1))
           true))
       (= lower "g") (do (when-not (.-repeat event)
-                         (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/suggest-roles)) true)
+                         (swap! app-state editor/change-reaction reaction-edit/suggest-roles)) true)
       (and (= lower "t") (not (or (.-altKey event) (.-shiftKey event))))
       (let [at (editor/pointer-position state)]
         (if-let [id (editor/reaction-caption-at state at)]
@@ -873,9 +873,10 @@
       (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
       (item-menu/open-reaction-caption! app-state (editor/pointer-position state))
       (= lower "m") (do (when-not (.-repeat event)
-                         (swap! app-state update :reaction-edit reaction-edit/change
+                         (swap! app-state editor/change-reaction
                                 (if (.-shiftKey event) reaction-edit/suggest-all-maps reaction-edit/suggest-maps))) true)
-      (= lower "l") (do (swap! app-state update :reaction-edit reaction-edit/change reaction-edit/toggle-layout) true)
+      (= lower "l") (do (when-not (.-repeat event)
+                         (swap! app-state editor/change-reaction reaction-edit/toggle-layout)) true)
       (and (#{"ArrowLeft" "ArrowRight"} key) (canvas-key? session event))
       (do (swap! app-state editor/change-reaction reaction-edit/choose-step
                  (+ (:active draft) (if (= key "ArrowLeft") -1 1))) true)

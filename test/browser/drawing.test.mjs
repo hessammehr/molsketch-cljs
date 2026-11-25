@@ -41301,6 +41301,153 @@ test("keep a reaction in place while opening, mapping and reviewing it", async t
   }
 });
 
+test("keep both reaction arrangement previews in view in a narrow pane", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 1280, height: 880 } });
+  const sites = [[420, 150], [420, 330], [420, 525], [420, 725]];
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor", exact: true });
+  const review = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  const arrange = scheme.getByRole("button", { name: "Arrange reaction", exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "narrow-reaction-arrangement", format);
+  const file = tools.getByLabel("File", { exact: true });
+  const shaftPoint = (index = 0) => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(0.72 * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const resize = async width => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.waitForFunction(width => document.querySelector("svg.canvas")?.clientWidth === width, width);
+    await settle();
+  };
+  async function openScheme() {
+    await settle();
+    await page.mouse.move(...await shaftPoint(2));
+    await settle();
+    await canvas.press("r");
+    await scheme.waitFor();
+    await scheme.getByLabel("Reaction step", { exact: true }).locator("option").nth(2).waitFor({ state: "attached" });
+    await settle();
+  }
+  async function sameView(expected) {
+    await settle();
+    (await canvasMatrix(canvas)).forEach((value, i) => near(value, expected[i], 0.05));
+  }
+  const allVisible = () => page.waitForFunction(() => {
+    const svg = document.querySelector("svg.canvas");
+    const view = svg.getBoundingClientRect();
+    const artwork = [...svg.querySelectorAll('[data-canvas-layer] [data-bond], [data-canvas-layer] path[fill="none"][stroke-width], [data-canvas-layer] text')];
+    // Compare the painted objects with the available canvas, not the page.
+    return artwork.length >= 27 && artwork.every(item => {
+      const box = item.getBoundingClientRect();
+      return box.left >= view.left + 6 && box.right <= view.right - 6 &&
+        box.top >= view.top + 6 && box.bottom <= view.bottom - 6;
+    });
+  });
+
+  for (const [i, name] of ["Benzene", "Ring", "5-ring", "Benzene"].entries()) {
+    await tool(name);
+    await click(...sites[i]);
+  }
+  await countBonds(23);
+  await tool("Arrow");
+  for (let i = 1; i < sites.length; i++) await drag(sites[i - 1], sites[i]);
+  await shafts.nth(2).waitFor({ state: "attached" });
+  await tool("Text");
+  await page.mouse.click(...await shaftPoint());
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await condition.getByRole("textbox", { name: "Reaction condition", exact: true }).fill("H2O, 20 °C");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  await tool("Select");
+  const originalInk = await lineGeometry(canvas);
+  const originalCDX = (await saveChainFixture(page, tools, "vertical-reaction-before-arrangement", "cdx")).buffer;
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity.split("\n").length, 3);
+
+  await resize(340);
+  await canvas.press("f");
+  await openScheme();
+  await allVisible();
+  const initialView = await canvasMatrix(canvas);
+  await arrange.click();
+  await allVisible();
+  const arrangedInk = await lineGeometry(canvas);
+  assert.notDeepEqual(arrangedInk, originalInk);
+  assert.ok((await canvasMatrix(canvas))[0] < initialView[0]);
+  await screenshot(page, "narrow-reaction-arrangement.png");
+  await canvas.press("l");
+  await sameView(initialView);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+
+  await canvas.press("l");
+  await allVisible();
+  await resize(296);
+  await allVisible();
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+  await sameView(initialView);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+
+  await openScheme();
+  await arrange.click();
+  await allVisible();
+  const frame = await canvasMatrix(canvas);
+  const area = await canvas.boundingBox();
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await page.mouse.wheel(62, 0);
+  await page.waitForFunction(x => document.querySelector("[data-canvas-layer]").getScreenCTM().e !== x, frame[4]);
+  const panned = await canvasMatrix(canvas);
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await sameView(panned);
+
+  await resize(340);
+  await canvas.press("f");
+  await settle();
+  await page.mouse.click(...await shaftPoint(2));
+  await canvas.press("Shift+l");
+  await review.waitFor();
+  await allVisible();
+  await resize(296);
+  await allVisible();
+  const comparison = await canvasMatrix(canvas);
+  await review.getByRole("button", { name: "Before", exact: true }).click();
+  await allVisible();
+  await sameView(comparison);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+  await review.getByRole("button", { name: "After", exact: true }).click();
+  await sameView(comparison);
+  await review.getByRole("button", { name: "Apply layout", exact: true }).click();
+  await review.waitFor({ state: "detached" });
+  await allVisible();
+  assert.deepEqual(await lineGeometry(canvas), arrangedInk);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), arrangedInk);
+
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const artwork = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(artwork);
+    await status.getByText(`Opened ${artwork.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    const check = await saveChainFixture(page, tools, "narrow-reaction-arrangement-reopened", "cdxml");
+    const xml = new DOMParser().parseFromString(check.buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, 3);
+    const caption = steps[0].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(caption);
+    assert.equal(xml.getElementById(caption).textContent, "H2O, 20 °C");
+  }
+});
+
 test("click a condition to edit it while mapping a different reaction step", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, countBonds } = session;
