@@ -228,10 +228,11 @@
 
 (defn editing? [state]
   (boolean
-   (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-                :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
-                :template-panel :template-preview :bridge :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
-                :sdf-edit :structure-search])))
+   (or (and (= :bridge (:tool state)) (get-in state [:bridge :start]))
+       (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
+                    :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
+                    :template-panel :template-preview :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
+                    :sdf-edit :structure-search]))))
 
 (defn begin-sdf-edit [state [kind id]]
   (let [base (document state)
@@ -1789,10 +1790,13 @@
     (-> state (assoc :tool :bridge :bridge {:start start :end end} :hover nil :message nil :bridge-flip? false)
         (preview-bridge (:cursor state) {}))))
 
-(defn drag-bridge [state {:keys [base bridge-start] previous :bridge-result} point modifiers]
-  (let [end (bridge-atom (hit base point (/ 10 (get-in state [:view :zoom]))))
+(defn drag-bridge [state {:keys [base bridge-start start dragged?] previous :bridge-result} point modifiers]
+  (let [zoom (get-in state [:view :zoom])
+        end (bridge-atom (hit base point (/ 10 zoom)))
+        away? (> (* zoom (v/distance start point)) 3)
         result (bridge-result state base bridge-start end modifiers previous)]
-    (update state :gesture assoc :bridge-result result :preview (:document result))))
+    (update state :gesture assoc :bridge-result result :preview (:document result)
+            :dragged? (or dragged? away?))))
 
 (defn refresh-bridge [state modifiers]
   (let [{:keys [mode last] :as gesture} (:gesture state)]
@@ -1818,7 +1822,7 @@
   (let [state (commit state document)
         document (get-in state [:history :present])
         items (m/molecular-items document (m/component document (first atoms)))]
-    (assoc state :selection (m/expand-selection document items) :hover nil :tool :select
+    (assoc state :selection (m/expand-selection document items) :hover nil
            :message (if link? "Structures linked" "Bridge added"))))
 
 (defn place-bridge [state]
@@ -3883,10 +3887,15 @@
       :else state)))
 
 (defn finish-bridge-drag [state point modifiers moved?]
-  (let [{:keys [bridge-start bridge-result]} (:gesture state)
+  (let [{:keys [bridge-start bridge-result dragged?]} (:gesture state)
         [start end] (get-in bridge-result [:options :ends])]
     (cond
       (and moved? (:document bridge-result)) (commit-bridge state bridge-result)
+      dragged? (assoc (cancel state) :bridge (select-keys (:bridge state) [:start :end]) :hover nil
+                      :message (or (:error bridge-result)
+                                   (cond (not bridge-start) "Start on an atom"
+                                         moved? "Drop on another atom"
+                                         :else "Bridge drag cancelled")))
       (:document bridge-result)
       (assoc (cancel state) :bridge {:start start :end end :point point :modifiers modifiers :result bridge-result}
              :message nil :hover nil)

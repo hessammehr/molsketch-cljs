@@ -1579,6 +1579,10 @@
         switched (e/bridge-option pinned :bridge-element :O)
         oxygen (e/document (e/place-bridge switched))]
     (is (= document (e/document drag) (e/document (e/cancel-bridge preview)) (e/document pinned) (e/document reviewed)))
+    (is (not (e/editing? initial)))
+    (is (every? e/editing? [drag picked reviewed pinned]))
+    (is (not (e/editing? finished)))
+    (is (= :bridge (:tool finished) (:tool (e/place-bridge reviewed))))
     (is (not= (e/document preview) (e/document flipped)))
     (is (= [a b] (mapv (:bridge reviewed) [:start :end])))
     (is (= (e/document flipped) (e/document (e/place-bridge mirrored))))

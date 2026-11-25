@@ -22956,7 +22956,6 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
 
 test("link three imported rings through two oxygen atoms", async t => {
   const { page, canvas, tools, point, drag, click, countBonds } = await drawing(t);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const status = page.getByRole("status");
   const preview = canvas.locator("[data-bridge-preview]");
   const bridgeOptions = page.getByRole("group", { name: "Bridge options" });
@@ -22964,10 +22963,8 @@ test("link three imported rings through two oxygen atoms", async t => {
   const oxygenCount = count => page.waitForFunction(n =>
     [...document.querySelectorAll("svg.canvas text")].filter(text => text.textContent === "O").length === n, count);
   const checkSmiles = async () => {
-    await file.click();
-    await chooseDrawingTool(tools, "SMILES");
-    await page.waitForFunction(() => navigator.clipboard.readText()
-      .then(value => value.trim() === "c1ccc(Oc2cccc(Oc3ccccc3)c2)cc1"));
+    const smiles = await saveChainFixture(page, tools, "aryl-ether-links", "smiles");
+    assert.equal(smiles.buffer.toString().trim(), "c1ccc(Oc2cccc(Oc3ccccc3)c2)cc1");
   };
 
   await tools.getByLabel("Ring options", { exact: true }).click();
@@ -23028,22 +23025,35 @@ test("link three imported rings through two oxygen atoms", async t => {
   await countBonds(20);
   await oxygenCount(1);
 
-  await startLink();
-  await page.mouse.click(...centreRight);
-  await page.mouse.move(...right);
+  assert.equal(await bridgeOptions.getByLabel("Bridge element").inputValue(), "O");
+  const linked = await lineGeometry(canvas);
+  const blank = await point([800, 500]);
+  for (const [path, message] of [[[blank], "Drop on another atom"],
+                                 [[blank, left], "Bridge drag cancelled"]]) {
+    await page.mouse.move(...left);
+    await page.mouse.down();
+    for (const destination of path) await page.mouse.move(...destination, { steps: 4 });
+    await page.mouse.up();
+    await status.getByText(message, { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), linked);
+    assert.equal(await canvas.locator('[data-bridgehead="start"]').count(), 0);
+  }
+
+  await page.mouse.move(...centreRight);
+  await page.mouse.down();
+  await page.mouse.move(...right, { steps: 4 });
   await preview.waitFor();
-  await page.mouse.click(...right);
-  const place = bridgeOptions.getByRole("button", { name: "Place bridge" });
-  assert.ok(await place.isEnabled());
-  const proposed = await preview.innerHTML();
-  await bridgeOptions.getByRole("button", { name: "Flip bridge" }).click();
-  await page.waitForFunction(html => document.querySelector("[data-bridge-preview]")?.innerHTML !== html, proposed);
-  await bridgeOptions.getByRole("button", { name: "Flip bridge" }).click();
-  await page.waitForFunction(html => document.querySelector("[data-bridge-preview]")?.innerHTML === html, proposed);
-  await place.click();
+  await oxygenCount(2);
+  const completed = await lineGeometry(canvas);
+  assert.deepEqual(completed.slice(0, linked.length), linked);
+  await page.mouse.up();
   await preview.waitFor({ state: "detached" });
   await countBonds(22);
-  await oxygenCount(2);
+  assert.deepEqual(await lineGeometry(canvas), completed);
+  assert.equal(await bridgeOptions.getByLabel("Bridge element").inputValue(), "O");
+  await page.keyboard.press("Escape");
+  await bridgeOptions.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), completed);
 
   await canvas.press("Control+z");
   await countBonds(20);
@@ -23320,6 +23330,91 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
     await countBonds(9);
     await oxygens.nth(1).waitFor();
   }
+});
+
+test("close a diaryl ether macrocycle with three consecutive Bridge drags", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 720, height: 580 } });
+  const status = page.getByRole("status");
+  const builder = tools.getByRole("button", { name: "Build bridge", exact: true });
+  const options = page.getByRole("group", { name: "Bridge options" });
+  const preview = canvas.locator("[data-bridge-preview]");
+  const fills = canvas.locator("[data-ring-fill]");
+  const save = format => saveChainFixture(page, tools, "diaryl-ether-macrocycle", format);
+  const rx = 36 * Math.cos(Math.PI / 6);
+  await tool("Benzene");
+  for (const [x, y] of [[242, 194], [367, 194], [304.5, 294]]) {
+    await drag([x, y], [x + 40, y - 23]);
+  }
+  await countBonds(18);
+  const rings = await lineGeometry(canvas);
+  await builder.click();
+  await canvas.press("o");
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Bridge element"]')?.value === "O");
+  const links = [
+    [[242 + rx, 176], [367 - rx, 176]],
+    [[242 + rx, 212], [304.5 - rx, 276]],
+    [[367 - rx, 212], [304.5 + rx, 276]],
+  ];
+  for (const [index, [from, to]] of links.entries()) {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to), { steps: 4 });
+    await preview.waitFor();
+    await countBonds(20 + index * 2);
+    const beforeRelease = await lineGeometry(canvas);
+    assert.deepEqual(beforeRelease.slice(0, rings.length), rings);
+    await page.mouse.up();
+    await preview.waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), beforeRelease);
+  }
+  await status.getByText("Bridge added", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await options.waitFor({ state: "detached" });
+  await countBonds(24);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(22);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(24);
+  await tool("Ring fill");
+  await click(305, 227);
+  await fills.waitFor();
+  const fillPath = async () => (await fills.getAttribute("points")).split(/[\s,]+/).map(Number);
+  const originalFill = await fillPath();
+  assert.equal(originalFill.length, 20);
+  await tool("Select");
+  await click(480, 310);
+  await screenshot(page, "diaryl-ether-macrocycle.png");
+  const smiles = "c1cc2cc(c1)Oc1ccccc1Oc1ccccc1O2";
+  assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const xml = new DOMParser().parseFromString(files[2].buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("fragment").length, 1);
+  assert.equal(xml.getElementsByTagName("n").length, 21);
+  assert.equal(xml.getElementsByTagName("b").length, 24);
+  const fixture = async (directory, format) => ({
+    name: `diaryl-ether-macrocycle-${directory}.${format}`,
+    mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/${directory}/diaryl-ether-macrocycle.${format}`, import.meta.url)),
+  });
+  async function reopen(file) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(24);
+    await fills.waitFor();
+    assert.equal((await fills.getAttribute("fill")).toLowerCase(), "#e1ecf3");
+    assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+    return fillPath();
+  }
+  function sameFill(actual, expected, precision) {
+    assert.equal(actual.length, expected.length);
+    actual.forEach((value, axis) => near(value, expected[axis], precision));
+  }
+  for (const file of files) sameFill(await reopen(file), originalFill, 0.00002);
+  const nativeSource = await reopen(await fixture("transfer", "cdxml"));
+  sameFill(await reopen(await fixture("native", "cdx")), nativeSource, 0.00002);
+  sameFill(await reopen(await fixture("native", "cdxml")), nativeSource, 0.004);
 });
 
 test("fit a bridge on the clear side of an imported foreground panel", async t => {
