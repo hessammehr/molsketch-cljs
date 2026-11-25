@@ -1292,6 +1292,27 @@
     (is (< 0.5 zoom 0.6))
     (is (= [130 32] (e/view-point view [140 18])))))
 
+(deftest framing-exact-spacing-respects-the-original-and-manual-views
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [30 20]}
+                                      3 {:pos [20 42]} 4 {:pos [30 42]}})
+                 (m/connect 1 2) (m/connect 3 4))
+        view {:x 0 :y 0 :zoom 1}
+        initial (assoc (e/create base) :view view :size [100 80] :selection (m/all-items base))
+        opened (e/begin-spacing-edit initial :y)
+        wide-gap (e/preview-spacing-edit opened "150")
+        resized (e/change-view wide-gap (:view wide-gap) [72 63] true)
+        shrank-gap (e/preview-spacing-edit wide-gap "22")
+        invalid (e/preview-spacing-edit wide-gap "-1")
+        manual (update (:view wide-gap) :x + 6)
+        panned (e/change-view wide-gap manual (:size wide-gap))
+        edited (e/preview-spacing-edit panned "200")]
+    (is (= view (:view opened) (:view shrank-gap) (:view invalid)))
+    (is (< (get-in resized [:view :zoom]) (get-in wide-gap [:view :zoom]) (:zoom view)))
+    (is (= view (:view (e/cancel wide-gap)) (:view (e/cancel resized))))
+    (is (= manual (:view edited) (:view (e/cancel edited))))
+    (is (= base (e/document (e/cancel wide-gap)) (e/document invalid)))
+    (is (= (e/document wide-gap) (e/document (e/apply-transform-edit wide-gap))))))
+
 (deftest changing-the-view-targets-the-artwork-now-under-the-pointer
   (let [doc (-> (assoc m/blank :nodes {1 {:pos [0 10]} 2 {:pos [20 10]}
                                       3 {:pos [60 10]} 4 {:pos [80 10]}})

@@ -21664,6 +21664,135 @@ test("snap and distribute by the painted edges of differently weighted bonds", a
   await screenshot(page, "mixed-weight-bond-spacing.png");
 });
 
+test("keep a spaced reaction preview and its gap guides visible as the pane shrinks", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 740, height: 465 },
+  });
+  const centres = [[110, 196], [328, 196], [580, 196]];
+  await tool("Ring");
+  for (const centre of centres) await click(...centre);
+  await countBonds(18);
+  await drag([607, 180.4], [644, 161]);
+  await countBonds(23);
+  const routeBonds = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.map(bond => bond.getAttribute("data-bond")));
+
+  await tool("Arrow");
+  await drag(centres[0], centres[1]);
+  await drag(centres[1], centres[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  for (const [i, label] of ["Pd/C", "Heat"].entries()) {
+    await page.mouse.click(...await midpoint(i));
+    await condition.fill(label);
+    await condition.press("Enter");
+    await condition.waitFor({ state: "detached" });
+  }
+  await tool("Benzene");
+  await click(400, 305);
+  await countBonds(29);
+  await tool("Select");
+
+  const save = format => saveChainFixture(page, tools, "kept-in-view-spacing", format);
+  const initial = await save("cdx");
+  const original = await lineGeometry(canvas);
+  const originalView = await canvasMatrix(canvas);
+  const identity = "C1CCCCC1>>C1CCCCC1\nC1CCCCC1>>C1CCC2CCCCC2C1\nc1ccccc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  const gap = dialog.getByRole("spinbutton", { name: "Gap (pt)", exact: true });
+  const guide = "[data-spacing-guide] [data-gap-line]";
+  const artwork = [...routeBonds.map(id => "[data-bond=\""+id+"\"]"),
+    'path[fill="none"][stroke-width]', "text", guide].join(",");
+  const inView = () => page.waitForFunction(selector => {
+    const svg = document.querySelector("svg.canvas");
+    const bounds = svg.getBoundingClientRect();
+    const parts = [...svg.querySelectorAll(selector)];
+    return parts.length > 25 && parts.every(item => {
+      const r = item.getBoundingClientRect();
+      return r.left > bounds.left + 5 && r.right < bounds.right - 5 &&
+             r.top > bounds.top + 5 && r.bottom < bounds.bottom - 5;
+    });
+  }, artwork);
+  async function begin() {
+    await page.mouse.move(...await midpoint(0));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("space-x");
+    await gap.fill("110");
+    await page.waitForFunction(guide => {
+      const lines = [...document.querySelectorAll(guide)];
+      return lines.length === 2 && lines.every(line => Math.abs(line.x2.baseVal.value - line.x1.baseVal.value - 110) < 0.001);
+    }, guide);
+  }
+
+  await begin();
+  await inView();
+  const spaced = await lineGeometry(canvas);
+  assert.deepEqual(spaced.slice(-9), original.slice(-9), "The stationary benzene keeps its strokes");
+  assert.ok((await canvasMatrix(canvas))[0] < originalView[0], "The whole preview needs a wider view");
+  await screenshot(page, "spacing-route-full-preview.png");
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"][data-compact-inline-edit]').waitFor();
+  await inView();
+  assert.deepEqual(await lineGeometry(canvas), spaced);
+  assert.equal(await gap.evaluate(input => input === document.activeElement), true);
+  const controls = await dialog.getByRole("toolbar", { name: "Selection spacing", exact: true }).boundingBox();
+  assert.ok(controls.height <= 32, "The gap field and all spacing actions fit on one row");
+  assert.ok(controls.x >= 0 && controls.y >= 0 && controls.x + controls.width <= 280 && controls.y + controls.height <= 184);
+  assert.ok(controls.y + controls.height < (await canvas.boundingBox()).y);
+  await screenshot(page, "spacing-route-shallow-preview.png");
+  await page.setViewportSize({ width: 740, height: 465 });
+  await inView();
+  await gap.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual(await canvasMatrix(canvas), originalView);
+  assert.deepEqual((await save("cdx")).buffer, initial.buffer);
+
+  await begin();
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"][data-compact-inline-edit]').waitFor();
+  await dialog.getByRole("button", { name: "Space vertically", exact: true }).click();
+  const vertical = page.getByRole("dialog", { name: "Space vertically", exact: true });
+  const verticalGap = vertical.getByRole("spinbutton", { name: "Gap (pt)", exact: true });
+  await page.locator('[data-spacing-guide="y"] [data-gap-line]').nth(1).waitFor({ state: "attached" });
+  await inView();
+  await screenshot(page, "spacing-route-vertical-preview.png");
+  const spacedVertically = await lineGeometry(canvas);
+  await verticalGap.press("Enter");
+  await vertical.waitFor({ state: "detached" });
+  await tools.waitFor();
+  await inView();
+  assert.deepEqual(await lineGeometry(canvas), spacedVertically);
+  await page.setViewportSize({ width: 740, height: 465 });
+  const applied = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, initial.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, applied.buffer);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText("Opened " + exported.name, { exact: false }).waitFor();
+    await countBonds(29);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    for (const label of ["Pd/C", "Heat"]) await canvas.getByText(label, { exact: true }).waitFor();
+  }
+});
+
 test("preview and apply exact spacing between three drawn molecules", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 370, 220], ["5-ring", 412, 330], ["Ring", 460, 435]]) {
@@ -54904,7 +55033,7 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   await open.click();
   await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
   for (const symbol of [/^O$/, /^(OH|HO)$/]) {
-    await canvas.locator("text").filter({hasText:symbol}).click();
+    await page.mouse.click(...await svgGlyphPoint(canvas.locator("text").filter({hasText:symbol})));
   }
   await scheme.getByRole("button",{name:"Apply scheme",exact:true}).click();
   await scheme.waitFor({state:"detached"});

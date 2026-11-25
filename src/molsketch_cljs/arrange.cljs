@@ -29,7 +29,9 @@
     (drawing/bounds document)))
 (def center v/box-center)
 
-(defn- arrangement-bounds [document items & [base]]
+(defn arrangement-bounds
+  "Bounds of arrangement items including their rendered strokes and artwork."
+  [document items & [base]]
   (let [by-kind (group-by first items)]
     (drawing/bounds-with-bond-ink document (m/selection-nodes document items)
                                  (map second (:objects by-kind)) (map second (:bonds by-kind)) base)))

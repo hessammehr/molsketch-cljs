@@ -445,6 +445,13 @@
 }
 :where(.molsketch-editor) .spacing-gap { display: flex; align-items: center; gap: 5px; }
 :where(.molsketch-editor) .spacing-gap input { box-sizing: border-box; font: inherit; width: 62px; min-height: 27px; border: 1px solid #cdd6d2; border-radius: 4px; padding: 3px; }
+:where(.molsketch-editor) .docked-spacing { position: relative; flex: none; padding: 4px 6px; pointer-events: auto; }
+:where(.molsketch-editor) .docked-spacing .spacing-tools { position: static; width: 100%; max-width: none; max-height: 76px; box-shadow: none; }
+@container (max-width: 300px) {
+  :where(.molsketch-editor) .spacing-gap { gap: 3px; }
+  :where(.molsketch-editor) .spacing-gap input { width: 52px; }
+  :where(.molsketch-editor) .spacing-tools > .floating-formatting-toolbar button { flex-basis: 27px; }
+}
 :where(.molsketch-editor) .preview-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 5px 8px; }
 :where(.molsketch-editor) .preview-fields label { display: grid; gap: 3px; font-size: 12px; }
 :where(.molsketch-editor) .preview-fields input { font: inherit; color: inherit; width: 7.5em; padding: 5px; border: 1px solid #cdd6d2; border-radius: 4px; }

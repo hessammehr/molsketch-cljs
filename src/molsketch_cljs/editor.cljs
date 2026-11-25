@@ -51,7 +51,9 @@
                    (/ (available height) (max 40 (- bottom top))))]
     (centered-view [(/ (+ left right) 2) (/ (+ top bottom) 2)] zoom size)))
 
-(defn- reveal-bounds [{:keys [x y zoom] :as view} [width height :as size] [left top right bottom :as box]]
+(defn reveal-bounds
+  "Pan bounds into view, zooming out when they cannot fit at the current scale."
+  [{:keys [x y zoom] :as view} [width height :as size] [left top right bottom :as box]]
   (let [padding (min 18 (/ (min width height) 4))
         fitting-zoom (min (/ (- width (* 2 padding)) (max 1 (- right left)))
                           (/ (- height (* 2 padding)) (max 1 (- bottom top))))
@@ -227,6 +229,7 @@
                                            "Branch rotation cancelled"))
     (:reaction-extension state) (assoc :view (view-before-frame state :reaction-extension) :message "Step placement cancelled")
     (get-in state [:structure-preview :layout-scheme]) (assoc :view (view-before-frame state :structure-preview))
+    (get-in state [:transform-edit :frame-bounds]) (assoc :view (view-before-frame state :transform-edit))
     (= :bond (get-in state [:gesture :mode])) (dissoc :hover)
     (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
     (assoc :selection (get-in state [:gesture :before-selection]))))
@@ -3958,7 +3961,7 @@
                       (nil? (:point placement)) (nil? (:gesture state)))
         review (when (and measured? (nil? (:gesture state)))
                  (some #(when (= (:view state) (get-in state [% :framed-view])) %)
-                       [:reaction-edit :structure-preview]))
+                       [:reaction-edit :structure-preview :transform-edit]))
         updated (assoc state :view view :size size)
         updated (if-let [bounds (get-in state [review :frame-bounds])]
                   (let [previous (view-before-frame state review)
@@ -4330,14 +4333,22 @@
     (try
       (let [gap (when-not (str/blank? value) (js/Number value))
             {:keys [document guides mechanism-error] :as result}
-            (arrange/distribution base selection axis gap anchor {:allow-overlap? allow-overlap?})]
-        (assoc state :transform-edit
-               (cond-> (assoc draft :preview document :gap (:gap result) :guides guides
-                                    :expanded-selection (:selection result) :notice (reaction-spacing-message result))
-                 mechanism-error (assoc :blocked? true :error (.-message mechanism-error)
-                                        :obstacles (:obstacles (ex-data mechanism-error))))))
+            (arrange/distribution base selection axis gap anchor {:allow-overlap? allow-overlap?})
+            {:keys [arrow obstacles]} (ex-data mechanism-error)
+            next (assoc state :transform-edit
+                        (cond-> (assoc draft :preview document :gap (:gap result) :guides guides
+                                             :expanded-selection (:selection result) :notice (reaction-spacing-message result))
+                          mechanism-error (assoc :blocked? true :error (.-message mechanism-error) :obstacles obstacles)))]
+        ;; Keep a manual pan or zoom. Automatic framing starts from the view
+        ;; before spacing, so smaller gaps can return to that view.
+        (if (or (nil? (:framed-view draft)) (= (:view state) (:framed-view draft)))
+          (let [items (cond-> (:selection result) arrow (conj [:objects arrow]))
+                bounds (arrange/arrangement-bounds document items base)]
+            (frame-layout next :transform-edit (v/points-box (into (v/box-corners bounds) cat guides))))
+          next))
       (catch :default error
-        (assoc state :transform-edit (assoc draft :error (.-message error) :error-field :gap))))))
+        (unframe-layout (assoc state :transform-edit (assoc draft :error (.-message error) :error-field :gap))
+                        :transform-edit)))))
 
 (defn spacing-options [state changes]
   (preview-spacing-edit (update state :transform-edit merge changes) (get-in state [:transform-edit :fields :gap])))

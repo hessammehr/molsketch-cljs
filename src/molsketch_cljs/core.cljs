@@ -134,12 +134,12 @@
              reaction? (.hasAttribute pane "data-reaction-edit")
              compact? (and (not reaction?) (.hasAttribute pane "data-compact-inline-edit"))
              {old-top :top old-reaction? :reaction? old-compact? :compact? compact-offset :compact-offset} canvas-layout
-             offset (/ (- top (or old-top top)) (:zoom view))
+             offset (- top (or old-top top))
              shift (cond
                      (or reaction? old-reaction?) offset
                      (= compact? old-compact?) 0
                      compact? offset
-                     ;; Restore the original canvas margin after a compact edit, even after resizing.
+                     ;; Save this in pixels, since the preview may zoom while the toolbar is hidden.
                      :else (- (or compact-offset 0)))
              ;; Fit consumes the same measurement as a resize. A later observer has no old offset to apply.
              state (assoc state :canvas-layout {:top top :reaction? reaction? :compact? compact?
@@ -147,7 +147,7 @@
          (cond
            fit-bounds (fit state measured-size)
            (or (not= measured-size size) (not (zero? shift)))
-           (update-viewport state svg (update view :y + shift) measured-size true)
+           (update-viewport state svg (update view :y + (/ shift (:zoom view))) measured-size true)
            :else state))
        (if fit-bounds (fit state size) state)))))
 
@@ -2507,7 +2507,20 @@
   (when-not (:repeat-edit @app-state) (some-> @svg-element .focus)))
 
 (defn finish-transform! [{:keys [app-state svg-element]} apply?]
-  (swap! app-state (if apply? editor/apply-transform-edit editor/cancel))
+  (let [before @app-state
+        {:keys [frame-bounds framed-view]} (:transform-edit before)
+        after ((if apply? editor/apply-transform-edit editor/cancel) before)
+        reveal? (and apply? (nil? (:transform-edit after)) frame-bounds
+                     (= (:view before) framed-view) (get-in before [:canvas-layout :compact?]))]
+    (if reveal?
+      (do
+        ;; The drawing toolbar returns after a compact spacing edit.
+        (flushSync (fn [] (reset! app-state after) (r/flush)))
+        (swap! app-state (fn [state]
+                           (let [svg @svg-element
+                                 {:keys [view size] :as measured} (measure-viewport state svg)]
+                             (update-viewport measured svg (editor/reveal-bounds view size frame-bounds) size)))))
+      (reset! app-state after)))
   (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))
 
 (defn- reflection-controls [{:keys [app-state] :as session} {:keys [size view]}
@@ -4851,8 +4864,8 @@
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn- spacing-editor [{:keys [app-state] :as session}
-                       {:keys [base selection axis anchor anchors-open? fields preview gap notice error error-field
-                               blocked? obstacles allow-overlap?]}]
+                       {:keys [base selection axis anchor anchors-open? fields preview gap guides notice error error-field
+                               blocked? obstacles allow-overlap?]} docked?]
   (let [state @app-state
         horizontal? (= :x axis)
         anchors [[:start :space-start (if horizontal? "Keep left edge" "Keep top edge")]
@@ -4862,11 +4875,15 @@
         [_ current label] (some #(when (= anchor (first %)) %) anchors)
         issue (or error notice)
         overlap? (or (seq obstacles) allow-overlap?)
-        height (+ (if (< (first (:size state)) 286) 70 38) (if anchors-open? 35 0) (if issue 40 0)
+        height (+ (if (< (first (:size state)) 274) 70 38) (if anchors-open? 35 0) (if issue 40 0)
                   (if overlap? 24 0))
-        style (artwork-formatting-style state (or preview base) selection 292 height 38)
+        style (when-not docked?
+                (let [guide-box (when (seq guides) (screen-ink-box (:view state) (v/points-box (mapcat identity guides))))]
+                  (artwork-formatting-style state (or preview base) selection 292 height 38 {:avoid guide-box})))
         finish! (partial finish-transform! session)]
-    [:form.inline-text-editor (floating-edit-form (if horizontal? "Space horizontally" "Space vertically") finish!)
+    [:form.inline-text-editor (assoc (floating-edit-form (if horizontal? "Space horizontally" "Space vertically") finish!)
+                                     :class (when docked? "docked-spacing")
+                                     :style (when-not docked? {:top (get-in state [:canvas-layout :top] 0)}))
      [:div.inline-text-tools.spacing-tools
       {:style style :on-click #(focus-inline-button! app-state :transform-edit %)}
       [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Selection spacing"}
@@ -4898,6 +4915,7 @@
       (when issue [:p.atom-error {:role "alert"} issue])
       (when overlap?
         [:label.transform-overlap
+         {:on-mouse-down #(some-> (.-currentTarget %) (.querySelector "input") (.focus #js {:preventScroll true}))}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/spacing-options {:allow-overlap? (.. % -target -checked)})}]
          "Allow arrow overlap"])]]))
@@ -5068,7 +5086,7 @@
         short-pane? (and pane-height (< pane-height (if narrow-toolbar? 300 208)))
         bridge? (= :bridge (:tool state))
         docked-bridge? (and bridge? short-pane?)
-        compact-inline? (and (or (= :artwork-size transform-kind) circle-edit
+        compact-inline? (and (or (#{:artwork-size :spacing} transform-kind) circle-edit
                                  (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
                              pane-height
                              (< pane-height (if (< pane-width 300) 305 240)))
@@ -5119,6 +5137,7 @@
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
+     (when spacing [spacing-editor session spacing compact-inline?])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
                         :on-drop #(drop-caption! session %)}
@@ -5319,9 +5338,8 @@
       (when linker-preview? [linker-preview-controls session structure-preview])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
-      (when-let [draft (:transform-edit state)]
+      (when-let [draft (when-not spacing (:transform-edit state))]
         (case (:kind draft)
-          :spacing [spacing-editor session draft]
           :reflect [reflection-controls session state draft]
           [transform-editor session draft]))
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
