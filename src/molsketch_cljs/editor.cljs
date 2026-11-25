@@ -2662,7 +2662,14 @@
 
 (defn- prepare-join [base joined]
   (let [{:keys [document spacing arrow-artwork]} (prepare-edit base (:document joined))]
+    (mechanism-arrows/check-arrow-clearance base document)
     (assoc joined :document document :reaction-spacing-message spacing :arrow-artwork arrow-artwork)))
+
+(defn- join-failure [target error]
+  (let [{:keys [feature ring-collision]} (ex-data error)]
+    (cond-> (assoc target :error (.-message error))
+      ring-collision (assoc :ring-collision ring-collision)
+      (= :mechanism-clearance feature) (assoc :mechanism-error error))))
 
 (defn preview-join [document selection anchor delta zoom fixed-axis previous terminal]
   (when (and anchor (> (* zoom (v/len delta)) 3))
@@ -2689,7 +2696,7 @@
             (let [joined (construction/join-atoms document anchor target selection)]
               (prepare-join document {:target target :document joined
                                       :selection (m/molecular-items joined (m/component joined target))}))
-            (catch :default error {:target target :error (.-message error)})))))))
+            (catch :default error (join-failure {:target target} error))))))))
 
 (defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} start delta zoom previous]
   (when (> (* zoom (v/len delta)) 3)
@@ -2704,9 +2711,7 @@
         (if (= [:bonds target] [(:kind previous) (:target previous)]) previous
           (try
             (prepare-join base (templates/fuse-moving-ring base ring target {:fit? true}))
-            (catch :default error
-              {:kind :bonds :target target :error (.-message error)
-               :ring-collision (:ring-collision (ex-data error))})))))))
+            (catch :default error (join-failure {:kind :bonds :target target} error))))))))
 
 (defn preview-translation [state {:keys [base start selection alignment join-anchor join-preview atom-drag bond-only?
                                         duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
@@ -2738,8 +2743,9 @@
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
         spacing (or (:reaction-spacing-message join) (reaction-spacing-message motion))
-        mechanism-error (some-> (:mechanism-error motion) .-message)
-        arrow-obstacles (:obstacles (ex-data (:mechanism-error motion)))
+        mechanism-issue (or (:mechanism-error join) (:mechanism-error motion))
+        mechanism-error (some-> mechanism-issue .-message)
+        arrow-obstacles (:obstacles (ex-data mechanism-issue))
         obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
                              (not= [0 0] (:delta pivot)))
                     (let [clearance @(:clearance terminal)]

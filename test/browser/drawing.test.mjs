@@ -35861,6 +35861,125 @@ test("route an attached mechanism around another arrow and preview an intentiona
   }
 });
 
+test("refit an attached mechanism arrow during an atom join", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const donor = [256, 270], branch = [465, 455], oxygen = [610, 270];
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-stationary-mechanism-obstacle] *)');
+  const arrow = shafts.first();
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const blocked = canvas.locator('[data-atom-join="invalid"]');
+  const obstruction = canvas.locator("[data-stationary-mechanism-obstacle]");
+  const status = page.getByRole("status");
+  const oxygenLabel = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^(HO|OH)$/ });
+  const save = (format, name = "joined-mechanism-oxygen") => saveChainFixture(page, tools, name, format);
+  const position = (path, fraction) => path.evaluate((path, ratio) => {
+    const p = path.getPointAtLength(ratio * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const clearHead = async () => {
+    const head = await arrow.evaluate(shaft => {
+      const { x, y, width, height } = shaft.parentElement.querySelector('path:not([fill="none"])').getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    const label = await oxygenLabel.boundingBox();
+    assert.ok(head.x + head.width < label.x - .5 || head.y + head.height < label.y - .5 ||
+      label.y + label.height < head.y - .5, `arrowhead ${JSON.stringify(head)} clears oxygen label ${JSON.stringify(label)}`);
+  };
+  const start = async () => {
+    const grip = await point(branch);
+    await page.mouse.dblclick(...await point([483, 455]));
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await page.mouse.move(...await point(oxygen), { steps: 8 });
+  };
+
+  await tool("Bond");
+  await drag([220, 270], donor);
+  await drag(branch, [501, 455]);
+  await countBonds(2);
+  await tool("Oxygen (O)");
+  await click(...oxygen);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await drag(donor, branch);
+  await arrow.waitFor({ state: "attached" });
+  await tool("Select");
+  const original = await arrow.getAttribute("d");
+  const tail = await position(arrow, 0);
+  const originalInk = await lineGeometry(canvas);
+
+  await start();
+  await ready.waitFor();
+  await oxygenLabel.waitFor();
+  await screenshot(page, "preview-joined-mechanism-oxygen.png");
+  await clearHead();
+  assert.deepEqual(await position(arrow, 0), tail);
+  const preview = await arrow.getAttribute("d");
+  const [mx, my] = await position(arrow, .55);
+  const [offsetX, offsetY] = await point([0, 0]);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await ready.waitFor({ state: "detached" });
+  assert.equal(await arrow.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+
+  await arrowStyle(tools, "Straight arrow");
+  await page.keyboard.down("Alt");
+  await drag([mx - offsetX, my - offsetY - 26], [mx - offsetX, my - offsetY + 28]);
+  await page.keyboard.up("Alt");
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  const blockedFile = await save("cdx", "before-blocked-mechanism-join");
+  await start();
+  await blocked.waitFor();
+  await obstruction.waitFor({ state: "attached" });
+  await screenshot(page, "blocked-atom-join-mechanism.png");
+  assert.equal(await arrow.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+  await page.mouse.up();
+  await status.getByText(/The mechanism arrow would cross another arrow/).waitFor();
+  assert.equal(await arrow.getAttribute("d"), original);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+  assert.deepEqual((await save("cdx", "blocked-mechanism-join")).buffer, blockedFile.buffer);
+
+  await page.mouse.click(...await position(shafts.nth(1), .45));
+  await canvas.press("Backspace");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  const before = (await save("cdx", "before-joined-mechanism-oxygen")).buffer;
+  await start();
+  await ready.waitFor();
+  await clearHead();
+  assert.equal(await arrow.getAttribute("d"), preview);
+  const editedInk = await lineGeometry(canvas);
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), editedInk);
+  assert.equal(await arrow.getAttribute("d"), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx", "undone-joined-mechanism-oxygen")).buffer, before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await arrow.getAttribute("d"), preview);
+  await canvas.press("Escape");
+  await screenshot(page, "joined-mechanism-oxygen.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await clearHead();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.CO");
+    const { buffer } = await save("cdxml", `after-mechanism-join-reopen-${format}`);
+    const [reopened] = new DOMParser().parseFromString(buffer.toString(), "application/xml").getElementsByTagName("arrow");
+    const tags = Array.from(reopened.getElementsByTagName("objecttag"), tag => tag.getAttribute("Name"));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.startsWith("/molsketch/arrow-anchor/to/")));
+  }
+});
+
 test("move an attached molecule past an obstructed mechanism arrow", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

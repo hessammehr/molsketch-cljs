@@ -11,6 +11,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.glycoside-templates :as glycosides]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
@@ -815,6 +816,9 @@
                        (apply-cycle-orders fixed-orders) (apply-cycle-orders moving-orders)
                        (m/merge-atom-pairs pairs {edge target}))
             merged (preserve-fused-circles merged stationary fragment aromatic-faces #(get pairs % %))
+            receiving (set (vals pairs))
+            merged (drawing/reflow-imported-labels document merged receiving)
+            merged (mechanism-arrows/refit-merged-anchors document merged receiving)
             step-ids #(into #{} (mapcat (fn [[scheme steps]] (map (fn [step] [scheme (:id step)]) steps))) (:schemes %))]
         (when (or (not= (count (:objects document)) (count (:objects merged)))
                   (not= (step-ids document) (step-ids merged)))

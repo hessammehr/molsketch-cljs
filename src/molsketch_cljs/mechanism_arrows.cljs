@@ -398,7 +398,8 @@
                     endpoint (arrow end)
                     offset (v/displacement point endpoint)
                     tangent (inward-tangent path end)
-                    old (attached-contact before (original original-end) (:anchor contact))]
+                    old-anchor (get-in original [:anchors original-end] (:anchor contact))
+                    old (attached-contact before (original original-end) old-anchor)]
                 (and old (pos? (v/inner-product offset tangent))
                      (<= (clearance-shortfall document endpoint contact tangent style)
                          (+ (max 0 (clearance-shortfall before (original original-end) old
@@ -512,11 +513,12 @@
 (defn- edited-bond-anchor? [ids {[kind id] :item}]
   (and (= :bonds kind) (contains? ids id)))
 
-(defn- moved-anchors [original arrow edited-bonds]
+(defn- moved-anchors [original arrow edited-bonds merged-items]
   (keep (fn [end]
           (when-let [anchor (get-in arrow [:anchors end])]
-            (when (and (= anchor (get-in original [:anchors end]))
-                       (or (not= (original end) (arrow end)) (edited-bond-anchor? edited-bonds anchor)))
+            (when (or (and (= anchor (get-in original [:anchors end]))
+                           (or (not= (original end) (arrow end)) (edited-bond-anchor? edited-bonds anchor)))
+                      (and merged-items (merged-items (:item anchor))))
               [end anchor])))
         [:from :to]))
 
@@ -544,12 +546,14 @@
         moved))
     moved))
 
-(defn refit-transformed-anchors [before after & [{:keys [require-clearance? translation? edited-bonds]}]]
+(defn refit-transformed-anchors [before after & [{:keys [require-clearance? translation? edited-bonds merged-items]}]]
   ;; Upright type and stroke widths do not follow the coordinate transform.
   (reduce-kv (fn [document id original]
                (let [arrow (get-in document [:objects id])
-                     moved (when (and (seq (:anchors arrow)) (not (and translation? (rigid-translation? original arrow))))
-                             (moved-anchors original arrow edited-bonds))
+                     merged? (and merged-items (some (comp merged-items :item) (vals (:anchors arrow))))
+                     moved (when (and (seq (:anchors arrow))
+                                      (or merged? (not (and translation? (rigid-translation? original arrow)))))
+                             (moved-anchors original arrow edited-bonds merged-items))
                      moved (if translation? (translation-anchors after original arrow moved) moved)
                      contacts (into (array-map) (keep (fn [[end anchor]]
                                                         (when-let [contact (if (edited-bond-anchor? edited-bonds anchor)
@@ -560,7 +564,8 @@
                               (fit-ends after arrow contacts (when translation? {:document before :arrow original})))
                      missing (when require-clearance?
                                (some (fn [[end anchor]]
-                                       (when (and (nil? (contacts end)) (attached-contact before (original end) anchor))
+                                       (when (and (nil? (contacts end))
+                                                  (attached-contact before (original end) (get-in original [:anchors end] anchor)))
                                          anchor)) moved))]
                  (cond
                    (edited-bond-anchor? edited-bonds missing)
@@ -578,6 +583,13 @@
 
 (defn refit-translated-anchors [before after]
   (refit-transformed-anchors before after {:require-clearance? true :translation? true}))
+
+(defn refit-merged-anchors [before after receiving-atoms]
+  ;; A retained site may have different ink after a label or seam takes on new neighbours.
+  (let [bonds (into #{} (keep (fn [[id bond]] (when (some receiving-atoms (:nodes bond)) id))) (:bonds after))
+        sites (into (into #{} (map #(vector :nodes %)) receiving-atoms) (map #(vector :bonds %)) bonds)]
+    (refit-transformed-anchors before after {:require-clearance? true :translation? true
+                                            :edited-bonds bonds :merged-items sites})))
 
 (defn- reclip-end [before after arrow end old current]
   (when (and old current)

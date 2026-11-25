@@ -190,12 +190,26 @@
       (> x (* 0.1 (count vectors))) :right
       :else :left)))
 
+(defn- stale-implicit-formula? [before after id {:keys [hydrogen-count label label-runs mol-alias] :as node}]
+  (and (nil? hydrogen-count) (nil? mol-alias) (seq label-runs) (seq label)
+       (= label (get-in before [:nodes id :label]))
+       (let [previous (m/hydrogens before id)]
+         (and (not= previous (m/hydrogens after id))
+              (atoms/simple-label? node)
+              (= previous (or (:hydrogen-count (atoms/parse-label label)) 0))))))
+
 (defn reflow-imported-labels [before after ids]
   (reduce (fn [document id]
-            (if (and (#{:start :end} (get-in before [:nodes id :label-anchor]))
+            (let [node (get-in document [:nodes id])]
+              (cond
+                (stale-implicit-formula? before after id node)
+                (m/edit-atom document id (atoms/update-node node {:label nil}))
+
+                (and (#{:start :end} (get-in before [:nodes id :label-anchor]))
                      (not= (automatic-label-alignment before id) (automatic-label-alignment after id)))
-              (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
-              document)) after ids))
+                (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
+
+                :else document))) after ids))
 
 (defn- inline-script-position [node style layout anchor [x _ :as default-pos]]
   (let [y (second (:pos node))

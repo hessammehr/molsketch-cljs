@@ -699,6 +699,19 @@
       (is (thrown-with-msg? js/Error #"different chemical properties"
                             (construction/join-atoms document 1 2))))))
 
+(deftest a-join-refreshes-the-implicit-hydrogens-of-an-imported-formula
+  (let [original (-> (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [35 20]}
+                                            3 {:pos [55 22] :elem :O :style {:color "#3B7E88"}}})
+                     (m/connect 1 2))
+        imported (-> original chemdraw/write-binary cdx/read chemdraw/read)
+        joined (construction/join-atoms imported 1 3)
+        text #(apply str (map :text (drawing/atom-runs % 3)))]
+    (is (= "OH2" (text imported)))
+    (is (nil? (get-in imported [:nodes 3 :hydrogen-count])))
+    (is (= "OH" (text joined)))
+    (is (= 1 (m/hydrogens joined 3)))
+    (is (= "#3b7e88" (:color (drawing/style joined (get-in joined [:nodes 3])))))))
+
 (deftest a-native-join-writes-one-connection-table
   (async done
     (let [moving (construction/ring m/blank {:at [96 84] :size 5 :angle 180})

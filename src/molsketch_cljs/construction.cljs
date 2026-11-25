@@ -5,6 +5,7 @@
             [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
@@ -406,7 +407,7 @@
             order (+ joined-order (get-in joined [:nodes to :hydrogen-count] 0) (m/radical-valence target))]
         (when (and limit (> order limit))
           (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
-        joined))))
+        (mechanism-arrows/refit-merged-anchors document (drawing/reflow-imported-labels document joined #{to}) #{to})))))
 
 (defn available-hydrogens [document id]
   (let [fixed (get-in document [:nodes id :hydrogen-count])]

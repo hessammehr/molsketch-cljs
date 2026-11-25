@@ -1215,6 +1215,8 @@
                                                                        previous document
                                                                        {:require-bond-clearance? (#{"set-atom" "set-atom-labels" "replace-group"} (:op command))})
                                                              document (reaction-geometry/follow-edited-participants reaction-base document)]
+                                                         (when (#{"join" "fuse-rings"} (:op command))
+                                                           (mechanism-arrows/check-arrow-clearance previous document))
                                                          (when (:ring-resize? result)
                                                            (let [allow? (:allow-overlap command false)]
                                                              (require! (boolean? allow?) "allow-overlap must be true or false")
