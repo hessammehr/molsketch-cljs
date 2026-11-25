@@ -4,6 +4,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.construction :as construction]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -16,6 +17,7 @@
             [molsketch-cljs.emf-test :refer [records]]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
@@ -1190,6 +1192,50 @@
     (is (= 1 (count (junction-paths document))))
     (is (>= (count bars) 5))
     (is (every? #(< 0.52 (separation %)) (mapcat identity bars)) (str display " at " rotation "°"))))
+
+(deftest the-triple-bond-joins-at-its-centre-stroke
+  (doseq [wedge [:wedge :wedge-end]
+          display [:solid :bold]
+          :let [centre [30 30]
+                document (-> (assoc m/blank :nodes {1 {:pos [15 30]} 2 {:pos centre} 3 {:pos [44 40]}})
+                             (m/connect 1 2 {:display wedge})
+                             (m/connect 2 3 {:order 3 :display display}))
+                triple #(drawing/bond-primitives (drawing/bond % 5))
+                control (assoc-in document [:bonds 4 :display] :solid)
+                [first-stroke middle last-stroke :as strokes] (triple document)
+                [path :as paths] (junction-paths document)
+                outline (mapv vec (partition 2 (path-numbers (:d path ""))))]]
+    (is (= [:line :polygon :line] (mapv first strokes)))
+    (is (= [first-stroke last-stroke] ((juxt first last) (triple control))))
+    (is (= (get-in document [:style :line-width]) (get-in first-stroke [1 :stroke-width])))
+    (is (true? (get-in middle [1 :data-joined-bond])))
+    (is (= 1 (count paths) (count (re-seq #"M" (:d path "")))))
+    (is (v/inside-polygon? (v/polygon-edges outline) centre))))
+
+(deftest alkyne-junction-outlines-match-the-independent-chemdraw-export
+  (let [native "test/fixtures/native/wedge-alkyne-junctions"
+        source "test/fixtures/transfer/wedge-alkyne-junctions.cdxml"
+        original (cdxml/read (fs/readFileSync source "utf8"))
+        resaved (chemdraw/read (cdx/read (fs/readFileSync (str native ".cdx"))))
+        outlines (polygon/union (native-polygons (str native ".svg")))
+        rendered (fn [document]
+                   (polygon/union (for [[_ shape] (drawing/bond-artwork document)
+                                        primitive (drawing/bond-primitives shape)
+                                        [_ outline] (crossings/ink primitive true)]
+                                    outline)))
+        difference (fn [outline nearby]
+                     (apply max (map (fn [point]
+                                       (apply min (map (fn [[a b]] (v/distance-line-section a b point))
+                                                       (v/polygon-edges nearby))))
+                                     outline)))
+        distance #(max (difference %1 %2) (difference %2 %1))
+        graph #(mapv (fn [[_ bond]] (select-keys bond [:ends :order :display])) (sort-by key (:bonds %)))]
+    (is (= (graph original) (graph resaved)))
+    (doseq [document [original resaved]
+            :let [actual (rendered document)]]
+      (is (= 6 (count outlines) (count actual)))
+      (doseq [outline actual]
+        (is (< (apply min (map (partial distance outline) outlines)) 0.002))))))
 
 (deftest distant-depth-ordered-artwork-keeps-stereobond-junctions-merged
   (doseq [display [:wedge :wedge-end :hash :hash-end]

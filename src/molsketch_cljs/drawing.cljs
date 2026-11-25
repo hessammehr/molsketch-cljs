@@ -773,13 +773,17 @@
 (defn- painted-incident-bonds [document id]
   (remove :hidden? (m/incident-bonds document id)))
 
+(defn- axial-display [bond]
+  (if (= 3 (bond-draw-order bond)) (stroke-display bond 1) (:display bond :solid)))
+
 (defn axial-joins
   ([document end opposite] (axial-joins document end opposite #{:solid :bold}))
   ([document end opposite displays]
    (when-not (seq (atom-runs document end))
      (for [bond (painted-incident-bonds document end)
+           :let [display (axial-display bond)]
            :when (and (not ((:nodes bond) opposite))
-                      (displays (:display bond :solid))
+                      (displays display)
                       (not (centred-double? document bond)))
            :let [other (first (disj (:nodes bond) end))
                  s (style document bond)
@@ -788,7 +792,7 @@
            :let [tip (get-in document [:nodes end :pos])
                  direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
        [direction
-        (/ (if (= :bold (:display bond)) (:bold-width s) (:line-width s)) 2)
+        (/ (if (= :bold display) (:bold-width s) (:line-width s)) 2)
         (:color s) visible (bond-draw-order bond) (m/crossed-double? bond)]))))
 
 (defonce ^:private outside-join-cache (js/WeakMap.))
@@ -808,10 +812,10 @@
          [a b]))))
 
 (defn- junction-profile [document atom bond]
-  (let [display (:display bond :solid)
+  (let [display (axial-display bond)
         order (bond-draw-order bond)
         wedge? (filled-wedges display)
-        axial? (and (#{:solid :bold} display) (#{1 1.5 2} order)
+        axial? (and (#{:solid :bold} display) (#{1 1.5 2 3} order)
                     (not (centred-double? document bond)))]
     (when (or wedge? axial?)
       (let [[a b] (m/ends bond)
@@ -942,7 +946,7 @@
   (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
              (outside-join-axes document id)]
     (let [cross (crossings/cross a b)]
-      (when (and (#{1 2} order-a) (#{1 2} order-b) (not (or crossed-a? crossed-b?))
+      (when (and (#{1 2 3} order-a) (#{1 2 3} order-b) (not (or crossed-a? crossed-b?))
                  (not= colour other-colour) (> (abs cross) 1e-8))
         (let [side (if (neg? cross) 1 -1)
               ea (v/scale (arrows/normal a) (* side wa))
@@ -1250,7 +1254,7 @@
             [offset (- offset)]))
          :else
          (let [spacing (bond-separation document b)
-               side (if (> order 1) (double-side document b) 0)
+               side (if (#{1.5 2} order) (double-side document b) 0)
                centred? (and (= order 2) (zero? side) (= display :solid))
                connectors #{:solid :bold :wedge :wedge-end}
                start-joins (when centred? (axial-joins document a z connectors))
@@ -1268,7 +1272,7 @@
                                               (and centred? (= stroke :solid))
                                               [(or (centred-double-inset start-joins direction offset length) 0)
                                                (or (centred-double-inset end-joins (v/invert direction) (- offset) length) 0)]
-                                              (and (not (zero? offset)) (or (not (zero? side)) (= order 3)))
+                                              (and (not (zero? offset)) (not (zero? side)))
                                               (offset-bond-insets document b offset length)
                                               :else [0 0])
                     from (shift (v/translate p (v/scale direction start-inset)) offset)
@@ -1281,8 +1285,8 @@
                   (let [ink (cond-> (assoc attrs :stroke-width stroke-width)
                               (or (= stroke :dash) (and (= order 1.5) (pos? i)))
                               (assoc :stroke-dasharray (str width " " (* width 2))))
-                        shape (if (and (or (= order 1.5) (and (= order 2) (not (zero? side))))
-                                       (zero? i) (#{:solid :bold} stroke))
+                        shape (if (and (or (#{1.5 3} order) (and (= order 2) (not (zero? side))))
+                                       (= i (if (= order 3) 1 0)) (#{:solid :bold} stroke))
                                 (axial-stroke document a z from to normal ink)
                                 (line from to ink))]
                     (vary-meta shape assoc :key i))))) offsets))))]

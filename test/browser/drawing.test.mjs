@@ -24979,6 +24979,69 @@ test("render continuous solid and hashed stereobond junctions at different scale
   }
 });
 
+test("join both ends of solid wedges to the middle stroke of a triple bond", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "wedge-alkyne-junctions", format);
+  const options = tools.getByLabel("Bond options", { exact: true });
+  const joins = canvas.locator("path[data-stereo-junction]");
+  const triples = canvas.locator("[data-bond]").filter({ has: page.locator("line") });
+  await tool("Wedge bond");
+  for (const points of [[[165, 245], [217, 245]], [[540, 245], [488, 245]]]) await drag(...points);
+  await countBonds(2);
+  const shoulder = await canvas.locator("[data-bond] polygon").first().evaluate(polygon => {
+    const [a, b] = [polygon.points.getItem(0), polygon.points.getItem(1)];
+    const p = new DOMPoint((a.x + b.x) / 2, (a.y + b.y) / 2).matrixTransform(polygon.getScreenCTM());
+    const canvas = polygon.ownerSVGElement.getBoundingClientRect();
+    return [p.x - canvas.x, p.y - canvas.y];
+  });
+  await options.click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Triple/ }).click();
+  await page.keyboard.down("Alt");
+  for (const start of [shoulder, [540, 245]]) await drag(start, [start[0] + 52, start[1] + 35]);
+  await page.keyboard.up("Alt");
+  await countBonds(4);
+  // Drawing the triple bond clears the mark on the newly planar carbon.
+  // Reapply its stored appearance here to exercise the narrow imported join.
+  await tool("Wedge bond");
+  await click(527, 245);
+  await tool("Select");
+  await click(800, 175);
+  await screenshot(page, "wedge-alkyne-junctions.png");
+  const cdxml = await save("cdxml");
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const check = async () => {
+    assert.deepEqual(await joins.evaluateAll(paths => paths.map(path => path.getAttribute("d").match(/M[^Z]+Z/g).length)), [1, 1]);
+    assert.deepEqual(await triples.evaluateAll(bonds => bonds.map(bond => bond.querySelectorAll("line").length)), [2, 2]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C#CC.C#CC");
+  };
+  const xml = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const bonds = [...xml.getElementsByTagName("b")];
+  const alkynes = new Set(bonds.filter(bond => bond.getAttribute("Order") === "3").map(bond => bond.getAttribute("B")));
+  const wedges = bonds.filter(bond => bond.getAttribute("Display") === "WedgeBegin");
+  assert.equal(wedges.length, 2);
+  assert.equal(wedges.filter(bond => alkynes.has(bond.getAttribute("B"))).length, 1);
+  assert.equal(wedges.filter(bond => alkynes.has(bond.getAttribute("E"))).length, 1);
+  await check();
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(() => document.querySelectorAll("svg.canvas path[data-stereo-junction]").length === 1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(() => document.querySelectorAll("svg.canvas path[data-stereo-junction]").length === 2);
+  const svg = await save("svg");
+  const binary = await save("cdx");
+  const native = {
+    name: "native-wedge-alkyne-junctions.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/wedge-alkyne-junctions.cdx", import.meta.url)),
+  };
+  for (const input of [svg, binary, cdxml, native]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+    await check();
+  }
+});
+
 test("keep two-colour stereobond junctions free of pale seams", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
