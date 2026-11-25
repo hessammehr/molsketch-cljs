@@ -1082,6 +1082,24 @@
     (is (= 20 (get-in (-> document chemdraw/write cdx/write cdx/read chemdraw/read) [:bonds 121 :z-order])))
     (is (>= (count (filter #(= 62 (first %)) packets)) 10) "The clipped pieces remain filled vector paths.")))
 
+(deftest hidden-native-bonds-keep-their-order-without-painting-or-cutting-a-crossing
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [50 50]} 2 {:pos [70 50]}
+                                       3 {:pos [60 40]} 4 {:pos [60 60]}})
+                 (m/connect 1 2) (m/connect 3 4 {:order 2 :hidden? true}))
+        visible (update-in base [:bonds 6] dissoc :hidden?)
+        in-xml #(-> % cdxml/write cdxml/read)
+        in-binary #(-> % chemdraw/write-binary cdx/read chemdraw/read)]
+    (doseq [document [base (in-xml base) (in-binary base)]]
+      (is (= 2 (count (:bonds document))))
+      (is (= 2 (get-in document [:bonds 6 :order])))
+      (is (true? (get-in document [:bonds 6 :hidden?])))
+      (is (empty? (drawing/bond-crossings document)))
+      (is (= [5] (vec (keys (drawing/bond-artwork document)))))
+      (is (nil? (selection/bond-at document [60 45] 0.1)))
+      (is (= 5 (selection/bond-at document [60 50] 0.1))))
+    (is (= 1 (count (drawing/bond-crossings (in-xml visible)))))
+    (is (= 1 (count (drawing/bond-crossings (in-binary visible)))))))
+
 (deftest a-distant-crossing-keeps-the-stereobond-seam-painted
   (let [drawing (fn [cross-x]
                   (assoc m/blank

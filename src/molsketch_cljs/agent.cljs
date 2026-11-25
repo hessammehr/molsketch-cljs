@@ -74,7 +74,7 @@
         {:version 1 :revision (revision document selection) :selection (vec (sort selection))
          :style (:style document) :bounds (drawing/bounds document)
          :nodes (mapv (partial inspect-node document) (sort-by key (:nodes document)))
-         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :query-order :display :display2 :double-side :topology
+         :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :query-order :display :display2 :double-side :topology :hidden?
                                                               :reaction-center :reaction-center-hidden? :reaction-center-explicit? :z-order :style])
                                            :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
          :crossings (drawing/bond-crossings document)

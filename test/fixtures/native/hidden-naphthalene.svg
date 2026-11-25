@@ -1,0 +1,17 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="56px" height="44px" viewBox="0 0 56 44" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3962.75,1953.7 L 3968,1944.6 L 3978.51,1944.6 L 4117.25,2184.9 L 4106.75,2203.1 L 3962.75,1953.7 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3962.75,1935.5 L 3968,1944.6 L 3962.75,1953.7 L 3674.75,1953.7 L 3685.25,1935.5 L 3962.75,1935.5 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3962.75,1455.1 L 3973.25,1436.9 L 4117.25,1686.3 L 4112,1695.4 L 4101.49,1695.4 L 3962.75,1455.1 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3546.51,1695.4 L 3525.49,1695.4 L 3674.75,1436.9 L 3685.25,1455.1 L 3546.51,1695.4 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 4405.25,1686.3 L 4394.75,1704.5 L 4117.25,1704.5 L 4112,1695.4 L 4117.25,1686.3 L 4405.25,1686.3 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 4405.25,2203.1 L 4394.75,2184.9 L 4533.49,1944.6 L 4554.51,1944.6 L 4405.25,2203.1 Z " />
+<path stroke="#be2d1d" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 4400,2194 C 4400,2194 4112,2194 4112,2194 " />
+<path stroke="#be2d1d" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3536,1695.4 C 3536,1695.4 3680,1944.6 3680,1944.6 " />
+<path stroke="#be2d1d" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3968,1944.6 C 3968,1944.6 4112,1695.4 4112,1695.4 " />
+<path stroke="#be2d1d" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3968,1446 C 3968,1446 3680,1446 3680,1446 " />
+<path stroke="#be2d1d" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 4400,1695.4 C 4400,1695.4 4544,1944.6 4544,1944.6 " />
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 3956.2,1695.4 C 3956.2,1768.4 3897,1827.4 3824,1827.4 C 3751,1827.4 3691.8,1768.4 3691.8,1695.4 C 3691.8,1622.4 3751,1563.2 3824,1563.2 C 3897,1563.2 3956.2,1622.4 3956.2,1695.4 " />
+<path stroke="#000000" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -174 -69)" d="M 4388.2,1944.6 C 4388.2,2017.6 4329,2076.8 4256,2076.8 C 4183,2076.8 4123.8,2017.6 4123.8,1944.6 C 4123.8,1871.6 4183,1812.6 4256,1812.6 C 4329,1812.6 4388.2,1871.6 4388.2,1944.6 " />
+</svg>

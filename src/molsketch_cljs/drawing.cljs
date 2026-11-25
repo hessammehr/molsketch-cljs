@@ -769,11 +769,14 @@
   (let [outer (* 0.75 bold-width)]
     [(min outer (/ line-width 2)) outer]))
 
+(defn- painted-incident-bonds [document id]
+  (remove :hidden? (m/incident-bonds document id)))
+
 (defn axial-joins
   ([document end opposite] (axial-joins document end opposite #{:solid :bold}))
   ([document end opposite displays]
    (when-not (seq (atom-runs document end))
-     (for [bond (m/incident-bonds document end)
+     (for [bond (painted-incident-bonds document end)
            :when (and (not ((:nodes bond) opposite))
                       (displays (:display bond :solid))
                       (not (centred-double? document bond)))
@@ -794,12 +797,13 @@
     #(let [[a b & more] (axial-joins document id nil)]
        ;; The two strokes can meet alone or straddle a centred double.
        (when (and b (empty? more)
-                  (let [degree (count (m/neighbours document id))]
+                  (let [bonds (painted-incident-bonds document id)
+                        degree (count bonds)]
                     (or (= degree 2)
                         (and (= degree 3)
                              (some (fn [bond]
                                      (or (hashed-wedges (:display bond)) (centred-double? document bond)))
-                                   (m/incident-bonds document id))))))
+                                   bonds)))))
          [a b]))))
 
 (defn- junction-profile [document atom bond]
@@ -887,7 +891,7 @@
 
 (defn- stereo-junction [document atom]
   (cached-geometry stereo-junction-cache document atom
-    #(let [bonds (m/incident-bonds document atom)]
+    #(let [bonds (painted-incident-bonds document atom)]
        (when (and (next bonds) (empty? (atom-runs document atom))
                   (some (comp (some-fn filled-wedges hashed-wedges) :display) bonds))
          (let [origin (get-in document [:nodes atom :pos])
@@ -1149,8 +1153,8 @@
             normal
             {:axis [(first axis) (first axis)]})))))
 
-(defn bond [document id]
-  (let [b (get-in document [:bonds id]) [a z] (m/ends b)
+(defn- bond-strokes [document id b]
+  (let [[a z] (m/ends b)
         pa (get-in document [:nodes a :pos])
         pz (get-in document [:nodes z :pos])
         margin (get-in b [:style :margin])
@@ -1243,6 +1247,11 @@
                                 (line from to ink))]
                     (with-meta shape {:key i}))))) offsets))))]
       {::axis axis})))
+
+(defn bond [document id]
+  (when-let [bond (get-in document [:bonds id])]
+    (when-not (:hidden? bond)
+      (bond-strokes document id bond))))
 
 (defn bond-primitives [[_ _ children]]
   (if (keyword? (first children)) [children] children))
@@ -1415,8 +1424,9 @@
 
 (defn- bond-intersections [document shapes]
   (crossings/intersections
-   (for [[id bond] (:bonds document)]
-     {:id id :axis (-> (shapes id) meta ::axis) :nodes (:nodes bond) :depth (bond-depth id bond)})))
+   (for [[id shape] shapes
+         :let [bond (get-in document [:bonds id])]]
+     {:id id :axis (-> shape meta ::axis) :nodes (:nodes bond) :depth (bond-depth id bond)})))
 
 (defn- crossing-bands [document shapes gaps]
   (let [axis #(-> (shapes %) meta ::axis)]
@@ -1486,9 +1496,10 @@
                            (mapcat :systems (m/current-aromatic document)))
             drawn (reduce #(assoc-in %1 [:bonds %2 ::draw-order] 1) document (mapcat first aromatic))
             shapes (into (sorted-map)
-                         (map (fn [[id edge]]
-                                [id (or (when-not (some changed (:nodes edge)) (get-in previous [:shapes id]))
-                                        (bond drawn id))]))
+                         (keep (fn [[id edge]]
+                                 (when-not (:hidden? edge)
+                                   [id (or (when-not (some changed (:nodes edge)) (get-in previous [:shapes id]))
+                                           (bond-strokes drawn id edge))])))
                          (:bonds drawn))
             atoms (atom-artwork drawn (get previous :atoms {}) changed)
             gaps (bond-intersections drawn shapes)
@@ -1586,7 +1597,7 @@
 (defn- place-bond-query-labels [document]
   (let [queries (for [[id bond] (:bonds document)
                       :let [reacting? (visible-reacting-centre? bond)]
-                      :when (or (:query-order bond) (:topology bond) reacting?)
+                      :when (and (not (:hidden? bond)) (or (:query-order bond) (:topology bond) reacting?))
                       :let [text (str/join " " (keep identity [(query-order-labels (:query-order bond))
                                                                (topology-labels (:topology bond))
                                                                (when reacting? "Rxn")]))]

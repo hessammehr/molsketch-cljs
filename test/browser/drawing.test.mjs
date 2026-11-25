@@ -42911,6 +42911,78 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("move an imported ChemDraw circle group with hidden aromatic bonds", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, point, countBonds } = session;
+  await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const group = canvas.locator("[data-group-id]");
+  const save = format => saveChainFixture(page, tools, "hidden-naphthalene-beside-route", format);
+  const source = await readFile(new URL("../fixtures/native/hidden-naphthalene.cdxml", import.meta.url), "utf8");
+  const [clientX, clientY] = await point([135, 576]);
+  await canvas.evaluate((element, { source, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([source], "hidden-naphthalene.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { source, clientX, clientY });
+  await group.waitFor({ state: "attached" });
+  await countBonds(23);
+  assert.equal(await group.locator("[data-bond]").count(), 6);
+  assert.equal(await group.locator('path[fill="none"][stroke]').count(), 7);
+
+  async function chemistryAndVisibility() {
+    const saved = await save("cdxml");
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const bonds = [...xml.getElementsByTagName("b")];
+    const hidden = bonds.filter(bond => bond.getAttribute("Visible") === "no");
+    assert.equal(bonds.length, 28);
+    assert.equal(hidden.length, 5);
+    assert.ok(hidden.every(bond => bond.getAttribute("Order") === "2"));
+    assert.equal(xml.getElementsByTagName("step").length, 2);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/),
+      ["c1ccccc1>>C1CCCCC1", "C1CCCCC1>>C1CCCC1", "c1ccc2ccccc2c1"]);
+    return saved;
+  }
+  await chemistryAndVisibility();
+  const original = await save("cdx");
+  const curve = group.locator('path[fill="none"][stroke]').first();
+  const contact = await curve.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const axis = await group.locator("[data-bond] line").first().evaluate(line => [line.x1.baseVal.value, line.y1.baseVal.value]);
+  await page.mouse.move(...contact);
+  await page.mouse.down();
+  await page.mouse.move(contact[0] + 80, contact[1] + 20, { steps: 4 });
+  await page.mouse.up();
+  const moved = await group.locator("[data-bond] line").first().evaluate(line => [line.x1.baseVal.value, line.y1.baseVal.value]);
+  assert.ok(moved[0] - axis[0] > 25, "dragging the curve moves the native group's chemical graph");
+  const selection = await saveChainFixture(page, tools, "hidden-naphthalene-selection", "cdxml", true);
+  const selected = new DOMParser().parseFromString(selection.buffer.toString(), "application/xml");
+  const selectedBonds = [...selected.getElementsByTagName("b")];
+  assert.equal(selectedBonds.length, 11);
+  assert.equal(selectedBonds.filter(bond => bond.getAttribute("Visible") === "no").length, 5);
+  assert.equal(selected.getElementsByTagName("curve").length, 7);
+  const edited = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual((await save("cdx")).buffer, edited.buffer);
+
+  const xml = await chemistryAndVisibility();
+  for (const drawing of [await save("svg"), edited, xml]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    assert.equal(await group.locator("[data-bond]").count(), 6);
+    assert.equal(await group.locator('path[fill="none"][stroke]').count(), 7);
+    await chemistryAndVisibility();
+  }
+  await screenshot(page, "hidden-naphthalene-beside-route.png");
+});
+
 test("place androstane beside a linked route clear of existing bonds", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = session;

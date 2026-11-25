@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML CreationProgram="ChemDraw 18.0.0.231" LineWidth="0.91" BondLength="14.40" BondSpacing="18" BoldWidth="2" MarginWidth="1.60" HashSpacing="1.93" LabelFont="21" LabelSize="10" CaptionFont="20" CaptionSize="12">
+  <fonttable>
+    <font id="20" charset="x-mac-roman" name="Helvetica" />
+    <font id="21" charset="x-mac-roman" name="Helvetica" />
+  </fonttable>
+  <colortable>
+    <color r="1" g="1" b="1" />
+    <color r="0" g="0" b="0" />
+    <color r="0.7490" g="0.1765" b="0.1176" />
+    <color r="0.1294" g="0.3569" b="0.7176" />
+  </colortable>
+  <page id="1000" BoundingBox="0 0 300 200" WidthPages="1" HeightPages="1">
+    <group id="5000" BoundingBox="175.35 70.84 228.34 111.16" Z="1">
+      <fragment id="6165" BoundingBox="176.28 71.84 227.72 110.16" Z="2">
+        <n id="6113" p="176.80 84.77" Z="3" AS="N" />
+        <n id="6114" p="184 97.23" Z="4" AS="N" />
+        <n id="6115" p="198.40 97.23" Z="5" AS="N" />
+        <n id="6116" p="205.60 84.77" Z="6" AS="N" />
+        <n id="6117" p="198.40 72.30" Z="7" AS="N" />
+        <n id="6118" p="184 72.30" Z="8" AS="N" />
+        <n id="6125" p="220 84.77" Z="9" AS="N" />
+        <n id="6126" p="227.20 97.23" Z="10" AS="N" />
+        <n id="6127" p="220 109.70" Z="11" AS="N" />
+        <n id="6128" p="205.60 109.70" Z="12" AS="N" />
+        <b id="6132" Z="13" Visible="no" B="6127" E="6128" Order="2" BS="N" BondCircularOrdering="0 6131 6133 0" />
+        <b id="6133" Z="14" B="6128" E="6115" BS="N" />
+        <b id="6119" Z="15" Visible="no" B="6113" E="6114" Order="2" BS="N" BondCircularOrdering="6124 0 0 6120" />
+        <b id="6120" Z="16" B="6114" E="6115" BS="N" />
+        <b id="6121" Z="17" Visible="no" B="6115" E="6116" Order="2" BS="N" BondCircularOrdering="6120 6133 6129 6122" />
+        <b id="6122" Z="18" B="6116" E="6117" BS="N" />
+        <b id="6123" Z="19" Visible="no" B="6117" E="6118" Order="2" BS="N" BondCircularOrdering="6122 0 0 6124" />
+        <b id="6124" Z="20" B="6118" E="6113" BS="N" />
+        <b id="6129" Z="21" B="6116" E="6125" BS="N" />
+        <b id="6130" Z="22" Visible="no" B="6125" E="6126" Order="2" BS="N" BondCircularOrdering="0 6129 6131 0" />
+        <b id="6131" Z="23" B="6126" E="6127" BS="N" />
+      </fragment>
+      <curve id="12132" Z="24" color="4" ArrowheadType="Solid" CurvePoints="220 109.70 220 109.70 220 109.70 205.60 109.70 205.60 109.70 205.60 109.70" />
+      <curve id="12119" Z="25" color="4" ArrowheadType="Solid" CurvePoints="176.80 84.77 176.80 84.77 176.80 84.77 184 97.23 184 97.23 184 97.23" />
+      <curve id="12121" Z="26" color="4" ArrowheadType="Solid" CurvePoints="198.40 97.23 198.40 97.23 198.40 97.23 205.60 84.77 205.60 84.77 205.60 84.77" />
+      <curve id="12123" Z="27" color="4" ArrowheadType="Solid" CurvePoints="198.40 72.30 198.40 72.30 198.40 72.30 184 72.30 184 72.30 184 72.30" />
+      <curve id="12130" Z="28" color="4" ArrowheadType="Solid" CurvePoints="220 84.77 220 84.77 220 84.77 227.20 97.23 227.20 97.23 227.20 97.23" />
+      <curve id="6900" Z="29" ArrowheadType="Solid" CurvePoints="197.81 84.77 197.81 84.77 197.81 88.42 194.85 91.37 191.20 91.37 187.55 91.37 184.59 88.42 184.59 84.77 184.59 81.12 187.55 78.16 191.20 78.16 194.85 78.16 197.81 81.12 197.81 84.77 197.81 84.77" />
+      <curve id="6901" Z="30" ArrowheadType="Solid" CurvePoints="219.41 97.23 219.41 97.23 219.41 100.88 216.45 103.84 212.80 103.84 209.15 103.84 206.19 100.88 206.19 97.23 206.19 93.58 209.15 90.63 212.80 90.63 216.45 90.63 219.41 93.58 219.41 97.23 219.41 97.23" />
+    </group>
+  </page>
+</CDXML>

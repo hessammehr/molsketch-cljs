@@ -340,6 +340,7 @@
     (cond-> {:nodes #{a b} :ends ends :order (get bond-orders order 1)
              :display (if (and query-order (not (m/query-bond-displays display))) :solid display)}
       query-order (assoc :query-order query-order)
+      (zero? (number-prop object 0x11 1)) (assoc :hidden? true)
       (prop object 0xa) (assoc :z-order (signed-prop object 0xa 0))
       topology (assoc :topology topology)
       centre (assoc :reaction-center centre)
@@ -1124,6 +1125,7 @@
                                 {0x604 (cdx/bytes a 4) 0x605 (cdx/bytes b 4)
                                  0x600 (cdx/bytes order 2)
                                  0x601 (cdx/bytes (get display-codes (:display bond :solid) 0) 2)})
+                   (:hidden? bond) (assoc 0x11 [0])
                    (some? (:z-order bond)) (assoc 0xa (cdx/bytes (:z-order bond) 2))
                    topology (assoc 0x606 (cdx/bytes topology 1))
                    centre (assoc 0x607 [centre] 0x60f [(if (:reaction-center-hidden? bond) 0 1)])
@@ -1228,6 +1230,7 @@
   (let [properties (:properties (bond-tree resources id after))
         managed {:ends [0x604 0x605] :nodes [0x604 0x605] :order [0x600] :query-order [0x600] :display [0x601]
                  :display2 [0x602] :double-side [0x603] :topology [0x606]
+                 :hidden? [0x11]
                  :reaction-center [0x607 0x60f] :reaction-center-hidden? [0x60f] :z-order [0xa]}
         changed (mapcat (fn [[key tags]] (when (not= (get before key) (get after key)) tags)) managed)
         changed (cond-> (set changed)
