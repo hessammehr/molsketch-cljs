@@ -42911,6 +42911,101 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("place androstane beside a linked route clear of existing bonds", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = session;
+  await drawCaptionedRoute(session);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const save = (format, selection) => saveChainFixture(page, tools, "androstane-beside-route", format, selection);
+  const liveBonds = canvas.locator("[data-bond]:not([data-template-free-preview] *)");
+  const blocked = canvas.locator("[data-template-blocked-edge]");
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const overlap = [560, 244];
+  const clear = [560, 147];
+  async function choose() {
+    await tool("Templates…");
+    await library.getByRole("searchbox").fill("Androstane");
+    await library.getByRole("button", { name: "5α-Androstane", exact: true }).click();
+    await library.waitFor({ state: "detached" });
+  }
+  const original = await save("cdx");
+  const initialSteps = stepSummary((await save("cdxml")).buffer);
+  assert.equal(initialSteps.length, 2);
+  await choose();
+  await page.mouse.move(...await point(clear));
+  await ghost.waitFor({ state: "attached" });
+  await page.mouse.move(...await point(overlap));
+  await blocked.first().waitFor({ state: "attached" });
+  assert.equal(await blocked.count(), 22);
+  assert.ok(await canvas.locator("[data-ring-crossing]").count() > 0);
+  assert.equal(await canvas.locator("[data-template-blocking-arrow]").count(), 1);
+  await click(...overlap);
+  await blocked.first().waitFor({ state: "attached" });
+  assert.equal(await liveBonds.count(), 17);
+  await canvas.press("Enter");
+  assert.equal(await liveBonds.count(), 17);
+  await screenshot(page, "androstane-placement-blocked.png");
+
+  await page.keyboard.down("Control");
+  await ghost.waitFor({ state: "attached" });
+  await blocked.first().waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await blocked.first().waitFor({ state: "attached" });
+  await page.keyboard.down("Alt");
+  await ghost.waitFor({ state: "attached" });
+  await page.keyboard.up("Alt");
+  await blocked.first().waitFor({ state: "attached" });
+  await canvas.press("Escape");
+  await blocked.first().waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await choose();
+  await page.mouse.move(...await point(overlap));
+  await blocked.first().waitFor({ state: "attached" });
+  await page.keyboard.down("Control");
+  await page.mouse.click(...await point(overlap));
+  await page.keyboard.up("Control");
+  await countBonds(39);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await choose();
+  await page.mouse.move(...await point(clear));
+  await ghost.waitFor({ state: "attached" });
+  await click(...clear);
+  await countBonds(39);
+  const selected = await save("smiles", true);
+  assert.equal(selected.buffer.toString().trim(), "C[C@@]12CCC[C@H]1[C@@H]1CC[C@H]3CCCC[C@]3(C)[C@H]1CC2");
+  const placed = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(39);
+  assert.deepEqual((await save("cdx")).buffer, placed.buffer);
+
+  function stepSummary(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("step")].map(step =>
+      ["ReactionStepReactants", "ReactionStepProducts", "ReactionStepObjectsAboveArrow", "ReactionStepObjectsBelowArrow"]
+        .map(key => step.getAttribute(key)?.trim().split(/\s+/).filter(Boolean).length ?? 0));
+  }
+  const final = await save("cdxml");
+  assert.deepEqual(stepSummary(final.buffer), initialSteps);
+  for (const result of [await save("svg"), placed, final]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(result);
+    await status.getByText(`Opened ${result.name}`, { exact: false }).waitFor();
+    await countBonds(39);
+    for (const label of ["Pd/C", "Heat"]) await canvas.getByText(label, { exact: true }).waitFor();
+    assert.deepEqual(stepSummary((await save("cdxml")).buffer), stepSummary(final.buffer));
+  }
+  await screenshot(page, "androstane-beside-route.png");
+});
+
 test("keep a reaction in place while opening, mapping and reviewing it", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, countBonds } = session;

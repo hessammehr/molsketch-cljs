@@ -362,6 +362,35 @@
     (seq (:overlapping-artwork obstruction)) (str subject " would overlap foreground artwork")
     :else fallback))
 
+(defn clear-positioned
+  "Position a separate template and check its visible ink against the drawing."
+  [document fragment position angle]
+  (let [posed (positioned fragment position angle)
+        strokes (into [] (mapcat drawing/bond-shape-regions) (vals (drawing/bond-artwork posed)))
+        labels (for [id (keys (:nodes posed))
+                     :let [{:keys [runs box]} (drawing/label-layout posed id)]
+                     :when (seq runs)]
+                 {:box (apply into box)})
+        ink (into strokes labels)
+        bonds (drawing/bond-ink-contact document ink #{})
+        atoms (drawing/atom-label-contact document ink #{})
+        artwork (drawing/foreground-artwork-contact document ink)
+        arrows (drawing/paint-contacts ink (drawing/arrow-obstacles document))]
+    (when-let [message (cond
+                         (seq atoms) "Template would touch an existing atom label"
+                         (seq bonds) "Template would touch an existing bond"
+                         (seq arrows) "Template would cross an arrow"
+                         (seq artwork) "Template would overlap foreground artwork")]
+      (throw (ex-info message
+                      {:feature :template-placement
+                       :ring-collision {:template-edges (mapv #(edge-points posed %) (vals (:bonds posed)))
+                                        :crossing-bonds bonds :colliding-atoms atoms
+                                        :overlapping-artwork artwork :blocking-arrows arrows}})))
+    posed))
+
+(defn place-clear [document fragment position angle]
+  (m/append-document document (clear-positioned document fragment position angle) [0 0]))
+
 (defn- attachment-blocked? [points edges occupied bonds start gap]
   (or (some (fn [point]
               (or (some #(< (v/distance point %) gap) occupied)

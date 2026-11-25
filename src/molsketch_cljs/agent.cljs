@@ -1062,8 +1062,6 @@
                                    "Template edge, side and reversal need a target bond")
                        _ (require! (or (not (contains? command :reverse)) (boolean? reverse))
                                    "Template reverse must be true or false")
-                       _ (require! (or bond atom (not (contains? command :allow-overlap)))
-                                   "Template overlap override needs a target bond or atom")
                        _ (require! (or (not (contains? command :allow-overlap)) (boolean? (:allow-overlap command)))
                                    "Template allow-overlap must be true or false")
                        _ (require! (not (and bond (contains? command :angle))) "Use side to orient a fused template")
@@ -1087,7 +1085,8 @@
                                     (bind-ids (:bonds command) :bonds (actual-ids :bonds))))
                               (-> (placed context document selection command)
                                   (bind-id (:attachment command) :bonds attachment))))
-                     :else (let [[document selection] (templates/place document fragment (point at) (or angle 0))]
+                     :else (let [place (if (false? (:allow-overlap command)) templates/place-clear templates/place)
+                                 [document selection] (place document fragment (point at) (or angle 0))]
                              (placed context document selection command))))
       "fill-ring" (let [colour (:color command)
                         _ (require! (and (contains? command :color) (or (nil? colour) (ring-fills/colour? colour)))

@@ -1554,7 +1554,7 @@
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds overlapping-artwork overlapping-labels enclosed-atoms occupied-face template-edges
-                     chain-edges colliding-atoms mechanism-arrows] collision-document :document}
+                     chain-edges colliding-atoms mechanism-arrows blocking-arrows] collision-document :document}
               (or (get-in state [:gesture :chain-collision])
                   (get-in state [:gesture :ring-collision])
                   (get-in state [:gesture :join-preview :ring-collision])
@@ -1578,6 +1578,9 @@
           ^{:key id}
           [:g {(if chain-edges :data-chain-crossing :data-ring-crossing) id} (bond-highlight document id colour)])
         (for [id mechanism-arrows] ^{:key id} (mechanism-obstruction document id))
+        (for [id blocking-arrows :let [arrow (get-in document [:objects id])]]
+          ^{:key id} [:g {:data-template-blocking-arrow id}
+                      (arrows/render arrow (assoc (drawing/style document arrow) :color colour))])
         (for [id overlapping-artwork]
           ^{:key id}
           [:g {(if chain-edges :data-chain-artwork :data-ring-artwork) id}
@@ -5156,13 +5159,15 @@
                     :pointer-events "none" :aria-hidden true :data-caption-placement-preview true}])
           (when-let [caret (get-in caption-draft [:drag :destination :caret])]
             [caption-drop-caret caret])
-          (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state)) (nil? preview)
+          (when (and (= :template (:tool state)) (:template-point state) (nil? (:gesture state))
+                     (not (or (:document preview) (:error preview)))
                      (editor/template-free-placement? state))
             (let [{:keys [fragment angle import-source drawn-ring?]} (:template state)
-                  fragment (cond-> fragment drawn-ring? (assoc-in [:style :color] (editor/drawing-colour state)))
-                  positioned (if import-source templates/positioned-import templates/positioned)]
+                  position (if import-source templates/positioned-import templates/positioned)
+                  posed (or (:free-template preview) (position fragment (:template-point state) angle))
+                  posed (cond-> posed drawn-ring? (assoc-in [:style :color] (editor/drawing-colour state)))]
               [:g {:opacity 0.45 :pointer-events "none" :data-template-free-preview true}
-               (drawing/structure (positioned fragment (:template-point state) angle) nil (str id-prefix "-placement"))]))
+               (drawing/structure posed nil (str id-prefix "-placement"))]))
           (cond
             stereo [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
                     (for [id (sort (:ids stereo))]

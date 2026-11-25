@@ -686,6 +686,26 @@
         (is (= 10 (count (get-in (ex-data error) [:ring-collision :template-edges]))))))
     (is (seq (drawing/bond-crossings override)))))
 
+(deftest free-template-placement-checks-existing-ink-when-requested
+  (let [source (assoc m/blank :nodes {1 {:pos [30 80]} 2 {:pos [130 80]}}
+                             :bonds {3 {:ends [1 2] :nodes #{1 2}}})
+        context {:document source :selection #{} :ids {}}
+        operation {:op "template" :name "5alpha-androstane" :at [80 85] :allow-overlap false}
+        clear (:document (agent/execute context (assoc operation :at [80 20])))
+        override (:document (agent/execute context (assoc operation :allow-overlap true)))]
+    (try
+      (agent/execute context operation)
+      (is false "The template should be blocked by the host bond")
+      (catch :default error
+        (is (= #{3} (get-in (ex-data error) [:ring-collision :crossing-bonds])))
+        (is (= 22 (count (get-in (ex-data error) [:ring-collision :template-edges]))))))
+    (is (empty? (drawing/bond-crossings clear)))
+    (is (seq (drawing/bond-crossings override)))
+    (is (= (:bonds override) (get-in (agent/execute context (dissoc operation :allow-overlap)) [:document :bonds])))
+    (doseq [document [clear override]]
+      (is (= (:nodes source) (select-keys (:nodes document) [1 2])))
+      (is (= 23 (count (:bonds document)))))))
+
 (deftest template-fusion-checks-both-faces-of-an-internal-seam
   (let [[start a] (m/add-atom m/blank [80 80])
         [ends b] (m/add-atom start [80 94.3984375])

@@ -814,6 +814,7 @@
       ring-collision (assoc :ring-collision ring-collision
                             :error (str message
                                         (case feature
+                                          :template-placement " · Hold ⌘/Ctrl to allow overlap"
                                           :template-fusion " · Hold ⌘/Ctrl to allow overlap"
                                           :template-attachment " · Drag to aim or hold ⌘/Ctrl to allow overlap"
                                           :branch-placement " · Drag to aim"
@@ -821,7 +822,7 @@
       side (assoc :side side))))
 
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source branch share-atom? relocate] :as template}
-                          position [kind id] direction & [{:keys [align] :as modifiers}]]
+                          position [kind id] direction & [{:keys [align alt] :as modifiers}]]
   (let [turn (if (some? direction) 0 angle)]
     (case kind
       :nodes (if relocate
@@ -839,7 +840,9 @@
                      atoms (m/selection-nodes placed selection)]
                  {:document (reaction-geometry/place-imported-reagent placed id atoms)
                   :selection selection :position position :condition-drop (select-keys id [:arrow :role :contact])})
-      (let [place (if import-source templates/place-import templates/place)
+      (let [place (cond import-source templates/place-import
+                        (or align alt) templates/place
+                        :else templates/place-clear)
             _ (when-let [message (missing-template-target template modifiers)] (throw (ex-info message {})))
             [document selection] (place document fragment position (or direction angle))]
         {:document document :selection selection :position position}))))
@@ -1620,20 +1623,26 @@
         template (:template state)
         target (template-point-target drawing template (target state point) point modifiers)
         preview (:template-preview state)
+        check-free? (and (nil? target) (repeatable-template? template) (not-any? modifiers [:align :alt])
+                         (nil? (missing-template-target template modifiers)))
         colour (when (:drawn-ring? template) (:drawing-colour state))
         same-clearance? (= (:align modifiers) (get-in state [:template-modifiers :align]))
         state (assoc state :template-point point :template-modifiers modifiers :cursor point :hover nil)]
     (cond
-      (nil? target) (dissoc state :template-preview)
+      (and (nil? target) (not check-free?)) (dissoc state :template-preview)
       (and same-clearance? (= colour (:drawing-colour preview))
            (= (template-target-key target) (template-target-key (:target preview)))
+           (or target (= point (:point preview)))
            (identical? drawing (:base preview)) (identical? template (:template preview)))
       (cond-> state (= :reagent (first target))
         (assoc-in [:template-preview :condition-drop :contact] (get-in target [1 :contact])))
       :else
-      (let [result (try (place-armed-template state drawing point target nil modifiers)
+      (let [result (try (if check-free?
+                           {:free-template (templates/clear-positioned drawing (:fragment template) point (:angle template))}
+                           (place-armed-template state drawing point target nil modifiers))
                         (catch :default error (construction-error error)))]
-        (assoc state :template-preview (assoc result :target target :base drawing :template template :drawing-colour colour))))))
+        (assoc state :template-preview (assoc result :target target :point point :base drawing
+                                              :template template :drawing-colour colour))))))
 
 (defn place-template [state position & [modifiers]]
   (if (:gesture state) state
