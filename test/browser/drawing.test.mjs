@@ -7844,6 +7844,10 @@ test("keep bond icons in place when changing bond order and opening settings", a
   await page.mouse.move(...await point([318, 230]));
   await canvas.press("Enter");
   await bar.waitFor();
+  assert.equal((await bar.innerText()).trim(), "", "bond formatting should use icons without visible labels");
+  const labelledIcons = await bar.getByRole("button").evaluateAll(buttons =>
+    buttons.every(button => button.querySelector("svg") && button.title && button.getAttribute("aria-label")));
+  assert.ok(labelledIcons, "each icon should have a tooltip and an accessible name");
   const original = await lineGeometry(canvas);
   const positions = await Promise.all([bar.boundingBox(), settings.boundingBox(), apply.boundingBox()]);
   async function checkAnchor() {
