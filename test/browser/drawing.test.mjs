@@ -19907,6 +19907,139 @@ test("change the alignment axis from a floating toolbar while keeping a stationa
   }
 });
 
+test("pick a stationary ring in a shallow pane with the alignment controls docked", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 740, height: 465 },
+  });
+  const sites = [[110, 174], [328, 206], [580, 196]];
+  await tool("Benzene");
+  await click(...sites[0]);
+  await tool("Ring");
+  await click(...sites[1]);
+  await click(...sites[2]);
+  await countBonds(18);
+  await drag([607, 180.4], [644, 161]);
+  await countBonds(23);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const shaftPoint = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  for (const [i, label] of ["Pd/C", "Heat"].entries()) {
+    await page.mouse.click(...await shaftPoint(i));
+    await condition.fill(label);
+    await condition.press("Enter");
+    await condition.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+
+  const pane = page.locator(".molsketch-editor");
+  const paneAt = (height, docked) => pane.and(page.locator(
+    '[data-pane-size="[280 '+height+']"]'+(docked ? "[data-docked-alignment]" : ":not([data-docked-alignment])")));
+  await page.setViewportSize({ width: 280, height: 184 });
+  await paneAt(184, false).waitFor();
+  await canvas.press("f");
+  const status = page.getByRole("status");
+  const bar = page.getByRole("toolbar", { name: "Align to artwork", exact: true });
+  const row = bar.getByRole("button", { name: "Vertical centres", exact: true });
+  const activeRow = bar.getByRole("button", { name: "Vertical centres", exact: true, pressed: true });
+  const guide = canvas.locator("[data-alignment-guide]");
+  const initialView = await canvasMatrix(canvas);
+  const boxes = () => paintedRingBoxes(canvas, [[0, 6], [6, 12], [12, 23]]);
+  const centre = async i => (await paintedRingBoxes(canvas, [[i * 6, (i + 1) * 6]], true))
+    .map(([l, t, r, b]) => [(l + r) / 2, (t + b) / 2])[0];
+  const artwork = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+  });
+  const save = format => saveChainFixture(page, tools, "shallow-alignment", format);
+  const initial = await save("cdx");
+  const original = await artwork();
+  const originalBoxes = await boxes();
+  async function begin() {
+    await page.mouse.click(...await centre(0));
+    await page.mouse.click(...await centre(0), { button: "right" });
+    await page.getByRole("menuitem", { name: "Align to artwork…", exact: true }).click();
+    await bar.waitFor();
+    const [strip, at] = await Promise.all([bar.boundingBox(), canvas.boundingBox()]);
+    assert.ok(strip.height <= 32 && strip.x + strip.width <= 280);
+    assert.ok(strip.y + strip.height < at.y && at.height >= 110, "Leave the canvas open for picking references");
+    await status.getByText(/Point at a molecule/).waitFor();
+    const top = bar.getByRole("button", { name: "Top edges", exact: true });
+    await top.focus();
+    await top.press("ArrowRight");
+    assert.equal(await row.evaluate(button => button === document.activeElement), true);
+    await row.press("Space");
+    await activeRow.waitFor();
+    const reference = await centre(1);
+    assert.equal(await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest("svg.canvas")), reference), true);
+    await page.mouse.move(...reference);
+    await guide.waitFor({ state: "attached" });
+  }
+
+  await begin();
+  const preview = await artwork();
+  const aligned = await boxes();
+  assert.deepEqual(aligned.slice(1), originalBoxes.slice(1));
+  near((aligned[0][1] + aligned[0][3]) / 2, (aligned[1][1] + aligned[1][3]) / 2, 0.001);
+  assert.notEqual(preview.shafts[0], original.shafts[0]);
+  assert.equal(preview.shafts[1], original.shafts[1]);
+  const waitForGuide = box => page.waitForFunction(y => {
+    const line = document.querySelector("[data-alignment-guide]");
+    return line && Math.abs(line.y1.baseVal.value - y) < 0.001;
+  }, (box[1] + box[3]) / 2);
+  await page.mouse.move(...await centre(2));
+  await waitForGuide(originalBoxes[2]);
+  assert.deepEqual((await boxes()).slice(1), originalBoxes.slice(1));
+  await page.mouse.move(...await centre(1));
+  await waitForGuide(originalBoxes[1]);
+  await screenshot(page, "shallow-alignment-reference.png");
+  await canvas.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  await page.waitForFunction(y => Math.abs(document.querySelector("[data-canvas-layer]").getScreenCTM().f - y) < 0.01, initialView[5]);
+  assert.deepEqual(await artwork(), original);
+  assert.deepEqual((await save("cdx")).buffer, initial.buffer);
+
+  await begin();
+  await activeRow.hover();
+  await activeRow.focus();
+  await page.setViewportSize({ width: 280, height: 380 });
+  await paneAt(380, false).waitFor();
+  assert.equal(await activeRow.evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(await artwork(), preview);
+  await page.setViewportSize({ width: 280, height: 184 });
+  await paneAt(184, true).waitFor();
+  assert.equal(await activeRow.evaluate(button => button === document.activeElement), true);
+  await activeRow.press("Enter");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await artwork(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, initial.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(23);
+    const [a, b] = await boxes();
+    near((a[1] + a[3]) / 2, (b[1] + b[3]) / 2, 0.002);
+    for (const label of ["Pd/C", "Heat"]) await canvas.getByText(label, { exact: true }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(),
+      "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCC2CCCCC2C1");
+  }
+});
+
 test("align a caption to a stationary ring from its centre or edge", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
@@ -19930,7 +20063,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   const ringCentre = await point([460, 260]);
   const ringEdge = await lineEnd(canvas, 0, 1);
   const begin = async () => {
-    await caption.click();
+    await page.mouse.click(...await svgGlyphPoint(caption));
     await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByLabel("Arrange selection", { exact: true }).selectOption("align-to");
     await controls.waitFor();

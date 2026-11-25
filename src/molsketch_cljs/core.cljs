@@ -2633,6 +2633,9 @@
     (.preventDefault event)
     (when-not (.-disabled button) (.focus button #js {:preventScroll true}))))
 
+(defn- focus-checkbox! [event]
+  (some-> (.-currentTarget event) (.querySelector "input[type=checkbox]") (.focus #js {:preventScroll true})))
+
 (defn- inline-toolbar-navigation! [event]
   (when-let [step ({"ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
     (let [target (.-target event)]
@@ -3969,7 +3972,7 @@
 
 (defn- alignment-controls [{:keys [app-state] :as session}
                            {:keys [base mode bond atom selection text-items preview includes-labels?
-                                   align-selection? allow-overlap?]}]
+                                   align-selection? allow-overlap?]} docked?]
   (let [size-match? (= mode :text-size)
         bond-match? (editor/bond-match-modes mode)
         modes (cond
@@ -3993,14 +3996,18 @@
         overlap? (or blocked allow-overlap?)
         height (+ (if (< (first (:size state)) (+ width 12)) 70 38)
                   (if blocked 40 0) (if overlap? 24 0))
-        style (artwork-formatting-style state document targets width height 38
-                                       {:ink (delay (formatting-ink document)) :top-positioned? true})
+        style (when-not docked?
+                (artwork-formatting-style state document targets width height 38
+                                           {:ink (delay (formatting-ink document)) :top-positioned? true}))
         finish! (partial finish-alignment! session)
         resume! (fn [_] (when (:alignment @app-state) (swap! app-state editor/resume-alignment-reference)))]
     [:form.inline-text-editor
-     {:on-submit #(do (.preventDefault %) (finish! true))
-      :on-key-down #(when (#{"Enter" "Escape"} (.-key %))
-                      (.preventDefault %) (.stopPropagation %) (finish! (= "Enter" (.-key %))))}
+     {:class (when docked? "docked-formatting")
+      :style (when-not docked? {:top (get-in state [:canvas-layout :top] 0)})
+      :on-submit #(do (.preventDefault %) (finish! true))
+      :on-key-down #(if (#{"Enter" "Escape"} (.-key %))
+                      (do (.preventDefault %) (.stopPropagation %) (finish! (= "Enter" (.-key %))))
+                      (inline-toolbar-navigation! %))}
      [:div.inline-text-tools.alignment-tools {:style style
                                               :on-pointer-enter resume! :on-focus resume!
                                               :on-mouse-down focus-pressed-button!}
@@ -4025,7 +4032,7 @@
         (tool-icons/icon :apply)]]
       (when blocked [:p.atom-error {:role "alert"} (.-message blocked)])
       (when overlap?
-        [:label.transform-overlap
+        [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/allow-alignment-overlap (.. % -target -checked))}]
          "Allow arrow overlap"])]]))
@@ -4882,7 +4889,7 @@
                   (artwork-formatting-style state (or preview base) selection 292 height 38 {:avoid guide-box})))
         finish! (partial finish-transform! session)]
     [:form.inline-text-editor (assoc (floating-edit-form (if horizontal? "Space horizontally" "Space vertically") finish!)
-                                     :class (when docked? "docked-spacing")
+                                     :class (when docked? "docked-formatting")
                                      :style (when-not docked? {:top (get-in state [:canvas-layout :top] 0)}))
      [:div.inline-text-tools.spacing-tools
       {:style style :on-click #(focus-inline-button! app-state :transform-edit %)}
@@ -4914,8 +4921,7 @@
             (icon-node icon)])])
       (when issue [:p.atom-error {:role "alert"} issue])
       (when overlap?
-        [:label.transform-overlap
-         {:on-mouse-down #(some-> (.-currentTarget %) (.querySelector "input") (.focus #js {:preventScroll true}))}
+        [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/spacing-options {:allow-overlap? (.. % -target -checked)})}]
          "Allow arrow overlap"])]]))
@@ -5086,10 +5092,13 @@
         short-pane? (and pane-height (< pane-height (if narrow-toolbar? 300 208)))
         bridge? (= :bridge (:tool state))
         docked-bridge? (and bridge? short-pane?)
-        compact-inline? (and (or (#{:artwork-size :spacing} transform-kind) circle-edit
-                                 (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
-                             pane-height
-                             (< pane-height (if (< pane-width 300) 305 240)))
+        alignment (:alignment state)
+        docked-alignment? (and alignment short-pane?)
+        compact-inline? (or docked-alignment?
+                            (and (or (#{:artwork-size :spacing} transform-kind) circle-edit
+                                     (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
+                                 pane-height
+                                 (< pane-height (if (< pane-width 300) 305 240))))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
         fill-target (when-not floating? (editor/ring-fill-target state))
@@ -5098,7 +5107,6 @@
                         (let [colour (editor/ring-fill-colour state)]
                           (when-not (ring-fills/fill-matches? document face colour)
                             (ring-fills/set-fill document face colour))))
-        alignment (:alignment state)
         aligned (:preview alignment)
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]
@@ -5113,6 +5121,7 @@
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
+                           :data-docked-alignment (when docked-alignment? true)
                            :data-pane-size (when-let [size (:pane-size state)] (pr-str size))
                            :data-short-pane (when short-pane? true)
                            :data-reaction-edit (when (and reaction (not destination-choice)) true)
@@ -5138,6 +5147,7 @@
        :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
      (when spacing [spacing-editor session spacing compact-inline?])
+     (when alignment [alignment-controls session alignment docked-alignment?])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
                         :on-drop #(drop-caption! session %)}
@@ -5343,7 +5353,6 @@
           :reflect [reflection-controls session state draft]
           [transform-editor session draft]))
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
-      (when alignment [alignment-controls session alignment])
       (when branch [branch-controls session branch])
       (when placement [extension-controls session placement])
       (when destination-choice

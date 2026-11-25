@@ -222,7 +222,8 @@
 :where(.molsketch-editor) .formula-source { white-space: pre-wrap; overflow-wrap: anywhere; resize: none; }
 :where(.molsketch-editor) .caption-controls { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 :where(.molsketch-editor) .caption-tools { box-sizing: border-box; }
-.molsketch-editor[data-compact-inline-edit] > :is(.toolbox, footer) { display: none; }
+.molsketch-editor[data-compact-inline-edit] > .toolbox,
+.molsketch-editor[data-compact-inline-edit]:not([data-docked-alignment]) > footer { display: none; }
 :where(.molsketch-editor[data-compact-inline-edit]) .math-formula-editor .caption-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 :where(.molsketch-editor[data-compact-inline-edit]) .math-formula-editor .caption-settings { border: 0; padding: 0 3px; }
 :where(.molsketch-editor) :is(.atom-label-tools, .caption-tools) > .caption-controls { position: sticky; top: 0; z-index: 1; background: white; }
@@ -445,8 +446,8 @@
 }
 :where(.molsketch-editor) .spacing-gap { display: flex; align-items: center; gap: 5px; }
 :where(.molsketch-editor) .spacing-gap input { box-sizing: border-box; font: inherit; width: 62px; min-height: 27px; border: 1px solid #cdd6d2; border-radius: 4px; padding: 3px; }
-:where(.molsketch-editor) .docked-spacing { position: relative; flex: none; padding: 4px 6px; pointer-events: auto; }
-:where(.molsketch-editor) .docked-spacing .spacing-tools { position: static; width: 100%; max-width: none; max-height: 76px; box-shadow: none; }
+:where(.molsketch-editor) .docked-formatting { position: relative; flex: none; padding: 4px 6px; pointer-events: auto; }
+:where(.molsketch-editor) .docked-formatting .inline-text-tools { position: static; width: 100%; max-width: none; max-height: 76px; box-shadow: none; }
 @container (max-width: 300px) {
   :where(.molsketch-editor) .spacing-gap { gap: 3px; }
   :where(.molsketch-editor) .spacing-gap input { width: 52px; }
