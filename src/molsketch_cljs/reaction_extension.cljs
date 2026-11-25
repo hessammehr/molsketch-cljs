@@ -60,33 +60,51 @@
                         "Choose one molecule or a linked arrow with a single product") {})))
     (when (and (not explicit?) (> (count candidates) 1))
       (throw (ex-info "This molecule belongs to several schemes. Select one of its linked arrows too." {})))
-    (let [[scheme step] (if explicit? [(:scheme linked) previous] (first candidates))]
-      {:scheme scheme :step step :source source :side side :sides sides})))
+    (let [[scheme step] (if explicit? [(:scheme linked) previous] (first candidates))
+          arrow-id (if explicit? (first arrows) (first (:arrows step)))]
+      {:scheme scheme :arrow (get-in document [:objects arrow-id]) :source source :side side :sides sides})))
 
 (defn linked-selection? [document selection]
   (when (and (seq (:schemes document)) (seq selection))
     (try (some? (:scheme (source-for-selection document selection nil)))
          (catch :default _ false))))
 
+(defn- continuation-appearance [arrow]
+  ;; The new step has its own direction and reaction outcome.
+  (cond-> (select-keys arrow [:style])
+    (#{:solid :dash :bold} (:line-type arrow)) (assoc :line-type (:line-type arrow))
+    (#{:normal :retrosynthetic} (:arrow-type arrow :normal))
+    (merge (cond-> (select-keys arrow [:arrow-type :head :head-type :tail :shaft-spacing])
+             (= :none (:head arrow)) (dissoc :head)))))
+
+(defn- continuation-offset [arrow center radius direction]
+  (when (and (:from arrow) (:to arrow) (not-any? arrow [:arc :control :control2 :beziers]))
+    (let [normal (arrows/normal direction)
+          offset (v/inner-product normal (v/displacement center (:from arrow)))
+          extent (v/inner-product radius (mapv abs normal))]
+      (when (<= 1e-8 (abs offset) extent)
+        (v/scale normal offset)))))
+
 (defn prepare
   ([document selection] (prepare document selection nil))
   ([document selection side]
-   (let [{:keys [scheme step source side sides]} (source-for-selection document selection side)
+   (let [{:keys [scheme arrow source side sides]} (source-for-selection document selection side)
          fragment (m/separate-stereo-groups document (m/selected-document document (m/molecular-items document source)))
          [l t r b :as box] (arrange/bounds fragment (m/all-items fragment))
-         arrow (get-in document [:objects (first (:arrows step))])
+         center (arrange/center box)
+         radius [(/ (- r l) 2) (/ (- b t) 2)]
          retro? (reactions/retrosynthetic? arrow)
          unit (get-in document [:style :bond-length])
          direction (if (and (:from arrow) (:to arrow) (> (v/distance (:from arrow) (:to arrow)) 1e-8))
                      (v/normalize (v/displacement (:from arrow) (:to arrow)) 1) [1 0])
          copy-at-tail? (not= retro? (= :precursor side))]
      {:base document :scheme scheme :source (vec (sort source)) :fragment fragment
-      :selection selection :side side :sides sides :center (arrange/center box)
-      :box box :radius [(/ (- r l) 2) (/ (- b t) 2)]
+      :selection selection :side side :sides sides :center center
+      :box box :radius radius
       :unit unit :direction (if copy-at-tail? (v/invert direction) direction)
       :copy-at-tail? copy-at-tail?
-      :appearance (cond-> (select-keys arrow [:style])
-                    retro? (merge (select-keys arrow [:arrow-type :head :head-type :tail :shaft-spacing])))
+      :appearance (continuation-appearance arrow)
+      :continuation-offset (continuation-offset arrow center radius direction)
       :obstacles (delay (obstacles document unit))})))
 
 (defn- geometry [{:keys [center radius unit appearance copy-at-tail?]} axis length extra]
@@ -115,6 +133,17 @@
       blocked? (assoc :blocked? true)
       (seq artwork) (assoc :obstructing-artwork artwork))))
 
+(defn- preferred-placement [{:keys [direction continuation-offset] :as plan} axis length extra allow-overlap?]
+  (let [centered (geometry plan axis length extra)
+        aligned (when (and continuation-offset (> (abs (v/inner-product direction axis)) (- 1 1e-8)))
+                  (update centered :arrow m/transform-object #(v/translate % continuation-offset)))]
+    (if allow-overlap?
+      (or aligned centered)
+      (or (when aligned
+            (let [checked (check-placement plan aligned)]
+              (when-not (:blocked? checked) checked)))
+          (check-placement plan centered)))))
+
 (defn- automatic-placement [{:keys [unit direction] :as plan} snap?]
   (let [direction (if snap? (v/normalize (arrows/snap-direction direction) 1) direction)
         increment (if snap? 15 30)
@@ -122,8 +151,7 @@
     (first (remove :blocked?
                    (for [extra [0 2 4]
                          turn turns]
-                     (check-placement plan
-                                      (geometry plan (v/rotate-degrees direction turn) 0 (* extra unit))))))))
+                     (preferred-placement plan (v/rotate-degrees direction turn) 0 (* extra unit) false))))))
 
 (defn preview
   ([plan point snap?] (preview plan point snap? false))
@@ -132,9 +160,8 @@
          length (if raw (v/len raw) 0)
          placement (if (< length 1e-8)
                      (automatic-placement plan snap?)
-                     (let [axis (v/normalize (if snap? (arrows/snap-direction raw) raw) 1)
-                           candidate (geometry plan axis length 0)]
-                       (if allow-overlap? candidate (check-placement plan candidate))))]
+                     (let [axis (v/normalize (if snap? (arrows/snap-direction raw) raw) 1)]
+                       (preferred-placement plan axis length 0 allow-overlap?)))]
      (when-let [{:keys [offset arrow]} placement]
        (let [artwork (m/transform-selection fragment (m/all-items fragment) #(v/translate % offset))]
          (assoc placement :artwork (assoc-in artwork [:objects (m/next-id artwork)] arrow)

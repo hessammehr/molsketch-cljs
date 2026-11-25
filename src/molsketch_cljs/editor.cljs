@@ -568,8 +568,7 @@
 
 (defn- prepare-extension [state selection side]
   (try
-    (let [plan (cond-> (extension/prepare (document state) selection side)
-                 (:drawing-colour state) (assoc-in [:style :color] (:drawing-colour state)))]
+    (let [plan (update (extension/prepare (document state) selection side) :appearance (partial with-drawing-colour state))]
       (-> state (dissoc :reaction-edit :template :template-point)
           (assoc :reaction-extension plan :view (view-before-frame state :reaction-extension) :tool :select :hover nil :message nil)
           (preview-extension nil {})

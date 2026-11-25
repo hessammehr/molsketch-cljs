@@ -47722,6 +47722,108 @@ test("start and branch a linked route without overlapping the existing product",
   }
 });
 
+test("extend a fused-ring reaction with matching arrow styling and the active ink", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const extension = page.getByRole("region", { name: "Extend reaction", exact: true });
+  const preview = canvas.locator("[data-reaction-placement=ready]");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const arrow = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const selectShaft = () => shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }).then(point => page.mouse.click(...point));
+  const start = async () => {
+    await selectShaft();
+    await page.getByRole("button", { name: "Extend reaction…", exact: true }).click();
+    await preview.waitFor();
+  };
+  const paint = paths => paths.evaluateAll(elements => elements.map(path =>
+    ["stroke", "stroke-width", "fill"].map(attr => path.getAttribute(attr))));
+  const paths = canvas.locator("path[stroke-width]");
+  const previewPaths = preview.locator("path[stroke-width]");
+  const shaftY = path => path.evaluate(element => element.getPointAtLength(element.getTotalLength() / 2).y);
+  const save = format => saveChainFixture(page, tools, "matching-reaction-extension", format);
+  const originalInk = "#21773F", newInk = "#3B7E88";
+
+  await tool("Benzene");
+  await click(140, 280);
+  await click(460, 280);
+  await tool("5-ring");
+  await drag([451, 249], [451, 210]);
+  await countBonds(16);
+  await tool("Arrow");
+  await drag([140, 280], [460, 280]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  await selectShaft();
+  await (await openColours(tools, "Selection colour")).getByRole("button", { name: originalInk, exact: true }).click();
+  await canvas.press("Enter");
+  await selectArrowOption(arrow, "Shaft style", "Shaft styles", "Bold");
+  await selectArrowOption(arrow, "Arrowhead options", "Arrowhead fills", "Hollow");
+  await page.keyboard.press("Enter");
+  await arrow.waitFor({ state: "detached" });
+  await click(340, 400);
+  const original = await paint(paths);
+  assert.deepEqual(original.map(([ink, , fill]) => [ink, fill]), [[originalInk, "none"], [originalInk, "white"]]);
+  assert.ok(Number(original[0][1]) > Number(original[1][1]));
+  const geometry = await lineGeometry(canvas);
+
+  await start();
+  assert.deepEqual(await paint(previewPaths), original);
+  near(await shaftY(previewPaths.first()), await shaftY(shaft), 0.001);
+  await canvas.press("Escape");
+  await extension.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  assert.deepEqual(await paint(paths), original);
+
+  await click(340, 400);
+  await (await openColours(tools, "Drawing colour")).getByRole("button", { name: newInk, exact: true }).click();
+  await start();
+  const newPaint = original.map(([, width, fill]) => [newInk, width, fill]);
+  assert.deepEqual(await paint(previewPaths), newPaint);
+  assert.ok((await paint(canvas.locator("[data-bond] line"))).every(([ink]) => ink === "#000000"));
+  await screenshot(page, "matching-reaction-extension-preview.png");
+  await extension.getByRole("button", { name: "Place step", exact: true }).click();
+  await countBonds(26);
+  await click(338, 400);
+  assert.deepEqual(await paint(paths), [...original, ...newPaint]);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, geometry.length), geometry);
+
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(16);
+  assert.deepEqual(await paint(paths), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(26);
+  await click(338, 400);
+  assert.deepEqual(await paint(paths), [...original, ...newPaint]);
+  await screenshot(page, "matching-reaction-extension.png");
+
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(26);
+    const reopened = await paint(paths);
+    assert.equal(reopened.length, 4);
+    near(await shaftY(paths.nth(2)), await shaftY(paths.first()), 0.001);
+    reopened.forEach(([colour, width, fill], i) => {
+      const [wantedColour, wantedWidth, wantedFill] = [...original, ...newPaint][i];
+      assert.equal(colour.toLowerCase(), wantedColour.toLowerCase());
+      near(Number(width), Number(wantedWidth), 0.001);
+      assert.equal(fill, wantedFill);
+    });
+    await selectShaft();
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const scheme = page.getByRole("region", { name: "Reaction scheme editor", exact: true });
+    await scheme.waitFor();
+    assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).locator("option").count(), 2);
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+    await click(338, 400);
+  }
+});
+
 test("bring the suggested reaction extension into view before placing it", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const row = 315;

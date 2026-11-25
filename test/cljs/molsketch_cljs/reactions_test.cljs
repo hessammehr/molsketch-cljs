@@ -2334,6 +2334,29 @@
     (is (= other (:scheme (extension/prepare multiple #{[:nodes 1] [:objects 7]}))))
     (is (thrown-with-msg? js/Error #"Choose one molecule" (extension/prepare base #{[:nodes 1] [:nodes 2]})))))
 
+(deftest extends-from-the-selected-shaft-and-finds-a-clear-lane
+  (let [base (assoc m/blank
+                    :nodes {1 {:pos [-95 0]} 2 {:pos [-83 0]} 3 {:pos [0 -13]} 4 {:pos [0 13]}}
+                    :bonds {5 {:nodes #{1 2}} 6 {:nodes #{3 4}}}
+                    :objects {7 {:kind :arrow :from [-60 0] :to [-20 0]}
+                              8 {:kind :arrow :from [-60 10] :to [-20 10] :line-type :dash
+                                 :head-type :open :no-go :hash :style {:color "#3B7E88"}}}
+                    :schemes {9 [{:reactants [[1 2]] :products [[3 4]] :arrows [7 8]}]})
+        obstacle (-> base
+                     (assoc-in [:nodes 10] {:pos [30 10]})
+                     (assoc-in [:nodes 11] {:pos [50 10]})
+                     (m/connect 10 11))
+        preview #(extension/preview (extension/prepare %1 #{[:objects 8]}) [100 0] true %2)
+        aligned (preview base false)
+        centered (preview obstacle false)
+        allowed (preview obstacle true)
+        heights (fn [{:keys [arrow]}] (mapv (comp second arrow) [:from :to]))]
+    (is (= [10 10] (heights aligned) (heights allowed)))
+    (is (= [0 0] (heights centered)))
+    (is (extension/placeable? centered))
+    (is (= {:style {:color "#3B7E88"} :line-type :dash :head-type :open}
+           (select-keys (:arrow aligned) [:style :line-type :head-type :no-go])))))
+
 (deftest extension-finds-a-clear-arrow-and-keeps-its-automatic-preview-through-resize
   (let [source (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}}
                       :bonds {3 {:nodes #{1 2} :ends [1 2]}})
