@@ -883,7 +883,7 @@
                                     reflection? (update :angle -))))
       (and reflection? (= :arrow (:kind object))) reflect-arrow-heads)))
 
-(defn- anchor-atoms [document {[kind id] :item}]
+(defn anchor-atoms [document {[kind id] :item}]
   (case kind
     :nodes [id]
     :bonds (when-let [bond (get-in document [:bonds id])] (ends bond))

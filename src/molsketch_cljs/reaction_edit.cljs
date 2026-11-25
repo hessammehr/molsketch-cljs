@@ -611,7 +611,7 @@
       (throw (ex-info error {})))
     (let [artwork (or layout-preview (preview-artwork draft))
           [document id] (reactions/save-scheme artwork scheme steps)
-          selection (into #{} (mapcat reactions/step-items) steps)]
+          selection (reactions/scoped-items document steps)]
       (m/copy-document (update document :schemes select-keys [id]) selection))))
 
 (defn toggle-layout [draft]

@@ -34,6 +34,38 @@
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
+(deftest a-reaction-scope-includes-mechanisms-with-both-ends-in-its-roles
+  (let [node #(hash-map :item [:nodes %])
+        bond {:item [:bonds 6] :fraction 0.5}
+        curve (arrows/set-handle {:kind :arrow :from [8 20] :to [95 20]} :bend [52 45])
+        attached (fn [from to] (m/with-arrow-anchors curve (cond-> {:from from} to (assoc :to to))))
+        document (-> m/blank
+                     (assoc :nodes {1 {:pos [8 20]} 2 {:pos [85 20]} 3 {:pos [105 20]}
+                                    4 {:pos [157 20]} 5 {:pos [198 20]}})
+                     (m/connect 2 3)
+                     (assoc :objects (merge {10 {:kind :arrow :from [23 20] :to [72 20]}
+                                             11 {:kind :arrow :from [119 20] :to [145 20]}}
+                                            {12 (attached (node 1) bond)
+                                             13 (attached (node 1) (node 4))
+                                             14 (attached (node 1) nil)
+                                             15 (attached (node 1) (node 5))
+                                             16 (attached (node 1) bond)
+                                             17 curve})
+                            :schemes {20 [{:id 21 :arrows [10] :reactants [[1]] :products [[2 3]]}
+                                          {:id 22 :arrows [11] :reactants [[2 3]] :products [[4]]}]
+                                      30 [{:id 31 :arrows [16] :reactants [[1]] :products [[2 3]]}]}))
+        object-ids (fn [items] (into #{} (keep (fn [[kind id]] (when (= :objects kind) id))) items))
+        draft (edit/start document #{[:objects 10]})
+        copied-step (edit/copy-drawing draft :step)
+        copied-route (edit/copy-drawing draft :route)]
+    (is (= #{10 12} (object-ids (reactions/linked-items document 10 :step))))
+    (is (= #{11} (object-ids (reactions/linked-items document 11 :step))))
+    (is (= #{10 11 12 13} (object-ids (reactions/linked-items document 10 :route))))
+    (is (= #{10 12} (set (keys (:objects copied-step)))))
+    (is (= #{10 11 12 13} (set (keys (:objects copied-route)))))
+    (is (= {:from (node 1) :to bond} (get-in copied-step [:objects 12 :anchors])))
+    (is (= #{20} (set (keys (:schemes copied-route)))))))
+
 (deftest a-route-reversal-previews-each-shaft-and-preserves-linked-separators
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-route-separators.cdxml" "utf8"))
         [scheme steps] (first (:schemes source))

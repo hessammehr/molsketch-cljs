@@ -43060,6 +43060,98 @@ test("copy a reaction selection with its chosen captions and both editable steps
   assert.ok(steps.every(step => !step.getAttribute("ReactionStepObjectsAboveArrow")));
 });
 
+test("copy and duplicate a reaction with its attached mechanism arrow", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { midpoint } = await drawCaptionedRoute(session);
+  const lowerAtom = start => canvas.locator("[data-bond]").evaluateAll((bonds, start) => {
+    const points = bonds.slice(start, start + 6).flatMap(bond => {
+      const line = bond.querySelector("line");
+      return [0, line.getTotalLength()].map(distance => line.getPointAtLength(distance).matrixTransform(line.getScreenCTM()));
+    });
+    const lowest = points.reduce((a, b) => b.y > a.y ? b : a);
+    return [lowest.x, lowest.y];
+  }, start);
+  const [donor, acceptor] = await Promise.all([lowerAtom(0), lowerAtom(6)]);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("30");
+  await page.mouse.move(...donor);
+  await page.mouse.down();
+  await page.mouse.move(...acceptor, { steps: 6 });
+  const contacts = canvas.locator("[data-curve-contact]");
+  await contacts.nth(1).waitFor();
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+  await tool("Select");
+  await click(1090, 430);
+
+  const status = page.getByRole("status");
+  const save = (format, selection = false, phase = "reaction-mechanism") =>
+    saveChainFixture(page, tools, phase, format, selection);
+  const inspect = (source, steps, mechanisms) => {
+    const xml = new DOMParser().parseFromString(source, "application/xml");
+    assert.equal(xml.getElementsByTagName("step").length, steps);
+    const curves = Array.from(xml.getElementsByTagName("arrow")).filter(arrow => arrow.hasAttribute("AngularSize"));
+    assert.equal(curves.length, mechanisms);
+    const sites = [...xml.getElementsByTagName("n"), ...xml.getElementsByTagName("b")];
+    for (const end of ["from", "to"]) {
+      const anchors = new Set();
+      for (const curve of curves) {
+        const name = `/molsketch/arrow-anchor/${end}/${curve.getAttribute("id")}`;
+        const hasTag = object => [...object.getElementsByTagName("objecttag")].some(tag => tag.getAttribute("Name") === name);
+        assert.ok(hasTag(curve));
+        const targets = sites.filter(hasTag);
+        assert.equal(targets.length, 1, "each curve end still has one chemical anchor");
+        anchors.add(targets[0].getAttribute("id"));
+      }
+      assert.equal(anchors.size, mechanisms, "each duplicate has its own chemical anchor");
+    }
+  };
+  const exported = async (steps, mechanisms, selection = false) =>
+    inspect((await save("cdxml", selection)).buffer.toString(), steps, mechanisms);
+  await exported(2, 1);
+  const before = await save("cdx", false, "before-reaction-mechanism");
+  const selection = async (step, route = false) => {
+    await page.mouse.move(...await midpoint(step));
+    await canvas.press(route ? "Shift+Space" : "Space");
+    await status.getByText(route ? "Reaction route selected" : "Reaction step selected", { exact: true }).waitFor();
+  };
+  await selection(0);
+  await exported(1, 1, true);
+  await page.context().grantPermissions(process.env.MOLSKETCH_BROWSER_ENGINE === "webkit"
+    ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"]);
+  await canvas.press("ControlOrMeta+Alt+c");
+  await status.getByText(/CDXML copied/).waitFor();
+  inspect(await page.evaluate(() => navigator.clipboard.readText()), 1, 1);
+  await selection(1);
+  await exported(1, 0, true);
+  await selection(1, true);
+  await exported(2, 1, true);
+  const [x, y] = await midpoint(1);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(x, y + 225, { steps: 6 });
+  await countBonds(34);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await exported(4, 2);
+  await screenshot(page, "duplicate-reaction-mechanism.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(34);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(34);
+    await exported(4, 2);
+  }
+});
+
 test("select and duplicate a linked route from its arrow", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 255], ["Ring", 470, 255],

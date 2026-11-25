@@ -68,10 +68,26 @@
     (concat (map #(vector :nodes %) atoms)
             (map #(vector :objects %) (m/step-objects step)))))
 
+(defn scoped-items
+  "Include standalone mechanism arrows with both attachments inside the requested steps."
+  [document steps]
+  (let [items (into #{} (mapcat step-items) steps)
+        atoms (m/selection-nodes document (mapcat step-item-claims steps))
+        assigned (into #{} (mapcat :arrows) (mapcat val (:schemes document)))
+        inside? (fn [anchor]
+                  (let [ends (m/anchor-atoms document anchor)]
+                    (and (seq ends) (every? atoms ends))))]
+    (into items
+          (keep (fn [[id {:keys [kind anchors]}]]
+                  (when (and (= kind :arrow) (not (assigned id))
+                             (inside? (:from anchors)) (inside? (:to anchors)))
+                    [:objects id])))
+          (:objects document))))
+
 (defn linked-items [document arrow scope]
   (when-let [{:keys [steps active]} (linked-step document arrow)]
     (m/expand-selection document
-                        (into #{} (mapcat step-items) (if (= scope :route) steps [(steps active)])))))
+                        (scoped-items document (if (= scope :route) steps [(steps active)])))))
 
 (def participant-arrow-types #{:normal :equilibrium :retrosynthetic})
 

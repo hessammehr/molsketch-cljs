@@ -536,7 +536,7 @@
                    :title "Arrange reaction" :apply-label "Apply layout"}]
         (try
           (let [{:keys [document offset]} (reaction-layout/preview-reaction base steps scheme)
-                items (into #{} (mapcat reactions/step-items) steps)
+                items (reactions/scoped-items base steps)
                 bounds (v/points-box (mapcat #(v/box-corners (arrange/bounds % items)) [base document]))]
             (-> (assoc ready :structure-preview (cond-> (assoc draft :preview document :summary "Reaction arranged")
                                                  (not= [0 0] offset) (assoc :hint "Shifted to clear nearby artwork")))
@@ -701,7 +701,7 @@
               document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
               mark-count (count marks)]
           (-> state (commit document)
-              (assoc :selection (into #{} (mapcat reactions/step-items) steps) :hover nil
+              (assoc :selection (reactions/scoped-items document steps) :hover nil
                      :message (str (when (pos? mark-count)
                                      (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
                                    (if (seq steps) "Reaction scheme saved" "Reaction scheme removed")))))))))
@@ -2539,7 +2539,7 @@
                (identical? layout-preview (:layout-preview old)) next
                (nil? layout-preview) (unframe-layout next :reaction-edit)
                (or (nil? (:framed-view old)) (= (:view state) (:framed-view old)))
-               (let [items (into #{} (mapcat reactions/step-items) steps)]
+               (let [items (reactions/scoped-items layout-preview steps)]
                  (frame-layout next :reaction-edit (arrange/bounds layout-preview items)))
                :else next)]
     (if (and (map-gesture state) (not (map-gesture next)))

@@ -176,7 +176,7 @@
           steps (if (= scope :step)
                   (when-let [step (reaction-edit/current-step draft)] [step])
                   (:steps draft))]
-      (when-let [items (not-empty (into #{} (mapcat reactions/step-items) steps))]
+      (when-let [items (not-empty (reactions/scoped-items (editor/document state) steps))]
         (fit-items! session state items)))))
 
 (defn point [{:keys [svg-element]} event]
