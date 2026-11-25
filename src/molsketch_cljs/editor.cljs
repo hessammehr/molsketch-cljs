@@ -4329,27 +4329,30 @@
 (defn preview-spacing-edit [state value]
   (let [{:keys [base selection axis anchor allow-overlap?] :as draft} (:transform-edit state)
         draft (-> draft (assoc-in [:fields :gap] value)
-                  (dissoc :preview :gap :guides :expanded-selection :blocked? :error :error-field :obstacles :molecule-overlap :notice))]
+                  (dissoc :preview :gap :guides :expanded-selection :blocked? :error :error-field :obstacles
+                          :molecule-overlap :artwork-overlap :notice))]
     (try
       (let [gap (when-not (str/blank? value) (js/Number value))
-            {:keys [document guides mechanism-error molecule-overlap] :as result}
+            {:keys [document guides mechanism-error molecule-overlap artwork-overlap] :as result}
             (arrange/distribution base selection axis gap anchor {:allow-overlap? allow-overlap?})
             {:keys [arrow obstacles]} (ex-data mechanism-error)
             error (arrange/layout-error result)
             next (assoc state :transform-edit
                         (cond-> (assoc draft :preview document :gap (:gap result) :guides guides
                                              :expanded-selection (:selection result) :notice (reaction-spacing-message result)
-                                             :molecule-overlap molecule-overlap :obstacles obstacles)
+                                             :molecule-overlap molecule-overlap :artwork-overlap artwork-overlap :obstacles obstacles)
                           error (assoc :blocked? true :error (.-message error))))]
         ;; Keep a manual pan or zoom. Automatic framing starts from the view
         ;; before spacing, so smaller gaps can return to that view.
         (if (or (nil? (:framed-view draft)) (= (:view state) (:framed-view draft)))
-          (let [items (cond-> (:selection result)
+          (let [collision-atoms (into #{} cat (concat (:molecules molecule-overlap) (:molecules artwork-overlap)))
+                moved (into #{} cat (concat (:moved molecule-overlap) (:moved artwork-overlap)))
+                source (into (m/molecular-items base moved) (map #(vector :objects %)) (:moved-objects artwork-overlap))
+                items (cond-> (into (:selection result) (map #(vector :objects %)) (:objects artwork-overlap))
                         arrow (conj [:objects arrow])
-                        molecule-overlap (into (m/molecular-items document (into #{} cat (:molecules molecule-overlap)))))
+                        (seq collision-atoms) (into (m/molecular-items document collision-atoms)))
                 bounds (arrange/arrangement-bounds document items base)
-                original (when molecule-overlap
-                           (arrange/arrangement-bounds base (m/molecular-items base (into #{} cat (:moved molecule-overlap)))))]
+                original (when (seq source) (arrange/arrangement-bounds base source))]
             (frame-layout next :transform-edit
                           (v/points-box (into (v/box-corners bounds) cat (cond-> guides original (conj (v/box-corners original)))))))
           next))

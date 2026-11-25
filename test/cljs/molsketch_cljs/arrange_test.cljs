@@ -1380,6 +1380,34 @@
     (is (close? 81 (get-in allowed [:nodes 3 :pos 0])))
     (is (= (get-in base [:nodes 5]) (get-in allowed [:nodes 5])))))
 
+(deftest arrangement-checks-painted-foreground-artwork-in-both-directions
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [10 20]} 2 {:pos [25 20]} 3 {:pos [58 52]}})
+                 (m/connect 1 2))
+        with-frame #(assoc-in base [:objects 9] (shapes/from-corners :rectangle %1 %2))
+        crossing (with-frame [53 14] [68 26])
+        open-frame (with-frame [53 14] [81 26])
+        behind (assoc-in crossing [:objects 9 :layer] -1)
+        depth-ordered (assoc-in crossing [:objects 9 :z-order] 0)
+        align #(arrange/atom-alignment % 1 :x 3)
+        preview (align crossing)
+        placed (arrange/align-atom crossing 1 :x 3 {:allow-overlap? true})
+        moving-frame (with-frame [32 15] [43 25])
+        align-frame #(arrange/alignment % #{[:objects 9]} :center #{[:nodes 1]})
+        artwork-preview (align-frame moving-frame)]
+    (is (= :artwork-overlap (:feature (ex-data (arrange/layout-error preview)))))
+    (is (= {:moved #{#{1 2}} :molecules #{#{1 2}} :objects #{9} :moved-objects #{}
+            :message "The alignment would put a molecule under foreground artwork"}
+           (:artwork-overlap preview)))
+    (is (thrown-with-msg? js/Error #"under foreground artwork" (arrange/align-atom crossing 1 :x 3)))
+    (is (= (:document preview) placed))
+    (is (= (get-in crossing [:objects 9]) (get-in placed [:objects 9])))
+    (doseq [document [open-frame behind depth-ordered]]
+      (is (nil? (:artwork-overlap (align document)))))
+    (is (= #{9} (get-in artwork-preview [:artwork-overlap :moved-objects])))
+    (is (= #{} (get-in artwork-preview [:artwork-overlap :moved])))
+    (is (= (:nodes moving-frame) (:nodes (:document artwork-preview))))
+    (is (nil? (:artwork-overlap (align-frame (:document artwork-preview)))))))
+
 (deftest painted-overlap-requires-area-even-with-intersecting-bounds
   (let [triangle (fn [points]
                    (first (drawing/bond-shape-regions [:g {} [[:polygon {:fill "#000" :points points}]]])))

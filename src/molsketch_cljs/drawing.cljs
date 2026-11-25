@@ -2059,8 +2059,9 @@
 
 (defn object-ink-regions [document id]
   (let [{:keys [kind] :as object} (get-in document [:objects id])]
-    (if (= :shape kind)
-      (shape-paint-regions document object)
+    (case kind
+      :shape (shape-paint-regions document object)
+      :text (mapv paint-region (caption-line-corners document object))
       (if-some [{:keys [box rectangles] :as outline} (painted-artwork-outline object)]
         (cond
           (seq rectangles) (mapv #(hash-map :box %) rectangles)

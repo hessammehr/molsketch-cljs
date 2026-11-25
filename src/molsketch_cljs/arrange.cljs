@@ -1,6 +1,7 @@
 (ns molsketch-cljs.arrange
   "Rigid fragment layout and drawing transforms, shared by manual and agent edits."
   (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.atoms :as atoms]
@@ -1484,6 +1485,10 @@
 (defn layout-error [layout]
   (or (:overlap-error layout) (:mechanism-error layout)))
 
+(defn layout-overlap-message [layout]
+  (when-let [messages (seq (keep #(get-in layout [% :message]) [:molecule-overlap :artwork-overlap]))]
+    (str/join ". " messages)))
+
 (defn- apply-layout [{:keys [document] :as layout}]
   (if-let [error (layout-error layout)] (throw error) document))
 
@@ -1498,47 +1503,79 @@
            [[:nodes id] (for [{:keys [pos scale box]} (drawing/label-glyphs document id nil)]
                           {:box (into [] cat (map #(v/translate pos (v/scale % scale)) box))})]))))
 
-(defn- new-molecule-contact? [a b]
+(defn- new-placement-contact? [a b visible?]
   (let [before-a (:before a) before-b (:before b)]
     (some (fn [[item-a {:keys [ink]}]]
-            (some (fn [item-b]
-                    (let [original-a (get @before-a item-a)
-                          original-b (get @before-b item-b)]
-                      (or (nil? original-a) (nil? original-b)
-                          (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b} drawing/ink-overlap?)))))
-                  (drawing/paint-contacts ink @(:after b) drawing/ink-overlap?)))
+            (when (visible? item-a)
+              (some (fn [item-b]
+                      (let [original-a (get @before-a item-a)
+                            original-b (get @before-b item-b)]
+                        (or (nil? original-a) (nil? original-b)
+                            (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b} drawing/ink-overlap?)))))
+                    (drawing/paint-contacts ink @(:after b) drawing/ink-overlap?))))
           @(:after a))))
 
-(defn- new-molecule-overlaps [before after]
-  (when-not (identical? (:nodes before) (:nodes after))
-    (let [molecules
-          (mapv (fn [atoms]
-                  (let [id (apply min atoms)
-                        bonds (delay (m/bonds-in-selection before (map #(vector :nodes %) atoms)))
-                        offset (v/displacement (get-in before [:nodes id :pos]) (get-in after [:nodes id :pos]))]
-                    {:id id :atoms atoms :offset offset :moved? (> (v/len-squared offset) 1e-12)
-                     :bounds (delay (drawing/bounds-with-bond-ink after atoms [] @bonds before))
-                     :before (delay (molecule-paint before nil atoms @bonds))
-                     :after (delay (molecule-paint after before atoms @bonds))}))
-                (m/components before))
-          contacts (mapcat identity
-                           (for [a molecules :when (:moved? a)
-                                 b molecules :when (if (:moved? b) (< (:id a) (:id b)) (not= (:id a) (:id b)))
-                                 ;; Artwork that travels together keeps its existing internal contacts.
-                                 :when (> (v/distance-squared (:offset a) (:offset b)) 1e-12)
-                                 :when (v/boxes-intersect? @(:bounds a) @(:bounds b))
-                                 :when (new-molecule-contact? a b)]
-                             [a b]))]
-      (when (seq contacts)
-        {:moved (into #{} (comp (filter :moved?) (map :atoms)) contacts)
-         :molecules (into #{} (map :atoms) contacts)}))))
+(defn- placement-molecules [before after]
+  (mapv (fn [atoms]
+          (let [id (apply min atoms)
+                bonds (delay (m/bonds-in-selection before (map #(vector :nodes %) atoms)))
+                offset (v/displacement (get-in before [:nodes id :pos]) (get-in after [:nodes id :pos]))]
+            {:id id :atoms atoms :offset offset :moved? (> (v/len-squared offset) 1e-12)
+             :bounds (delay (drawing/bounds-with-bond-ink after atoms [] @bonds before))
+             :before (delay (molecule-paint before nil atoms @bonds))
+             :after (delay (molecule-paint after before atoms @bonds))}))
+        (m/components before)))
 
-(defn- check-layout-clearance [before {:keys [document] :as layout} options overlap-message]
-  (let [result (check-mechanism-clearance before layout options)]
-    (if-let [overlap (new-molecule-overlaps before document)]
-      (cond-> (assoc result :molecule-overlap (assoc overlap :message overlap-message))
-        (not (:allow-overlap? options))
-        (assoc :overlap-error (ex-info overlap-message {:feature :molecule-overlap :molecules (:molecules overlap)})))
+(defn- new-molecule-overlaps [molecules]
+  (let [contacts (mapcat identity
+                       (for [a molecules :when (:moved? a)
+                             b molecules :when (if (:moved? b) (< (:id a) (:id b)) (not= (:id a) (:id b)))
+                             ;; Parts that travel together keep their existing internal contacts.
+                             :when (> (v/distance-squared (:offset a) (:offset b)) 1e-12)
+                             :when (v/boxes-intersect? @(:bounds a) @(:bounds b))
+                             :when (new-placement-contact? a b (constantly true))]
+                         [a b]))]
+    (when (seq contacts)
+      {:moved (into #{} (comp (filter :moved?) (map :atoms)) contacts)
+       :molecules (into #{} (map :atoms) contacts)})))
+
+(defn- artwork-paint [document id]
+  (when-let [paint (drawing/painted-obstacle (drawing/object-ink-regions document id))]
+    {[:objects id] paint}))
+
+(defn- new-artwork-overlaps [before after molecules]
+  (let [artwork (vec (for [[id object] (:objects after)
+                           :when (and (m/layerable-artwork? object) (not (m/background-artwork? after id)))]
+                       {:id id :moved? (not= object (get-in before [:objects id]))
+                        :bounds (delay (drawing/bounds after [] [id]))
+                        :before (delay (artwork-paint before id))
+                        :after (delay (artwork-paint after id))}))
+        contacts (for [graphic artwork, molecule molecules
+                       :when (or (:moved? graphic) (:moved? molecule))
+                       :when (v/boxes-intersect? @(:bounds graphic) @(:bounds molecule))
+                       :when (new-placement-contact? molecule graphic #(drawing/object-above? after (:id graphic) %))]
+                   [molecule graphic])]
+    (when (seq contacts)
+      {:molecules (into #{} (map (comp :atoms first)) contacts)
+       :moved (into #{} (comp (map first) (filter :moved?) (map :atoms)) contacts)
+       :objects (into #{} (map (comp :id second)) contacts)
+       :moved-objects (into #{} (comp (map second) (filter :moved?) (map :id)) contacts)})))
+
+(defn- check-layout-clearance [before {:keys [document] :as layout} options molecule-message artwork-message]
+  (let [result (check-mechanism-clearance before layout options)
+        nodes-moved? (not (identical? (:nodes before) (:nodes document)))
+        molecules (when (or nodes-moved? (not (identical? (:objects before) (:objects document))))
+                    (placement-molecules before document))
+        overlap (when nodes-moved? (new-molecule-overlaps molecules))
+        artwork (when (seq molecules) (new-artwork-overlaps before document molecules))
+        result (cond-> result
+                 overlap (assoc :molecule-overlap (assoc overlap :message molecule-message))
+                 artwork (assoc :artwork-overlap (assoc artwork :message artwork-message)))]
+    (if-let [message (when-not (:allow-overlap? options) (layout-overlap-message result))]
+      (assoc result :overlap-error
+             (ex-info message {:feature (if overlap :molecule-overlap :artwork-overlap)
+                               :molecules (into (:molecules overlap #{}) (:molecules artwork))
+                               :artwork (:objects artwork)}))
       result)))
 
 (defn atom-alignment [document atom axis reference & [options]]
@@ -1561,7 +1598,7 @@
       (check-layout-clearance document
         {:document aligned :selection moving :reference-atom reference
          :guide {:ends [(assoc from index coordinate) to]}}
-        options "The alignment would overlap another molecule"))))
+        options "The alignment would overlap another molecule" "The alignment would put a molecule under foreground artwork"))))
 
 (defn align-atom [document atom axis reference & [options]]
   (apply-layout (atom-alignment document atom axis reference options)))
@@ -1587,7 +1624,7 @@
     (check-layout-clearance document
       (cond-> {:document result :selection (into moving followers)}
         anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame)))
-      options "The alignment would overlap another molecule")))
+      options "The alignment would overlap another molecule" "The alignment would put a molecule under foreground artwork")))
 
 (defn align [document selection mode & [reference options]]
   (apply-layout (alignment document selection mode reference options)))
@@ -1635,7 +1672,7 @@
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
     (check-layout-clearance document
       (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)
-      options "Spacing would overlap another molecule")))
+      options "Spacing would overlap another molecule" "Spacing would put a molecule under foreground artwork")))
 
 (defn distribute [document selection axis & [gap anchor options]]
   (apply-layout (distribution document selection axis gap anchor options)))
