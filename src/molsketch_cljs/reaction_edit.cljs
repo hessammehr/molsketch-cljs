@@ -458,13 +458,27 @@
      :reading (delay (suggestions/direct-context document boxes))
      :conditions (delay (geometry/new-arrow-condition-context document boxes))}))
 
-(defn preview-direct-link [document {:keys [boxes reading conditions]} id arrow tail head & [{:keys [previous snap-angle?]}]]
+(defn link-participant [document picked & [steps]]
+  (when-let [atom (first picked)]
+    (let [assigned (or (reactions/assigned-participant steps atom)
+                       (reactions/linked-participant document atom))]
+      (if (set/subset? picked assigned) assigned picked))))
+
+(defn preview-direct-link [document {component-boxes :boxes :keys [reading conditions]} id arrow tail head
+                           & [{:keys [previous snap-angle?]}]]
   (let [partial? (not (and tail head))
-        clearance {:carried-objects (when previous (geometry/carried-condition-objects document id))}
-        link (if partial?
+        participants (into (vec (mapcat #(get previous %) m/reaction-molecule-roles)) (keep identity) [tail head])
+        boxes (geometry/with-participant-boxes document component-boxes participants)
+        clearance {:carried-objects (when previous (geometry/carried-condition-objects document id))
+                   :obstacle-boxes component-boxes}
+        link (cond
+               (and tail head (some tail head)) {:error "Choose a different participant at each arrow end"}
+               partial?
                (geometry/fit-open-reaction-arrow document boxes arrow tail head snap-angle? clearance)
+               :else
                (geometry/arrow-between document boxes tail head arrow [(:from arrow) (:to arrow)] clearance))
-        reading @reading
+        groups (select-keys boxes (remove component-boxes (map set participants)))
+        reading (suggestions/read-participant-groups @reading groups)
         roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head previous)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
                            atoms (get roles role)]
@@ -479,13 +493,16 @@
            :roles (reduce (fn [result {:keys [role entry]}] (update result role (fnil conj []) entry)) roles nearby)
            :highlights (into (vec participants) (concat separators highlights)))))
 
-(defn preview-existing-link [document {:keys [boxes] :as context} id tail head]
+(defn preview-existing-link [document {component-boxes :boxes :as context} id tail head & [destination]]
   (let [original (get-in document [:objects id])
-        step (:step (open-arrow-step document id))
+        {step :step scheme :scheme} (open-arrow-step document id)
         roles (reactions/endpoint-roles original)
-        chosen [tail head]
-        assigned (when step (geometry/end-molecules boxes step original))
+        scope (get-in document [:schemes (or destination scheme)])
+        chosen (mapv #(link-participant document % scope) [tail head])
+        existing-boxes (geometry/step-participant-boxes document step component-boxes)
+        assigned (when step (geometry/end-molecules existing-boxes step original))
         [tail head :as ends] (mapv (fn [index pick] (or pick (get assigned index))) [0 1] chosen)
+        boxes (geometry/with-participant-boxes document existing-boxes (remove nil? ends))
         new-ends (keep (fn [[role atoms]] (when (and atoms (empty? (get step role))) atoms))
                        (map vector roles chosen))]
     (cond
@@ -494,7 +511,7 @@
       (not (seq new-ends)) {:error "Choose a molecule for an unassigned end"}
       (some (fn [[role pick]] (and pick (seq (get step role)) (not ((reactions/molecule-sets step role) pick))))
             (map vector roles chosen)) {:error "That end already has an assigned molecule"}
-      (= tail head) {:error "Choose a different molecule at each arrow end"}
+      (and tail head (some tail head)) {:error "Choose a different molecule at each arrow end"}
       (some #(some % (m/step-atoms step)) (when step new-ends))
       {:error "Choose a molecule without another role in this step"}
       :else

@@ -9,11 +9,13 @@
   (concat (mapcat step m/reaction-molecule-roles)
           (keep :atoms (mapcat step m/reaction-condition-roles))))
 
-(defn linked-participant [document atom]
-  (let [[atoms other] (->> (:schemes document) vals (mapcat identity)
-                           (mapcat step-molecules) (filter #(some #{atom} %))
+(defn assigned-participant [steps atom]
+  (let [[atoms other] (->> steps (mapcat step-molecules) (filter #(some #{atom} %))
                            (map set) distinct)]
     (when-not other atoms)))
+
+(defn linked-participant [document atom]
+  (assigned-participant (mapcat val (:schemes document)) atom))
 
 (def roles
   (concat m/reaction-molecule-roles m/reaction-object-roles

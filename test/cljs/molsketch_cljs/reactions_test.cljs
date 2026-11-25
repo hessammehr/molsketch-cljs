@@ -1288,6 +1288,19 @@
     (is (= direct (read (assoc-in suggestion-document [:objects 9 :pos] [43 119]) #{2} #{3})))
     (is (= direct (read (assoc-in suggestion-document [:objects 13] {:kind :arrow :from [46 90] :to [60 90]}) #{2} #{3})))))
 
+(deftest read-a-plus-beside-a-grouped-arrow-end
+  (let [document (-> suggestion-document
+                     (update :objects dissoc 8)
+                     (assoc-in [:nodes 13] {:pos [77 90] :elem :Na :charge 1}))
+        arrow (get-in suggestion-document [:objects 8])
+        context (edit/direct-link-context document)
+        preview (edit/preview-direct-link document context 8 arrow #{2 13} #{3})]
+    (is (nil? (:error preview)))
+    (is (= {:reactants [[1] [2 13]] :products [[3]] :pluses [9]}
+           (select-keys (:roles preview) [:reactants :products :pluses])))
+    (is (= "Choose a different participant at each arrow end"
+           (:error (edit/preview-direct-link document context 8 arrow #{2 13} #{13}))))))
+
 (deftest retrosynthetic-roles-follow-the-chevron-through-linking-and-layout
   (let [document (assoc-in suggestion-document [:objects 8 :arrow-type] :retrosynthetic)
         arrow (get-in document [:objects 8])

@@ -936,6 +936,31 @@
     (is (thrown-with-msg? js/Error #"already belongs to another multi-step scheme"
                           (agent/execute started-in-route (assoc finish :scheme 21))))))
 
+(deftest linking-an-ion-inherits-the-chosen-routes-participant
+  (let [base (assoc m/blank
+                    :nodes {1 {:pos [15 65]} 2 {:pos [85 65] :elem :Na :charge 1}
+                            3 {:pos [105 65] :elem :Cl :charge -1} 4 {:pos [205 85]}
+                            5 {:pos [85 28] :elem :O} 6 {:pos [18 26]}}
+                    :objects {11 {:kind :arrow :from [32 65] :to [67 65]}
+                              12 {:kind :arrow :from [35 26] :to [67 26]}
+                              13 {:kind :arrow :from [126 68] :to [166 78]}}
+                    :schemes {21 [{:id 22 :arrows [11] :reactants [[1]] :products [[2 3]]}]
+                              23 [{:id 24 :arrows [12] :reactants [[6]] :products [[2 5]]}]})
+        context {:document base :selection #{}}
+        start {:op "link-arrow" :arrow 13 :reactant 2 :scheme 21}
+        partial (agent/execute context start)
+        finish {:op "link-arrow" :arrow 13 :product 4}
+        step #(peek (get-in % [:document :schemes 21]))
+        upper (assoc-in context [:document :objects 13 :to] [166 45])
+        other-route (agent/execute upper (assoc start :scheme 23))]
+    (is (= [[2 3]] (:reactants (step partial))))
+    (is (empty? (:products (step partial))))
+    (is (= [[2 3]] (:reactants (step (agent/execute partial finish)))))
+    (is (= [[4]] (:products (step (agent/execute partial finish)))))
+    (is (= [[2 5]] (:reactants (peek (get-in other-route [:document :schemes 23])))))
+    (is (thrown-with-msg? js/Error #"different molecule"
+                          (agent/execute partial (assoc finish :product 3))))))
+
 (deftest retargeting-a-reactant-keeps-other-maps-and-refits-its-separator
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 70]} 2 {:pos [25 70]}

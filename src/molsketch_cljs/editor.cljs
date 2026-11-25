@@ -3419,7 +3419,9 @@
                             (not mechanism-end?))
                    (let [span (cond-> arrow (and source (not product)) (assoc :to drawn-end))
                          shaped (shape-arrow-brush state span bezier?)]
-                     (reaction-edit/preview-direct-link base @reaction-context id shaped source product
+                     (reaction-edit/preview-direct-link base @reaction-context id shaped
+                                                      (reaction-edit/link-participant base source)
+                                                      (reaction-edit/link-participant base product)
                                                       {:snap-angle? (not (:align modifiers))})))))
         snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow (:zoom view) bend bezier?))

@@ -93,15 +93,27 @@
 (defn- arrow-shafts [document]
   (into {} (keep (fn [[id object]] (when-let [endpoints (shaft object)] [id endpoints]))) (:objects document)))
 
+(defn- molecule-entry [[atoms box]]
+  (positioned {:kind :molecule :atoms (vec (sort atoms))} box))
+
 (defn direct-context [document participant-boxes]
   (let [pluses (into {} (keep (fn [[id object]]
                                 (when (reactions/plus-sign? object) [id (drawing/bounds document [] [id])])))
                     (:objects document))]
     {:unit (:bond-length (drawing/style document {})) :shafts (arrow-shafts document) :plus-boxes pluses
-     :entries (into (mapv (fn [[atoms box]] (positioned {:kind :molecule :atoms (vec (sort atoms))} box))
-                         participant-boxes)
+     :entries (into (mapv molecule-entry participant-boxes)
                     (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
                     pluses)}))
+
+(defn read-participant-groups [context groups]
+  (if (and (seq groups) (seq (:plus-boxes context)))
+    (update context :entries
+            (fn [entries]
+              (into (filterv (fn [{:keys [atoms]}]
+                               (not (and (seq atoms) (some #(every? % atoms) (keys groups)))))
+                             entries)
+                    (map molecule-entry) groups)))
+    context))
 
 (defn direct-roles [{:keys [shafts entries unit plus-boxes]} id roles fitted tail head & [previous]]
   ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.

@@ -32,7 +32,7 @@
         (.set participant-box-cache document {:toolkit toolkit :boxes boxes})
         boxes))))
 
-(defn step-participant-boxes [document step boxes]
+(defn with-participant-boxes [document boxes participants]
   ;; Group bounds describe the reaction lane. Contact tests still use the
   ;; individual components so the space between disconnected fragments is open.
   (reduce (fn [boxes atoms]
@@ -40,7 +40,10 @@
               (if (or (empty? ids) (contains? boxes ids) (not-every? (:nodes document) ids))
                 boxes
                 (assoc boxes ids (drawing/bounds document ids [])))))
-          boxes (mapcat step m/reaction-molecule-roles)))
+          boxes participants))
+
+(defn step-participant-boxes [document step boxes]
+  (with-participant-boxes document boxes (mapcat #(get step %) m/reaction-molecule-roles)))
 
 (defn- padded-box [[l t r b] margin]
   (v/segment-box [[l t] [r b]] margin))

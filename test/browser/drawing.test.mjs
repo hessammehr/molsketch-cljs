@@ -40359,6 +40359,118 @@ test("follow a grouped intermediate through both reaction steps", async t => {
   assert.deepEqual(await geometry(), reopened);
 });
 
+test("draw and complete a branch from a grouped intermediate", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const arrows = layer.locator('path[fill="none"][stroke-width]');
+  const sodium = layer.locator("text").filter({ hasText: /^Na/ });
+  const reactant = canvas.locator('[data-arrow-participant="reactant"]');
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const save = (format, name = "branch-from-grouped-intermediate") => saveChainFixture(page, tools, name, format);
+  const shafts = () => arrows.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  async function open(source, bonds) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(bonds);
+  }
+  const elements = (node, tag) => Array.from(node.getElementsByTagName(tag));
+  const role = (step, name) => step.getAttribute("ReactionStep" + name);
+  const read = async () => new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  function verify(xml, complete) {
+    const [scheme, ...others] = elements(xml, "scheme");
+    assert.equal(others.length, 0, "The new branch joins the existing route");
+    const steps = elements(scheme, "step");
+    assert.equal(steps.length, 3);
+    const shared = role(steps[0], "Products");
+    const fragment = xml.getElementById(shared);
+    assert.ok(elements(fragment, "n").some(atom => atom.getAttribute("Element") === "11"));
+    assert.equal(elements(fragment, "b").length, 3, "The shared participant also contains acetate");
+    assert.ok(role(steps[1], "Reactants").split(/\s+/).includes(shared));
+    assert.equal(role(steps[2], "Reactants"), shared);
+    assert.equal(Boolean(role(steps[2], "Products")), complete);
+    assert.ok(role(steps[1], "Plusses"));
+    assert.ok(role(steps[1], "ObjectsAboveArrow"));
+  }
+
+  await open({
+    name: "grouped-intermediate-start.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/grouped-intermediate-start.cdxml", import.meta.url)),
+  }, 11);
+  const original = await shafts();
+  const end = await point([765, 650]);
+  await tool("Arrow");
+  async function draw() {
+    await page.mouse.move(...await svgGlyphPoint(sodium));
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 8 });
+    await reactant.waitFor({ state: "attached" });
+    const acetate = layer.locator("text").filter({ hasText: /^O[−-]$/ });
+    const labelX = await acetate.evaluate(node => node.getBBox().x);
+    assert.ok(Number(await reactant.getAttribute("x")) < labelX, "The preview includes acetate as well as sodium");
+  }
+  await draw();
+  await page.keyboard.down("Alt");
+  await reactant.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await reactant.waitFor({ state: "attached" });
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await arrows.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual(await shafts(), original);
+
+  await draw();
+  await screenshot(page, "grouped-intermediate-branch-preview.png");
+  await page.mouse.up();
+  await arrows.nth(2).waitFor({ state: "attached" });
+  verify(await read(), false);
+  assert.deepEqual((await shafts()).slice(0, 2), original);
+  await canvas.press("ControlOrMeta+z");
+  await arrows.nth(2).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await arrows.nth(2).waitFor({ state: "attached" });
+  const draft = await save("svg", "open-branch-from-grouped-intermediate");
+  await open(draft, 11);
+  verify(await read(), false);
+
+  const ringAt = [805, 683];
+  await tool("5-ring");
+  await click(...ringAt);
+  await countBonds(16);
+  await tool("Select");
+  await page.mouse.click(...await shaftMidpoint(arrows.nth(2)));
+  const tip = await canvas.locator('[data-arrow-handle=":to"]').evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...tip);
+  await page.mouse.down();
+  await page.mouse.move(...await point(ringAt), { steps: 8 });
+  await product.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const expected = [
+    "CC(=O)O>>CC(=O)[O-].[Na+] |f:1.2|",
+    "CC(=O)[O-].CI.[Na+]>>COC(C)=O |f:0.2|",
+    "CC(=O)[O-].[Na+]>>C1CCCC1 |f:0.1|",
+  ].join("\n");
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format), 16);
+    verify(await read(), true);
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+  await open({
+    name: "branch-from-grouped-intermediate-resaved.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/branch-from-grouped-intermediate-resaved.cdx", import.meta.url)),
+  }, 16);
+  assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  await layer.getByText("DMF", { exact: true }).waitFor();
+  await screenshot(page, "branch-from-grouped-intermediate.png");
+});
+
 test("move a grouped salt by its counterion and reopen the reaction", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

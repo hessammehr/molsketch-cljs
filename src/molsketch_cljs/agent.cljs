@@ -873,7 +873,7 @@
                          product (when-let [atom (:product command)] (m/component document (reference context :nodes atom)))
                          [tail head] (if (reactions/retrosynthetic? arrow) [product reactant] [reactant product])
                          proposal (reaction-edit/preview-existing-link document (reaction-edit/direct-link-context document)
-                                                                      id tail head)]
+                                                                      id tail head destination)]
                      (require! (nil? (:error proposal)) (:error proposal))
                      (let [{:keys [document attachment-warning error]} (reaction-edit/apply-direct-link document id proposal destination)]
                        (require! (nil? error) error)
