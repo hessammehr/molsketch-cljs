@@ -3613,7 +3613,7 @@
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
     {:target snap :direction direction}))
 
-(defn- preview-template-drag [state {:keys [base start template-side template-turn] :as gesture} point modifiers]
+(defn- preview-template-drag [state {:keys [base start template-side template-turn template-preview-key] :as gesture} point modifiers]
   (let [{:keys [target direction] :as aim} (template-aim state gesture point modifiers)
         pinned? (= aim (:aim template-side))
         state (cond-> (assoc-in state [:gesture :template-aim] aim)
@@ -3622,8 +3622,11 @@
         [placement direction] (cond
                                 (= :bonds (first target)) [state (if pinned? (:side template-side) direction)]
                                 (number? direction) [state (+ direction turn)]
-                                :else [(update-in state [:template :angle] + turn) direction])]
-    (preview-construction state #(place-armed-template placement base start target direction modifiers))))
+                                :else [(update-in state [:template :angle] + turn) direction])
+        key [(:template placement) target direction (:drawing-colour state) (select-keys modifiers [:alt :align :shift])]]
+    (if (= template-preview-key key) state
+      (preview-construction (assoc-in state [:gesture :template-preview-key] key)
+                            #(place-armed-template placement base start target direction modifiers)))))
 
 (defn- opposite-side [side]
   (if (= :left side) :right :left))
@@ -3871,10 +3874,19 @@
       (> coordinate (- extent band)) (min 1 (/ (- coordinate (- extent band)) band))
       :else 0)))
 
-(defn drag-edge-direction [{:keys [gesture view size pointer-offset touch]}]
-  (let [{:keys [pointer-id mode start last drag-pan handle grip]} gesture]
+(defn- attachment-beyond-edge? [document view size [dx dy]]
+  (let [{left :x top :y} view
+        [right bottom] (view-point view size)]
+    (some (fn [{[x y] :pos}]
+            (or (and (neg? dx) (< x left)) (and (pos? dx) (> x right))
+                (and (neg? dy) (< y top)) (and (pos? dy) (> y bottom))))
+          (vals (:nodes document)))))
+
+(defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch]}]
+  (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan]} gesture
+        attachment-drag? (#{:ring :template} mode)]
     (when (and pointer-id (not (or touch drag-pan))
-               (or (#{:move :chain :arrow :shape :box :lasso :reaction-map} mode)
+               (or (#{:move :chain :ring :template :arrow :shape :box :lasso :reaction-map} mode)
                    (and (= :arrow-handle mode) (#{:from :to} (second handle)))
                    (and (= :transform mode) (#{:scale :resize-shape} (:operation grip)))
                    (and (= :bond mode) (nil? (:painted-bonds gesture))))
@@ -3886,7 +3898,13 @@
       ;; Leave room to trace the visible canvas without moving the artwork under a selection.
       (let [margin (if (#{:box :lasso} mode) 6 edge-pan-band)
             direction (mapv #(edge-pressure %1 %2 margin) pointer-offset size)]
-        (when (not= [0 0] direction) direction)))))
+        (when (and (not= [0 0] direction)
+                   ;; Drags from an existing anchor set its angle or side. In blank
+                   ;; space, pan only to reach artwork that starts beyond the edge.
+                   (or (not attachment-drag?)
+                       (and (nil? target) (not (:alt pointer-modifiers))
+                            (or (:active? edge-pan) (attachment-beyond-edge? base view size direction)))))
+          direction)))))
 
 (defn pan-drag-at-edge [{:keys [pointer-offset pointer-modifiers view] :as state} [dx dy]]
   (let [zoom (:zoom view)
