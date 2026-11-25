@@ -1608,6 +1608,16 @@
   (check-placement-clearance before (check-mechanism-clearance before layout options)
                              options molecule-message artwork-message))
 
+(defn translation-placement [document motion options]
+  (if (and (not (:mechanism-error motion)) (not (identical? (:nodes document) (:nodes (:document motion)))))
+    (check-placement-clearance document motion options
+                               "The move would overlap another molecule"
+                               "The move would put a molecule under foreground artwork")
+    motion))
+
+(defn translate-placement [document selection offset options]
+  (apply-layout (translation-placement document (translation document selection offset options) options)))
+
 (defn- check-transform-placement [document layout options]
   (check-placement-clearance document layout options
                              "The transform would overlap another molecule"

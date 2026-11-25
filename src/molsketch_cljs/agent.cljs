@@ -912,7 +912,7 @@
                         _ (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                         _ (require! (boolean? snap?) "snap-angle must be true or false")
                         selection (cond->> selection follow? (reaction-geometry/with-conditions document))]
-                    (update context :document arrange/translate selection delta
+                    (update context :document arrange/translate-placement selection delta
                             {:allow-overlap? allow-overlap? :snap-reaction-angle? snap?}))
       "rotate" (let [selection (targets context command)
                      origin (some-> (:center command) point)

@@ -51348,6 +51348,103 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), second);
 });
 
+test("drag a shared reaction intermediate clear of molecules and foreground artwork", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = session;
+  const { caption, shafts } = await drawCaptionedRoute(session);
+  const start = [560, 300], neighbour = [560, 560];
+  const edge = [750, 596], clear = [690, 420];
+  await tool("Ring");
+  await click(...neighbour);
+  await countBonds(23);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([750, 477], [1020, 712]);
+  await tool("Select");
+  const frame = canvas.locator("[data-shape]");
+  await page.waitForFunction(() => Math.abs(document.querySelector("svg.canvas [data-shape]")
+    ?.getBoundingClientRect().width - 270) < 1);
+  const perimeter = await frame.getAttribute("d");
+  const geometry = () => paintedRingBoxes(canvas, [[0, 6], [6, 12], [12, 17], [17, 23]]);
+  const original = await geometry();
+  const shaftPaths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const originalShafts = await shaftPaths();
+  const save = (format, name = "reaction-move-clearance") => saveChainFixture(page, tools, name, format);
+  const before = await save("cdx", "before-reaction-move-clearance");
+  const identity = (await save("smiles")).buffer;
+  const molecule = canvas.locator("[data-layout-molecule-overlap]");
+  const artwork = canvas.locator("[data-layout-artwork-overlap]");
+  const status = page.getByRole("status");
+  const collision = status.getByText(/overlap another molecule.*allows overlap/);
+  const crossing = status.getByText(/under foreground artwork.*allows overlap/);
+  const move = async at => page.mouse.move(...await point(at), { steps: 4 });
+  async function begin(at) {
+    await page.mouse.move(...await point(start));
+    await page.mouse.down();
+    await move(at);
+  }
+
+  await begin(neighbour);
+  await collision.waitFor();
+  await molecule.waitFor({ state: "attached" });
+  assert.equal(await molecule.locator("[data-layout-original-position] [data-bond-highlight]").count(), 6);
+  assert.notDeepEqual((await geometry())[1], original[1]);
+  await screenshot(page, "intermediate-overlapping-molecule.png");
+  await page.mouse.up();
+  await molecule.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual(await shaftPaths(), originalShafts);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin(neighbour);
+  await collision.waitFor();
+  await page.keyboard.down("Control");
+  await collision.waitFor({ state: "detached" });
+  await molecule.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await molecule.waitFor({ state: "detached" });
+  assert.notDeepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin(edge);
+  await crossing.waitFor();
+  await artwork.waitFor({ state: "attached" });
+  assert.equal(await frame.getAttribute("d"), perimeter);
+  await screenshot(page, "intermediate-overlapping-frame.png");
+  await move(clear);
+  await artwork.waitFor({ state: "detached" });
+  await crossing.waitFor({ state: "detached" });
+  const preview = await geometry();
+  const refitted = await shaftPaths();
+  for (const i of [0, 2, 3]) assert.deepEqual(preview[i], original[i]);
+  assert.notDeepEqual(preview[1], original[1]);
+  for (let i = 0; i < 2; i++) assert.notEqual(refitted[i], originalShafts[i]);
+  await page.mouse.up();
+  assert.deepEqual(await geometry(), preview);
+  assert.deepEqual(await shaftPaths(), refitted);
+  const after = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(23);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+  await screenshot(page, "intermediate-clear-of-frame.png");
+});
+
 test("recover from overlaps while rotating and scaling a reaction with its grips", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, drag, point, countBonds } = session;

@@ -1337,7 +1337,7 @@
 (defn- layout-overlap-overlay [base proposal {:keys [molecule-overlap artwork-overlap]} zoom]
   (when (or molecule-overlap artwork-overlap)
     (let [moved (into #{} cat (concat (:moved molecule-overlap) (:moved artwork-overlap)))
-          source (m/molecular-items base moved)
+          source (m/molecular-items base (into #{} (filter (:nodes base)) moved))
           boxes (distinct (map #(drawing/bounds proposal % [])
                                (concat (:molecules molecule-overlap) (:molecules artwork-overlap))))]
       [:g {:pointer-events "none" :aria-hidden true
@@ -1355,7 +1355,7 @@
                             :nodes (drawing/atom-label base id))]
               :when shape]
           (with-meta shape {:key item}))
-        (for [id (:moved-objects artwork-overlap)]
+        (for [id (:moved-objects artwork-overlap) :when (contains? (:objects base) id)]
           ^{:key id}
           [:g {:stroke "#367d80" :stroke-width (/ 1.5 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}
            (text-highlight (picking/object-box base id) zoom id "#367d80")])]])))
@@ -5278,7 +5278,9 @@
                (drawing/structure posed nil (str id-prefix "-placement"))]))
           (when-let [{:keys [base arrow-artwork] :as transform}
                      (cond exact-transform? (:transform-edit state)
-                           (= :transform (get-in state [:gesture :mode])) (:gesture state))]
+                           (= :transform (get-in state [:gesture :mode])) (:gesture state)
+                           :else (when-let [placement (get-in state [:gesture :placement])]
+                                   (assoc placement :base (get-in state [:gesture :base]))))]
             [:<> [layout-overlap-overlay base document transform zoom]
              (when (seq arrow-artwork)
                [obstruction-overlay document {:objects arrow-artwork} nil :data-reaction-arrow-artwork zoom])])

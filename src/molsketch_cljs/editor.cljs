@@ -2753,6 +2753,10 @@
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta (v/translate start delta)))
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
+        placement (when (and (not (or drop separator join terminal)) (> (* zoom (v/len delta)) 3))
+                    (let [options (cond-> translation-options (and free? atom-drag) (assoc :allow-overlap? true))]
+                      (select-keys (arrange/translation-placement working motion options)
+                                   [:molecule-overlap :artwork-overlap :overlap-error])))
         spacing (or (:reaction-spacing-message join) (reaction-spacing-message motion))
         mechanism-issue (or (:mechanism-error join) (:mechanism-error motion))
         mechanism-error (some-> mechanism-issue .-message)
@@ -2762,7 +2766,8 @@
                     (let [clearance @(:clearance terminal)]
                       (clearance (:document motion))))
         clearance-error (or mechanism-error (:error separator) (branch-clearance-note "Bond" obstacles))]
-    (update state :gesture assoc :branch-preview nil :on-pivot? false :guides (:guides guided) :spacing (:spacing guided) :join-preview join
+    (update state :gesture assoc :branch-preview nil :on-pivot? false :guides (:guides guided) :spacing (:spacing guided)
+            :join-preview join :placement (not-empty placement)
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
             :reaction-arrow-obstacles (:arrow-artwork motion)
@@ -2772,6 +2777,8 @@
             :drag-hint (or (when-let [error (:error separator)] (str error " · Shift moves just the sign"))
                            (when arrow-obstacles (str mechanism-error " · ⌘/Ctrl allows overlap"))
                            clearance-error
+                           (when-let [error (:overlap-error placement)]
+                             (str (.-message error) " · ⌘/Ctrl allows overlap"))
                            (when spacing
                              (if (:angle-snap? motion) (str spacing " · ⌘/Ctrl frees the arrow angle") spacing))
                            (cond copy "Duplicating artwork · Release Alt to move the original"
@@ -2813,7 +2820,7 @@
         (when (some? angle)
           (branch-motion base draft (if shift (* 30 (js/Math.round (/ angle 30))) angle) align))
         clearance-note (branch-clearance-note "Branch" obstacles)]
-    (update state :gesture assoc :on-pivot? (nil? angle)
+    (update state :gesture assoc :on-pivot? (nil? angle) :placement nil
             :guides nil :spacing nil :join-preview nil :selection-preview nil :plus-obstacles nil
             :preview preview :clearance-error clearance-note
             :branch-preview (or motion {:side branch-side :angle 0 :preview base})
@@ -4133,12 +4140,13 @@
                           (change-reaction state reaction-edit/apply-map map-preview)
                           (change-reaction state reaction-edit/pick [:nodes map-atom]))
                         state))
-      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error
+      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error placement
                           on-pivot? reaction-spacing-message]} (:gesture state)
-                  {:keys [target error selection kind]} join-preview]
+                  {:keys [target error selection kind]} join-preview
+                  error (or clearance-error error (some-> (:overlap-error placement) .-message))]
               (cond
                 (and moved? on-pivot?) (cancel state)
-                (and moved? (or clearance-error error)) (assoc (cancel state) :message (or clearance-error error))
+                (and moved? error) (assoc (cancel state) :message error)
                 (and moved? target) (-> state (record-document doc reaction-spacing-message)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
