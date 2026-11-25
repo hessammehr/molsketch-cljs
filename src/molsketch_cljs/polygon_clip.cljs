@@ -33,6 +33,11 @@
 (defn intersection [subject clip rule]
   (combine (.. clipper -ClipType -ctIntersection) subject clip rule))
 
+(defn union [contours]
+  (let [paths (into-array (map integer-path contours))]
+    (mapv #(mapv point (array-seq %))
+          (array-seq (combine (.. clipper -ClipType -ctUnion) paths nil nil)))))
+
 (defn covered-by-lasso? [contours lasso]
   (empty? (combine (.. clipper -ClipType -ctDifference)
                    (into-array (map integer-path contours)) #js [(integer-path lasso)] nil "evenodd")))

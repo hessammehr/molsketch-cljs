@@ -24121,57 +24121,46 @@ test("render continuous solid and hashed stereobond junctions at different scale
     const joins = canvas.locator("[data-stereo-junction]");
     await joins.first().waitFor();
     const svg = await saveChainFixture(page, tools, `${name}-joined`, "svg");
-    const measurements = await page.evaluate(async source => {
-      const parse = () => new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
-      const actual = parse();
-      const separated = parse();
-      const joins = [...separated.querySelectorAll("path[data-stereo-junction]")];
-      let count = 0;
-      for (const join of joins) {
-        const contours = join.getAttribute("d").match(/M[^Z]+Z/g);
-        count += contours.length;
-        for (const contour of contours) {
-          const stroke = join.cloneNode(false);
-          stroke.setAttribute("d", contour);
-          join.before(stroke);
-        }
-        join.remove();
-      }
+    const source = svg.buffer.toString();
+    const xml = new DOMParser().parseFromString(source, "image/svg+xml");
+    const outlines = Array.from(xml.getElementsByTagName("path"))
+      .filter(path => path.hasAttribute("data-stereo-junction"))
+      .map(path => path.getAttribute("d").match(/M[^Z]+Z/g).length);
+    // The fused ring retains its hole. The other joined strokes each have one perimeter.
+    assert.deepEqual(outlines, {
+      androstane: [2], "glucose-chair-projection": [1], "stereo-controls": Array(8).fill(1),
+    }[name], name);
 
-      async function raster(root, width, offset) {
-        const [, , w, h] = root.getAttribute("viewBox").split(/\s+/).map(Number);
-        const surface = document.createElement("canvas");
-        surface.width = width + 1;
-        surface.height = Math.ceil(width * h / w) + 1;
-        root.setAttribute("width", width);
-        root.setAttribute("height", width * h / w);
-        const image = new Image();
-        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
-        await image.decode();
-        const ctx = surface.getContext("2d");
-        ctx.fillStyle = "white";
-        ctx.fillRect(0, 0, surface.width, surface.height);
-        ctx.drawImage(image, offset, offset);
-        return ctx.getImageData(0, 0, surface.width, surface.height).data;
-      }
-
-      const results = [];
-      for (const [width, offset] of [[420, 0], [421, 0.35], [900, 0], [902, 0.5]]) {
-        const [expected, split] = await Promise.all([actual, separated].map(root => raster(root, width, offset)));
-        let pale = 0, outside = 0;
-        for (let i = 0; i < expected.length; i += 4) {
-          if (expected[i] === 0) pale = Math.max(pale, split[i]);
-          if (expected[i] === 255) outside = Math.max(outside, 255 - split[i]);
+    if (name === "stereo-controls") {
+      const probes = [[75, 90], [309.3984375, 170], [295, 250], [296.3, 250], [75, 330], [76.3, 330]];
+      const results = await page.evaluate(async ({ source, probes }) => {
+        const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+        const [left, top, width, height] = root.getAttribute("viewBox").split(/\s+/).map(Number);
+        const results = [];
+        for (const [scale, offset] of [[4, 0], [4.1, 0.35], [6, 0.5]]) {
+          const surface = document.createElement("canvas");
+          surface.width = Math.ceil(width * scale) + 1;
+          surface.height = Math.ceil(height * scale) + 1;
+          root.setAttribute("width", width * scale);
+          root.setAttribute("height", height * scale);
+          const image = new Image();
+          image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+          await image.decode();
+          const ctx = surface.getContext("2d");
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, surface.width, surface.height);
+          ctx.drawImage(image, offset, offset);
+          const pixels = probes.map(([x, y]) => ctx.getImageData(
+            Math.floor((x - left) * scale + offset), Math.floor((y - top) * scale + offset), 1, 1,
+          ).data[0]);
+          results.push(pixels);
         }
-        results.push({ width, offset, pale, outside });
+        return results;
+      }, { source, probes });
+      for (const [tip, shoulder, narrowHash, narrowGap, wideHash, wideGap] of results) {
+        assert.ok(Math.max(tip, shoulder, narrowHash, wideHash) < 50, JSON.stringify(results));
+        assert.ok(Math.min(narrowGap, wideGap) > 248, JSON.stringify(results));
       }
-      return { count, results };
-    }, svg.buffer.toString());
-    assert.ok(measurements.count > 4, `${name} has connected wedge or hash junctions in its exported artwork`);
-    for (const result of measurements.results) {
-      assert.ok(result.pale > 20, JSON.stringify({ name, ...result }));
-      // Canvas can quantize the edge differently across separate paths.
-      assert.ok(result.outside <= 12, JSON.stringify({ name, ...result }));
     }
     await open(svg, bonds);
     await joins.first().waitFor();

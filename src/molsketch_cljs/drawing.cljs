@@ -13,6 +13,7 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.embedded-artwork :as artwork]
@@ -853,9 +854,11 @@
 (defn- opaque-bond-colour? [colour]
   (and (string? colour) (re-matches #"(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$" colour)))
 
+(defn- positive-outline [outline]
+  (if (neg? (aromatic/signed-area-twice outline)) (rseq outline) outline))
+
 (defn- outline-path [outline]
-  (let [outline (if (neg? (aromatic/signed-area-twice outline)) (rseq outline) outline)]
-    (str "M" (str/replace (points outline) " " " L") " Z")))
+  (str "M" (str/replace (points outline) " " " L") " Z"))
 
 (defn- seam-edge [outline inner]
   ;; Stay just inside the silhouette so the underlay does not darken its edge.
@@ -890,7 +893,7 @@
       (with-meta
         [:g {:data-stereo-junction true}
          (for [[color seams] (sort-by key (group-by first patches))]
-           (let [paths (map (comp outline-path second) seams)]
+           (let [paths (map (comp outline-path positive-outline second) seams)]
              ^{:key color} [:path {:fill color :d (str/join " " paths)}]))]
         {::seam-points (into [] (mapcat second) patches)}))))
 
@@ -1463,8 +1466,8 @@
   (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
 
 (defn- merge-junction-ink [document bonds parents preview]
-  ;; Paint shared edges as a continuous fill. Keep the per-bond geometry in
-  ;; bond-layout for hit testing and apply crossing cuts before joining the ink.
+  ;; Remove interior edges from the painted outline. Use the individual
+  ;; strokes for picking and join them only after cutting crossing gaps.
   (let [pieces (for [[id shape] bonds
                      [index [_ {:keys [fill points]} :as primitive]] (map-indexed vector (bond-primitives shape))
                      :let [ends (::junction-ends (meta primitive))]
@@ -1486,7 +1489,8 @@
         removed (reduce (fn [by-id {:keys [bond index]}] (update by-id bond (fnil conj #{}) index))
                         {} (mapcat val patches))
         paths (reduce-kv (fn [by-id [_ fill] parts]
-                           (let [data (str/join " " (map (comp outline-path crossings/coordinates :points) parts))]
+                           (let [strokes (map (comp positive-outline crossings/coordinates :points) parts)
+                                 data (str/join " " (map outline-path (polygon/union strokes)))]
                              (assoc by-id (:bond (first parts))
                                     (with-meta [:path {:fill fill :d data
                                                        :data-stereo-junction (str/join " " (map :bond parts))}]

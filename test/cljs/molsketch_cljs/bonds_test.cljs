@@ -1121,7 +1121,7 @@
       (is (= #{[7 10]} (into #{} (map (juxt :under :over)) (drawing/bond-crossings document))))
       (is (= 8 (count (hash-bars document))))
       (is (nil? (selection/bond-at document [31.35 33.08] 0.01))))
-    (is (= [3] (counts distant)) "Merge the two single strokes, including the two pieces of the crossed stroke")
+    (is (= [2] (counts distant)) "The adjacent strokes share an outline and the distant cut leaves a separate piece")
     (is (= [2] (counts near)) "Keep the near crossing open")
     (let [joint (first (joins near))]
       (is (not= (:d (first (joins distant))) (:d joint))))))
