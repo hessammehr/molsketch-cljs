@@ -3778,8 +3778,8 @@
 
 (def ^:private edge-pan-band 22)
 
-(defn- edge-pressure [coordinate extent]
-  (let [band (min edge-pan-band (/ extent 4))]
+(defn- edge-pressure [coordinate extent margin]
+  (let [band (min margin (/ extent 4))]
     (cond
       (< coordinate band) (- (min 1 (/ (- band coordinate) band)))
       (> coordinate (- extent band)) (min 1 (/ (- coordinate (- extent band)) band))
@@ -3797,7 +3797,9 @@
                (every? (fn [[point extent]]
                          (and (pos? extent) (<= (- edge-pan-band) point (+ extent edge-pan-band))))
                        (map vector pointer-offset size)))
-      (let [direction (mapv edge-pressure pointer-offset size)]
+      ;; Leave room to trace the visible canvas without moving the artwork under a selection.
+      (let [margin (if (#{:box :lasso} mode) 6 edge-pan-band)
+            direction (mapv #(edge-pressure %1 %2 margin) pointer-offset size)]
         (when (not= [0 0] direction) direction)))))
 
 (defn pan-drag-at-edge [{:keys [pointer-offset pointer-modifiers view] :as state} [dx dy]]

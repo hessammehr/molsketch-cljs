@@ -30,6 +30,7 @@
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.raster-artwork :as raster-artwork]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.search-panel :as search-panel]
             [molsketch-cljs.sdf-editor :as sdf-editor]
             [molsketch-cljs.shapes :as shapes]
@@ -1394,6 +1395,24 @@
      [tag (assoc attrs :stroke colour :stroke-width 1 :stroke-dasharray "4 4"
                       :fill colour :fill-opacity 0.06)]]))
 
+(defn- selected-group-outlines [document roots]
+  [:<>
+   (for [[kind id :as item] roots :when (= :groups kind)
+         :let [members (set (groups/leaves (:groups document) item))
+               [l t r b] (arrange/bounds document members) padding 3]]
+     ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
+                                       :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])])
+
+(defn- selected-item-outlines [document roots hover zoom painted? import-target _ink-revision]
+  ;; The trace can move without changing which artwork it encloses.
+  [:<>
+   (for [[kind id :as item] (conj roots hover) :when kind
+         :let [shape (item-highlight document item zoom false painted?)] :when shape]
+     (with-meta (if (= item import-target)
+                  [:g {:data-import-join-preview (name kind) :aria-hidden true} shape]
+                  shape)
+       {:key (str (name kind) id)}))])
+
 (defn overlay [document state fill-target]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -1547,11 +1566,7 @@
    (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
                        (get-in state [:ring-interior-hover :points]))]
      [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-ring-interior-hover true}])
-   (for [[kind id :as item] roots :when (= :groups kind)
-         :let [members (set (groups/leaves (:groups document) item))
-               [l t r b] (arrange/bounds document members) padding 3]]
-     ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
-                                       :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])
+   [selected-group-outlines document roots]
    (when-let [[kind id] menu-target]
      (let [object (get-in document [:objects id])]
        [:g {:data-menu-target (name kind) :data-menu-item id :aria-hidden true}
@@ -1563,13 +1578,11 @@
    (if erase?
      (when-let [shape (item-highlight document hover zoom true)]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
-     (for [[kind id :as item] (when-not editing? (conj roots hover)) :when kind
-           :let [shape (item-highlight document item zoom false selecting-area?)] :when shape
-           :let [shape (if (and drop-join? (= item (get-in state [:template-preview :target]))
-                                (get-in state [:template-preview :document]))
-                         [:g {:data-import-join-preview (name kind) :aria-hidden true} shape]
-                         shape)]]
-       (with-meta shape {:key (str (name kind) id)})))
+     (when-not editing?
+       [selected-item-outlines document roots hover zoom selecting-area?
+        (when (and drop-join? (get-in state [:template-preview :document]))
+          (get-in state [:template-preview :target]))
+        (when selecting-area? (raster-ink/revision))]))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]

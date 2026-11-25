@@ -12522,7 +12522,12 @@ test("pan at the canvas edge while dragging a linked intermediate", async t => {
   assert.deepEqual(await view(), cancelled);
 
   // Refit after cancelling so the next drag starts from the same visible bond.
-  await canvas.press("f");
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Fit drawing", exact: true }).click();
+  await page.waitForFunction(([a, e, f]) => {
+    const matrix = document.querySelector("[data-canvas-layer]").getScreenCTM();
+    return matrix.a !== a || matrix.e !== e || matrix.f !== f;
+  }, cancelled);
   const unpanned = await view();
   const origin = await begin();
   await panning.waitFor();
@@ -17719,6 +17724,88 @@ test("drag a terminal ethyl with Chain using the same junction as Bond", async t
   await screenshot(page, "terminal-ethyl-chain.png");
 });
 
+test("lasso and box a two-step drawing near the edge without moving the canvas", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 1000, height: 550 } });
+  const status = page.getByRole("status");
+  const panning = status.getByText("Panning at canvas edge", { exact: true });
+  const save = (format, selected = false) => saveChainFixture(page, tools, "edge-selected-fused-route", format, selected);
+  const frame = canvas.locator("[data-transform-frame]");
+
+  await tool("Benzene");
+  for (const x of [135, 490, 845]) await click(x, 220);
+  await countBonds(18);
+  await tool("5-ring");
+  await drag([481, 189], [481, 154]);
+  await countBonds(22);
+  await tool("Ring fill");
+  await fillColour(tools, "#E7EEE1");
+  await click(490, 220);
+  await canvas.locator("[data-ring-fill]").waitFor();
+  await tool("Arrow");
+  await drag([135, 220], [490, 220]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([490, 220], [845, 220]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  await click(700, 100);
+  const artwork = await lineGeometry(canvas);
+  const camera = await canvasMatrix(canvas);
+  const { width, height } = await canvas.boundingBox();
+  const edges = [[12, 12], [width - 12, 12], [width - 12, height - 12], [12, height - 12]];
+  const start = await point(edges[0]);
+  const exports = [];
+  for (const mode of ["Lasso", "Select"]) {
+    await tool(mode);
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    const path = mode === "Lasso" ? [...edges.slice(1), edges[0]] : [edges[2]];
+    for (const corner of path) await page.mouse.move(...await point(corner), { steps: 12 });
+    // The selection reaches beyond the previous 22 px panning margin.
+    await page.waitForTimeout(220);
+    assert.deepEqual(await canvasMatrix(canvas), camera);
+    await page.mouse.up();
+    await frame.waitFor();
+    assert.equal(await panning.count(), 0);
+    assert.deepEqual(await lineGeometry(canvas), artwork);
+    exports.push(await save("cdxml", true));
+    if (mode === "Select") {
+      for (const format of ["cdx", "svg"]) exports.push(await save(format, true));
+    }
+    await canvas.press("Escape");
+  }
+  assert.deepEqual(exports[1].buffer, exports[0].buffer);
+  const xml = new DOMParser().parseFromString(exports[0].buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("b").length, 22);
+  assert.equal(xml.getElementsByTagName("step").length, 2);
+
+  await tool("Lasso");
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...await point([width - 3, height - 3]), { steps: 5 });
+  await panning.waitFor();
+  assert.notDeepEqual(await canvasMatrix(canvas), camera);
+  await page.mouse.move(...await point([width - 12, height - 12]));
+  await panning.waitFor({ state: "detached" });
+  const shifted = await canvasMatrix(canvas);
+  await page.waitForTimeout(220);
+  assert.deepEqual(await canvasMatrix(canvas), shifted);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), artwork);
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const saved of exports.slice(1)) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText("Opened " + saved.name, { exact: false }).waitFor();
+    await countBonds(22);
+    assert.equal(await canvas.locator("[data-ring-fill]").count(), 1);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split("\n"),
+      ["c1ccccc1>>c1ccc2c(c1)CCC2", "c1ccc2c(c1)CCC2>>c1ccccc1"]);
+  }
+  await screenshot(page, "edge-selected-fused-route.png");
+});
+
 test("keep the lasso preview and its selection in sync when a trace doubles back", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
@@ -17804,6 +17891,12 @@ test("lasso the painted frame of a shape without filling its transparent centre"
     const { x, y, width, height } = path.getBBox();
     return [x, y, width, height];
   });
+  await page.waitForFunction(() => {
+    const shape = document.querySelector("svg.canvas [data-shape]");
+    if (!shape) return false;
+    const { width, height } = shape.getBoundingClientRect();
+    return Math.abs(width - 238) < 0.5 && Math.abs(height - 230) < 0.5;
+  });
   const original = await box();
   await tool("Lasso");
   const outer = [[55, 170], [370, 170], [370, 490], [55, 490], [55, 170]];
@@ -17834,7 +17927,7 @@ test("lasso the painted frame of a shape without filling its transparent centre"
   }
   await tool("Select");
   await shapeStyle("Use bold outline");
-  assert.ok(Number(await shape.getAttribute("stroke-width")) > 1);
+  await page.waitForFunction(() => Number(document.querySelector("svg.canvas [data-shape]")?.getAttribute("stroke-width")) > 1);
   await click(1080, 620);
   await tool("Lasso");
   await trace([[89, 170], ...outer.slice(1, 3), [89, 490], [89, 170]]);
@@ -17844,6 +17937,7 @@ test("lasso the painted frame of a shape without filling its transparent centre"
 
   await tool("Select");
   await shapeStyle("Fill shape");
+  await shape.and(canvas.locator('[fill="#3B7E88" i]')).waitFor();
   await click(1080, 620);
   await tool("Lasso");
   await trace(withHole);
@@ -17857,10 +17951,16 @@ test("lasso the painted frame of a shape without filling its transparent centre"
   assert.equal(await highlight.count(), 0);
 
   await trace(outer);
-  await page.mouse.up();
   await highlight.waitFor();
+  await page.mouse.up();
+  await canvas.locator("[data-transform-frame]").waitFor();
   await tool("Select");
+  const [scale] = await canvasMatrix(canvas);
   await drag([208, 330], [294, 309]);
+  await page.waitForFunction(([x, y]) => {
+    const shape = document.querySelector("svg.canvas [data-shape]")?.getBBox();
+    return shape && Math.hypot(shape.x - x, shape.y - y) < 0.001;
+  }, [original[0] + 86 / scale, original[1] - 21 / scale]);
   const moved = await box();
   assert.notEqual(moved[0], original[0]);
   await canvas.press("ControlOrMeta+z");
