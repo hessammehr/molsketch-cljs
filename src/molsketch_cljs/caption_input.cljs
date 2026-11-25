@@ -160,11 +160,19 @@
     (react/useLayoutEffect
      (fn []
        (let [input @element
+             document (.-ownerDocument input)
              capture #(when-not (.-current composing)
-                        (set! (.-current before) (selection input)))]
+                        (set! (.-current before) (selection input)))
+             report-selection #(when (and (identical? input (.-activeElement document))
+                                          (not (.-current composing)))
+                                  (when-let [range (selection input)] (on-selection range)))]
          (.focus input #js {:preventScroll true})
          (.addEventListener input "beforeinput" capture)
-         #(.removeEventListener input "beforeinput" capture)))
+         ;; React 18's onSelect skips contentEditable="plaintext-only".
+         (.addEventListener document "selectionchange" report-selection)
+         (fn []
+           (.removeEventListener input "beforeinput" capture)
+           (.removeEventListener document "selectionchange" report-selection))))
      #js [element])
     (react/useLayoutEffect
      (fn []
@@ -184,8 +192,6 @@
      #js {:className "inline-entry caption-input" :ref ref! :role "textbox" :aria-multiline true
           :aria-label (.-label props) :style (.-entryStyle props)
           :contentEditable "plaintext-only" :spellCheck false :autoCapitalize "off"
-          :onSelect #(when-not (.-current composing)
-                       (when-let [range (selection (.-currentTarget %))] (on-selection range)))
           :onPointerDown on-navigate
           :onCompositionStart (fn [event]
                                 ;; The IME updates its own range as it replaces provisional text.

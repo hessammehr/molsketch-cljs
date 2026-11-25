@@ -49,6 +49,7 @@
 (defn measure-run [style run]
   (let [{:keys [metrics]} (font style run)
         size (run-size style run) scale (/ size (:units metrics))
+        [underline-top underline-thickness] (:underline metrics)
         characters (map #(.codePointAt % 0) (array-seq (js/Array.from (:text run))))]
     (loop [characters characters previous nil x 0 box nil glyphs []]
       (if-let [character (first characters)]
@@ -59,7 +60,11 @@
                      [(* scale (+ x right)) (* scale (- bottom))]])]
           (recur (rest characters) character (+ x advance) (union-box box ink)
                  (conj glyphs {:character character :x (* scale x)})))
-        {:width (* scale x) :box box :glyphs glyphs}))))
+        (let [width (* scale x)
+              underline (when (and (pos? (bit-and (:face run 0) 4)) (pos? width))
+                          [[0 (* (- underline-top) scale)] [width (* (- underline-thickness underline-top) scale)]])]
+          (cond-> {:width width :box box :glyphs glyphs}
+            underline (assoc :underline-box underline :box (union-box box underline))))))))
 
 (defn cap-height [style run]
   (- (get-in (measure-run style (assoc run :text "H" :face (bit-and (:face run 0) 31))) [:box 0 1])))

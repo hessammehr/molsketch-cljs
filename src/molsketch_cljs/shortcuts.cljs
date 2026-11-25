@@ -65,6 +65,7 @@
     [["Edit text at the pointer" "T"]
      ["Place a caption at an atom with Text" "Alt + click"]
      ["Bold / italic in a caption" "⌘/Ctrl + B / ⌘/Ctrl + I"]
+     ["Underline caption text" "⌘/Ctrl + U"]
      ["Subscript" "⌘/Ctrl + ="]
      ["Superscript" "⌘/Ctrl + Shift + ="]
      ["Apply caption" "⌘/Ctrl + Enter"]

@@ -4662,15 +4662,15 @@
         (preview-caption runs (get-in state [:text-edit :anchor])))))
 
 (defn change-caption-text [state value & [edit]]
-  (if-let [{:keys [runs initial-runs formula? typing-face]} (:text-edit state)]
+  (if-let [{:keys [runs initial-runs formula? typing-style]} (:text-edit state)]
     (let [runs (if-let [style (when (empty? runs) (first initial-runs))]
                  [(assoc style :text "")] runs)]
-      (change-caption-runs state (captions/change-text runs value typing-face edit) formula? edit))
+      (change-caption-runs state (captions/change-text runs value typing-style edit) formula? edit))
     state))
 
 (defn- apply-caption-runs [state runs before after]
   (-> state
-      (update :text-edit dissoc :typing-face)
+      (update :text-edit dissoc :typing-style)
       (change-caption-runs runs (get-in state [:text-edit :formula?]) {:before before :after after})
       (assoc-in [:text-edit :restore-range] {:range after})))
 
@@ -4751,21 +4751,27 @@
                :message (if copy? "Text copied between captions" "Text moved between captions")))))
 
 (defn reset-caption-typing [state]
-  (update state :text-edit dissoc :typing-face))
+  (update state :text-edit dissoc :typing-style))
 
 (defn change-caption-range [state range]
   (cond-> (assoc-in state [:text-edit :range] range)
-    (not= (first range) (second range)) (update :text-edit dissoc :typing-face)))
+    (not= (first range) (second range)) (update :text-edit dissoc :typing-style)))
 
-(defn format-caption [state start end face]
-  (let [{:keys [runs formula? typing-face]} (:text-edit state)]
+(defn format-caption [state [anchor focus :as range] face]
+  (let [{:keys [runs typing-style]} (:text-edit state)
+        start (min anchor focus) end (max anchor focus)]
     (if (= start end)
       (let [script? (= (captions/face-mask face) 96)
             typing-runs (if script? runs (formula-text/clear-automatic runs))
-            bits (captions/toggled-face (:face typing-face (captions/face-at typing-runs start end)) face)]
-        (assoc-in state [:text-edit :typing-face]
-                  (cond-> (assoc typing-face :face bits) script? (assoc :manual-script? true))))
-      (change-caption-runs state (captions/toggle-face runs start end face true) formula?))))
+            bits (captions/toggled-face (:face typing-style (captions/face-at typing-runs start end)) face)]
+        (update state :text-edit assoc :range range :typing-style
+                (cond-> (assoc typing-style :face bits) script? (assoc :manual-script? true))))
+      (apply-caption-runs state (captions/toggle-face runs start end face true) range range))))
+
+(defn style-caption [state [anchor focus :as range] properties]
+  (if (= anchor focus)
+    (update state :text-edit #(-> % (assoc :range range) (update :typing-style merge properties)))
+    (apply-caption-runs state (captions/style-range (get-in state [:text-edit :runs]) range properties) range range)))
 
 (defn toggle-caption-formulas [state]
   (let [{:keys [runs formula?]} (:text-edit state)]
@@ -4779,7 +4785,7 @@
     (if (identical? history previous) state
       (-> state
           (update :text-edit #(-> % (assoc :text-history history :formula? formula?
-                                           :range range :restore-range snapshot) (dissoc :typing-face)))
+                                           :range range :restore-range snapshot) (dissoc :typing-style)))
           (preview-caption runs anchor)))))
 
 (defn interpretable-caption [{:keys [base id condition-caption? positioned runs error]}]

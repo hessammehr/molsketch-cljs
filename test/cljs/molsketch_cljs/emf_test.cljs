@@ -35,6 +35,24 @@
     (apply str (for [i (range count)]
                  (js/String.fromCharCode (.getUint16 view (+ offset (* i 2)) true))))))
 
+(deftest an-underlined-caption-keeps-live-text-and-a-vector-underline
+  (let [caption {:kind :text :pos [20 30] :text "Heat"
+                 :runs [{:text "Heat" :font "Times New Roman" :size 10 :color "#407d88" :face 4}]}
+        {:keys [bytes warnings]} (emf/export (assoc m/blank :objects {1 caption}))
+        packets (records bytes)
+        find-record (fn [kind] (second (first (filter #(= (emf/record-types kind) (first %)) packets))))
+        label (find-record :text)
+        [_ baseline] (map #(.getInt32 label % true) [36 40])
+        y-offsets (into #{} (keep (fn [[tag view]]
+                                   (when (#{27 54} tag) (- (.getInt32 view 12 true) baseline)))) packets)]
+    (is (empty? warnings))
+    (is (= "Heat" (record-text label)))
+    (is (zero? (.getUint8 (find-record :font) 33)))
+    (is (= (emf/color-ref "#407d88") (.getUint32 (find-record :brush) 16 true)))
+    ;; This face uses a top 223 units below the baseline and a 100-unit stroke at 2048 units/em.
+    (is (= #{54 79} y-offsets))
+    (is (some? (find-record :fill-path)))))
+
 (deftest clipped-labels-become-vector-ink-with-their-enclosing-regions
   (let [fixture (fs/readFileSync "test/fixtures/transfer/clipped-text-artwork.svg" "utf8")
         {:keys [bytes warnings]} (emf/export (svg/read fixture))

@@ -4,7 +4,8 @@
             [molsketch-cljs.formats.emf-bitmap :as bitmap]
             [molsketch-cljs.formats.emf-clip :as clipping]
             [molsketch-cljs.formats.emf-svg :as embedded-svg]
-            [molsketch-cljs.raster-artwork :as raster]))
+            [molsketch-cljs.raster-artwork :as raster]
+            [molsketch-cljs.util :as v]))
 
 (goog-define BROWSER_ONLY false)
 
@@ -109,25 +110,24 @@
           (map #(record :line-to (project %)) (rest points))
           (when closed? [(record :close-figure [])])))
 
-(defn font-record [size family bold? italic? underline?]
+(defn font-record [size family bold? italic?]
   (let [[bytes view] (packet :font 104)]
     (dwords! view 8 [3 (- (units size)) 0 0 0 (if bold? 700 400)])
     (.setUint8 view 32 (if italic? 1 0))
-    (.setUint8 view 33 (if underline? 1 0))
     (.setUint8 view 35 1) ; DEFAULT_CHARSET
     (utf16! view 40 (subs family 0 (min 31 (count family))))
     bytes))
 
-(defn- text-advances [style text]
-  (let [{:keys [width glyphs]} (embedded-svg/measure-text style text)]
-    (mapcat (fn [[a b]]
-              (let [advance (- (units (:x b)) (units (:x a)))]
-                (if (> (:character a) 0xffff) [0 advance] [advance])))
-            (partition 2 1 (conj glyphs {:x width})))))
+(defn- text-advances [{:keys [width glyphs]}]
+  (mapcat (fn [[a b]]
+            (let [advance (- (units (:x b)) (units (:x a)))]
+              (if (> (:character a) 0xffff) [0 advance] [advance])))
+          (partition 2 1 (conj glyphs {:x width}))))
 
-(defn text-records [{:keys [project bounds transformed?]}
-                   {:keys [x y fill font-size text-decoration] :as style} text]
+(defn text-records [{:keys [project bounds transformed?] :as frame}
+                   {:keys [x y fill font-size] :as style} text]
   (let [{:keys [family bold? italic?]} (embedded-svg/font-settings style)
+        {:keys [underline-box] :as measurement} (embedded-svg/measure-text style text)
         length (count text)
         dx-offset (+ 76 (* 4 (quot (inc length) 2)))
         [bytes view] (packet :text (+ dx-offset (* length 4)))]
@@ -135,10 +135,15 @@
     (dwords! view 8 (concat bounds [(if transformed? 2 1) 0x3f800000 0x3f800000] (project [x y])
                             [length 76 0 0 0 -1 -1 dx-offset]))
     (utf16! view 76 text)
-    (dwords! view dx-offset (text-advances style text))
-    [(font-record font-size family bold? italic? (= text-decoration "underline"))
-     (select-object 3) (record :text-color [(color-ref fill)]) bytes
-     (select-object system-font) (record :delete-object [3])]))
+    (dwords! view dx-offset (text-advances measurement))
+    (concat [(font-record font-size family bold? italic?)
+             (select-object 3) (record :text-color [(color-ref fill)]) bytes
+             (select-object system-font) (record :delete-object [3])]
+            ;; Some readers implement live text without its font decoration flag.
+            (when underline-box
+              (let [corners (v/box-corners (into (first underline-box) (second underline-box)))]
+                (artwork-path frame {:fill fill}
+                              (polyline-records project (map #(v/translate [x y] %) corners) true)))))))
 
 (defn- transform-record [{:keys [origin]} matrix]
   (let [[bytes view] (packet :world-transform 32)

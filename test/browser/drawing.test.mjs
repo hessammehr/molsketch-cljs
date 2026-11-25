@@ -9089,7 +9089,8 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
   await newCondition.getByRole("button", { name: "Place", exact: true }).click();
   await newCondition.waitFor({ state: "detached" });
   const water = canvas.locator("text").filter({ hasText: /^H2O$/ });
-  await water.hover();
+  const glyph = await water.locator("tspan").first().boundingBox();
+  await page.mouse.move(glyph.x + glyph.width / 2, glyph.y + glyph.height / 2);
   await canvas.press("t");
   const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const field = edit.getByRole("textbox", { name: "Caption", exact: true });
@@ -9135,14 +9136,14 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
   assert.deepEqual(await lineGeometry(canvas), bonds);
 
   const save = format => saveChainFixture(page, tools, "caption-wrap-to-pane", format);
-  const check = (source, minus = "−") => {
+  const check = source => {
     const xml = new DOMParser().parseFromString(source, "application/xml");
-    const caption = Array.from(xml.getElementsByTagName("t")).find(t => t.textContent === final.replace("−", minus));
+    const caption = Array.from(xml.getElementsByTagName("t")).find(t => t.textContent === final);
     assert.ok(caption, "saved caption keeps its text on one logical line");
     assert.equal(caption.hasAttribute("WordWrapWidth"), false);
     const script = (text, face) => Array.from(caption.getElementsByTagName("s")).some(run =>
       run.textContent === text && (Number(run.getAttribute("face")) & 96) === face);
-    assert.ok(script("2", 32) && script("4", 32) && script(minus, 64));
+    assert.ok(script("2", 32) && script("4", 32) && script("−", 64));
     assert.equal(xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow"), caption.getAttribute("id"));
   };
   check((await save("cdxml")).buffer.toString());
@@ -9157,7 +9158,7 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(11);
-    check((await save("cdxml")).buffer.toString(), saved.name.endsWith(".cdx") ? "–" : "−");
+    check((await save("cdxml")).buffer.toString());
   }
 });
 
@@ -10034,6 +10035,116 @@ test("retain style and undo the original range after composing text in a conditi
     assert.ok(runs.some(run => run.textContent === "êê" && (Number(run.getAttribute("face")) & 2) === 2));
     assert.ok(runs.some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 96) === 32));
   }
+});
+
+test("style a selected range in a linked caption and preserve it on reopen", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 640, height: 560 } });
+  await tool("Ring");
+  await click(140, 284);
+  await tool("Benzene");
+  await click(510, 284);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([140, 284], [510, 284]);
+  await tool("Text");
+  await click(325, 284);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const underline = dialog.getByRole("button", { name: "Underline", exact: true });
+  const typeface = dialog.getByRole("combobox", { name: "Caption font", exact: true });
+  const colour = dialog.getByLabel("Caption text colour", { exact: true });
+  const script = field.locator('[data-text-face="32"]').filter({ hasText: /^2$/ });
+  const heat = field.locator("span[data-text-face]").filter({ hasText: /^Heat$/ });
+  const checked = underline.and(dialog.locator('[aria-pressed="true"]'));
+  await field.fill("Heat, H2O, 20 min");
+  await script.waitFor();
+  const word = await field.evaluate(input => {
+    const text = input.querySelector("span").firstChild;
+    const range = input.ownerDocument.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 4);
+    const box = range.getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  await page.mouse.dblclick(...word);
+  assert.equal(await field.evaluate(input => input.ownerDocument.getSelection().toString()), "Heat");
+  await underline.click();
+  await checked.waitFor();
+  await field.press("ControlOrMeta+u");
+  await checked.waitFor({ state: "detached" });
+  await field.press("ControlOrMeta+u");
+  await checked.waitFor();
+  await dialog.getByRole("button", { name: "Text settings", exact: true }).click();
+  await typeface.focus();
+  await typeface.selectOption("Times New Roman");
+  const serif = heat.and(field.locator('[style*="Times New Roman"]'));
+  await serif.waitFor();
+  assert.equal(await field.evaluate(input => input.ownerDocument.getSelection().toString()), "Heat");
+  await colour.fill("#407d88");
+  const teal = serif.and(field.locator('[style*="rgb(64, 125, 136)"]'));
+  await teal.waitFor();
+  await field.press("ControlOrMeta+z");
+  await teal.waitFor({ state: "detached" });
+  await serif.waitFor();
+  await field.press("ControlOrMeta+Shift+z");
+  await teal.waitFor();
+  await script.waitFor();
+  await field.evaluate(input => input.ownerDocument.getSelection().selectAllChildren(input));
+  await typeface.locator('option[value="__mixed"]').waitFor({ state: "attached" });
+  assert.equal(await typeface.inputValue(), "__mixed");
+  await dialog.getByRole("button", { name: "Reset caption text colour", exact: true }).click();
+  await teal.waitFor({ state: "detached" });
+  await field.press("ControlOrMeta+z");
+  await teal.waitFor();
+  await field.evaluate(input => input.ownerDocument.getSelection().collapseToEnd());
+  await typeface.selectOption("Arial");
+  await page.keyboard.type(" warm");
+  await field.locator('[style*="Arial"]').filter({ hasText: /^ warm$/ }).waitFor();
+  await screenshot(page, "caption-range-typography.png");
+  await field.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+
+  const caption = canvas.locator("text").filter({ hasText: /^Heat, H2O, 20 min warm$/ });
+  async function checkTypography() {
+    await caption.locator('tspan[font-family^="Times New Roman"][text-decoration="underline"]')
+      .filter({ hasText: /^Heat$/ }).waitFor();
+    const ink = await caption.locator("tspan").evaluateAll(spans => spans.map(span => ({
+      text: span.textContent, font: span.getAttribute("font-family"), fill: span.getAttribute("fill"),
+      size: Number(span.getAttribute("font-size")),
+    })));
+    assert.equal(ink.find(run => run.text === "Heat").fill.toLowerCase(), "#407d88");
+    assert.ok(ink.find(run => run.text.trim() === "warm").font.startsWith("Arial"));
+    assert.ok(ink.find(run => run.text === "2").size < ink.find(run => run.text === "O, 20 min").size);
+  }
+  await checkTypography();
+  await canvas.press("ControlOrMeta+z");
+  await caption.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkTypography();
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "caption-range-typography", format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+      const condition = Array.from(xml.getElementsByTagName("t"))
+        .find(node => node.textContent === "Heat, H2O, 20 min warm");
+      assert.ok(condition);
+      assert.equal(xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow"),
+        condition.getAttribute("id"));
+    }
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await checkTypography();
+  }
+  const smiles = await saveChainFixture(page, tools, "caption-range-typography", "smiles");
+  assert.equal(smiles.buffer.toString().trim(), "C1CCCCC1>>c1ccccc1");
+  const emf = emfRecords((await saveChainFixture(page, tools, "caption-range-typography", "emf")).buffer);
+  assert.ok(emf.some(({kind, bytes}) => kind === 39 && bytes.readUInt32LE(16) === 0x887d40),
+    "the teal underline is an independent filled vector shape");
+  assert.ok(emf.some(({kind, bytes}) => kind === 84 &&
+    bytes.toString("utf16le", bytes.readUInt32LE(48), bytes.readUInt32LE(48) + 8) === "Heat"));
 });
 
 test("drop formula text at the pointer inside a linked reaction caption", async t => {

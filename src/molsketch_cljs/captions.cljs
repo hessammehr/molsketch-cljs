@@ -109,6 +109,12 @@
 (defn selected-runs [runs range]
   (second (range-runs runs range)))
 
+(defn runs-at [runs [anchor focus :as range]]
+  (if (= anchor focus)
+    (let [start (max 0 (dec anchor))]
+      (selected-runs runs [start (inc start)]))
+    (selected-runs runs range)))
+
 (defn replace-range [runs range replacement]
   (let [[before _ after] (range-runs runs range)]
     (compact (concat before replacement after))))
@@ -137,7 +143,16 @@
         tail (reduce + (map count suffix))]
     [start (- (count old) tail) (- (count value) tail)]))
 
-(defn change-text [runs value & [typing-face edit]]
+(defn- style-run [run properties]
+  (reduce-kv (fn [run property value]
+               (if (some? value) (assoc run property value) (dissoc run property)))
+             run properties))
+
+(defn style-range [runs range properties]
+  (let [[before selected after] (range-runs runs range)]
+    (compact (concat before (map #(style-run % properties) selected) after))))
+
+(defn change-text [runs value & [typing-style edit]]
   (let [old (text runs)]
     (if (= old value) runs
       (let [[start previous-end end] (or (change-at-selection old value edit) (change-by-content old value))
@@ -145,16 +160,14 @@
             inherited (or (first replaced) (peek before) (first after))
             inherited (cond-> inherited
                         (:auto-script? inherited) (-> (dissoc :auto-script?) (update :face bit-and 31))
-                        typing-face (merge typing-face))
+                        typing-style (style-run typing-style))
             inserted (assoc inherited :text (subs value start end))]
         (compact (concat before [inserted] after))))))
 
 (defn face-mask [face] (if (#{32 64} face) 96 face))
 
 (defn face-at [runs start end]
-  (let [start (if (and (= start end) (pos? start)) (dec start) start)
-        end (max end (inc start))
-        selected (selected-runs runs [start end])]
+  (let [selected (runs-at runs [start end])]
     (if (seq selected) (reduce bit-and (map #(:face % 0) selected)) 0)))
 
 (defn toggled-face [bits face]

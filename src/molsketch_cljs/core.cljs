@@ -611,13 +611,15 @@
   (if apply? (swap! app-state editor/apply-caption) (swap! app-state dissoc :text-edit))
   (when-not (:text-edit @app-state) (some-> @svg-element .focus)))
 
-(defn format-caption! [{:keys [app-state caption-element]} face]
+(defn- edit-caption-range! [{:keys [app-state caption-element]} apply-style]
   (when-let [input @caption-element]
-    (let [[anchor focus :as range] (or (caption-input/selection input) (get-in @app-state [:text-edit :range]))
-          start (min anchor focus) end (max anchor focus)]
-      (swap! app-state editor/format-caption start end face)
+    (let [range (or (caption-input/selection input) (get-in @app-state [:text-edit :range]))]
+      (swap! app-state apply-style range)
       (.focus input #js {:preventScroll true})
       (caption-input/select! input range))))
+
+(defn format-caption! [session face]
+  (edit-caption-range! session #(editor/format-caption %1 %2 face)))
 
 (defn- caption-enter-applies? [{:keys [formula? condition-caption?]}]
   (or formula? condition-caption?))
@@ -632,6 +634,7 @@
                  (cond
                    (= "b" (str/lower-case key)) 1
                    (= "i" (str/lower-case key)) 2
+                   (= "u" (str/lower-case key)) 4
                    (or (= "Equal" (.-code event)) (#{"=" "+"} key)) (if shift? 64 32)))
           handled? (cond
                      (= "Escape" key) (do (finish-caption! session false) true)
@@ -2238,8 +2241,8 @@
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 44
                                    {:prefer-above? (= :above (:side condition))
-                                    :control-height (if settings? 166 40)
-                                    :control-width (if settings? 336 218)
+                                    :control-height (if settings? 196 40)
+                                    :control-width (if settings? 336 246)
                                     :control-obstacles (inline-control-boxes base id)
                                     :compact-control-widths (when settings? [246 218 172 132 104])
                                     :entry-clears-artwork? true
@@ -2260,9 +2263,39 @@
            :caption-placement (when (and (not remove?) (not (str/blank? value)))
                                 caption-ink))))
 
+(defn- caption-style-value [runs [anchor focus :as range] typing-style property]
+  (if (and (= anchor focus) (contains? typing-style property))
+    (get typing-style property)
+    (let [values (set (map property (captions/runs-at runs range)))]
+      (if (< 1 (count values)) :mixed (first values)))))
+
+(defn- caption-type-controls [session {:keys [runs range typing-style]} style]
+  (let [font (caption-style-value runs range typing-style :font)
+        colour (caption-style-value runs range typing-style :color)
+        fonts (distinct (cond-> ["Helvetica" "Arial" "Times New Roman"] (string? font) (conj font)))
+        update! (fn [property value]
+                  (edit-caption-range! session #(editor/style-caption %1 %2 {property value})))]
+    [:div.caption-type-controls
+     [:select {:aria-label "Caption font" :title "Font of selected text or new typing"
+               :value (case font :mixed "__mixed" nil "" font)
+               :on-change #(update! :font (not-empty (.. % -target -value)))}
+      (when (= font :mixed) [:option {:value "__mixed" :disabled true} "Mixed fonts"])
+      [:option {:value ""} (str "Drawing font · " (:font style))]
+      (for [name fonts] ^{:key name} [:option {:value name} name])]
+     [:div.caption-colour
+      [:input {:type "color" :aria-label "Caption text colour"
+               :title (if (= colour :mixed) "Mixed colours · Choose a text colour" "Caption text colour")
+               :value (str/lower-case (or (when (string? colour) (ring-fills/hex-colour colour))
+                                          (some-> (:color style) ring-fills/hex-colour)
+                                          "#000000"))
+               :on-change #(update! :color (ring-fills/hex-colour (.. % -target -value)))}]
+      [:button {:type "button" :title "Use the drawing colour" :aria-label "Reset caption text colour"
+                :disabled (nil? colour) :on-click #(update! :color nil)}
+       (tool-icons/icon :reset)]]]))
+
 (defn caption-editor [{:keys [app-state caption-element] :as session}
                       {:keys [runs anchor existing? positioned condition condition-caption? error base id remove?
-                              formula? range restore-range typing-face settings? drag] :as draft}
+                              formula? range restore-range typing-style settings? drag] :as draft}
                       {:keys [entry controls value display-runs run-size style text-zoom fit-wrap?]}]
   (let [atom-size (:font-size (drawing/style base {}))
         size-input (:size-input draft (str (or run-size (:font-size style))))
@@ -2272,7 +2305,7 @@
         fixed? (= "fixed" spacing-mode)
         definition (m/alternative-definition base [:objects id])
         submit-on-enter? (caption-enter-applies? draft)
-        face-bits (:face typing-face (apply captions/face-at runs (sort range)))
+        face-bits (:face typing-style (apply captions/face-at runs (sort range)))
         change! (fn [action & args]
                   (apply swap! app-state action args)
                   ;; The browser inserts text immediately. Resize and format the
@@ -2307,6 +2340,7 @@
                                             :data-narrow (when (< (:max-width controls 330) 172) true)}
       [:div.caption-controls {:role "group" :aria-label "Text formatting"}
        (for [[face label shortcut example] [[1 "Bold" "⌘/Ctrl+B" [:strong "B"]] [2 "Italic" "⌘/Ctrl+I" [:em "I"]]
+                                           [4 "Underline" "⌘/Ctrl+U" [:u "U"]]
                                            [32 "Subscript" "⌘/Ctrl+=" [:<> "x" [:sub "2"]]]
                                            [64 "Superscript" "⌘/Ctrl+Shift+=" [:<> "x" [:sup "2"]]]]]
          ^{:key face}
@@ -2338,6 +2372,7 @@
             [:option {:value "start"} "Left"]
             [:option {:value "middle"} "Centre"]
             [:option {:value "end"} "Right"]])
+         [caption-type-controls session draft style]
          [:label.caption-size "Size (pt)"
           [:input {:type "number" :min "1" :step "any" :aria-label "Caption size in points" :value (or size-input "")
                    :placeholder (str atom-size)

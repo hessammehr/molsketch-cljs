@@ -290,6 +290,10 @@
 :where(.molsketch-editor) .bridge-tools select { color: inherit; font: inherit; background: white; border: 1px solid #d5ded9; border-radius: 3px; min-height: 27px; }
 :where(.molsketch-editor) .caption-settings { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 5px 3px 2px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .caption-settings select, :where(.molsketch-editor) .caption-settings input { font: inherit; color: inherit; padding: 3px; background: white; border: 1px solid #d5ded9; border-radius: 3px; }
+:where(.molsketch-editor) :is(.caption-type-controls, .caption-colour) { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
+:where(.molsketch-editor) .caption-type-controls select { max-width: 100%; }
+:where(.molsketch-editor) .caption-settings .caption-colour input { width: 30px; height: 26px; box-sizing: border-box; }
+:where(.molsketch-editor) .caption-colour button { display: grid; place-items: center; width: 26px; height: 26px; padding: 3px; }
 :where(.molsketch-editor) .caption-size { display: flex; gap: 4px; align-items: center; }
 :where(.molsketch-editor) .caption-size input[type=number] { width: 4em; }
 :where(.molsketch-editor) .caption-tools[data-narrow] :is(.caption-settings, .caption-size) { display: grid; min-width: 0; }

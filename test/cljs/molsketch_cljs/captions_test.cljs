@@ -54,17 +54,37 @@
 (deftest typing-style-does-not-extend-automatic-formula-scripts
   (let [draft (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
                   (editor/change-caption-text "H2")
-                  (editor/format-caption 2 2 2)
+                  (editor/format-caption [2 2] 2)
                   (editor/change-caption-text "H2O"))
         manual (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
                    (editor/change-caption-text "x")
-                   (editor/format-caption 1 1 64)
-                   (editor/format-caption 1 1 1)
+                   (editor/format-caption [1 1] 64)
+                   (editor/format-caption [1 1] 1)
                    (editor/change-caption-text "x2"))]
     (is (= [["H" 0] ["2" 32] ["O" 2]]
            (mapv (juxt :text #(:face % 0)) (get-in draft [:text-edit :runs]))))
     (is (= [["x" 0] ["2" 65]]
            (mapv (juxt :text #(:face % 0)) (get-in manual [:text-edit :runs]))))))
+
+(deftest caption-type-controls-preserve-scripts-and-the-selection-in-history
+  (let [draft (-> (editor/create m/blank)
+                  (editor/begin-caption [30 40] nil)
+                  (editor/change-caption-text "H2O Heat"))
+        styled (-> draft
+                   (editor/style-caption [3 0] {:font "Arial" :color "#407D88"})
+                   (editor/format-caption [3 0] 4))
+        after (get-in styled [:text-edit :runs])
+        undone (editor/caption-history styled false)
+        reset (editor/style-caption styled [3 0] {:font nil :color nil})
+        newly-typed (-> reset
+                        (editor/style-caption [8 8] {:font "Times New Roman"})
+                        (editor/change-caption-text "H2O Heat!" {:before [8 8] :after [9 9]}))]
+    (is (= [4 36 4 0] (mapv #(:face % 0) after)))
+    (is (every? #(= {:font "Arial" :color "#407D88"} (select-keys % [:font :color])) (take 3 after)))
+    (is (= [3 0] (get-in undone [:text-edit :restore-range :range])))
+    (is (= after (get-in (editor/caption-history undone true) [:text-edit :runs])))
+    (is (not-any? #(or (:font %) (:color %)) (get-in reset [:text-edit :runs])))
+    (is (= {:font "Times New Roman" :text "!"} (peek (get-in newly-typed [:text-edit :runs]))))))
 
 (deftest chemical-text-becomes-an-editable-condensed-ion
   (let [state (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
@@ -141,7 +161,7 @@
                         :schemes {3 [{:id 4 :arrows [1] :reactants [[5]] :products [[6]] :above [{:object 2}]}]})
         state (assoc (editor/create document) :selection #{[:objects 2]})
         start (editor/begin-caption state nil (editor/selected-caption state))
-        preview (-> start (editor/change-caption-text "H2O\nHeat") (editor/format-caption 4 8 2))
+        preview (-> start (editor/change-caption-text "H2O\nHeat") (editor/format-caption [4 8] 2))
         applied (editor/apply-caption preview)
         result (editor/document applied)
         {:keys [text-anchor runs pos]} (get-in result [:objects 2])]

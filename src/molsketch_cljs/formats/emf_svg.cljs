@@ -387,13 +387,15 @@
    :bold? (boolean (#{"bold" "600" "700" "800" "900"} font-weight))
    :italic? (boolean (#{"italic" "oblique"} font-style))})
 
-(defn measure-text [{:keys [font-size] :as style} text]
+(defn measure-text [{:keys [font-size text-decoration] :as style} text]
   (let [{:keys [family bold? italic?]} (font-settings style)
         font (str family (when bold? " Bold") (when italic? " Italic"))
         style {:font font :font-size font-size}
         {:keys [units ascent descent]} (:metrics (typography/font style {}))
-        scale (/ font-size units)]
-    (assoc (typography/measure-run style {:text text}) :cell [(* (- ascent) scale) (* (- descent) scale)])))
+        scale (/ font-size units)
+        face (if (= text-decoration "underline") 4 0)]
+    (assoc (typography/measure-run style {:text text :face face})
+           :cell [(* (- ascent) scale) (* (- descent) scale)])))
 
 (defn- text-commands [{:keys [style matrix warn! measure-text measure? clip-shape?] :as context} attrs children start chunk]
   (when (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :dominant-baseline :baseline-shift])

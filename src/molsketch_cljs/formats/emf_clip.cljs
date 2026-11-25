@@ -516,8 +516,8 @@
     :cubic [command (mapv project data)]
     [command (project data)]))
 
-(defn- glyph-path [{:keys [style] :as item} {:keys [width glyphs]} ^js face]
-  (let [{:keys [x y font-size text-decoration]} style
+(defn- glyph-path [{:keys [style] :as item} {:keys [glyphs underline-box]} ^js face]
+  (let [{:keys [x y font-size]} style
         scale (/ font-size (.-units face))
         table (.-glyphs face)
         outlines (mapv #(aget table (str (:character %))) glyphs)]
@@ -526,10 +526,9 @@
                                          (let [project (partial svg/project [scale 0 0 (- scale) (+ x offset) y])]
                                            (map (partial project-segment project) (svg/path-segments path))))
                                        glyphs outlines))
-            [position thickness] (array-seq (.-underline face))
-            top (- y (* scale (+ position (/ thickness 2))))
-            segments (if (= text-decoration "underline")
-                       (let [[a b c d] (v/box-corners [x top (+ x width) (+ top (* scale thickness))])]
+            segments (if underline-box
+                       (let [box (into (first underline-box) (second underline-box))
+                             [a b c d] (map #(v/translate [x y] %) (v/box-corners box))]
                          (into segments [[:move a] [:line b] [:line c] [:line d] [:close]]))
                        segments)]
         (assoc item :kind :path :segments segments)))))
