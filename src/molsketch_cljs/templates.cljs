@@ -599,14 +599,14 @@
         interior (into [] (keep (fn [[id {:keys [pos]}]] (when-not (some #{id} ends) (transform pos)))) (:nodes fragment))
         side (if (= 1 (count sides)) (first sides)
                  (or (construction/side-toward document target (v/box-center (v/points-box interior))) :left))
-        occupied (map :pos (vals (dissoc (:nodes document) a b)))
+        occupied (dissoc (:nodes document) a b)
         length (v/len-squared along)
-        distances (for [p interior q occupied] (/ (v/distance-squared p q) length))]
-    (when (every? #(>= % 0.01) distances)
-      {:transform transform :side side :reversed? reversed? :crowding (reduce + (map #(/ 1 (+ 0.01 %)) distances))
-       :sides sides :interior interior :edge edge
-       :to-local #(v/translate origin (unrotate (v/displacement at %)))
-       :shared {[:nodes (first ends)] a [:nodes (second ends)] b [:bonds edge] target}})))
+        distances (for [p interior [id {:keys [pos]}] occupied] [id (/ (v/distance-squared p pos) length)])
+        contacts (into #{} (keep (fn [[id distance]] (when (< distance 0.01) id))) distances)]
+    {:transform transform :side side :reversed? reversed? :crowding (reduce + (map #(/ 1 (+ 0.01 (second %))) distances))
+     :contacts contacts :sides sides :interior interior :edge edge
+     :to-local #(v/translate origin (unrotate (v/displacement at %)))
+     :shared {[:nodes (first ends)] a [:nodes (second ends)] b [:bonds edge] target}}))
 
 (defn- crossed-bonds [document target edges]
   (let [axes (mapv #(vector % (v/segment-box % 0)) edges)]
@@ -625,13 +625,14 @@
                (m/edit-bond doc id {:order order :double-side nil :display2 nil}))
              document orders))
 
-(defn- fusion-obstruction [document fragment target {:keys [edge transform sides interior to-local moving-orders]}]
+(defn- fusion-obstruction [document fragment target {:keys [edge transform sides interior contacts to-local moving-orders]}]
   (let [ends (m/ends (get-in document [:bonds target]))
         occupied (some (ring-fills/edge-faces document ends) sides)
         fragment (apply-cycle-orders fragment moving-orders)
         strokes (transform-strokes transform (fragment-strokes fragment (vals (dissoc (:bonds fragment) edge))))
         edges (mapv first strokes)]
     (when-let [details (or (when occupied {:occupied-face (:points occupied)})
+                           (when (seq contacts) {:colliding-atoms contacts})
                            (when-let [crossing (not-empty (crossed-bonds document target edges))]
                              {:crossing-bonds crossing})
                            (when-let [enclosed (not-empty
@@ -718,7 +719,7 @@
         document))
     document))
 
-(defn fusion-poses [document fragment target edge]
+(defn fusion-poses [document fragment target edge & [include-blocked?]]
   (let [host (get-in document [:bonds target])
         order (fusion-bond-order host)
         ends (m/ends host)]
@@ -742,7 +743,8 @@
                                           local host-ends)))
             :let [phases (when moving-ring (fused-pi-orders fixed-ring moving-ring host-ends local edge-id))]
             :when (or (nil? moving-ring) phases)
-            :let [pose (fusion-pose document fragment target host-ends match)] :when pose]
+            :let [pose (fusion-pose document fragment target host-ends match)]
+            :when (or include-blocked? (empty? (:contacts pose)))]
         (if moving-ring
           (assoc (merge pose phases) :aromatic-faces [(:face fixed-ring) (:face moving-ring)]
                  :rephased? (boolean (or (seq (:fixed-orders phases)) (seq (:moving-orders phases))
@@ -751,11 +753,12 @@
 
 (defn- choose-fusion [document fragment reflected target {:keys [edge side reversed? allow-overlap?]}]
   (let [matching (fn [candidate]
-                   (for [pose (sort-by :crowding (fusion-poses document candidate target edge))
+                   (for [pose (sort-by :crowding (fusion-poses document candidate target edge true))
                          :when (and (or (nil? side) (= side (:side pose)))
                                     (or (nil? reversed?) (= reversed? (:reversed? pose))))]
                      (cond-> pose
-                       (not allow-overlap?) (assoc :obstruction (fusion-obstruction document candidate target pose)))))
+                       (or (not allow-overlap?) (seq (:contacts pose)))
+                       (assoc :obstruction (fusion-obstruction document candidate target pose)))))
         poses (matching fragment)
         ready (first (remove :obstruction poses))
         other (when (and (not ready) @reflected) (matching @reflected))]
@@ -778,12 +781,15 @@
         {:keys [fragment pose blocked]} (or reversed original)
         {:keys [transform shared side fixed-orders moving-orders aromatic-faces]} pose]
     (when-not pose
-      (if-let [{:keys [obstruction side]} blocked]
+      (if-let [{:keys [obstruction side contacts]} blocked]
         (throw (ex-info (cond
                           (:crossing-bonds obstruction) "Template would cross an existing bond"
                           (:enclosed-atoms obstruction) "Template would enclose existing atoms"
+                          (:occupied-face obstruction) "A ring already occupies this side"
+                          (seq contacts) "Template vertices overlap existing atoms"
                           :else (stroke-obstruction-message "Template" obstruction "A ring already occupies this side"))
-                        {:feature :template-fusion :bond target :side side :ring-collision obstruction}))
+                        {:feature :template-fusion :bond target :side side :ring-collision obstruction
+                         :coincident? (boolean (seq contacts))}))
         (throw (ex-info (if reversed
                           "This template edge cannot fuse with its ends reversed"
                           "Choose a compatible template ring edge with matching atoms and bond order, and room for the new bonds")

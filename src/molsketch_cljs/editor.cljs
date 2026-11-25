@@ -806,7 +806,7 @@
 
 (defn- construction-error [error]
   (let [message (.-message error)
-        {:keys [bond-collision chain-collision ring-collision side feature]} (ex-data error)]
+        {:keys [bond-collision chain-collision ring-collision side feature coincident?]} (ex-data error)]
     (cond-> {:error message}
       bond-collision (assoc :bond-collision bond-collision :error (str message " · Hold Alt to allow overlap"))
       chain-collision (assoc :chain-collision chain-collision
@@ -815,7 +815,7 @@
                             :error (str message
                                         (case feature
                                           :template-placement " · Hold ⌘/Ctrl to allow overlap"
-                                          :template-fusion " · Hold ⌘/Ctrl to allow overlap"
+                                          :template-fusion (when-not coincident? " · Hold ⌘/Ctrl to allow overlap")
                                           :template-attachment " · Drag to aim or hold ⌘/Ctrl to allow overlap"
                                           :branch-placement " · Drag to aim"
                                           " · Drag to try another placement · Hold Alt to allow it")))
@@ -1778,15 +1778,6 @@
       (let [fragment (if matched? import-source (templates/match-import-style (document state) import-source))
             state (update state :template assoc :fragment fragment :matched? (not matched?))]
         (hover-template state (:template-point state) (:template-modifiers state))))))
-
-(defn rotate-template [state angle]
-  (let [preview (:template-preview state)
-        state (if (= :bonds (first (:target preview)))
-                (let [side (or (:side preview) (get-in state [:template :side]))]
-                  (assoc-in state [:template :side] (if (= :left side) :right :left)))
-                (update-in state [:template :angle] + angle))]
-    (if-let [point (:template-point state)]
-      (hover-template state point (:template-modifiers state)) state)))
 
 (defn bridge-atom [[kind id]]
   (when (= kind :nodes) id))
@@ -3574,7 +3565,7 @@
 
 (defn preview-construction [state build]
   (try
-    (let [{:keys [document selection attachment fusion shared-atom connect-to bond-target check-bonds
+    (let [{:keys [document selection attachment fusion shared-atom side connect-to bond-target check-bonds
                   replaced-hydrogens condition-drop removed-maps?]} (build)
           {:keys [mode base error]} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
@@ -3583,13 +3574,14 @@
       (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
                                                   :reaction-arrow-obstacles (:arrow-artwork reflow)
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom
+                                         (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :side
                                                  :connect-to :replaced-hydrogens :condition-drop :removed-maps?)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
         connect-to (assoc-in [:gesture :connect-to] connect-to)
         fusion (assoc-in [:gesture :fusion] fusion)
+        side (assoc-in [:gesture :side] side)
         shared-atom (assoc-in [:gesture :shared-atom] shared-atom)
         condition-drop (assoc-in [:gesture :condition-drop] condition-drop)
         removed-maps? (assoc-in [:gesture :removed-maps?] true)
@@ -3598,12 +3590,12 @@
       (let [failure (construction-error error)]
         (-> state
             (update :gesture #(merge (dissoc % :preview :bond-target :bond-collision :chain-collision :ring-collision
-                                              :attachment :fusion :shared-atom :connect-to
+                                              :attachment :fusion :shared-atom :side :connect-to
                                               :reaction-spacing-message :reaction-arrow-obstacles
                                               :replaced-hydrogens :condition-drop :removed-maps?) failure))
             (assoc :message (:error failure)))))))
 
-(defn template-drag [state gesture point modifiers]
+(defn- template-aim [state gesture point modifiers]
   (let [{:keys [base start target]} gesture
         template (:template state)
         start-target (template-point-target base template target start modifiers)
@@ -3619,7 +3611,40 @@
                       :else (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
                                   angle (v/angle (v/displacement origin point))]
                               (if (:alt modifiers) angle (* 15 (js/Math.round (/ angle 15)))))))]
-    (place-armed-template state base start snap direction modifiers)))
+    {:target snap :direction direction}))
+
+(defn- preview-template-drag [state {:keys [base start template-side template-turn] :as gesture} point modifiers]
+  (let [{:keys [target direction] :as aim} (template-aim state gesture point modifiers)
+        pinned? (= aim (:aim template-side))
+        state (cond-> (assoc-in state [:gesture :template-aim] aim)
+                (not pinned?) (update :gesture dissoc :template-side))
+        turn (or template-turn 0)
+        [placement direction] (cond
+                                (= :bonds (first target)) [state (if pinned? (:side template-side) direction)]
+                                (number? direction) [state (+ direction turn)]
+                                :else [(update-in state [:template :angle] + turn) direction])]
+    (preview-construction state #(place-armed-template placement base start target direction modifiers))))
+
+(defn- opposite-side [side]
+  (if (= :left side) :right :left))
+
+(defn rotate-template [state angle]
+  (let [{:keys [mode last side template-aim template-side]} (:gesture state)]
+    (if (= :template mode)
+      (let [state (if (= :bonds (first (:target template-aim)))
+                    ;; A side chosen by key holds until the pointer aims across the seam.
+                    (let [side (or side (:side template-side) (:direction template-aim) (get-in state [:template :side]))]
+                      (assoc-in state [:gesture :template-side] {:aim template-aim :side (opposite-side side)}))
+                    (update-in state [:gesture :template-turn] (fnil + 0) angle))]
+        (pointer-move state last (:pointer-modifiers state)))
+      (let [preview (:template-preview state)
+            state (if (= :bonds (first (:target preview)))
+                    (assoc-in state [:template :side]
+                              (opposite-side (or (:side preview) (get-in state [:template :side]))))
+                    (update-in state [:template :angle] + angle))]
+        (if-let [point (:template-point state)]
+          (hover-template state point (:template-modifiers state))
+          state)))))
 
 (defn preview-transform [state gesture point modifiers]
   (let [{:keys [base selection frame grip start]} gesture
@@ -3771,7 +3796,7 @@
                        (not= from point) (paint-elements (swept-atoms base from point (pointer-radius (:view state))))))
                    state)
         :bridge (drag-bridge state gesture point modifiers)
-        :template (preview-construction state #(template-drag state gesture point modifiers))
+        :template (preview-template-drag state gesture point modifiers)
         :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]

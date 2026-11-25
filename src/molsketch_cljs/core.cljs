@@ -4293,11 +4293,14 @@
       (str " · Replaces " replaced (if (= 1 replaced) " hydrogen" " hydrogens")))))
 
 (defn- template-status [{:keys [gesture template-preview template template-point template-modifiers]}]
-  (let [{:keys [attachment fusion shared-atom error replaced-hydrogens condition-drop removed-maps?]} (or gesture template-preview)
+  (let [{:keys [attachment fusion shared-atom error side ring-collision free-template
+                replaced-hydrogens condition-drop removed-maps?]} (or gesture template-preview)
+        target (or (get-in gesture [:template-aim :target]) (:target template-preview))
         action (if gesture "Release to " "Click or press Enter to ")
         free-hint (when (:snap-after-drop? template) " · Alt places freely")]
     (cond
-      error error
+      error (str error (cond (and side (= :bonds (first target))) " · [ / ] switches side"
+                             (and ring-collision (nil? target)) " · [ / ] rotates"))
       condition-drop (str action "place reagent " (name (:role condition-drop)) " the arrow · Alt places freely")
       attachment (str action (cond (:relocate template) "move the branch here"
                                    (:branch template) "copy the branch here"
@@ -4306,7 +4309,9 @@
                       (when removed-maps? " · Clears incompatible atom maps") free-hint)
       fusion (str action "fuse · [ / ] switch side · X reverses fusion" free-hint)
       shared-atom (str action "share the atom" (hydrogen-replacement-note replaced-hydrogens) free-hint)
-      (and template-point (:alt template-modifiers) (not (:branch template))) (str action "place freely"))))
+      (and template-point (:alt template-modifiers) (not (:branch template))) (str action "place freely")
+      (or free-template (and (= :template (:mode gesture)) (nil? target) (:preview gesture)))
+      (str action "place · [ / ] rotates · Esc cancels"))))
 
 (def ^:private bracket-annotation-hint "+ / − adjusts bracket charge · Shift+G toggles ‡")
 

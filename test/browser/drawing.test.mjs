@@ -43006,6 +43006,121 @@ test("place androstane beside a linked route clear of existing bonds", async t =
   await screenshot(page, "androstane-beside-route.png");
 });
 
+test("rotate a placed template preview and change fusion side during the same drag", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, countBonds } = session;
+  await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "template-aim-in-reaction", format);
+  async function choose(name) {
+    await tool("Templates…");
+    await library.getByRole("searchbox").fill(name);
+    await library.getByRole("button", { name, exact: true }).click();
+    await library.waitFor({ state: "detached" });
+  }
+  const original = await save("cdx");
+  const [a, b, c, d] = (await lineGeometry(canvas)).slice(9, 15)
+    .filter(([, y1, , y2]) => Math.abs(y1 - y2) < 0.001).sort((left, right) => right[1] - left[1])[0];
+  const seam = await canvas.locator("[data-canvas-layer]").evaluate((layer, mid) => {
+    const p = new DOMPoint(...mid).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, [(a + c) / 2, (b + d) / 2]);
+
+  await choose("5α-Androstane");
+  const pivot = await point([560, 144]);
+  const aim = await point([606, 144]);
+  const angle = async () => {
+    const [x1, y1, x2, y2] = (await lineGeometry(canvas))[20];
+    return Math.atan2(y1 - y2, x2 - x1) * 180 / Math.PI;
+  };
+  async function waitForAngle(previous, degrees) {
+    await page.waitForFunction(({ previous, degrees }) => {
+      const line = document.querySelectorAll("svg.canvas [data-bond] line")[20];
+      const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value);
+      const delta = Math.atan2(y1 - y2, x2 - x1) * 180 / Math.PI - previous;
+      return Math.round(((delta + 540) % 360) - 180) === degrees;
+    }, { previous, degrees });
+  }
+  async function rotate(key, degrees) {
+    const previous = await angle();
+    await canvas.press(key);
+    await waitForAngle(previous, degrees);
+  }
+  await page.mouse.move(...pivot);
+  await page.mouse.down();
+  await page.mouse.move(...aim);
+  await countBonds(39);
+  await rotate("[", 15);
+  const adjusted = await angle();
+  await page.mouse.move(...await point([606, 131]));
+  await waitForAngle(adjusted, 15);
+  await rotate("]", -15);
+  await rotate("[", 15);
+  const preview = await lineGeometry(canvas);
+  await page.mouse.up();
+  await status.getByText("Placed 5α-Androstane", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const steroid = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(39);
+  assert.deepEqual((await save("cdx")).buffer, steroid.buffer);
+
+  await choose("Decalin");
+  const occupied = canvas.locator("[data-ring-occupied-side]");
+  const aimInside = [seam[0], seam[1] - 27];
+  await page.mouse.move(...seam);
+  await page.mouse.down();
+  await page.mouse.move(...aimInside, { steps: 4 });
+  await occupied.waitFor({ state: "attached" });
+  await page.keyboard.down("Control");
+  await occupied.waitFor({ state: "attached" });
+  await countBonds(39);
+  await page.keyboard.up("Control");
+  await canvas.press("[");
+  await countBonds(49);
+  await occupied.waitFor({ state: "detached" });
+  await page.mouse.move(seam[0] + 4, aimInside[1]);
+  await countBonds(49);
+  await canvas.press("]");
+  await occupied.waitFor({ state: "attached" });
+  await canvas.press("[");
+  await countBonds(49);
+  await page.mouse.move(seam[0], seam[1] + 25, { steps: 4 });
+  await countBonds(49);
+  await page.mouse.move(...aimInside, { steps: 4 });
+  await occupied.waitFor({ state: "attached" });
+  await canvas.press("[");
+  await countBonds(49);
+  await page.mouse.up();
+  await status.getByText("Fused Decalin", { exact: true }).waitFor();
+
+  const identity = (await save("smiles")).buffer.toString().trim().split(/\r?\n/);
+  assert.equal(identity.length, 3);
+  assert.equal(identity[0].split(">>")[1], identity[1].split(">>")[0]);
+  assert.equal(identity[2], "C[C@@]12CCC[C@H]1[C@@H]1CC[C@H]3CCCC[C@]3(C)[C@H]1CC2");
+  const fused = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(39);
+  assert.deepEqual((await save("cdx")).buffer, steroid.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(49);
+  assert.deepEqual((await save("cdx")).buffer, fused.buffer);
+
+  for (const source of [await save("svg"), fused, await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(49);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), identity);
+  }
+  await screenshot(page, "template-aim-in-reaction.png");
+});
+
 test("keep a reaction in place while opening, mapping and reviewing it", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, countBonds } = session;
