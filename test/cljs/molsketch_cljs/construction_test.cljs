@@ -17,6 +17,27 @@
 
 (defn near? [a b] (< (v/distance a b) 1e-8))
 
+(deftest a-linear-cumulene-centre-remains-visible-after-native-export
+  (let [length (:bond-length m/default-style)
+        alkene (-> m/blank
+                   (assoc :nodes {1 {:pos [0 0]} 2 {:pos [length 0]} 3 {:pos [(* 2 length) 0]}})
+                   (m/connect 1 2 {:order 2})
+                   (m/connect 2 3))
+        save-cdx #(-> % chemdraw/write-binary cdx/read chemdraw/read)
+        save-cdxml #(-> % cdxml/write cdxml/read)
+        normal (fn [document] (apply str (map :text (drawing/atom-runs document 2))))]
+    (doseq [base [alkene (save-cdx alkene) (save-cdxml alkene)]]
+      (let [id (construction/edge-id base 2 3)
+            allene (construction/change-bond base id {:order 2})]
+        (is (= "" (normal base)))
+        (is (= "" (normal (update-in allene [:nodes 3 :pos 1] + 3))))
+        (is (= "middle" (:anchor (drawing/label-layout allene 2))))
+        (is (= "C" (normal allene)))
+        (doseq [reopened [(save-cdx allene) (save-cdxml allene)]]
+          (is (= :show (get-in reopened [:nodes 2 :label-visibility])))
+          (is (= "C" (get-in reopened [:nodes 2 :label])))
+          (is (= "middle" (:anchor (drawing/label-layout reopened 2)))))))))
+
 (deftest batch-bond-order-uses-each-atoms-final-valence
   (let [atoms (range 1 7)
         nodes (into {} (map (fn [id] [id {:pos (v/rotate-degrees [14.4 0] (* 60 id))

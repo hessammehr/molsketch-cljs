@@ -24979,6 +24979,70 @@ test("render continuous solid and hashed stereobond junctions at different scale
   }
 });
 
+test("drag new alkyne and allene bonds straight with an Option override", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const save = format => saveChainFixture(page, tools, "linear-terminal-bonds", format);
+  const brush = async name => {
+    if (name === "Single") return tool("Bond");
+    const options = tools.getByLabel("Bond options", { exact: true });
+    await options.click();
+    await tools.locator(".bond-picker").getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  };
+  const slope = id => lineGeometry(canvas, [id]).then(([[x1, y1, x2, y2]]) => Math.abs((y2 - y1) / (x2 - x1)));
+  const waitForStraight = (id, straight) => page.waitForFunction(({ id, straight }) => {
+    const line = document.querySelector(`svg.canvas [data-bond="${id}"] line`);
+    if (!line) return false;
+    const slope = Math.abs((line.y2.baseVal.value - line.y1.baseVal.value) / (line.x2.baseVal.value - line.x1.baseVal.value));
+    return straight ? slope < 1e-6 : slope > 0.4;
+  }, { id, straight });
+  const ids = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.dataset.bond));
+  const cases = [["Triple", "Single"], ["Single", "Triple"], ["Double", "Double"]];
+  for (const [i, [first, second]] of cases.entries()) {
+    const y = 200 + 110 * i;
+    await brush(first);
+    await drag([310, y], [346, y]);
+    await countBonds(2 * i + 1);
+    await brush(second);
+    await page.mouse.move(...await point([346, y]));
+    await page.mouse.down();
+    await page.mouse.move(...await point([399, y + 29]), { steps: 5 });
+    await countBonds(2 * i + 2);
+    const id = (await ids()).at(-1);
+    assert.ok(await slope(id) < 1e-6, `${first} → ${second} should be collinear in preview`);
+    await page.keyboard.down("Alt");
+    await waitForStraight(id, false);
+    await page.keyboard.up("Alt");
+    await waitForStraight(id, true);
+    await page.mouse.up();
+    assert.ok(await slope(id) < 1e-6);
+  }
+  await tool("Select");
+  await click(810, 420);
+  const exact = await lineGeometry(canvas);
+  await canvas.getByText("C", { exact: true }).waitFor();
+  await screenshot(page, "linear-terminal-bonds.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(5);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), exact);
+
+  const file = tools.getByLabel("File", { exact: true });
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "C#CC.C#CC.C=C=C");
+  const native = { name: "chemdraw-linear-terminal-bonds.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/linear-terminal-bonds.cdx", import.meta.url)) };
+  for (const saved of [await save("svg"), await save("cdx"), await save("cdxml"), native]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    for (const id of await ids()) assert.ok(await slope(id) < 1e-6);
+    assert.equal(await canvas.getByText("C", { exact: true }).count(), 1);
+    assert.equal(await identity(), "C#CC.C#CC.C=C=C");
+  }
+});
+
 test("join both ends of solid wedges to the middle stroke of a triple bond", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const save = format => saveChainFixture(page, tools, "wedge-alkyne-junctions", format);

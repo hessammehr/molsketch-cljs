@@ -2119,12 +2119,22 @@
                                   peers crossings)})]
     (update-in tree (conj (page-path tree) :children) into groups)))
 
+(defn- show-linear-double-centres [document]
+  (reduce-kv (fn [result id node]
+               (if (and (not= :show (:label-visibility node))
+                        (not-any? node [:label :label-runs :mol-alias :element-list])
+                        (drawing/linear-double-centre? document id)
+                        (= ["C"] (mapv :text (drawing/atom-runs document id))))
+                 (assoc-in result [:nodes id :label-visibility] :show)
+                 result))
+             document (:nodes document)))
+
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document & [projected-arrows binary?]]
   ;; ChemDraw can re-interpret the written label on open. Its spelling must
   ;; agree with the element-list property, including the inclusion/exclusion flag.
-  (let [document (-> document drawing/with-literal-query-labels m/retain-tetrahedral-orders)
+  (let [document (-> document drawing/with-literal-query-labels m/retain-tetrahedral-orders show-linear-double-centres)
         ;; The merged baseline includes copies at their new positions.
         circle-baseline (get-in document [:cdx-source :baseline])
         document (cond-> document

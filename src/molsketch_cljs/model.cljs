@@ -1195,6 +1195,9 @@
         (max 0 (- (or (first (filter #(>= % order) targets)) order)
                   order (radical-valence node))))))
 
+(defn linear-continuation? [existing added]
+  (or (= 3 existing) (= 3 added) (and (= 2 existing) (= 2 added))))
+
 (defn sprout-positions
   "Preferred endpoints for a new bond. A terminal atom can offer two continuations."
   [document id order]
@@ -1209,10 +1212,9 @@
         degree (count angles)
         candidates (case degree
                      0 [[360 -30]]
-                     1 (let [angle (first angles) existing (:order (first incident))
-                             linear? (or (= 3 existing) (= 3 order) (and (= 2 existing) (= 2 order)))]
+                     1 (let [angle (first angles) existing (:order (first incident))]
                          ;; Try a counterclockwise turn first when both continuations fit equally well.
-                         (if linear? [[360 (+ angle 180)]]
+                         (if (linear-continuation? existing order) [[360 (+ angle 180)]]
                            [[240 (- angle 120)] [240 (+ angle 120)]]))
                      (map (fn [a b] [(- b a) (/ (+ a b) 2)]) angles
                           (concat (rest angles) [(+ (first angles) 360)])))

@@ -57,6 +57,17 @@
     (and (not (::literal-query-labels (meta document))) (empty? (:label-runs node)))
     atoms/display-element-list))
 
+(defn linear-double-centre? [document id]
+  (let [{:keys [pos elem] :or {elem :C}} (get-in document [:nodes id])
+        [a b & others] (m/incident-bonds document id)]
+    (and (= :C elem) (= 2 (:order a) (:order b))
+         (empty? others) (not (or (:query-order a) (:query-order b) (:hidden? a) (:hidden? b)))
+         (let [direction (fn [bond]
+                           (let [peer (first (disj (:nodes bond) id))]
+                             (v/normalize (v/displacement pos (get-in document [:nodes peer :pos])) 1)))]
+           ;; Allow native coordinate rounding when recognising the straight junction.
+           (< (v/inner-product (direction a) (direction b)) (js/Math.cos (v/degree-to-radian 179)))))))
+
 (defn- compute-atom-runs [document id]
   (let [{:keys [elem label mol-alias label-runs label-face label-visibility hide-hydrogens? charge isotope radical element-list]
          :or {elem :C charge 0 label-face 0} :as node} (get-in document [:nodes id])
@@ -68,7 +79,7 @@
       mol-alias [{:text mol-alias :face label-face}]
       (seq label-runs) (or (when facing (formula-in-style label-runs facing)) label-runs)
       (and (nil? label) (nil? element-list) (not= label-visibility :show) (= elem :C) (zero? charge) (nil? isotope) (not (pos? (or radical 0)))
-           (seq (m/neighbours document id))) []
+           (seq (m/neighbours document id)) (not (linear-double-centre? document id))) []
       :else (let [h (if (or (:ring-bond-count node) (:unsaturation node) (:substitution-count node) (:hydrogen-query node))
                       (:hydrogen-count node 0)
                       (m/hydrogens document id))]
@@ -256,6 +267,9 @@
         query (label-element-list document node)
         centered? (and (nil? (:label-pos node))
                        (or (= :center (:label-alignment node))
+                           (and (= [{:text "C" :face (:label-face node 0)}] canonical-runs)
+                                (not-any? node [:label-alignment :label-anchor :label-runs :label :mol-alias])
+                                (linear-double-centre? document id))
                            (seq (get-in node [:abbreviation :ports]))
                            (and (:element-list node) (not (:label-alignment node))
                                 (not= 1 (count (m/neighbours document id))))))

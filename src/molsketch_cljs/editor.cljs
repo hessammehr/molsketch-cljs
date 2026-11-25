@@ -2872,16 +2872,22 @@
              " · Esc cancels"))
       (or error "Release to join atoms · Alt for free placement"))))
 
-(defn- snapped-end [document start atom point free?]
+(defn- snapped-end [document start atom point order free?]
   (if free? point
     (let [[peer & others] (when atom (seq (m/neighbours document atom)))
           angle-of (fn [[x y]] (js/Math.atan2 y x))
           ;; A single incident bond sets the angle grid for its continuation.
-          phase (if (and peer (empty? others))
+          terminal? (and peer (empty? others))
+          phase (if terminal?
                   (angle-of (v/displacement start (get-in document [:nodes peer :pos]))) 0)
           step (/ js/Math.PI 6)
           aim (angle-of (v/displacement start point))
-          angle (+ phase (* step (js/Math.round (/ (- aim phase) step))))
+          straight (+ phase js/Math.PI)
+          ;; Give a linear centre a wider snap while the drag points along its continuation.
+          linear-snap? (and terminal?
+                            (m/linear-continuation? (:order (first (m/incident-bonds document atom)) 1) order)
+                            (> (js/Math.cos (- aim straight)) (js/Math.cos (/ js/Math.PI 4))))
+          angle (if linear-snap? straight (+ phase (* step (js/Math.round (/ (- aim phase) step)))))
           length (get-in document [:style :bond-length])]
       (v/translate start [(* length (js/Math.cos angle)) (* length (js/Math.sin angle))]))))
 
@@ -3048,7 +3054,7 @@
 (defn- aim-bond [base doc a point view properties free?]
   (let [origin (get-in doc [:nodes a :pos])
         pointed (visible-atom-at base point (pointer-radius view) nil)
-        end (snapped-end base origin a point free?)
+        end (snapped-end base origin a point (:order properties 1) free?)
         join (or (when (not= a pointed) pointed)
                  (when-not free? (snapped-join-atom base point end view)))]
     (if-let [existing (when join (construction/edge-id base a join))]
