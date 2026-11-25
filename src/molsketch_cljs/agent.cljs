@@ -304,9 +304,12 @@
         following? (:follow-participants step)
         node #(reference context :nodes %)
         object #(reference context :objects %)
-        molecule #(reactions/molecule document (node %))
+        molecule (fn [value]
+                   (let [seeds (if (vector? value) value [value])]
+                     (require! (seq seeds) "A participant needs at least one atom")
+                     (vec (into (sorted-set) (mapcat #(reactions/molecule document (node %))) seeds))))
         condition (fn [item]
-                    (require! (and (vector? item) (= 2 (count item))) "A condition is [nodes, id] or [objects, id]")
+                    (require! (and (vector? item) (= 2 (count item))) "A condition is [nodes, atoms] or [objects, id]")
                     (case (choice (first item) #{:nodes :objects} "condition kind")
                       :nodes {:atoms (molecule (second item))}
                       :objects {:object (object (second item))}))
@@ -891,11 +894,16 @@
                                     (reaction-geometry/retarget-end document target (m/component document atom) scope)]
                                 (require! (nil? error) error)
                                 (assoc context :document document))
-      "move-reaction-condition" (let [seeds (if-let [atom (:atom command)] [atom] (:atoms command))
+      "move-reaction-condition" (let [seeds (:atoms command)
                                        _ (require! (= 1 (count (keep command [:id :atom :atoms])))
                                                    "Supply a caption id, a reagent atom, or an array of reagent atoms")
-                                       entry (if id
-                                               {:object (reference context :objects id)}
+                                       entry (cond
+                                               id {:object (reference context :objects id)}
+                                               (:atom command)
+                                               (let [atom (reference context :nodes (:atom command))]
+                                                 {:atoms (or (reactions/linked-participant document atom)
+                                                             (m/component document atom))})
+                                               :else
                                                (do (require! (and (vector? seeds) (seq seeds))
                                                              "Supply a nonempty array of reagent atoms")
                                                    {:atoms (into #{} (mapcat #(m/component document (reference context :nodes %))) seeds)}))

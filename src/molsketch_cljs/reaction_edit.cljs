@@ -52,7 +52,7 @@
       arrows)))
 
 (defn choose-role [draft role]
-  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning :copy-feedback)))
+  (-> draft (assoc :role role) (dissoc :map-start :error :suggestion :attachment-warning :copy-feedback :fragment-edit)))
 
 (defn choose-step [{:keys [role] :as draft} index]
   (if (get-in draft [:steps index])
@@ -160,6 +160,12 @@
     (with-separators step (if (pairs id) order (toggle-entry order #{id} id)) (dissoc pairs id))
     (update step :pluses toggle-entry #{id} id)))
 
+(defn- edit-separator-order [step edit]
+  (if-let [{:keys [order pairs]} (::detached-pluses (meta step))]
+    (let [updated (edit order)]
+      (with-separators step updated (select-keys pairs updated)))
+    (update step :pluses edit)))
+
 (defn- reconcile-separators [document before after]
   (let [{:keys [order pairs] :or {order (:pluses before)}} (::detached-pluses (meta before))]
     (if (seq order)
@@ -207,16 +213,142 @@
 (defn caption-placement [{:keys [scheme steps]} document id]
   (geometry/editable-condition (reactions/apply-draft document scheme steps) id))
 
-(defn- change-caption-artwork [{:keys [base direction-preview caption-artwork] :as draft} edit]
+(defn- change-step-artwork [{:keys [base direction-preview caption-artwork] :as draft} edit]
   (cond-> (assoc draft :caption-artwork (edit (or caption-artwork base)))
     direction-preview (update :direction-preview edit)))
+
+(defn cancel-fragment-edit [draft]
+  (dissoc draft :fragment-edit :error))
+
+(defn start-fragment-edit [draft mode]
+  (if (and (member-roles (:role draft)) (current-step draft))
+    (-> draft
+        (assoc :fragment-edit {:mode mode :picked []})
+        (dissoc :error :suggestion :attachment-warning))
+    (assoc draft :error "Choose a molecule role before editing its fragments")))
+
+(defn- role-atoms [role entry]
+  (if (#{:reactants :products} role) entry (:atoms entry)))
+
+(defn- molecule-entry [role atoms]
+  (if (#{:reactants :products} role) atoms {:atoms atoms}))
+
+(defn- replace-participants [step role picked groups]
+  (let [chosen (set picked)
+        selected? #(chosen (role-atoms role %))
+        [before after] (split-with (complement selected?) (step role))]
+    (assoc step role (into (into (vec before) (map (partial molecule-entry role)) groups)
+                          (remove selected?) after))))
+
+(defn- participant-fragments [document atoms]
+  (loop [remaining (into (sorted-set) atoms) fragments []]
+    (if-let [id (first remaining)]
+      (let [component (m/component document id)]
+        (recur (reduce disj remaining component) (conj fragments (vec (sort component)))))
+      fragments)))
+
+(defn- fragment-target [{:keys [base role fragment-edit] :as draft} [kind id]]
+  (when-let [atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)]
+    (let [step (current-step draft)
+          contains-atom? #(some #{atom} %)
+          current (some #(let [atoms (role-atoms role %)] (when (contains-atom? atoms) atoms)) (step role))
+          others (some (fn [slot] (some #(contains-atom? (role-atoms slot %)) (step slot)))
+                       (disj member-roles role))
+          mode (:mode fragment-edit)
+          atoms (or current (reactions/molecule base atom))]
+      (cond
+        (and (= :group mode) others)
+        {:entry (molecule-entry role atoms) :error "This fragment belongs to another role in this step"}
+        (= :group mode) {:entry (molecule-entry role atoms) :atoms atoms}
+        current
+        (let [parts (participant-fragments base atoms)]
+          (if (next parts) {:entry (molecule-entry role atoms) :atoms atoms :parts parts}
+            {:entry (molecule-entry role atoms) :error "This participant already consists of one connected fragment"}))
+        :else {:entry (molecule-entry role atoms) :error "Choose a grouped participant in this role"}))))
+
+(defn- role-boxes [document step]
+  (into {} (for [entry (mapcat step m/reaction-molecule-roles)
+                 :let [atoms (set entry)]]
+             [atoms (drawing/bounds document atoms [])])))
+
+(defn- internal-separators [document step atoms]
+  (when-let [id (reactions/participant-arrow document step)]
+    (into #{} (keep (fn [[id {:keys [pair]}]] (when (every? #(set/subset? % atoms) pair) id)))
+          (geometry/step-separators document (role-boxes document step) step (get-in document [:objects id])))))
+
+(defn- discard-merged-separators [{:keys [base steps scheme active] :as draft} before atoms]
+  (if-let [ids (not-empty (internal-separators (preview-artwork draft) before atoms))]
+    (let [others (concat (keep-indexed #(when (not= %1 active) %2) steps)
+                         (mapcat val (dissoc (:schemes base) scheme)))
+          shared (into #{} (mapcat :pluses) others)
+          owned (set/difference ids shared)]
+      (cond-> (update-step draft edit-separator-order #(filterv (complement ids) %))
+        (seq owned) (change-step-artwork #(m/delete-selection % (set (map (fn [id] [:objects id]) owned))))))
+    draft))
+
+(defn finish-fragment-group [{:keys [role fragment-edit] :as draft}]
+  (let [picked (:picked fragment-edit)]
+    (if-not (next picked)
+      (assoc draft :error "Pick at least two fragments or participants to group")
+      (let [before (current-step draft)
+            atoms (into (sorted-set) cat picked)
+            updated (-> draft cancel-fragment-edit
+                        (update-step replace-participants role picked [(vec atoms)])
+                        (assoc :suggestion "Fragments grouped · Apply scheme to keep the edit"))]
+        (if (#{:reactants :products} role)
+          (discard-merged-separators updated before atoms)
+          updated)))))
+
+(defn- place-split-separators [{:keys [role] :as draft} parts]
+  (let [document (preview-artwork draft)
+        step (current-step draft)]
+    (if-let [shaft (when (#{:reactants :products} role)
+                     (when-let [id (reactions/participant-arrow document step)] (get-in document [:objects id])))]
+      (let [axis (v/displacement (:from shaft) (:to shaft))
+            boxes (role-boxes document step)
+            along #(v/inner-product axis (v/box-center (boxes %)))
+            lane (sort-by along (reactions/molecule-sets step role))
+            split (set (map set parts))
+            gaps (for [[left right] (partition 2 1 lane) :when (and (split left) (split right) (< (along left) (along right)))]
+                   (geometry/gap-center (boxes left) (boxes right)))
+            obstacles (concat (map #(drawing/bounds document % []) (m/components document))
+                              (map #(drawing/bounds document [] [%]) (keys (:objects document))))
+            style (drawing/style document {})
+            signs (keep (fn [point]
+                          (when point
+                            (let [sign (m/plus-mark document point)
+                                  radius (+ (/ (+ (:line-width style) (first (:span sign))) 2) (:margin style))
+                                  bounds (v/segment-box [point point] radius)]
+                              (when-not (some #(v/boxes-intersect? bounds %) obstacles) sign))))
+                        gaps)
+            first-id (m/next-id document)
+            objects (into (sorted-map) (map-indexed (fn [i sign] [(+ first-id i) sign])) signs)]
+        (cond-> draft
+          (seq objects) (-> (change-step-artwork #(update % :objects merge objects))
+                            (update-step edit-separator-order #(into % (keys objects))))
+          (< (count objects) (count gaps))
+          (assoc :suggestion "Fragments separated · Add plus signs where needed")))
+      draft)))
+
+(defn- pick-fragment [{:keys [role fragment-edit] :as draft} item]
+  (if-let [{:keys [atoms parts error]} (fragment-target draft item)]
+    (cond
+      error (assoc draft :error error)
+      (= :group (:mode fragment-edit))
+      (-> draft (update-in [:fragment-edit :picked] toggle-entry #{atoms} atoms) (dissoc :error))
+      :else
+      (-> draft cancel-fragment-edit
+          (update-step replace-participants role [atoms] parts)
+          (assoc :suggestion "Fragments separated · Apply scheme to keep the edit")
+          (place-split-separators parts)))
+    (assoc draft :error "Click a molecule to edit its fragment group")))
 
 (defn add-caption [{:keys [layout-preview] :as draft} id {:keys [arrow side]} caption]
   (let [caption (if layout-preview
                   (geometry/place-condition (preview-artwork draft) arrow side caption id)
                   caption)]
     (-> draft
-        (change-caption-artwork #(reactions/replace-caption % id caption))
+        (change-step-artwork #(reactions/replace-caption % id caption))
         (update-step update side (fnil conj []) {:object id})
         (assoc :suggestion "Condition placed · Apply scheme to keep it")
         (dissoc :error))))
@@ -236,7 +368,7 @@
                       :else revised))
                   caption)]
     (cond-> (-> draft
-                (change-caption-artwork #(reactions/replace-caption % id caption))
+                (change-step-artwork #(reactions/replace-caption % id caption))
                 (assoc :suggestion "Condition updated · Apply scheme to keep it")
                 (dissoc :error))
       moved? (-> (update-in [:steps (peek step) original-side] #(filterv (partial not= entry) %))
@@ -251,7 +383,7 @@
         steps (into [] (keep identity) updated)
         next-active (max 0 (min (dec (count steps)) (count (keep identity (subvec updated 0 active)))))]
     (cond-> (-> draft
-                (change-caption-artwork #(m/delete-selection % #{[:objects id]}))
+                (change-step-artwork #(m/delete-selection % #{[:objects id]}))
                 (assoc :steps steps :active next-active :suggestion "Condition removed · Apply scheme to keep it")
                 (dissoc :error))
       (nil? (get updated active)) (dissoc :map-start)
@@ -542,13 +674,20 @@
         :else (assoc draft :error "Click the atom itself"))
       draft)))
 
-(defn pick [{:keys [role active] :as draft} item]
-  (let [next (pick-role draft item)
-        before (current-step draft)]
-    (if (and (#{:reactants :products} role) (= active (:active next))
-             (not= (get before role) (get (current-step next) role)))
-      (update-step next (partial reconcile-separators (preview-artwork draft) before))
-      next)))
+(defn- fragment-step-at [{:keys [steps]} [kind id]]
+  (when (= :objects kind) (get (indexes-by-arrow steps) id)))
+
+(defn pick [{:keys [role active fragment-edit] :as draft} item]
+  (if fragment-edit
+    (if-let [index (fragment-step-at draft item)]
+      (if (= index active) draft (choose-step draft index))
+      (pick-fragment draft item))
+    (let [next (pick-role draft item)
+          before (current-step draft)]
+      (if (and (#{:reactants :products} role) (= active (:active next))
+               (not= (get before role) (get (current-step next) role)))
+        (update-step next (partial reconcile-separators (preview-artwork draft) before))
+        next))))
 
 (defn- assignment-preview [role current updated]
   (let [before (get current role)
@@ -560,7 +699,17 @@
         {:action (if (not= (get current opposite) (get updated opposite)) :move :add)
          :slot role :entry entry}))))
 
-(defn role-preview [{:keys [role base steps active scheme] :as draft} [kind id :as item]]
+(defn- fragment-preview [{:keys [role active fragment-edit] :as draft} [_ id :as item]]
+  (if-let [index (fragment-step-at draft item)]
+    (when (not= index active) {:action :step :index index :slot :arrows :entry id})
+    (when-let [{:keys [atoms entry error]} (fragment-target draft item)]
+      {:action (cond error :blocked
+                     (= :split (:mode fragment-edit)) :split-participant
+                     (some #{atoms} (:picked fragment-edit)) :unpick-fragment
+                     :else :pick-fragment)
+       :slot role :entry entry :message error})))
+
+(defn- assignment-role-preview [{:keys [role base steps active scheme] :as draft} [kind id :as item]]
   (let [arrow-role? (#{:arrows :new-step} role)]
     (when (and item (if arrow-role?
                       (and (= kind :objects) (reactions/step-arrow? base id))
@@ -580,6 +729,9 @@
           (not= active (:active updated)) (arrow-preview :step)
           (or (member-roles role) (#{:arrows :pluses} role))
           (assignment-preview role (current-step draft) (current-step updated)))))))
+
+(defn role-preview [draft item]
+  (if (:fragment-edit draft) (fragment-preview draft item) (assignment-role-preview draft item)))
 
 (defn active-bond-review [{:keys [bond-review active]}]
   (get-in bond-review [:results active]))

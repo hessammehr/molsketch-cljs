@@ -693,8 +693,12 @@
         (update :reaction-edit dissoc :error)
         (update-in [:reaction-edit :destination-choice] #(assoc % :candidate (schemes next) :hovered nil)))))
 
+(declare change-reaction)
+
 (defn finish-reaction [state apply? & [mark-changes?]]
-  (let [{:keys [base scheme steps layout-preview layout-error return-tool destination-choice] :as draft} (:reaction-edit state)]
+  (let [grouping? (= :group (get-in state [:reaction-edit :fragment-edit :mode]))
+        state (if (and apply? grouping?) (change-reaction state reaction-edit/finish-fragment-group) state)
+        {:keys [base scheme steps layout-preview layout-error return-tool destination-choice] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
       destination-choice
@@ -704,6 +708,7 @@
                               :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
       (not= base (get-in state [:history :present]))
       (-> state (dissoc :reaction-edit) (assoc :message "The drawing changed. Open the scheme again."))
+      (= :group (get-in draft [:fragment-edit :mode])) state
       layout-error state
       :else
       (if-let [error (reaction-edit/validation-error draft)]
@@ -2588,7 +2593,7 @@
   (when (and (= :objects kind) (reaction-edit/condition-caption? draft id)) id))
 
 (defn- direct-condition-edit [draft item]
-  (when-not (#{:above :below :new-step} (:role draft))
+  (when-not (or (:fragment-edit draft) (#{:above :below :new-step} (:role draft)))
     (reaction-condition-id draft item)))
 
 (defn reaction-pick-preview [{:keys [gesture text-edit reaction-edit] :as state}]

@@ -40103,6 +40103,142 @@ async function watchClipboardText(page) {
   return () => page.evaluate(() => window.copiedChemicalText);
 }
 
+test("draw, group and separate reaction participants on the canvas", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const menu = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const actions = scheme.getByRole("combobox", { name: "Reaction step actions" });
+  const role = name => scheme.getByRole("button", { name, exact: true });
+  const save = format => saveChainFixture(page, tools, "authored-fragment-groups", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const drawingPoint = { sodium: [110, 350], chloride: [225, 350], reactant: [355, 350],
+    product: [930, 350], potassium: [565, 220], bromide: [655, 220], arrow: [620, 350] };
+  const pick = key => click(...drawingPoint[key]);
+  const move = async key => page.mouse.move(...await point(drawingPoint[key]));
+  await tool("Ring");
+  await pick("reactant");
+  await tool("5-ring");
+  await pick("product");
+  await countBonds(11);
+  await tool("Oxygen (O)");
+  for (const key of ["sodium", "chloride", "potassium", "bromide"]) await pick(key);
+  await tool("Select");
+  const label = page.getByRole("textbox", { name: "Atom or label" });
+  for (const [key, value] of [["sodium", "Na+"], ["chloride", "Cl-"], ["potassium", "K+"], ["bromide", "Br-"]]) {
+    await move(key);
+    await canvas.press("t");
+    await label.fill(value);
+    await label.press("Enter");
+    await label.waitFor({ state: "detached" });
+  }
+  await tool("Arrow");
+  const plusTool = page.getByRole("button", { name: "Plus sign", exact: true });
+  for (const x of [168, 280]) {
+    await plusTool.click();
+    await click(x, 350);
+  }
+  await page.keyboard.down("Alt");
+  await drag([455, 350], [802, 350]);
+  await page.keyboard.up("Alt");
+  const ink = await lineGeometry(canvas);
+  await tool("Select");
+  await click(1160, 465);
+  await canvas.press("r");
+  await pick("arrow");
+  for (const key of ["sodium", "chloride", "reactant"]) await pick(key);
+  await role("Products").click();
+  await pick("product");
+  await role("Plus signs").click();
+  await click(168, 350);
+  await click(280, 350);
+  await role("Apply scheme").click();
+  await status.getByText("Reaction scheme saved", { exact: true }).waitFor();
+  await click(1160, 465);
+  const original = await identity();
+  assert.equal(original, "C1CCCCC1.[Cl-].[Na+]>>C1CCCC1\n[Br-].[K+]");
+
+  async function editScheme() {
+    await pick("arrow");
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await scheme.waitFor();
+  }
+  const picks = canvas.locator("[data-reaction-group-pick]");
+  const reactants = canvas.locator('[data-reaction-role="reactants"]');
+  await editScheme();
+  await actions.selectOption("group-fragments");
+  await pick("sodium");
+  await picks.waitFor();
+  await canvas.press("Escape");
+  await picks.waitFor({ state: "detached" });
+  assert.ok(await scheme.isVisible());
+  await canvas.press("Shift+g");
+  await move("product");
+  await scheme.getByText("This fragment belongs to another role in this step").waitFor();
+  await pick("sodium");
+  await pick("chloride");
+  await picks.nth(1).waitFor();
+  assert.equal(await reactants.count(), 3);
+  await screenshot(page, "pick-reactant-fragments.png");
+  await role("Group picked").click();
+  await reactants.nth(2).waitFor({ state: "detached" });
+  await role("Above arrow").click();
+  await actions.selectOption("group-fragments");
+  await pick("potassium");
+  await pick("bromide");
+  await picks.nth(1).waitFor();
+  await canvas.press("Enter");
+  await scheme.waitFor({ state: "detached" });
+  await click(1160, 465);
+  const grouped = "C1CCCCC1.[Cl-].[Na+]>[Br-].[K+]>C1CCCC1 |f:1.2,3.4|";
+  assert.equal(await identity(), grouped);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await identity(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await identity(), grouped);
+  assert.deepEqual(await lineGeometry(canvas), ink);
+  await screenshot(page, "authored-fragment-groups.png");
+
+  const exports = [];
+  for (const format of ["svg", "cdxml", "cdx", "rxn"]) exports.push(await save(format));
+  const xml = new DOMParser().parseFromString(exports[1].buffer.toString(), "application/xml");
+  const first = xml.getElementsByTagName("step")[0];
+  assert.equal(first.getAttribute("ReactionStepReactants").split(/\s+/).length, 2);
+  for (const field of ["ReactionStepObjectsAboveArrow", "ReactionStepPlusses"]) {
+    assert.equal(first.getAttribute(field).split(/\s+/).length, 1, field);
+  }
+  assert.equal(exports[3].buffer.toString().split("\n")[4], "  2  1  1");
+  for (const source of exports) {
+    await menu.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    assert.equal(await identity(), grouped);
+  }
+
+  await menu.click();
+  await tools.locator("input[type=file]").setInputFiles(exports[0]);
+  await status.getByText(`Opened ${exports[0].name}`, { exact: false }).waitFor();
+  await countBonds(11);
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  await page.mouse.click(...await shaftMidpoint(shaft));
+  await canvas.press("r");
+  await scheme.waitFor();
+  await canvas.press("Shift+u");
+  const sodium = canvas.locator("text").filter({ hasText: /^Na/ });
+  await page.mouse.click(...await svgGlyphPoint(sodium));
+  await reactants.nth(2).waitFor();
+  await role("Apply scheme").click();
+  await scheme.waitFor({ state: "detached" });
+  await click(16, 100);
+  assert.equal(await identity(), grouped.replace("f:1.2,3.4", "f:3.4"));
+  const separated = await saveChainFixture(page, tools, "separated-fragment-groups", "cdxml");
+  const updated = new DOMParser().parseFromString(separated.buffer.toString(), "application/xml").getElementsByTagName("step")[0];
+  assert.equal(updated.getAttribute("ReactionStepPlusses").split(/\s+/).length, 2);
+});
+
 test("move a grouped salt by its counterion and reopen the reaction", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

@@ -1150,8 +1150,32 @@
     (is (< (v/distance (pair-offset document) (pair-offset moved)) 1e-8))
     (is (= (:objects document) (:objects moved)))
     (is (= (select-keys (:nodes document) [1 2 3 6]) (select-keys (:nodes moved) [1 2 3 6])))
+    (is (= moved (:document (agent/execute context (-> command (dissoc :atoms) (assoc :atom "chloride"))))))
     (doseq [atoms [[4] [4 5 2] [4 5 6]]]
       (is (thrown-with-msg? js/Error #"condition artwork" (agent/execute context (assoc command :atoms atoms)))))))
+
+(deftest author-disconnected-reaction-roles-by-atom-reference
+  (let [document (-> (assoc m/blank
+                            :nodes {1 {:pos [15 80]} 2 {:pos [29 80]}
+                                    3 {:pos [46 80] :elem :Na :charge 1}
+                                    4 {:pos [96 80]}
+                                    5 {:pos [60 65] :elem :K :charge 1}
+                                    6 {:pos [75 65] :elem :Br :charge -1}}
+                            :objects {7 {:kind :arrow :from [57 80] :to [85 80]}})
+                     (m/connect 1 2))
+        context {:document document :selection #{} :ids {"sodium" [:nodes 3] "bromide" [:nodes 6]}}
+        step {:arrows [7] :reactants [[1 "sodium"]] :products [4] :manual-map [[2 4]]
+              :above [["nodes" [5 "bromide"]]]}
+        command {:op "reaction" :id "route" :steps [step]}
+        {result :document :keys [ids]} (agent/execute context command)
+        authored (get-in result (conj (ids "route") 0))]
+    (is (= [[1 2 3]] (:reactants authored)))
+    (is (= [[4]] (:products authored)))
+    (is (= [[2 4]] (:manual-map authored)))
+    (is (= [{:atoms [5 6]}] (:above authored)))
+    (is (= (:nodes document) (:nodes result)))
+    (is (thrown-with-msg? js/Error #"needs at least one atom"
+                          (agent/execute context (assoc command :steps [(assoc step :reactants [[]])]))))))
 
 (deftest prepend-a-mapped-precursor-and-bind-the-step-artwork
   (let [step {:id 8 :reactants [[1 2]] :products [[3 4]] :arrows [7]

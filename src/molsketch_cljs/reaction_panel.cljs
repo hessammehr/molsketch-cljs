@@ -110,6 +110,9 @@
     :step (str "Click to select Step " (inc index))
     :new-step (str "Click to add Step " (inc index))
     :open-scheme "Click to open the linked scheme"
+    :pick-fragment "Click to include these atoms in the group"
+    :unpick-fragment "Click to remove these atoms from the group preview"
+    :split-participant "Click to separate this participant into connected fragments"
     :move (case slot
             :reactants "Click to make this molecule a reactant"
             :products "Click to make this molecule a product"
@@ -121,7 +124,7 @@
     nil))
 
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
-                     attachment-warning bond-review role-preview copy-feedback] :as draft}
+                     attachment-warning bond-review role-preview copy-feedback fragment-edit] :as draft}
              gesture {:keys [change! finish! fit! review! focus! copy! caption!]}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
@@ -135,10 +138,15 @@
                         (change! edit/choose-role role)
                         (focus!))))
         message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft)) attachment-warning)
+        grouping? (= :group (:mode fragment-edit))
+        group-ready? (next (:picked fragment-edit))
         shifted? (and layout-offset (not= [0 0] layout-offset))
         role-hint (role-pick-hint role-preview)
         prompt (cond
                  message message
+                 grouping? (if group-ready? "Click to pick more, or apply the scheme"
+                               "Pick two or more fragments for one participant · Esc cancels the picks")
+                 fragment-edit "Click a grouped participant in this role · Esc cancels"
                  (= role :new-step) "Click an arrow to add a step"
                  map-start (if (some #(some #{map-start} %) (:reactants step))
                              "Click the corresponding product atom"
@@ -152,6 +160,7 @@
                        layout-error nil
                        caption-hover "Click to edit condition · T"
                        (or (= :step (:action role-preview)) (#{:arrows :pluses :new-step} role)) role-hint
+                       fragment-edit role-hint
                        message nil
                        (= :source (:action map-hover)) (str "Click or drag from this "
                                                            (if (= :reactants (:side map-hover)) "reactant" "product") " atom")
@@ -189,6 +198,8 @@
                                     "earlier" (change! edit/move-step -1)
                                     "later" (change! edit/move-step 1)
                                     "remove" (change! edit/remove-step)
+                                    "group-fragments" (do (change! edit/start-fragment-edit :group) (focus!))
+                                    "separate-fragments" (do (change! edit/start-fragment-edit :split) (focus!))
                                     "reverse-route" (change! edit/reverse-route)
                                     "maps" (change! edit/suggest-maps)
                                     "all-maps" (change! edit/suggest-all-maps)
@@ -208,6 +219,8 @@
           (when (edit/reversible-route? draft)
             [:option {:value "reverse-route"} "Reverse route"])
           [:option {:value "remove"} "Remove step"]
+          [:option {:value "group-fragments" :disabled (not (edit/member-roles role))} "Group fragments (Shift-G)"]
+          [:option {:value "separate-fragments" :disabled (not (edit/member-roles role))} "Separate fragments (Shift-U)"]
           [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
           (when (> (count steps) 1)
             [:<>
@@ -256,7 +269,12 @@
      (when-let [feedback (or pointer-hint prompt)]
        [:div.reaction-feedback
         [:p.reaction-prompt {:role "status" :title feedback} [:span feedback]]
-        (when (pos? mark-count)
+        (cond
+          grouping?
+          [:button {:type "button" :disabled (not group-ready?) :title "Group the picked fragments and continue editing"
+                    :on-click (act #(change! edit/finish-fragment-group))}
+           "Group picked"]
+          (pos? mark-count)
           [:button {:type "button" :aria-label "Apply scheme and mark bond changes"
                     :title (if (= :scheme (:scope bond-review)) "Apply the scheme and annotate unmarked bonds in the reviewed steps"
                                "Apply the scheme and annotate unmarked, changed bonds in this step")
@@ -272,7 +290,7 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover fragment-edit] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -282,7 +300,8 @@
         preview (if dragging? (:map-preview gesture) map-hover)
         target (point (if dragging? (:map-target gesture) (:target preview)))
         replaced (set (:replaced preview))
-        map-colour (if (= :blocked (:action preview)) "#A86B00" "#784F86")]
+        map-colour (if (= :blocked (:action preview)) "#A86B00" "#784F86")
+        role-colour (some (fn [[slot _ colour]] (when (= slot role) colour)) role-controls)]
     [:g {:pointer-events "none" :aria-hidden true :stroke-width (/ 1.4 zoom)}
      (for [[slot _ color] role-controls
            :when (not= :atom-map slot)
@@ -295,8 +314,14 @@
                :stroke color :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))
                :fill (if selected? color "none") :fill-opacity 0.048 :opacity (if selected? 0.95 0.55)
                :data-reaction-role (name slot)}])
+     (for [atoms (:picked fragment-edit)
+           :let [[l t r b] (drawing/bounds document atoms [])]]
+       ^{:key atoms}
+       [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad)) :height (+ (- b t) (* 2 pad))
+               :rx (/ 4 zoom) :stroke role-colour :fill role-colour :fill-opacity 0.13
+               :data-reaction-group-pick true}])
      (when-let [{:keys [action slot entry]} role-preview]
-       (let [caution? (#{:remove :blocked} action)
+       (let [caution? (#{:remove :blocked :unpick-fragment} action)
              colour (if caution? "#A86B00"
                         (some (fn [[role _ colour]] (when (= slot role) colour)) role-controls))
              attrs {:data-reaction-role-preview (name action)}]
