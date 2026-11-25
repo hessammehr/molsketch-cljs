@@ -2840,9 +2840,11 @@ test("join a length-locked terminal bond at a hand-placed atom", async t => {
   const chemistry = async () => (await save("smiles")).buffer.toString().trim();
   assert.equal(await chemistry(), "CO");
   await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), [before]);
   assert.equal(await chemistry(), "CC.O");
   await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
   assert.equal(await chemistry(), "CO");
   await canvas.press("Escape");
   const file = tools.getByLabel("File", { exact: true });
@@ -2853,6 +2855,109 @@ test("join a length-locked terminal bond at a hand-placed atom", async t => {
     await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
     await countBonds(1);
     assert.equal(await chemistry(), "CO");
+  }
+});
+
+test("preview the following shaft and condition when joining a branch to a reactant", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const downstream = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').nth(1);
+  const note = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^H2O$/ });
+  const pending = status.getByText(/Release to join atoms/);
+  const save = format => saveChainFixture(page, tools, "joined-reactant-branch", format);
+  const shaftPoint = fraction => shaft.evaluate((path, fraction) => {
+    const p = path.getPointAtLength(fraction * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const artwork = () => Promise.all([shaft.getAttribute("d"), note.getAttribute("x"), downstream.getAttribute("d")]);
+  const shaftEnds = () => shaft.evaluate(path => [0, path.getTotalLength()].map(distance => {
+    const { x, y } = path.getPointAtLength(distance);
+    return [x, y];
+  }));
+  const sites = [[230, 295], [550, 295], [855, 295]];
+  for (const [i, name] of ["Ring", "Benzene", "5-ring"].entries()) {
+    await tool(name);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  await tool("Text");
+  await page.mouse.click(...await shaftPoint(.55));
+  const edit = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await edit.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await edit.getByRole("button", { name: "Place", exact: true }).click();
+  await note.waitFor();
+
+  await tool("Bond");
+  await drag([340, 450], [371.18, 468]);
+  await countBonds(18);
+  await tool("Select");
+  const before = await artwork();
+  const beforeEnds = await shaftEnds();
+  const original = await lineGeometry(canvas);
+  const originalCDX = (await saveChainFixture(page, tools, "before-joined-reactant-branch", "cdx")).buffer;
+  const source = await lineEnd(canvas, original.length - 1, 1);
+  const tip = await lineEnd(canvas, original.length - 1, 2);
+  await page.mouse.dblclick(...source.map((p, i) => (p + tip[i]) / 2));
+  const corners = await Promise.all(Array.from({ length: 6 }, (_, i) => lineEnd(canvas, i, 1)));
+  const maxX = Math.max(...corners.map(([x]) => x));
+  const target = corners.filter(([x]) => maxX - x < .1).sort((a, b) => a[1] - b[1])[0];
+  assert.ok(target[0] > (await point(sites[0]))[0]);
+  async function join() {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...target, { steps: 9 });
+    await pending.waitFor();
+  }
+
+  await join();
+  const preview = await artwork();
+  const previewEnds = await shaftEnds();
+  assert.ok(previewEnds[0][0] > beforeEnds[0][0] + 10, "the preview shortens the shaft as the reactant grows");
+  near(previewEnds[0][1], beforeEnds[0][1]);
+  previewEnds[1].forEach((coordinate, i) => near(coordinate, beforeEnds[1][i], 0.01));
+  near(Number(preview[1]) - Number(before[1]), (previewEnds[0][0] - beforeEnds[0][0]) / 2);
+  assert.equal(preview[2], before[2]);
+  await page.keyboard.press("Escape");
+  await pending.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await artwork(), before);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await join();
+  assert.deepEqual(await artwork(), preview);
+  await screenshot(page, "joined-reactant-branch-preview.png");
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), preview);
+  const joined = await lineGeometry(canvas);
+  assert.deepEqual(joined.slice(0, -1), original.slice(0, -1));
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.deepEqual((await smiles()).split("\n"), ["CC1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCC1"]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), before);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), preview);
+  assert.deepEqual(await lineGeometry(canvas), joined);
+  await canvas.press("Escape");
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    (await shaftEnds()).forEach((end, i) =>
+      end.forEach((coordinate, j) => near(coordinate, previewEnds[i][j], 0.005)));
+    near(Number(await note.getAttribute("x")), Number(preview[1]), 0.005);
+    assert.deepEqual((await smiles()).split("\n"), ["CC1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCC1"]);
   }
 });
 

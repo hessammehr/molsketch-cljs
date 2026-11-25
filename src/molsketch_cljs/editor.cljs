@@ -161,7 +161,8 @@
                                       (or reaction-base previous) (reflow-annotations previous document))
         document (cip/discard-cold-values previous document)]
     {:document (if (seq (:aromatic document)) (m/retain-aromatic document) document)
-     :spacing (reaction-spacing-message reflow) :removed-maps? removed-maps?}))
+     :spacing (reaction-spacing-message reflow) :removed-maps? removed-maps?
+     :arrow-artwork (:arrow-artwork reflow)}))
 
 (defn commit [state document & [reaction-base]]
   (let [{:keys [document spacing removed-maps?]} (prepare-edit (get-in state [:history :present]) document reaction-base)
@@ -2659,6 +2660,10 @@
         {:delta (if (< (v/distance-squared position end) 1e-16) [0 0] (v/displacement position end))
          :limited? limited?}))))
 
+(defn- prepare-join [base joined]
+  (let [{:keys [document spacing arrow-artwork]} (prepare-edit base (:document joined))]
+    (assoc joined :document document :reaction-spacing-message spacing :arrow-artwork arrow-artwork)))
+
 (defn preview-join [document selection anchor delta zoom fixed-axis previous terminal]
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
@@ -2682,7 +2687,8 @@
         (if (= target (:target previous)) previous
           (try
             (let [joined (construction/join-atoms document anchor target selection)]
-              {:target target :document joined :selection (m/molecular-items joined (m/component joined target))})
+              (prepare-join document {:target target :document joined
+                                      :selection (m/molecular-items joined (m/component joined target))}))
             (catch :default error {:target target :error (.-message error)})))))))
 
 (defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} start delta zoom previous]
@@ -2697,9 +2703,7 @@
       (when-let [target (some edge-at (distinct [point edge-centre]))]
         (if (= [:bonds target] [(:kind previous) (:target previous)]) previous
           (try
-            (let [joined (templates/fuse-moving-ring base ring target {:fit? true})
-                  document (mechanism-arrows/reflow-edited-ink base (:document joined))]
-              (merge joined (reaction-geometry/reflow-edited-participants base document)))
+            (prepare-join base (templates/fuse-moving-ring base ring target {:fit? true}))
             (catch :default error
               {:kind :bonds :target target :error (.-message error)
                :ring-collision (:ring-collision (ex-data error))})))))))
@@ -2733,7 +2737,7 @@
         separator (when (and drop? plus-drag) (separator-drop base plus-drag delta (v/translate start delta)))
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
-        spacing (reaction-spacing-message motion)
+        spacing (or (:reaction-spacing-message join) (reaction-spacing-message motion))
         mechanism-error (some-> (:mechanism-error motion) .-message)
         arrow-obstacles (:obstacles (ex-data (:mechanism-error motion)))
         obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
@@ -4022,12 +4026,13 @@
                           (change-reaction state reaction-edit/apply-map map-preview)
                           (change-reaction state reaction-edit/pick [:nodes map-atom]))
                         state))
-      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error on-pivot?]} (:gesture state)
+      :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error
+                          on-pivot? reaction-spacing-message]} (:gesture state)
                   {:keys [target error selection kind]} join-preview]
               (cond
                 (and moved? on-pivot?) (cancel state)
                 (and moved? (or clearance-error error)) (assoc (cancel state) :message (or clearance-error error))
-                (and moved? target) (-> state (commit doc)
+                (and moved? target) (-> state (record-document doc reaction-spacing-message)
                                         (assoc :selection (m/expand-selection doc selection) :hover nil
                                                :message (if (= kind :bonds) "Rings fused" "Atoms joined")))
                 ;; Plain translations already fitted their linked artwork. Check any
