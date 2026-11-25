@@ -5,6 +5,40 @@
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
+(defn replace-systems [document prior systems]
+  (let [replaced (into #{} (mapcat :bonds) prior)
+        entries (keep (fn [entry]
+                        (when-let [remaining (not-empty (filterv #(not-any? replaced (:bonds %)) (:systems entry)))]
+                          (assoc entry :systems remaining))) (m/aromatic-entries document))
+        atoms (vec (sort (m/component document (-> systems first :boundary first))))]
+    (assoc document :aromatic (conj (vec entries)
+                               {:atoms atoms :signature (m/aromatic-signature document atoms) :systems systems}))))
+
+(defn extend-system [before after prior face ring-bonds]
+  (let [faces (mapcat #(drawing/aromatic-faces before %) prior)
+        faces (cons face faces)
+        atoms (into #{} cat faces)
+        bonds (into (set ring-bonds) (mapcat :bonds) prior)
+        bond-ids (into {} (map (fn [id] [(get-in after [:bonds id :nodes]) id])) bonds)
+        [system] (aromatic/systems faces atoms bonds bond-ids)]
+    (if (= bonds (:bonds system))
+      (let [new-colour (m/aromatic-colour after system)
+            new-width (drawing/aromatic-ring-width after bonds)
+            styles (into {} (mapcat (fn [source]
+                                      (let [colour (m/aromatic-colour before source)
+                                            width (drawing/aromatic-ring-width before (:bonds source))]
+                                        (for [{:keys [bonds]} (drawing/aromatic-face-bonds before source)
+                                              :let [style (merge (:circle-style source) (get (:face-styles source) bonds))
+                                                    style (cond-> style
+                                                            (and (nil? (:color style)) (not= colour new-colour)) (assoc :color colour)
+                                                            (and (nil? (:line-width style)) (not= width new-width)) (assoc :line-width width))]
+                                              :when (seq style)]
+                                          [bonds style])))) prior)
+            styled (cond-> system (seq styles) (assoc :face-styles styles)
+                     (every? :hidden? prior) (assoc :hidden? true))]
+        (replace-systems after prior [styled]))
+      after)))
+
 (defn site [document face]
   (let [atoms (set face)]
     (some (fn [system]

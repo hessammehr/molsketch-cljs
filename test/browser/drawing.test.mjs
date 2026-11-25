@@ -25484,6 +25484,114 @@ test("close a fused aromatic bay with one ring placement", async t => {
   }
 });
 
+test("grow customised aromatic circles from benzene to pyrene", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  const marks = () => circles.evaluateAll(nodes => nodes.map(circle => ({
+    x: circle.cx.baseVal.value, y: circle.cy.baseVal.value, radius: circle.r.baseVal.value,
+    width: Number(circle.getAttribute("stroke-width")), colour: circle.getAttribute("stroke").toUpperCase(),
+  })));
+  const countCircles = n => page.waitForFunction(count =>
+    document.querySelectorAll("svg.canvas circle[data-delocalized], svg.canvas [data-delocalized] circle").length === count, n);
+  const aim = async position => page.mouse.move(...await point(position));
+  const select = async () => { await tool("Select"); await click(880, 510); };
+  const style = async (position, colour, radius, width) => {
+    await select();
+    await aim(position);
+    await canvas.press("Shift+Enter");
+    const edit = page.getByRole("dialog", { name: "Edit delocalisation circle", exact: true });
+    await edit.getByRole("spinbutton", { name: "Radius (pt)" }).fill(String(radius));
+    await edit.getByRole("spinbutton", { name: "Stroke width (pt)" }).fill(String(width));
+    await edit.getByRole("button", { name: "Circle stroke colour" }).click();
+    await edit.getByRole("button", { name: colour, exact: true }).click();
+    await edit.getByRole("button", { name: "Apply", exact: true }).click();
+    await edit.waitFor({ state: "detached" });
+  };
+  const h = Math.sqrt(3) * 18;
+  const first = [430, 320], second = [430, 320 - 2 * h];
+  const red = "#E54438", leaf = "#21773F";
+  const savedStyle = (list, colour) => list.find(circle => circle.colour === colour);
+  await tool("Benzene");
+  await click(...first);
+  await countBonds(6);
+  await select();
+  await aim(first);
+  await canvas.press("m");
+  await countCircles(1);
+  await style(first, red, 5.7, 1.25);
+  const redMark = savedStyle(await marks(), red);
+  await tool("5-ring");
+  await click(430, 320 - h);
+  await countBonds(10);
+  await countCircles(1);
+  assert.deepEqual(await marks(), [redMark]);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+
+  await tool("Benzene");
+  await aim([430, 320 - h]);
+  await canvas.locator("[data-ring-circle-preview]").waitFor({ state: "attached" });
+  assert.equal(await canvas.locator("[data-ring-double-preview]").count(), 0);
+  assert.deepEqual(await marks(), [redMark]);
+  await click(430, 320 - h);
+  await countBonds(11);
+  await countCircles(2);
+  assert.deepEqual(savedStyle(await marks(), red), redMark);
+  await style(second, leaf, 6.1, 0.8);
+  const leafMark = savedStyle(await marks(), leaf);
+
+  await aim(second);
+  await canvas.press("m");
+  await countCircles(0);
+  await tool("Benzene");
+  await click(457, 320 - 2.5 * h);
+  await countBonds(16);
+  assert.equal(await circles.count(), 0);
+  await select();
+  await aim(second);
+  await canvas.press("m");
+  await countCircles(3);
+  assert.deepEqual(savedStyle(await marks(), red), redMark);
+  assert.deepEqual(savedStyle(await marks(), leaf), leafMark);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "customised-aromatic-phenanthrene", "svg");
+  }
+
+  await tool("Benzene");
+  await aim([457, 320 - 1.5 * h]);
+  await canvas.locator("[data-ring-circle-preview]").waitFor({ state: "attached" });
+  await screenshot(page, "customised-aromatic-bay-preview.png");
+  await click(457, 320 - 1.5 * h);
+  await countBonds(19);
+  await countCircles(4);
+  const finished = await marks();
+  assert.deepEqual(savedStyle(finished, red), redMark);
+  assert.deepEqual(savedStyle(finished, leaf), leafMark);
+  await canvas.press("ControlOrMeta+z");
+  await countCircles(3);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countCircles(4);
+  assert.deepEqual(await marks(), finished);
+  await select();
+
+  const save = format => saveChainFixture(page, tools, "customised-aromatic-pyrene", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const sample = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(sample);
+    await status.getByText(`Opened ${sample.name}`, { exact: false }).waitFor();
+    await countCircles(4);
+    const restored = await marks();
+    for (const original of [redMark, leafMark]) {
+      const actual = savedStyle(restored, original.colour);
+      near(actual.radius, original.radius, 0.002);
+      near(actual.width, original.width, 0.002);
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1cc2ccc3cccc4ccc(c1)c2c34");
+  }
+});
+
 test("draw and edit a custom macrocycle from the ring drawer", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
     viewport: { width: 360, height: 710 },

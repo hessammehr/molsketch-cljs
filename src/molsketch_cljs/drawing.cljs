@@ -1225,12 +1225,14 @@
     (mapv (fn [face] {:face face :bonds (into #{} (map edges) (aromatic/edges face))})
           (aromatic-faces document system))))
 
+(defn aromatic-ring-width [document bonds]
+  (apply max (map #(:line-width (style document (get-in document [:bonds %]))) bonds)))
+
 (defn aromatic-circles [document {:keys [bonds fused? circle-style face-styles] :as system}]
   (let [faces (aromatic-face-bonds document system)
         boxes (keep (fn [id] (let [{:keys [runs box]} (label-layout document id)] (when (seq runs) box)))
                     (into #{} (mapcat :face) faces))
-        styles (map #(style document (get-in document [:bonds %])) (sort bonds))
-        ring-width (apply max (map :line-width styles))
+        ring-width (aromatic-ring-width document bonds)
         ring-colour (m/aromatic-colour document system)
         s (style document {})
         circles (mapv (fn [index {:keys [face] face-bonds :bonds}]

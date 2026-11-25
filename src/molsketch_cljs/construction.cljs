@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atoms :as atoms]
+            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
@@ -603,14 +604,46 @@
         (cond-> (merge chosen (layout-chemistry chosen))
           (not (identical? document source)) (assoc :clearance-document source))))))
 
-(defn- add-ring [document {:keys [atom attach-to alternating?]}
+(defn- benzenoid-face? [document atoms bond-ids]
+  (let [double-ends (frequencies (mapcat :nodes (filter #(= 2 (:order %)) (map (:bonds document) bond-ids))))]
+    (and (= 6 (count atoms))
+         (every? (fn [id]
+                   (let [{:keys [elem charge radical valence hydrogen-count] :or {elem :C} :as node} (get-in document [:nodes id])]
+                     (and (= :C elem) (zero? (or charge 0)) (zero? (or radical 0))
+                          (nil? valence) (not (:abbreviation node)) (atoms/simple-label? node)
+                          (= 1 (double-ends id)) (<= (+ (m/bond-order document id) (or hydrogen-count 0)) 4)
+                          (every? #(and (#{1 2} (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %)))
+                                  (m/incident-bonds document id))))) atoms))))
+
+(defn- keep-fused-circles [before after atoms bonds]
+  (let [ring-bonds (set bonds)
+        systems (filterv #(some ring-bonds (:bonds %)) (mapcat :systems (m/aromatic-entries before)))
+        prior-atoms (into #{} (mapcat #(into (:seams %) (:boundary %))) systems)
+        reused (filter (:nodes before) atoms)]
+    (if (and (seq systems) (every? prior-atoms reused))
+      (let [new-bonds (remove (:bonds before) bonds)
+            old-and-new (into ring-bonds (mapcat :bonds) systems)]
+        (cond
+          ;; With just new single bonds, the original pi circuit stays intact.
+          (every? (fn [id]
+                    (let [{:keys [nodes order]} (get-in after [:bonds id])]
+                      (and (= 1 (or order 1)) (not-every? (:nodes before) nodes)))) new-bonds)
+          (circle-style/replace-systems after systems systems)
+
+          (benzenoid-face? after atoms old-and-new)
+          (circle-style/extend-system before after systems atoms bonds)
+
+          :else after))
+      after)))
+
+(defn- add-ring [before {:keys [atom attach-to alternating?]}
                  {:keys [points shared replaced-hydrogens inferred-charges] :as layout}]
-  (let [existing-bonds (:bonds document)
+  (let [existing-bonds (:bonds before)
         shared (or shared (when atom [atom]))
         [document ids] (reduce (fn [[doc ids] [i p]]
                                  (if-let [id (get shared i)] [doc (conj ids id)]
                                    (let [[doc id] (m/add-atom doc p)] [doc (conj ids id)])))
-                               [document []] (map-indexed vector points))
+                               [before []] (map-indexed vector points))
         [document bonds] (reduce (fn [[doc bonds] [a b]]
                                    (if-let [id (edge-id doc a b)] [doc (conj bonds id)]
                                      [(m/connect doc a b) (conj bonds (m/next-id doc))]))
@@ -619,7 +652,9 @@
         document (reduce-kv consume-hydrogens document replaced-hydrogens)
         document (cond-> (reduce-kv set-inferred-charge document inferred-charges)
                    attach-to (m/connect attach-to (first ids))
-                   alternating? (alternate-ring bonds existing-bonds))]
+                   alternating? (alternate-ring bonds existing-bonds))
+        document (if (and (:seams layout) (seq (:aromatic before)) (empty? inferred-charges))
+                   (keep-fused-circles before document ids bonds) document)]
     (cond-> (assoc layout :document document :atoms ids :bonds bonds
                           :selection (into (set (map #(vector :nodes %) ids))
                                            (map #(vector :bonds %) (cond-> bonds attachment (conj attachment)))))

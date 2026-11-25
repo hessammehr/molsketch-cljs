@@ -1504,7 +1504,7 @@
      (when (and preview ring-drop-target)
        [:g {:data-ring-drop-target (name (first ring-drop-target)) :aria-hidden true}
         (item-highlight document ring-drop-target zoom false)]))
-   (when-let [{:keys [points link new-edges double-strokes preview-bonds attachment]} (:ring-preview state)]
+   (when-let [{:keys [points link new-edges double-strokes preview-bonds attachment circle]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
        (if (seq preview-bonds)
@@ -1519,6 +1519,7 @@
                        :fill colour :fill-opacity 0.07 :data-ring-preview true}])
           (for [[i [from to]] (map-indexed vector new-edges)]
             ^{:key i} (drawing/line from to {:stroke-dasharray dash :data-ring-new-edge true}))
+          (when circle [:g {:opacity 0.56 :data-ring-circle-preview true} circle])
           (for [[i [_ attrs]] (map-indexed vector double-strokes)]
             ^{:key (str "ring-double-" i)}
             [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])

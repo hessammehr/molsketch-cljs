@@ -659,6 +659,30 @@
           (.then (fn [_] (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest native-resaves-retain-all-four-pyrene-circles
+  (async done
+    (let [base "test/fixtures/native/customised-aromatic-pyrene"
+          check (fn [document]
+                  (let [system (-> document m/current-aromatic first :systems first)
+                        circles (map (comp second :shape) (drawing/aromatic-circles document system))
+                        colours (group-by :stroke circles)]
+                    (is (= 16 (count (:nodes document))))
+                    (is (= {1 11, 2 8} (frequencies (map :order (vals (:bonds document))))))
+                    (is (= 4 (count circles)))
+                    (is (= 2 (count (colours "#000000"))))
+                    (doseq [[colour radius width] [["#E54438" 5.7 1.25] ["#21773F" 6.1 0.8]]
+                            :let [{:keys [r stroke-width]} (first (colours colour))]]
+                      (is (= 1 (count (colours colour))))
+                      (is (< (abs (- radius r)) 0.002))
+                      (is (= width stroke-width)))
+                    (-> (chemistry/write-smiles document)
+                        (.then #(is (= "c1cc2ccc3cccc4ccc(c1)c2c34" %))))))]
+      (-> (js/Promise.all #js [(transfer/read-binary (fs/readFileSync (str base ".cdx")))
+                              (transfer/read-text (fs/readFileSync (str base ".cdxml") "utf8"))])
+          (.then #(js/Promise.all (into-array (map check (array-seq %)))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest a-circle-only-colour-is-written-to-the-native-palette
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/native-aromatic-ink.cdxml" "utf8"))
         face (-> source m/current-aromatic first :systems first :boundary)
