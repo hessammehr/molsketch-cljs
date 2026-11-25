@@ -40,42 +40,14 @@
         ;; Consume canvas navigation before the page can scroll or zoom.
         (.addEventListener element "wheel" wheel! #js {:passive false})
         (let [pane (.-parentElement parent)
-              previous (volatile! nil)
               measure! (fn []
-                         (let [width (.-clientWidth parent)
-                               height (.-clientHeight parent)
-                               pane-height (.-clientHeight pane)
-                               top (.-offsetTop parent)
-                               reaction? (.hasAttribute pane "data-reaction-edit")
-                               compact? (and (not reaction?) (.hasAttribute pane "data-compact-inline-edit"))
-                               [old-top old-reaction? old-compact? compact-offset] @previous
-                               visible? (and (pos? width) (pos? height))
-                               offset (/ (- top (or old-top top)) (get-in @app-state [:view :zoom]))
-                               shift (cond
-                                       (not visible?) 0
-                                       (or reaction? old-reaction?) offset
-                                       (= compact? old-compact?) 0
-                                       compact? offset
-                                       ;; Restore the original canvas margin after a compact edit, even after resizing.
-                                       :else (- (or compact-offset 0)))
-                               fit-initial? (and visible? @fit?)]
-                           (when visible?
-                             (vreset! previous [top reaction? compact? (when compact? (+ (or compact-offset 0) shift))]))
+                         (let [before @app-state
+                               fit-initial? (and @fit? (pos? (.-clientWidth parent)) (pos? (.-clientHeight parent)))
+                               bounds (when fit-initial? (drawing/bounds (editor/document before)))]
                            (when fit-initial? (reset! fit? false))
-                           (swap! app-state
-                                  (fn [state]
-                                    (let [state (assoc state :pane-height pane-height)
-                                          size (if visible? [width height] (:size state))
-                                          view (:view state)]
-                                      (cond
-                                        fit-initial?
-                                        (core/update-viewport state element (editor/fitted-view (drawing/bounds (editor/document state)) size) size)
-
-                                        (or (not= size (:size state)) (not (zero? shift)))
-                                        (core/update-viewport state element (update view :y + shift) size)
-
-                                        :else state))))
-                           (when-not (zero? shift) (r/flush))))]
+                           (let [after (swap! app-state core/measure-viewport element bounds)]
+                             (when (and (not fit-initial?) (not= (:view before) (:view after))) (r/flush)))))]
+          (swap! app-state dissoc :canvas-layout)
           (measure!)
           (when (exists? js/ResizeObserver)
             (let [resize (js/ResizeObserver. measure!)]

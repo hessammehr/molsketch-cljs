@@ -36136,6 +36136,32 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
 
 test("preview, cancel and correct atom maps by dragging either way across a reaction", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await page.addInitScript(() => {
+    const Resize = window.ResizeObserver;
+    const pending = new Map();
+    window.editorResize = {
+      held: false,
+      waiting: () => pending.size > 0,
+      release() {
+        this.held = false;
+        for (const run of pending.values()) run();
+        pending.clear();
+      },
+    };
+    window.ResizeObserver = class extends Resize {
+      constructor(callback) {
+        super((entries, observer) => {
+          if (window.editorResize.held && entries.some(entry => entry.target.closest(".molsketch-editor"))) {
+            pending.set(observer, () => callback(entries, observer));
+          } else {
+            callback(entries, observer);
+          }
+        });
+      }
+    };
+  });
+  await page.reload();
+  await canvas.waitFor();
   const centers = [188, 548, 908];
   const y = 350;
   await tool("Ring");
@@ -36275,9 +36301,16 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   assert.equal(await markers.count(), 0);
   await page.mouse.up();
   await markerCount(2);
+  const narrowTop = (await canvas.boundingBox()).y;
+  await page.evaluate(() => { window.editorResize.held = true; });
   await page.setViewportSize({ width: 1280, height: 850 });
-  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth >= 1200);
+  await page.waitForFunction(() => window.editorResize.waiting());
+  assert.ok((await canvas.boundingBox()).y < narrowTop);
   await fit();
+  const fitted = await canvasMatrix(canvas);
+  await page.evaluate(() => window.editorResize.release());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await canvasMatrix(canvas), fitted, "Delayed resize uses the layout already measured by Fit");
   await mapDrag(b.at(-1), a[0], "add");
   await page.mouse.up();
   await markerCount(4);

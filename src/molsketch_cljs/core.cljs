@@ -114,20 +114,40 @@
                "Copy data"]]]
        :else [:p {:role "status"} "Calculating…"])]))
 
-(defn update-viewport [state svg view size]
+(defn- update-viewport [state svg view size]
   (let [client (get-in state [:pointer-modifiers :client])
         offset (when (and svg client) (events/svg-local-point svg client))]
     (editor/change-view (assoc state :pointer-offset offset) view size)))
 
-(defn- canvas-size [svg fallback]
-  (or (when-let [parent (some-> svg .-parentElement)]
-        (let [size [(.-clientWidth parent) (.-clientHeight parent)]]
-          (when (every? pos? size) size)))
-      fallback))
-
-(defn- measure-viewport [state svg]
-  (let [size (canvas-size svg (:size state))]
-    (if (= size (:size state)) state (update-viewport state svg (:view state) size))))
+(defn measure-viewport
+  ([state svg] (measure-viewport state svg nil))
+  ([{:keys [view size canvas-layout] :as state} svg fit-bounds]
+   (let [canvas (some-> svg .-parentElement)
+         pane (some-> canvas .-parentElement)
+         measured-size (when canvas [(.-clientWidth canvas) (.-clientHeight canvas)])
+         state (cond-> state pane (assoc :pane-height (.-clientHeight pane)))
+         fit (fn [state size] (update-viewport state svg (editor/fitted-view fit-bounds size) size))]
+     (if (and pane (every? pos? measured-size))
+       (let [top (.-offsetTop canvas)
+             reaction? (.hasAttribute pane "data-reaction-edit")
+             compact? (and (not reaction?) (.hasAttribute pane "data-compact-inline-edit"))
+             {old-top :top old-reaction? :reaction? old-compact? :compact? compact-offset :compact-offset} canvas-layout
+             offset (/ (- top (or old-top top)) (:zoom view))
+             shift (cond
+                     (or reaction? old-reaction?) offset
+                     (= compact? old-compact?) 0
+                     compact? offset
+                     ;; Restore the original canvas margin after a compact edit, even after resizing.
+                     :else (- (or compact-offset 0)))
+             ;; Fit consumes the same measurement as a resize. A later observer has no old offset to apply.
+             state (assoc state :canvas-layout {:top top :reaction? reaction? :compact? compact?
+                                                :compact-offset (when compact? (+ (or compact-offset 0) shift))})]
+         (cond
+           fit-bounds (fit state measured-size)
+           (or (not= measured-size size) (not (zero? shift)))
+           (update-viewport state svg (update view :y + shift) measured-size)
+           :else state))
+       (if fit-bounds (fit state size) state)))))
 
 (defn new-drawing! [{:keys [app-state svg-element]}]
   (swap! app-state #(-> (measure-viewport % @svg-element)
@@ -138,9 +158,8 @@
   (swap! app-state #(step (measure-viewport % @svg-element))))
 
 (defn- fit-items! [{:keys [app-state svg-element]} state items]
-  (let [size (canvas-size @svg-element (:size state))
-        bounds (arrange/bounds (editor/document state) items)]
-    (swap! app-state update-viewport @svg-element (editor/fitted-view bounds size) size)))
+  (let [bounds (arrange/bounds (editor/document state) items)]
+    (swap! app-state measure-viewport @svg-element bounds)))
 
 (defn fit! [{:keys [app-state] :as session} & [selection?]]
   (let [state @app-state
