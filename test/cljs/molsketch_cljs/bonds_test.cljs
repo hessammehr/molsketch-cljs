@@ -232,6 +232,40 @@
 (defn stereo-matches [document id native]
   (polygon-matches (rendered-polygons document id) native))
 
+(deftest the-chair-glucose-strokes-meet-at-native-junctions
+  (let [name "glucose-chair-projection"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (vec (native-polygons (str "test/fixtures/native/" name ".svg")))]
+    (doseq [id [13 14 15 16 18 20 21 22 23 24]
+            :let [[outline :as shapes] (rendered-polygons document id)
+                  [{:keys [path]}] (polygon-matches shapes native)]
+            atom (m/ends (get-in document [:bonds id]))
+            :when (empty? (drawing/atom-runs document atom))]
+      (is (= 1 (count shapes)) (str "Expected a joined polygon for bond " id))
+      (let [reference (native path)
+            center (get-in document [:nodes atom :pos])
+            nearby (fn [points] (filter #(< (v/distance % center) 3) points))
+            error (fn [points other]
+                    (for [point (nearby points)]
+                      (apply min (map (fn [[a b]] (v/distance-line-section a b point))
+                                      (v/polygon-edges other)))))
+            errors (concat (error outline reference) (error reference outline))]
+        (is (and (seq errors) (< (apply max errors) 0.015)) (str id " at " atom ": " errors))))))
+
+(deftest a-hashed-branch-leaves-the-other-two-strokes-joined
+  (let [base (assoc m/blank :nodes {1 {:pos [30 30]} 2 {:pos [10 20]} 3 {:pos [50 20]} 4 {:pos [30 50]}})
+        chain (-> base (m/connect 1 2) (m/connect 3 1))
+        with-hash (m/connect chain 1 4 {:display :hash})
+        with-wedge (m/connect chain 1 4 {:display :wedge})
+        wedge (first (rendered-polygons with-wedge 7))
+        [left right] (map #(first (rendered-polygons with-hash %)) [5 6])]
+    (is (some? (drawing/outside-bond-join chain 1)))
+    (is (= 2 (count (filter (set left) right))) "The two solid strokes share both cap corners")
+    (is (every? #(> (second %) 31) (mapcat identity (rendered-polygons with-hash 7))))
+    (doseq [id [5 6]]
+      (let [line (first (rendered-polygons with-wedge id))]
+        (is (= 2 (count (filter (set wedge) line))) "The axial stroke shares the wedge's seam")))))
+
 (deftest mixed-colour-bond-caps-match-native-contours
   (doseq [[id expected-strokes expected-corners] [["split-colour-bond-join" 2 4] ["clipboard-route" 3 8]]]
     (let [source (str "test/fixtures/transfer/" id ".cdxml")
@@ -503,17 +537,17 @@
   (let [name "selected-bond-weights"
         document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
         [_ primary secondary] (native-polygons (str "test/fixtures/native/" name ".svg"))
-        [[_ first-stroke] [_ second-stroke]] (drawing/bond-primitives (drawing/bond document 8))
+        strokes (drawing/bond-primitives (drawing/bond document 8))
         vertical-bounds (fn [polygon]
                           (let [ys (map second polygon)]
                             [(apply min ys) (apply max ys)]))
-        [lo1 hi1] (vertical-bounds primary)
-        [lo2 hi2] (vertical-bounds secondary)
-        native-gap (/ (- (+ lo1 hi1) (+ lo2 hi2)) 2)
-        gap (- (:y1 first-stroke) (:y1 second-stroke))]
-    (is (< (abs (- (- hi1 lo1) (:stroke-width first-stroke))) 0.001))
-    (is (< (abs (- (- hi2 lo2) (:stroke-width second-stroke))) 0.001))
-    (is (< (abs (- native-gap gap)) 0.001))))
+        bounds (fn [[tag {:keys [y1 stroke-width]} :as stroke]]
+                 (if (= :line tag)
+                   [(- y1 (/ stroke-width 2)) (+ y1 (/ stroke-width 2))]
+                   (vertical-bounds (first (shape-polygons stroke)))))]
+    (doseq [[expected actual] (map vector (map vertical-bounds [primary secondary]) (map bounds strokes))
+            [a b] (map vector expected actual)]
+      (is (< (abs (- a b)) 0.001)))))
 
 (deftest a-native-margin-resave-restores-the-default-and-the-bond-overrides
   (let [root "test/fixtures/native/uniform-label-margins"

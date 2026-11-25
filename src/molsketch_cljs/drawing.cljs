@@ -762,6 +762,13 @@
 (defn centred-double? [document bond]
   (and (= 2 (bond-draw-order bond)) (not (m/crossed-double? bond)) (zero? (double-side document bond))))
 
+(def ^:private filled-wedges #{:wedge :wedge-end})
+(def ^:private hashed-wedges #{:hash :hash-end})
+
+(defn- wedge-widths [{:keys [bold-width line-width]}]
+  (let [outer (* 0.75 bold-width)]
+    [(min outer (/ line-width 2)) outer]))
+
 (defn axial-joins
   ([document end opposite] (axial-joins document end opposite #{:solid :bold}))
   ([document end opposite displays]
@@ -789,8 +796,79 @@
        (when (and b (empty? more)
                   (let [degree (count (m/neighbours document id))]
                     (or (= degree 2)
-                        (and (= degree 3) (some (partial centred-double? document) (m/incident-bonds document id))))))
+                        (and (= degree 3)
+                             (some (fn [bond]
+                                     (or (hashed-wedges (:display bond)) (centred-double? document bond)))
+                                   (m/incident-bonds document id))))))
          [a b]))))
+
+(defn- junction-profile [document atom bond]
+  (let [display (:display bond :solid)
+        order (bond-draw-order bond)
+        wedge? (filled-wedges display)
+        axial? (and (#{:solid :bold} display) (#{1 1.5 2} order)
+                    (not (centred-double? document bond)))]
+    (when (or wedge? axial?)
+      (let [[a b] (m/ends bond)
+            opposite (if (= a atom) b a)
+            ink (style document bond)]
+        (when-let [[from to] (visible-bond-axis document atom opposite (bond-clearance-width bond ink)
+                                               (get-in bond [:style :margin]))]
+          (let [length (v/distance from to)
+                axis (v/normalize (v/displacement from to) 1)
+                narrow? (and wedge? (= atom (if (m/reversed-wedge? bond) b a)))
+                [inner outer] (when wedge? (wedge-widths ink))
+                width (if wedge? (if narrow? inner outer)
+                        (/ (if (= :bold display) (:bold-width ink) (:line-width ink)) 2))]
+            {:opposite opposite :axis axis :width width :length length :narrow? narrow? :wedge? wedge?
+             :slope (if wedge? (/ (* (if narrow? 1 -1) (- outer inner)) length) 0)}))))))
+
+(defn- junction-edge [{:keys [axis width slope]} side]
+  (let [normal (v/scale (arrows/normal axis) side)]
+    [(v/scale normal width) (v/translate axis (v/scale normal slope))]))
+
+(defn- junction-corner [left right]
+  (let [[a d] (junction-edge left 1)
+        [b e] (junction-edge right -1)
+        cross (crossings/cross d e)
+        delta (v/displacement a b)
+        limit (fn [profile]
+                (let [reach (* 0.45 (:length profile))]
+                  (if (or (:wedge? left) (:wedge? right)) reach
+                    (min reach (* 2 (max (:width left) (:width right)))))))]
+    (if (> (abs cross) 1e-8)
+      (let [t (/ (crossings/cross delta e) cross)
+            u (/ (crossings/cross delta d) cross)]
+        (when (and (<= (abs t) (limit left)) (<= (abs u) (limit right)))
+          (v/translate a (v/scale d t))))
+      (when (< (v/len delta) 1e-8) a))))
+
+(defonce ^:private stereo-junction-cache (js/WeakMap.))
+
+(defn- stereo-junction [document atom]
+  (cached-geometry stereo-junction-cache document atom
+    #(let [bonds (m/incident-bonds document atom)]
+       (when (and (next bonds) (empty? (atom-runs document atom))
+                  (some (comp (some-fn filled-wedges hashed-wedges) :display) bonds))
+         (let [origin (get-in document [:nodes atom :pos])
+               spokes (->> bonds
+                           (keep (partial junction-profile document atom))
+                           (sort-by (fn [{[x y] :axis}] (js/Math.atan2 y x)))
+                           vec)
+               n (count spokes)]
+           (when (> n 1)
+             (let [seams (mapv junction-corner spokes (concat (rest spokes) [(first spokes)]))
+                   through-atom? (or (> n 2) (some :narrow? spokes))]
+               ;; Both sides of each seam use the same point. Keep the
+               ;; original caps when a very acute join exceeds a bond's reach.
+               (when (every? some? seams)
+                 (let [corners (mapv (partial v/translate origin) seams)]
+                   (into {} (map-indexed
+                             (fn [i {:keys [opposite]}]
+                               [opposite (cond-> [(corners (mod (dec i) n))]
+                                           through-atom? (conj origin)
+                                           true (conj (corners i)))])
+                             spokes)))))))))))
 
 (defn- shared-bond-cap [document id normal]
   (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
@@ -814,18 +892,20 @@
               (if (pos? (v/inner-product outer normal)) [inside outside] [outside inside]))))))))
 
 (defn- axial-stroke [document a z from to normal {:keys [stroke-width stroke] :as attrs}]
-  (let [start (shared-bond-cap document a normal)
-        end (shared-bond-cap document z normal)]
+  (let [start (or (get (stereo-junction document a) z) (shared-bond-cap document a normal))
+        end (or (some-> (get (stereo-junction document z) a) reverse) (shared-bond-cap document z normal))]
     (if (or start end)
       (let [edge (v/scale normal (/ stroke-width 2))
             cap (fn [p] [(v/displacement edge p) (v/translate p edge)])
-            [a1 a2] (or start (cap from))
-            [b1 b2] (or end (cap to))]
-        [:polygon {:fill stroke :points (points [a1 b1 b2 a2]) :data-joined-bond true}])
+            start (or start (cap from))
+            end (or end (cap to))]
+        [:polygon {:fill stroke :points (points (concat (take 1 start) end (reverse (rest start))))
+                   :data-joined-bond true}])
       (line from to attrs))))
 
 (defn outside-bond-join [document id]
-  (when-let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color]] (outside-join-axes document id)]
+  (when-let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color]]
+             (when-not (stereo-junction document id) (outside-join-axes document id))]
     (when (= color other-color)
       (let [cross (- (* ax by) (* ay bx))
             cosine (v/inner-product a b)]
@@ -892,8 +972,7 @@
         [dx dy :as axis] (v/normalize (v/displacement p q) 1)
         normal [(- dy) dx]
         point (fn [x y] (v/translate p (v/translate (v/scale axis x) (v/scale normal y))))
-        outer (* 0.75 (:bold-width s))
-        inner (min outer (/ (:line-width s) 2))]
+        [inner outer] (wedge-widths s)]
     (when (> length 1e-8)
       (case display
         (:wedge :wedge-end :hollow :hollow-end)
@@ -906,9 +985,12 @@
                            (point x (* side (+ inner (* slope x))))))
               cap (fn [side]
                     (let [x (wedge-shoulder cap-joins (v/invert axis) normal side outer (- slope) limit)]
-                      (point (- length x) (* side (- outer (* slope x))))))]
-          [(into (cond-> [(cap -1)] (> (count cap-joins) 1) (conj q))
-                 [(cap 1) (shoulder 1) p (shoulder -1)])])
+                      (point (- length x) (* side (- outer (* slope x))))))
+              joint (when (filled-wedges display) (get (stereo-junction document wide) narrow))
+              tip (when (filled-wedges display) (get (stereo-junction document narrow) wide))]
+          [(into (if joint (vec (reverse joint))
+                   (cond-> [(cap -1)] (> (count cap-joins) 1) (conj q) true (conj (cap 1))))
+                 (if tip (reverse tip) [(shoulder 1) p (shoulder -1)]))])
 
         (:hash :hash-end)
         (let [spacing (if (pos? (:hash-spacing s)) (:hash-spacing s) (:hash-spacing m/reference-style))
@@ -1114,7 +1196,8 @@
                   (let [ink (cond-> (assoc attrs :stroke-width stroke-width)
                               (or (= stroke :dash) (and (= order 1.5) (pos? i)))
                               (assoc :stroke-dasharray (str width " " (* width 2))))
-                        shape (if (and (= order 2) (not (zero? side)) (zero? i) (#{:solid :bold} stroke))
+                        shape (if (and (or (= order 1.5) (and (= order 2) (not (zero? side))))
+                                       (zero? i) (#{:solid :bold} stroke))
                                 (axial-stroke document a z from to normal ink)
                                 (line from to ink))]
                     (with-meta shape {:key i}))))) offsets))))]

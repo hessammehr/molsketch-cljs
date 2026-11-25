@@ -7716,7 +7716,8 @@ test("change the wedge outlines of a selected ecdysteroid in one edit", async t 
   await hollow.click();
   await outlined.waitFor();
   const preview = await ink();
-  assert.equal(preview.filter((style, index) => style !== original[index]).length, 8);
+  assert.equal(await bonds.locator('polygon[fill="none"][stroke]').count(), 8);
+  assert.notDeepEqual(preview, original);
   await screenshot(page, "ecdysteroid-hollow-wedges-preview.png");
   await hollow.click();
   await filled.waitFor();
@@ -8270,10 +8271,24 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   await bonds.nth(2).locator("polygon").first().waitFor();
   await tool("Select");
   const original = await read();
-  const wedgeBase = () => bonds.nth(2).locator("polygon").first().getAttribute("points")
-    .then(points => points.split(" ").slice(0, 2));
-  const originalWedgeBase = await wedgeBase();
   const identity = (await save("smiles")).buffer.toString().trim();
+  const thickStrokes = async () => {
+    for (const i of [0, 1]) {
+      const stroke = bonds.nth(i).locator("line, polygon[data-joined-bond]").first();
+      const width = await stroke.evaluate(element => {
+        if (element.tagName === "line") return Number(element.getAttribute("stroke-width"));
+        const points = Array.from(element.points);
+        const edges = points.map((point, index) => {
+          const next = points[(index + 1) % points.length];
+          const dx = next.x - point.x, dy = next.y - point.y;
+          return { point, dx, dy, length: Math.hypot(dx, dy) };
+        }).sort((a, b) => b.length - a.length);
+        const [{ point: a, dx, dy, length }, { point: b }] = edges;
+        return Math.abs((b.x - a.x) * dy - (b.y - a.y) * dx) / length;
+      });
+      near(width, 2, 0.001);
+    }
+  };
   const edit = async () => {
     await click(328, 312);
     await page.mouse.click(...single);
@@ -8291,11 +8306,11 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   const box = await panel.boundingBox();
   assert.ok(box.height <= 40 && box.x >= 0 && box.x + box.width <= 360);
   await bold.click();
-  await bonds.nth(0).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
-  await bonds.nth(1).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
+  await bold.and(bar.locator('[aria-pressed="true"]')).waitFor();
+  await thickStrokes();
   const preview = await read();
-  assert.deepEqual(preview.slice(3), original.slice(3));
-  assert.deepEqual(await wedgeBase(), originalWedgeBase);
+  assert.deepEqual(preview.slice(4), original.slice(4));
+  assert.equal(await bonds.nth(2).locator("polygon:not([data-joined-bond])").count(), 1);
   await screenshot(page, "floating-selected-bonds.png");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
@@ -8326,8 +8341,7 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
     await tools.locator('input[type="file"]').setInputFiles(source);
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
-    await bonds.nth(0).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
-    await bonds.nth(1).locator('line[stroke-width="2"]').first().waitFor({ state: "attached" });
+    await thickStrokes();
     await bonds.nth(2).locator("polygon").first().waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
@@ -9923,7 +9937,10 @@ test("keep caption controls steady while typing and clear the whole field withou
   assert.equal(await value(), "AgWfy\n\nO", "intentional blank lines remain in the draft");
   await caption.press("ControlOrMeta+a");
   await caption.press("Backspace");
-  await page.waitForFunction(() => document.querySelector(".caption-input")?.innerHTML === "");
+  await page.waitForFunction(height => {
+    const field = document.querySelector(".caption-input");
+    return field?.textContent === "" && field.getBoundingClientRect().height === height;
+  }, initial[2]);
   assert.equal(await value(), "");
   assert.deepEqual(await positions(), initial);
   assert.equal(await page.getByRole("button", { name: "Place", exact: true }).isDisabled(), true);
@@ -31144,7 +31161,7 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
     await tools.locator("input[type=file]").setInputFiles(source);
     await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
-    assert.equal(await canvas.locator("[data-bond] polygon").count(), 2);
+    assert.equal(await canvas.locator("[data-bond] polygon:not([data-joined-bond])").count(), 2);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
