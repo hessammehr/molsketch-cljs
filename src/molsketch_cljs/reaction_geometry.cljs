@@ -665,8 +665,9 @@
 
 (defn linked-reagent [document item]
   (when (seq (:schemes document))
-    (when-let [atoms (participant document item)]
-      (let [items (m/expand-selection document (m/molecular-items document atoms))
+    (when-let [id (first (m/selection-nodes document [item]))]
+      (let [atoms (or (reactions/linked-participant document id) (m/component document id))
+            items (m/expand-selection document (m/molecular-items document atoms))
             source (reagent-source document (condition-steps document) (m/selection-nodes document items))]
         (when (:path source) source)))))
 

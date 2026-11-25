@@ -9,24 +9,39 @@
             [molsketch-cljs.reaction-layout :as layout]
             [molsketch-cljs.reactions :as reactions]))
 
-(defn- stereo-extension [suffix]
+(defn- stereo-extension [members field]
+  (let [[_ kind number positions] (re-matches #"([ao&])([0-9]*):([0-9]+(?:,[0-9]+)*)" field)
+        group (if (and (= kind "a") (empty? number)) [:absolute]
+                (let [n (js/Number number)]
+                  (when (and (#{"o" "&"} kind) (js/Number.isSafeInteger n) (pos? n))
+                    [({"o" :or "&" :and} kind) n])))]
+    (when-not group
+      (throw (ex-info "Reaction CXSMILES supports fragment grouping and tetrahedral stereo groups. Use CDXML to preserve other reaction annotations." {})))
+    (reduce (fn [index position]
+              (let [i (js/Number position)]
+                (when (or (not (js/Number.isSafeInteger i)) (contains? index i))
+                  (throw (ex-info "Reaction CXSMILES has an invalid or repeated stereocentre index" {})))
+                (assoc index i group)))
+            members (str/split positions #","))))
+
+(defn- fragment-extension [groups field]
+  (let [[_ indices] (re-matches #"f:([0-9]+(?:\.[0-9]+)+(?:,[0-9]+(?:\.[0-9]+)+)*)" field)
+        groups (into groups (map #(mapv js/Number (str/split % #"\.")))
+                     (when indices (str/split indices #",")))
+        flat (mapcat identity groups)]
+    (when-not (and indices (every? js/Number.isSafeInteger flat) (apply distinct? flat))
+      (throw (ex-info "Reaction CXSMILES has an invalid or repeated fragment index" {})))
+    groups))
+
+(defn- extensions [suffix]
   (let [[_ body] (re-matches #"\|([^|]*)\|(?:\s.*)?" suffix)]
     (when-not body (throw (ex-info "Reaction CXSMILES needs a closing | for its annotations" {})))
-    (reduce (fn [members field]
-              (let [[_ kind number positions] (re-matches #"([ao&])([0-9]*):([0-9]+(?:,[0-9]+)*)" field)
-                    group (if (and (= kind "a") (empty? number)) [:absolute]
-                            (let [n (js/Number number)]
-                              (when (and (#{"o" "&"} kind) (js/Number.isSafeInteger n) (pos? n))
-                                [({"o" :or "&" :and} kind) n])))]
-                (when-not group
-                  (throw (ex-info "Reaction CXSMILES supports tetrahedral stereo groups. Open the other annotations as CDXML." {})))
-                (reduce (fn [index position]
-                          (let [i (js/Number position)]
-                            (when (or (not (js/Number.isSafeInteger i)) (contains? index i))
-                              (throw (ex-info "Reaction CXSMILES has an invalid or repeated stereocentre index" {})))
-                            (assoc index i group)))
-                        members (str/split positions #","))))
-            (sorted-map) (str/split body #",(?=[ao&][0-9]*:)"))))
+    (reduce (fn [result field]
+              (if (str/starts-with? field "f:")
+                (update result :fragment-groups fragment-extension field)
+                (update result :stereo stereo-extension field)))
+            {:stereo (sorted-map) :fragment-groups []}
+            (str/split body #",(?=[^0-9])"))))
 
 (defn- reaction-record [text]
   (let [[token suffix] (str/split (str/replace (str/trim text) #"\s*>\s*" ">") #"\s+" 2)
@@ -38,7 +53,8 @@
       (let [[a b] separators parts [(subs token 0 a) (subs token (inc a) b) (subs token (inc b))]]
         (when (and (empty? (first parts)) (empty? (peek parts)))
           (throw (ex-info "Reaction SMILES needs at least one reactant or product" {})))
-        {:parts parts :stereo (when (str/starts-with? (or suffix "") "|") (stereo-extension suffix))}))))
+        (cond-> {:parts parts}
+          (str/starts-with? (or suffix "") "|") (merge (extensions suffix)))))))
 
 (defn sections [text] (:parts (reaction-record text)))
 
@@ -108,13 +124,52 @@
                  (throw (ex-info "Reaction CXSMILES assigns a group to an atom without tetrahedral stereochemistry" {})))
                document))))
 
+(defn- fragment-participants [documents groups]
+  ;; Fragment indices follow the first atom of each connected component.
+  (let [fragments (vec (mapcat (fn [role document] (map #(vector role %) (m/components document)))
+                               (range) documents))
+        owners (reduce (fn [owners group]
+                         (let [entries (mapv #(get fragments %) group)
+                               role (ffirst entries)
+                               rank (apply min group)]
+                           (when (some nil? entries)
+                             (throw (ex-info "Reaction CXSMILES refers to a fragment outside the reaction" {})))
+                           (when-not (every? #(= role (first %)) entries)
+                             (throw (ex-info "A reaction fragment group must stay within one role" {})))
+                           (into owners (map #(vector % rank)) group)))
+                       {} groups)]
+    (reduce (fn [result entries]
+              (let [[role] (second (first entries))]
+                (update result role conj (into #{} (mapcat (comp second second)) entries))))
+            [[] [] []]
+            (->> fragments
+                 (map-indexed vector)
+                 (group-by (fn [[i]] (owners i i)))
+                 (sort-by key)
+                 (map val)))))
+
+(defn- packed-fragments [document groups]
+  (let [gap (* 0.45 (get-in document [:style :bond-length] (:bond-length m/default-style)))
+        owners (into {} (for [atoms groups id atoms] [id atoms]))
+        components (group-by (comp owners first) (m/components document))]
+    (reduce (fn [document atoms]
+              (let [parts (components atoms)]
+                (if (next parts)
+                  (let [items (map #(layout/atom-items document %) parts)]
+                    (layout/place-row document (layout/row document items gap) 0 0))
+                  document)))
+            document groups)))
+
 (defn read-record [line style]
   (-> (js/Promise.resolve nil)
       (.then (fn []
-               (if-let [{:keys [parts stereo]} (reaction-record line)]
+               (if-let [{:keys [parts stereo fragment-groups]} (reaction-record line)]
                  (-> (js/Promise.all (into-array (map #(when (seq %) (chemistry/read-smiles % style)) parts)))
                      (.then (fn [roles]
-                              (let [document (reaction-drawing (vec (array-seq roles)) style nil stereo)]
+                              (let [roles (vec (array-seq roles))
+                                    participants (when (seq fragment-groups) (fragment-participants roles fragment-groups))
+                                    roles (if participants (mapv packed-fragments roles participants) roles)
+                                    document (reaction-drawing roles style participants stereo)]
                                 (if (seq stereo) (checked-stereo document) document)))))
                  (chemistry/read-smiles line style))))))
 
@@ -165,10 +220,18 @@
                                      [id (if-let [number (numbers id)] (assoc node :atom-map number)
                                              (dissoc node :atom-map))])) nodes))))
 
-(defn- write-role [document ids numbers]
-  (if (seq ids)
-    (chemistry/export-indexed-smiles (mapped-role document ids numbers))
-    (js/Promise.resolve {:text "" :atom-count 0})))
+(defn- write-role [document participants numbers]
+  (let [participants (distinct (map set participants))
+        owners (reduce (fn [owners [i ids]]
+                         (reduce (fn [owners id]
+                                   (when (contains? owners id)
+                                     (throw (ex-info "A fragment cannot belong to two participants in the same reaction role" {})))
+                                   (assoc owners id i))
+                                 owners ids))
+                       {} (map-indexed vector participants))]
+    (if (seq owners)
+      (chemistry/export-indexed-smiles (mapped-role document (set (keys owners)) numbers) owners)
+      (js/Promise.resolve {:text "" :atom-count 0 :fragment-count 0}))))
 
 (defn- component-signatures [document]
   (let [groups (m/correlated-stereo-groups document)
@@ -270,19 +333,26 @@
                   [key (map #(+ offset %) indices)])
         groups (reduce (fn [result [key indices]] (update result key (fnil into []) indices)) {} members)
         by-type (group-by ffirst groups)
-        fields (for [[kind prefix] [[:absolute "a"] [:or "o"] [:and "&"]]
+        stereo (for [[kind prefix] [[:absolute "a"] [:or "o"] [:and "&"]]
                      [i positions] (map-indexed vector (sort-by first (map (comp sort val) (by-type kind))))]
-                 (str prefix (when-not (= kind :absolute) (inc i)) ":" (str/join "," positions)))]
+                 (str prefix (when-not (= kind :absolute) (inc i)) ":" (str/join "," positions)))
+        fragments (for [[role offset] (map vector roles (reductions + 0 (map :fragment-count roles)))
+                        indices (:fragment-groups role)]
+                    (str/join "." (map #(+ offset %) indices)))
+        fields (cond-> (vec stereo) (seq fragments) (conj (str "f:" (str/join "," fragments))))]
     (str (str/join ">" (map :text roles))
          (when (seq fields) (str " |" (str/join "," fields) "|")))))
 
 (defn write-step [document step]
   (when-let [error (reactions/step-error document step)] (throw (ex-info error {})))
   (let [[left right :as sides] (reactions/atom-roles step)
-        agents (set/difference (into #{} (mapcat :atoms) (mapcat step m/reaction-condition-roles)) left right)
+        agents (keep (fn [{:keys [atoms]}] (not-empty (set/difference (set atoms) left right)))
+                     (mapcat step m/reaction-condition-roles))
+        agent-atoms (into #{} cat agents)
         numbers (step-numbers document sides (reactions/mapped-pairs step))]
-    (-> (js/Promise.all (into-array [(write-role document left numbers) (write-role document agents (atom-numbers document agents))
-                                   (write-role document right numbers)]))
+    (-> (js/Promise.all (into-array [(write-role document (:reactants step) numbers)
+                                   (write-role document agents (atom-numbers document agent-atoms))
+                                   (write-role document (:products step) numbers)]))
         (.then #(write-record (vec (array-seq %)))))))
 
 (defn write [document]
@@ -297,5 +367,6 @@
   (let [records (chemical-steps document)]
     (cond-> (vec (chemistry/smiles-warnings document))
       (seq records) (conj "Reaction SMILES omits drawing geometry, captions and the distinction between manual and automatic pairs.")
+      (some #(some :atoms (:below %)) records) (conj "Molecular reagents reopen above the arrow.")
       (> (count records) 1) (conj "Reaction SMILES stores separate steps. Use Link matching reaction steps when inserting a route.")
       (and (empty? records) (seq (:objects document))) (conj "Molecule SMILES omits drawing objects."))))

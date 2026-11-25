@@ -1318,31 +1318,63 @@
   (-> (retain-legacy-stereo (require-chemical-graph document) :smiles)
       (.then write-graph-smiles)))
 
-(defn- stereo-in-smiles-order [^js molecule ids groups original]
+(defn- smiles-output-order [^js molecule ids]
   (let [order (when (.has_prop molecule "_smilesAtomOutputOrder")
-                (vec (js/JSON.parse (.get_prop molecule "_smilesAtomOutputOrder"))))
-        assigned (molecule-tetrahedra ids molecule)]
+                (vec (js/JSON.parse (.get_prop molecule "_smilesAtomOutputOrder"))))]
     (when-not (and (= (count order) (count ids)) (= (set order) (set (range (count ids)))))
-      (throw (ex-info "Could not match SMILES output to its stereocentres" {})))
-    (when-not (every? assigned (mapcat val groups))
-      (throw (ex-info "Some enhanced stereo groups no longer have assigned stereochemistry" {})))
-    (let [positions (zipmap (map ids order) (range))]
-      (mapv (fn [[group members]]
-              {:group group :indices (mapv positions members) :inferred? (not (original group))}) groups))))
+      (throw (ex-info "Could not match SMILES output to the drawing atoms" {})))
+    (mapv ids order)))
+
+(defn- stereo-in-smiles-order [molecule ids order groups original]
+  (when-not (every? (molecule-tetrahedra ids molecule) (mapcat val groups))
+    (throw (ex-info "Some enhanced stereo groups no longer have assigned stereochemistry" {})))
+  (let [positions (zipmap order (range))]
+    (mapv (fn [[group members]]
+            {:group group :indices (mapv positions members) :inferred? (not (original group))}) groups)))
+
+(defn- expand-reaction-fragments [document owners]
+  (reduce (fn [[graph owners] id]
+            (let [[expanded atoms] (abbreviations/expand-with-members graph id)]
+              [expanded (into owners (map #(vector % (owners id))) atoms)]))
+          [document owners]
+          (abbreviations/expandable-ids document (m/all-items document))))
+
+(defn- reaction-fragments [graph owners]
+  (mapv (fn [atoms]
+          (let [members (set (map owners atoms))]
+            (when (or (not= 1 (count members)) (members nil))
+              (throw (ex-info "A connected molecule belongs to more than one reaction participant" {})))
+            {:atoms atoms :participant (first members)}))
+        (m/components graph)))
+
+(defn- groups-in-fragment-order [fragments order]
+  (let [by-atom (into {} (for [fragment fragments id (:atoms fragment)] [id fragment]))
+        ordered (distinct (map by-atom order))]
+    (->> ordered
+         (map-indexed (fn [i fragment] [(:participant fragment) i]))
+         (reduce (fn [groups [owner i]] (update groups owner (fnil conj []) i)) {})
+         vals (filter next) (sort-by first) vec)))
 
 (defn export-indexed-smiles
-  "Return the SMILES and the stereo groups in its atom order for a larger record."
-  [document]
-  (let [graph (require-chemical-graph document)
-        original (m/stereo-group-keys graph)]
+  "Write a reaction role and index any annotations against the emitted SMILES."
+  [document owners]
+  (let [[expanded owners] (expand-reaction-fragments document owners)
+        graph (check-expanded-graph expanded :chemical)
+        original (m/stereo-group-keys graph)
+        fragments (reaction-fragments graph owners)
+        grouped? (> (count fragments) (count (set (map :participant fragments))))]
     (-> (retain-legacy-stereo graph :smiles)
         (.then (fn [graph]
-                 (let [groups (m/stereo-groups graph)
+                 (let [stereo (m/stereo-groups graph)
+                       annotated? (or (seq stereo) grouped?)
                        ids (vec (sort (keys (:nodes graph))))]
-                   (with-chemical-graph (cond-> graph (seq groups) (dissoc :mol-source))
+                   (with-chemical-graph (cond-> graph annotated? (dissoc :mol-source))
                      (fn [molecule]
-                       (cond-> {:text (smiles-of molecule) :atom-count (count ids)}
-                         (seq groups) (assoc :groups (stereo-in-smiles-order molecule ids groups original)))))))))))
+                       (let [text (smiles-of molecule)
+                             order (when annotated? (smiles-output-order molecule ids))]
+                         (cond-> {:text text :atom-count (count ids) :fragment-count (count fragments)}
+                           (seq stereo) (assoc :groups (stereo-in-smiles-order molecule ids order stereo original))
+                           grouped? (assoc :fragment-groups (groups-in-fragment-order fragments order))))))))))))
 
 (defn- preserve-absolute-ctfile-stereo [graph]
   (if (and (not= 1 (:mol-chiral graph))

@@ -5,6 +5,16 @@
 
 (defn molecule [document id] (vec (sort (m/component document id))))
 
+(defn step-molecules [step]
+  (concat (mapcat step m/reaction-molecule-roles)
+          (keep :atoms (mapcat step m/reaction-condition-roles))))
+
+(defn linked-participant [document atom]
+  (let [[atoms other] (->> (:schemes document) vals (mapcat identity)
+                           (mapcat step-molecules) (filter #(some #{atom} %))
+                           (map set) distinct)]
+    (when-not other atoms)))
+
 (def roles
   (concat m/reaction-molecule-roles m/reaction-object-roles
           m/reaction-condition-roles m/reaction-map-roles))

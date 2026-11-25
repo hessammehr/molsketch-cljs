@@ -95,12 +95,15 @@
         xs (map first points) ys (map second points)]
     (coordinate-mark [[(apply min xs) (apply min ys)] [(apply max xs) (apply max ys)]])))
 
-(defn- participant-tags [document arrow {:keys [id reactants products]}]
+(defn- participant-tags [document representatives arrow {:keys [id reactants products]}]
   (let [prefix (str participant-tag-prefix id "/")
         ends ((juxt :from :to) (get-in document [:objects arrow]))]
     (cons [arrow (str prefix "a/" (count reactants) "/" (count products) "/" (str/join "/" (coordinate-mark ends)))]
           (mapcat (fn [code molecules]
-                    (map-indexed (fn [rank atoms] [(first atoms) (str prefix code "/" rank)]) molecules))
+                    (mapcat (fn [[rank atoms]]
+                              (for [atom (distinct (map representatives atoms))]
+                                [atom (str prefix code "/" rank)]))
+                            (map-indexed vector molecules)))
                   ["r" "p"] [reactants products]))))
 
 (defn- unassigned-tags [document schemes]
@@ -141,7 +144,7 @@
   (or (reactions/single-participant-arrow document step)
       (reactions/condition-only-arrow document step)))
 
-(defn- tags-for-step [document scheme rank ordered? tag-participants? free-captions?
+(defn- tags-for-step [document representatives scheme rank ordered? tag-participants? free-captions?
                       {:keys [id arrows pluses follow-participants?] :as step}]
   (let [separator (str separator-tag-prefix id)
         arrow (participant-tag-arrow document step)]
@@ -149,14 +152,16 @@
             (when (retro-step? document step) (map #(vector % retro-roles-tag) arrows))
             (when-let [following-arrow (when follow-participants? (reactions/participant-arrow document step))]
               [[following-arrow follow-participants-tag]])
-            (when (and arrow tag-participants?) (participant-tags document arrow step))
+            (when (and arrow tag-participants?) (participant-tags document representatives arrow step))
             (condition-tags document free-captions? step)
             (when (seq pluses)
               (concat (map #(vector % separator) arrows)
                       (map-indexed #(vector %2 (str separator "/" %1)) pluses))))))
 
 (defn- write-tags [tree document schemes {:keys [ordered participant-steps previous-steps previous-free-arrows]}]
-  (let [free-captions (free-caption-tags document schemes)
+  (let [representatives (when (seq participant-steps)
+                          (into {} (for [atoms (m/components document), :let [head (apply min atoms)], id atoms] [id head])))
+        free-captions (free-caption-tags document schemes)
         free-ids (into #{} (map first) free-captions)
         free-caption-steps
         (when (seq free-ids)
@@ -173,7 +178,7 @@
                 (mapcat val schemes)))
         entries (for [[scheme steps] (sort-by key schemes)
                       [rank step] (map-indexed vector steps)
-                      entry (tags-for-step document scheme rank (ordered scheme) (participant-steps (:id step))
+                      entry (tags-for-step document representatives scheme rank (ordered scheme) (participant-steps (:id step))
                                            (contains? free-caption-steps (:id step)) step)]
                   entry)
         tags (reduce (fn [index [id name]] (update index id (fnil conj []) name)) {}
@@ -485,10 +490,12 @@
     (assoc mark :key [(get-in index [:pages id]) step])))
 
 (defn- tagged-molecules [document marks role expected]
-  (let [tagged (sort-by :rank (distinct (filter #(= role (:role %)) marks)))]
-    (when (and (pos? expected) (= expected (count tagged)) (= (range expected) (map :rank tagged)))
-      (let [molecules (mapv #(reactions/molecule document (:atom %)) tagged)]
-        (when (apply distinct? molecules) molecules)))))
+  (let [tagged (group-by :rank (filter #(= role (:role %)) marks))]
+    (when (and (pos? expected) (= expected (count tagged)) (every? tagged (range expected)))
+      (let [molecules (mapv (fn [rank]
+                              (vec (into (sorted-set) (mapcat #(m/component document (:atom %))) (tagged rank))))
+                            (range expected))]
+        (when (apply distinct? (mapcat identity molecules)) molecules)))))
 
 (defn- marked-unassigned-atoms [tree document]
   (into #{}
@@ -514,7 +521,7 @@
   (let [extra (extra-role-atoms step expected)
         explicitly-used (concat (mapcat identity (reactions/mapped-pairs step))
                                 (mapcat :atoms (mapcat step m/reaction-condition-roles)))]
-    (and (seq extra) (covered-roles? expected step) (every? inferred extra)
+    (and (seq extra) (covered-roles? expected step) (every? (or inferred #{}) extra)
          (not-any? extra explicitly-used))))
 
 (defn- same-arrow-placement? [document id coordinates]

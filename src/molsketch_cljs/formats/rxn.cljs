@@ -175,5 +175,6 @@
                          [right agents] (split-at (second sizes) remaining)]
                      {:text (encode [left right agents] (:rxn-header step) v3000?)
                       :warnings (cond-> (into base-warnings warnings)
+                                  (some :atoms (:below step)) (conj "Molecular reagents reopen above the arrow.")
                                   (not= covered (set (keys (:nodes document))))
                                   (conj "Unassigned molecules were omitted from the RXN step."))})))))))

@@ -1995,14 +1995,19 @@
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
 (defn- molecule-selection [document atom]
-  (m/expand-selection document (into #{} (map #(vector :nodes %)) (m/component document atom))))
+  (let [atoms (or (reactions/linked-participant document atom) (m/component document atom))]
+    (m/expand-selection document (into #{} (map #(vector :nodes %)) atoms))))
 
 (defn- atom-drag [document selection [kind id :as target]]
   (when (and (= kind :nodes) (= selection #{target}))
     (let [neighbours (m/neighbours document id)
-          position (get-in document [:nodes id :pos])]
+          position (get-in document [:nodes id :pos])
+          participant (reactions/linked-participant document id)
+          whole (fn [atoms]
+                  (let [items (m/expand-selection document (m/molecular-items document atoms))]
+                    {:molecule items :alignment (delay (arrange/alignment-geometry document items))}))]
       (case (count neighbours)
-        0 {:position position}
+        0 (if (next participant) (whole participant) {:position position})
         1 (let [fixed (first neighbours)
                 pivot (get-in document [:nodes fixed :pos])
                 length (v/distance position pivot)]
@@ -2011,8 +2016,7 @@
                                      :limits (arrange/rotation-limits document fixed id 30)
                                      :clearance (delay (arrange/branch-clearance document
                                                          {:fixed fixed :atoms #{id}})))))
-        (let [molecule (m/molecular-items document (m/component document id))]
-          {:molecule molecule :alignment (delay (arrange/alignment-geometry document molecule))})))))
+        (whole (or participant (m/component document id)))))))
 
 (defonce ^:private separator-contexts (js/WeakMap.))
 

@@ -7,6 +7,8 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.formats.rxn :as rxn]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-smiles :as smiles]
             [molsketch-cljs.transfer :as transfer]
@@ -37,8 +39,82 @@
   (is (thrown-with-msg? js/Error #"needs at least one" (smiles/sections ">O>")))
   (is (= ["CC" "" "CCC"] (smiles/sections "CC>>CCC |a:1| named reaction")))
   (is (thrown-with-msg? js/Error #"closing" (smiles/sections "CC>>CCC |a:1")))
-  (is (thrown-with-msg? js/Error #"stereo groups" (smiles/sections "CC>>CCC |f:0.1|")))
+  (is (= ["CC" "" "CCC.O"] (smiles/sections "CC>>CCC.O |f:1.2|")))
+  (is (thrown-with-msg? js/Error #"fragment index" (smiles/sections "CC.O>>CCC |f:0.1,0.1|")))
+  (is (thrown-with-msg? js/Error #"stereo groups" (smiles/sections "CC>>CCC |LN:1:1.5|")))
   (is (thrown-with-msg? js/Error #"repeated stereocentre" (smiles/sections "CC>>CCC |&1:0,a:0|"))))
+
+(def grouped-fragments-identity
+  "O.[CH3:7][O-:8].[Na+]>CC.[Br-].[K+]>[CH3:7][OH:8].[Cl-].[Na+] |f:1.2,4.5,7.8|")
+
+(defn fragment-roles [document]
+  (let [[step] (smiles/steps document)
+        constituents (fn [group] (sort (map #(get-in document [:nodes % :elem] :C) group)))]
+    (mapv #(set (map constituents %))
+          [(:reactants step) (keep :atoms (concat (:above step) (:below step))) (:products step)])))
+
+(deftest grouped-participants-keep-their-fragments-in-cxsmiles-and-connection-tables
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/transfer/grouped-reaction-fragments.smi" "utf8")
+          expected [#{[:C :Na :O] [:O]} #{[:Br :K] [:C :C]} #{[:Cl :Na] [:C :O]}]
+          check (fn [document]
+                  (let [[step] (smiles/steps document)]
+                    (is (= expected (fragment-roles document)))
+                    (is (= 9 (count (m/components document))))
+                    (is (= 2 (count (:atom-map step)) (count (:pluses step))))))]
+      (-> (transfer/read-text source "grouped.smi")
+          (.then (fn [document]
+                   (doseq [reopened [document (cdxml/read (cdxml/write document))
+                                     (chemdraw/read (cdx/read (chemdraw/write-binary document)))
+                                     (svg/read (svg/write document))]]
+                     (check reopened))
+                   (js/Promise.all #js [(smiles/write document) (rxn/write document)])))
+          (.then (fn [[text saved]]
+                   (is (= grouped-fragments-identity text))
+                   (is (= "  2  2  2" (nth (str/split-lines (:text saved)) 4)))
+                   ;; RXN carries grouped tables, map numbers and roles.
+                   (check (rxn/read (:text saved) nil))
+                   (transfer/read-text text)))
+          (.then (fn [document] (check document) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest fragment-and-atom-annotations-use-separate-indices
+  (async done
+    (-> (transfer/read-text "[Cl-].CC.C[C@H:7]([NH3+])O>>C |f:0.2,o2:4|")
+        (.then (fn [document]
+                 (is (= [#{[:C :C] [:C :C :Cl :N :O]} #{} #{[:C]}] (fragment-roles document)))
+                 (is (= [#{[7 [:or 2]]} #{} #{}] (stereo-by-role document)))
+                 (smiles/write document)))
+        (.then (fn [text]
+                 (is (str/ends-with? text " |o1:3,f:1.2|"))
+                 (transfer/read-text text)))
+        (.then (fn [document] (is (= [#{[7 [:or 1]]} #{} #{}] (stereo-by-role document))) (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
+
+(deftest chem-draw-resave-keeps-grouped-reactant-reagent-and-product
+  (async done
+    (let [file "test/fixtures/native/grouped-reaction-fragments-resave.cdx"
+          document (chemdraw/read (cdx/read (fs/readFileSync file)))
+          [step] (smiles/steps document)]
+      (is (= [#{[:C :Na :O] [:O]} #{[:Br :K] [:C :C]} #{[:Cl :Na] [:C :O]}] (fragment-roles document)))
+      (is (= [2] (mapv (comp count :atoms) (:above step)) (mapv (comp count :atoms) (:below step))))
+      (is (= 2 (count (:pluses step)) (count (:atom-map step))))
+      (-> (smiles/write document)
+          (.then (fn [text]
+                   (is (= (-> grouped-fragments-identity (str/replace ":7" ":1") (str/replace ":8" ":2")) text))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest rejects-illegal-fragment-groups
+  (async done
+    (-> (js/Promise.all
+         (into-array (for [[text message] [["C.O>>C |f:0.9|" #"outside the reaction"]
+                                         ["C.O>>C |f:0.2|" #"within one role"]]]
+                       (.then (transfer/read-text text)
+                              (fn [_] (is false text))
+                              (fn [error] (is (re-find message (.-message error))))))))
+        (.then (fn [_] (done)))
+        (.catch (fn [error] (is false (str error)) (done))))))
 
 (deftest reaction-cxsmiles-reindexes-stereo-after-canonicalizing-each-role
   (async done
@@ -199,6 +275,21 @@
 
 (defn linked-records [text]
   (transfer/read-text text "route.smi" nil {:link-steps? true}))
+
+(deftest matches-a-grouped-intermediate-as-one-participant
+  (async done
+    (let [before "C>>[Na+].[CH3:7][O-:8] |f:1.2|"
+          after "[CH3:7][O-:8].[Na+]>O>[CH3:7][OH:8]"
+          route (str before "\n" after)]
+      (-> (js/Promise.all #js [(linked-records (str route " |f:0.1|")) (linked-records route)])
+          (.then (fn [[linked separate]]
+                   (let [[a b] (smiles/steps linked)]
+                     (is (= 1 (count (:schemes linked))))
+                     (is (= [3] (mapv count (:products a))))
+                     (is (= (:products a) (:reactants b)))
+                     (is (= 2 (count (:schemes separate)))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest links-only-self-contained-matching-stereo-intermediates
   (async done

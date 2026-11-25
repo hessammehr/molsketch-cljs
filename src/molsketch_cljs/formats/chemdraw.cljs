@@ -1838,8 +1838,16 @@
 
 (defn- native-components [document]
   (let [parents (groups/parent-index (:groups document))
-        together? (fn [ids] (apply = (map #(parents [:nodes %]) ids)))]
-    (m/coalesce-components (m/components document) (filter together? (m/correlated-stereo-groups document)))))
+        together? (fn [ids] (apply = (map #(parents [:nodes %]) ids)))
+        participants (set (map set (mapcat reaction/step-molecules (mapcat val (:schemes document)))))
+        claims (frequencies (mapcat identity participants))
+        new-participants (filter (fn [atoms]
+                                   ;; Existing connection tables can own source-specific references.
+                                   (and (next atoms) (together? atoms) (every? #(= 1 (claims %)) atoms)
+                                        (not-any? #(get-in document [:nodes % :cdx-path]) atoms)))
+                                 participants)]
+    (m/coalesce-components (m/components document)
+                           (concat (filter together? (m/correlated-stereo-groups document)) new-participants))))
 
 (defn- cut-fragment-ids [tree document baseline]
   (into #{}

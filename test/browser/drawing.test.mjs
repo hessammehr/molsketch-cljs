@@ -40032,11 +40032,118 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   }
 });
 
-test("edit and copy enhanced stereochemistry on a mapped reaction", async t => {
-  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+async function watchClipboardText(page) {
   if (browser.browserType().name() === "chromium") {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   }
+  await page.evaluate(() => {
+    const clipboard = navigator.clipboard;
+    const write = clipboard.write.bind(clipboard);
+    clipboard.write = items => {
+      window.copiedChemicalText = items[0].getType("text/plain").then(blob => blob.text());
+      return write(items);
+    };
+  });
+  return () => page.evaluate(() => window.copiedChemicalText);
+}
+
+test("move a grouped salt by its counterion and reopen the reaction", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const name = "grouped-reaction-fragments";
+  const save = format => saveChainFixture(page, tools, name, format);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+  };
+  await open({
+    name: name + ".smi", mimeType: "text/plain",
+    buffer: await readFile(new URL(`../fixtures/transfer/${name}.smi`, import.meta.url)),
+  });
+  const groupText = "O.[CH3:7][O-:8].[Na+]>CC.[Br-].[K+]>[CH3:7][OH:8].[Cl-].[Na+] |f:1.2,4.5,7.8|";
+  const regroupNative = groupText.replaceAll(":7", ":1").replaceAll(":8", ":2");
+  const ion = label => canvas.locator("text").filter({ hasText: label });
+  const potassium = ion(/^K/), bromide = ion(/^Br/);
+  const centre = async locator => {
+    const { x, y, width, height } = await svgScreenBox(locator);
+    return [x + width / 2, y + height / 2];
+  };
+  const positions = () => Promise.all([potassium, bromide].map(centre));
+  const anchors = () => Promise.all([potassium, bromide].map(ion => ion.evaluate(label =>
+    ["x", "y"].map(axis => Number(label.getAttribute(axis))))));
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const marker = canvas.locator('[data-condition-drop="below"]');
+  const before = await positions();
+  const beforeAnchors = await anchors();
+  assert.equal((await save("smiles")).buffer.toString().trim(), groupText);
+  const [x, y] = await shaftMidpoint(shaft);
+  assert.ok(before.every(([, p]) => p < y));
+  const transfer = async () => {
+    const grip = await svgGlyphPoint(potassium);
+    const centre = before[0].map((value, i) => (value + before[1][i]) / 2);
+    const aim = [x, y + 40];
+    await page.mouse.move(...grip);
+    await page.mouse.down();
+    await page.mouse.move(...grip.map((value, i) => value + aim[i] - centre[i]), { steps: 8 });
+    await marker.waitFor();
+  };
+  await tool("Select");
+  await transfer();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), before);
+  await transfer();
+  await page.mouse.up();
+  await marker.waitFor({ state: "detached" });
+  const after = await positions();
+  assert.ok(after.every(([, p]) => p > y));
+  const afterAnchors = await anchors();
+  afterAnchors[0].forEach((value, i) =>
+    near(value - beforeAnchors[0][i], afterAnchors[1][i] - beforeAnchors[1][i]));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await anchors(), beforeAnchors);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await anchors(), afterAnchors);
+  await screenshot(page, "moved-grouped-reaction-fragments.png");
+
+  const exports = [];
+  for (const format of ["smiles", "svg", "cdxml", "cdx", "rxn"]) {
+    exports.push(await save(format));
+    if (format === "smiles" || format === "rxn") {
+      await status.getByText(/Molecular reagents reopen above the arrow/).waitFor();
+    }
+  }
+  const native = new DOMParser().parseFromString(exports[2].buffer.toString(), "application/xml");
+  const step = native.getElementsByTagName("step")[0];
+  assert.equal(step.getAttribute("ReactionStepObjectsBelowArrow").trim().split(/\s+/).length, 1);
+  assert.equal(step.getAttribute("ReactionStepPlusses").trim().split(/\s+/).length, 2);
+  assert.equal(exports.at(-1).buffer.toString().split("\n")[4], "  2  2  2");
+  for (const [i, exported] of exports.entries()) {
+    await open(exported);
+    assert.equal((await save("smiles")).buffer.toString().trim(), i === 2 || i === 3 ? regroupNative : groupText);
+    const [, axisY] = await shaftMidpoint(shaft);
+    const below = i > 0 && i < 4;
+    assert.ok((await positions()).every(([, p]) => below ? p > axisY : p < axisY), exported.name);
+  }
+  await page.mouse.dblclick(...await svgGlyphPoint(bromide));
+  const selected = await saveChainFixture(page, tools, "selected-counterion-pair", "smiles", true);
+  assert.equal(selected.buffer.toString().trim(), "[Br-].[K+]");
+  await click(16, 100);
+  const copiedText = await watchClipboardText(page);
+  await file.click();
+  await tool("SMILES");
+  await status.getByText(/^Reaction CXSMILES copied/).waitFor();
+  assert.equal(await copiedText(), groupText);
+});
+
+test("edit and copy enhanced stereochemistry on a mapped reaction", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
   const marks = text => canvas.locator("[data-stereo-label]").filter({ hasText: text });
@@ -40077,18 +40184,11 @@ test("edit and copy enhanced stereochemistry on a mapped reaction", async t => {
   await page.mouse.click(x, y);
   await tools.getByLabel("File", { exact: true }).click();
   await openFileSubmenu(tools, "Copy selection");
-  await page.evaluate(() => {
-    const clipboard = navigator.clipboard;
-    const write = clipboard.write.bind(clipboard);
-    clipboard.write = items => {
-      window.reactionText = items[0].getType("text/plain").then(blob => blob.text());
-      return write(items);
-    };
-  });
+  const copiedText = await watchClipboardText(page);
   await tool("SMILES");
   await status.getByText(/Reaction CXSMILES copied|Could not copy/).waitFor();
   assert.match(await status.innerText(), /^Reaction CXSMILES copied/);
-  const clipboard = await page.evaluate(() => window.reactionText);
+  const clipboard = await copiedText();
   assert.equal(clipboard, source);
   await file.click();
   await tool("New drawing");
