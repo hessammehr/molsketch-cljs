@@ -2,6 +2,7 @@
   "Place chemical marks in the same drawing geometry used by the editor and command plans."
   (:require [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.label-annotations :as label-annotations]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
@@ -257,26 +258,6 @@
 (defn mark-name [symbol]
   (case symbol :lone-pair "lone pair" :electron "radical dot" "charge"))
 
-(defn- keep-label-position [document id node removed-glyph?]
-  (if (:label-pos node)
-    (let [with-node #(assoc-in document [:nodes id] %)
-          {:keys [pos native-pos]} (drawing/label-layout document id)
-          ;; When native bond clearance and visible ink have separate origins,
-          ;; keep the native cache with bounds for the remaining formula only.
-          node (cond-> node
-                 (and (get-in document [:nodes id :label-box]) (not= pos native-pos))
-                 (assoc :label-box (:native-box (drawing/label-layout (with-node node) id))))
-          first-glyph-position #(:pos (first (drawing/label-glyphs % id (complement removed-glyph?))))
-          old (first-glyph-position document)
-          new (first-glyph-position (with-node node))]
-      ;; A fixed end or middle anchor depends on the width of the remaining glyphs.
-      (if (and old new (not= old new))
-        (let [delta (v/displacement new old)]
-          (cond-> (update node :label-pos v/translate delta)
-            (:label-box node) (update :label-box #(mapv (fn [corner] (v/translate corner delta)) %))))
-        node))
-    node))
-
 (defn- separate-charge [document id node {:keys [run symbol box]} offset]
   (let [style (drawing/style document node)
         [width height] (apply v/displacement box)
@@ -290,7 +271,7 @@
         runs (when index (into (subvec runs 0 index) (subvec runs (inc index))))
         updated (cond-> (-> node (update :chemical-symbols (fnil conj []) mark) (dissoc :label-box))
                   runs (assoc :label-runs runs :label (apply str (map :text runs))))]
-    (keep-label-position document id updated #(= (:text run) (js/String.fromCodePoint %)))))
+    (label-annotations/keep-label-position document id updated #(= (:text run) (js/String.fromCodePoint %)))))
 
 (defn set-charge-notation [document id circled?]
   (let [node (get-in document [:nodes id])
@@ -301,20 +282,12 @@
                node)]
     (m/edit-atom document id (charge-notation node circled?))))
 
-(defn- separate-electron [document id node {:keys [box run]} offset]
-  (let [span (apply v/displacement box)
-        mark {:symbol :electron :offset offset :span span
-              :style (cond-> {:line-width (/ (apply min span) 1.5)} (:color run) (assoc :color (:color run)))}
-        updated (-> node symbols/without-inline-electron (dissoc :label-box)
-                    (update :chemical-symbols (fnil conj []) mark))]
-    (keep-label-position document id updated symbols/electron-glyph?)))
-
 (defn move-mark [document {:keys [atom index run pos symbol] :as target} delta]
   (let [node (get-in document [:nodes atom])
         offset (contain-offset document atom (v/displacement (:pos node) (v/translate pos delta)))
         offset (if (= :electron symbol) (drawing/owned-electron-offset document atom offset) offset)
         updated (cond
-                  (and run (= :electron symbol)) (separate-electron document atom node target offset)
+                  (and run (= :electron symbol)) (label-annotations/detach-electron document atom target (v/translate (:pos node) offset))
                   run (separate-charge document atom node target offset)
                   :else
                     (update-in node [:chemical-symbols index]

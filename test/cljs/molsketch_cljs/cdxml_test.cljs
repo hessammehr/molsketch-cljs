@@ -457,9 +457,10 @@
         isotope-changed (cdxml/read (str/replace raw "Isotope=\"13\"" "Isotope=\"14\""))]
     (is (= "Doublet" (get-in (find-element (parsed raw) "n" 2) [:attrs "Radical"])))
     (doseq [drawing [source binary (cdxml/read raw)]
-            :let [{:keys [anchors from to]} (arrow drawing)
+            :let [{:keys [anchors from to arrow-type]} (arrow drawing)
                   source (get-in anchors [:from :item])
                   donor (get-in drawing source)]]
+      (is (= :fishhook arrow-type))
       (is (= [:nodes 2] source))
       (is (= [:nodes 6] (get-in anchors [:to :item])))
       (is (= [13 3] ((juxt :isotope :radical) donor)))

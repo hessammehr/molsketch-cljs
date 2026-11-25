@@ -3215,6 +3215,7 @@
         head (curve-contact document to zoom (:arrow-type arrow))]
     (when (or tail head)
       (let [contacts (into [] (keep curve-contact-point) [tail head])
+            document (mechanism-arrows/remember-electron-sites document {:anchors {:from (:anchor tail) :to (:anchor head)}})
             fit #(fit-snapped-curve document arrow {:from tail :to head} % bezier?)
             preferred (fit bend)]
         (assoc
@@ -3231,7 +3232,7 @@
                  {:arrow clear :rerouted-around description}
                  {:error (str "Arrow would cross " description) :obstacles obstacles}))
              {:arrow preferred}))
-         :contacts contacts)))))
+         :contacts contacts :document document)))))
 
 (defn- bend-attached-arc [document {:keys [from to anchors] :as arrow} rise requested style]
   (let [tail (mechanism-arrows/attached-contact document from (:from anchors))
@@ -3331,7 +3332,7 @@
                   (or error (:error link)) base
                   :else (let [drawn (assoc arrow :to drawn-end)
                               arrow (or (:arrow link) (:arrow snapped) (shape-arrow-brush state drawn bezier?))]
-                          (assoc-in (mechanism-arrows/remember-electron-sites base arrow) [:objects id] arrow)))]
+                          (assoc-in (or (:document snapped) base) [:objects id] arrow)))]
     (update state :gesture assoc :preview preview :dragged? (or dragged? dragging?) :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
             :reaction-link link)))
@@ -3400,7 +3401,10 @@
         ;; An off-centre grab preserves its offset for the free drag. Snap at the pointer.
         contact (when (and curve-end? (not (or (:shift modifiers) (:align modifiers))))
                   (curve-contact base pointer (:zoom view) (:arrow-type arrow)))
-        attached (when contact (mechanism-arrows/attach-end base arrow end contact))
+        attachment-base (if contact
+                          (mechanism-arrows/remember-electron-sites base {:anchors {end (:anchor contact)}})
+                          base)
+        attached (when contact (mechanism-arrows/attach-end attachment-base arrow end contact))
         fixed ({:from :to :to :from} end)
         free-end? (and fixed (not reaction-end) (not-any? arrow [:anchors :arc :control :control2 :beziers]))
         aimed (if (and free-end? (not (:shift modifiers)) (> (* (:zoom view) (v/len delta)) 3))
@@ -3434,7 +3438,7 @@
         obstacles (or (when fixed-label #{fixed-label})
                       bend-obstacles
                       (when-not (or new-link (:align modifiers))
-                        (mechanism-arrows/new-obstructions base arrow updated)))
+                        (mechanism-arrows/new-obstructions base arrow attachment-base updated)))
         curve-error (cond (and contact (nil? attached)) crowded-curve
                           bend-obstacles (str "The bend would cross " (mechanism-arrows/obstruction-description obstacles))
                           obstacles (str "Arrow would cross " (mechanism-arrows/obstruction-description obstacles)))
@@ -3443,7 +3447,7 @@
                   (or curve-error (:error new-link)) base
                   new-link (:document new-link)
                   :else (or (:document linked)
-                            (reaction-geometry/update-arrow (mechanism-arrows/remember-electron-sites base updated)
+                            (reaction-geometry/update-arrow (mechanism-arrows/remember-electron-sites attachment-base updated)
                                                             id updated follow?)))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(curve-contact-point contact)])
             :curve-error curve-error :curve-obstacles obstacles :reaction-link linked

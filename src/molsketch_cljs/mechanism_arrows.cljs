@@ -6,6 +6,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.label-annotations :as label-annotations]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.symbols :as symbols]
@@ -60,11 +61,14 @@
   (let [padding (min 1.25 (/ 3 zoom))
         eligible? #(or (:pair-id %) (and fishhook? (= :electron (:symbol %))))
         candidates (for [[id node] (:nodes document)
-                         :when (some eligible? (:chemical-symbols node))
-                         :let [numbered (if fishhook? (symbols/identify-electrons node) node)]
-                         [raw painted] (map vector (symbols/marks numbered) (drawing/atom-symbols document id))
-                         :when (eligible? raw)
-                         :let [contact (mark-contact document id (merge painted (select-keys raw [:electron-id])))
+                         :let [inline (when fishhook? (drawing/inline-doublet document id))]
+                         :when (or inline (some eligible? (:chemical-symbols node)))
+                         :let [numbered (if fishhook? (symbols/identify-electrons node) node)
+                               painted (mapv #(merge %2 (select-keys %1 [:electron-id]))
+                                             (symbols/marks numbered) (drawing/atom-symbols document id))]
+                         mark (cond-> painted inline (conj inline))
+                         :when (eligible? mark)
+                         :let [contact (mark-contact document id mark)
                                [distance contact] (exposed-mark document point padding contact)]
                          :when contact]
                      [distance id contact])]
@@ -74,15 +78,22 @@
   ;; Keep the chosen dot at its painted position if another dot is later removed.
   (reduce (fn [doc {:keys [electron-id item]}]
             (if electron-id
-              (let [node (symbols/identify-electrons (get-in doc item))
+              (let [id (second item)
+                    inline (drawing/inline-doublet doc id)
+                    node (symbols/identify-electrons (get-in doc item))
                     mark (symbols/electron-by-id node electron-id)]
-                (if (and mark (nil? (:offset mark)))
-                  (let [painted (map vector (symbols/marks node) (drawing/atom-symbols doc (second item)))
+                (cond
+                  (= electron-id (:electron-id inline))
+                  (assoc-in doc item (label-annotations/detach-electron doc id inline (:pos inline)))
+
+                  (and mark (nil? (:offset mark)))
+                  (let [painted (map vector (symbols/marks node) (drawing/atom-symbols doc id))
                         point (some (fn [[raw drawn]] (when (= mark raw) (:pos drawn))) painted)
                         offset (v/displacement (:pos node) point)]
                     (assoc-in doc item (update node :chemical-symbols
                                                #(mapv (fn [other] (if (= mark other) (assoc other :offset offset) other)) %))))
-                  (assoc-in doc item node)))
+
+                  :else (assoc-in doc item node)))
               doc))
           document (vals (:anchors arrow))))
 

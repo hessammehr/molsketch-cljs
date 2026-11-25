@@ -98,7 +98,13 @@
                                {[kind target :as item] :item :as site} (first targets)
                                fraction (when (= kind :bonds) (bond-fraction doc target (get-in doc [:objects id end])))]
                            (if (and (get-in doc item) (or (= :nodes kind) (some? fraction)))
-                             (assoc-in doc [:objects id :anchors end] (cond-> site fraction (assoc :fraction fraction)))
+                             (update-in doc [:objects id]
+                                        (fn [{:keys [arrow-type head tail no-go] :as arrow}]
+                                          (cond-> (assoc-in arrow [:anchors end] (cond-> site fraction (assoc :fraction fraction)))
+                                            ;; The electron attachment disambiguates a native half head.
+                                            (and (:electron-id site) (= :normal arrow-type)
+                                                 (#{:half-left :half-right} head) (= :none tail) (nil? no-go))
+                                            (assoc :arrow-type :fishhook))))
                              doc))
                          doc))) document arrows)))))
 

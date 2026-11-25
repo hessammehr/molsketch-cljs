@@ -1842,6 +1842,39 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest an-inline-doublet-can-be-moved-and-used-as-a-fishhook-anchor
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/legacy-keyboard-doublet.cdxml" "utf8"))
+        context {:document source :selection #{[:bonds 3]} :ids {}}
+        site (fn [document] (->> (:nodes (agent/inspect document #{}))
+                                 (some #(when (= 2 (:id %)) (first (:chemical-symbols %))))))
+        {:keys [electron-id pos] :as dot} (site source)
+        move {:op "move-electron" :id 2 :electron electron-id :at (v/translate pos [-4 -9])}
+        moved-alone (:document (agent/execute context move))
+        drawn (agent/execute context {:op "arrow" :id "hook" :from [123 65] :to [149 50] :bend [132 51]
+                                      :arrow-type "fishhook"})
+        hook (second (get-in drawn [:ids "hook"]))
+        anchored (agent/execute drawn {:op "attach-arrow" :id "hook" :end "from" :atom 2 :electron electron-id})
+        moved (agent/execute anchored move)
+        direction #(get-in % [:document :objects hook :from])
+        attachment [:objects hook :anchors :from]
+        expected {:item [:nodes 2] :electron-id electron-id}]
+    (is (:inline? dot))
+    (is (= electron-id (:electron-id (site moved-alone))))
+    (is (nil? (:inline? (site moved-alone))))
+    (is (= pos (:pos (first (drawing/atom-symbols (:document anchored) 2)))))
+    (is (= #{[:bonds 3]} (:selection moved)))
+    (is (not= (direction anchored) (direction moved)))
+    (doseq [document [moved-alone (:document anchored) (:document moved)]]
+      (is (= (:bonds source) (:bonds document)))
+      (is (= (drawing/visible-bond-axis source 1 2) (drawing/visible-bond-axis document 1 2))))
+    (is (= expected (get-in (:document anchored) attachment) (get-in (:document moved) attachment)))
+    (doseq [reopened [(cdxml/read (cdxml/write (:document moved)))
+                      (-> moved :document chemdraw/write-binary cdx/read chemdraw/read)]]
+      (let [anchor (get-in reopened attachment)]
+        (is (= :fishhook (get-in reopened [:objects hook :arrow-type])))
+        (is (= [:nodes 2] (:item anchor)))
+        (is (= (:electron-id (site reopened)) (:electron-id anchor)))))))
+
 (deftest live-result-cannot-overwrite-intervening-work
   (let [state (editor/create ethanol) base (agent/revision ethanol #{}) result {:document m/blank :selection #{}}]
     (is (thrown-with-msg? js/Error #"changed after preview" (agent/apply-result (assoc state :selection #{[:nodes 1]}) base result)))

@@ -32160,6 +32160,138 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   }
 });
 
+test("attach a fishhook directly to an imported inline doublet", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const inline = canvas.locator("text tspan").filter({ hasText: /^•$/ });
+  const dot = canvas.locator('[data-chemical-symbol="electron"] circle');
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const save = format => saveChainFixture(page, tools, "inline-fishhook", format);
+  const undo = () => canvas.press("ControlOrMeta+z");
+  const dotPoint = () => dot.evaluate(circle => [circle.cx.baseVal.value, circle.cy.baseVal.value]);
+  const label = () => canvas.locator("text tspan").filter({ hasNotText: /^•$/ }).evaluateAll(runs =>
+    runs.map(run => [run.textContent, run.getAttribute("x"), run.getAttribute("y")]));
+  async function open(drawing) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+  }
+  const source = await readFile(new URL("../fixtures/transfer/legacy-keyboard-doublet.cdxml", import.meta.url));
+  await open({ name: "inline-doublet.cdxml", mimeType: "application/xml", buffer: source });
+  await inline.waitFor();
+  const bonds = await lineGeometry(canvas);
+  const formula = await label();
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const before = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const radical = before.nodes.find(node => node.radical === 2);
+  const electron = radical["chemical-symbols"].find(mark => mark["inline?"]);
+  const move = { op: "move-electron", id: radical.id, electron: electron["electron-id"],
+    at: [electron.pos[0] - 4, electron.pos[1] - 9] };
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands: [move],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands", exact: true }).waitFor();
+  await inline.waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await dot.waitFor();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await label(), formula);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.notDeepEqual(await dotPoint(), electron.pos);
+  await undo();
+  await inline.waitFor();
+
+  await arrowStyle(tools, "Fishhook arrow");
+  const screen = position => canvas.locator("[data-canvas-layer]").evaluate((layer, pos) => {
+    const p = new DOMPoint(...pos).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, position);
+  const from = await screen(electron.pos);
+  await page.mouse.move(...from);
+  await canvas.locator('[data-curve-start="electron"]').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(from[0] + 100, from[1] - 62, { steps: 6 });
+  await canvas.locator("[data-curve-contact]").waitFor();
+  await page.mouse.up();
+  await shaft.waitFor();
+  await dot.waitFor();
+  await inline.waitFor({ state: "detached" });
+  (await dotPoint()).forEach((value, i) => near(value, electron.pos[i], 0.0001));
+  assert.deepEqual(await label(), formula);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const initial = await shaft.getAttribute("d");
+  await undo();
+  await inline.waitFor();
+  await shaft.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shaft.waitFor();
+  assert.equal(await shaft.getAttribute("d"), initial);
+
+  async function moveDot() {
+    await tool("Select");
+    const point = await screen(await dotPoint());
+    await page.mouse.move(...point);
+    await page.mouse.down();
+    await page.mouse.move(point[0] - 9, point[1] - 12, { steps: 5 });
+    await page.mouse.up();
+  }
+  await moveDot();
+  const moved = await shaft.getAttribute("d");
+  assert.notEqual(moved, initial);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "inline-fishhook-moved.png");
+  assert.match((await save("smiles")).buffer.toString().trim(), /^(C\[CH2\]|\[CH2\]C)$/);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await open(saved);
+    await dot.waitFor();
+    await tool("Select");
+    const arrowMiddle = await shaft.evaluate(path => {
+      const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await page.mouse.move(...arrowMiddle);
+    await canvas.press("Enter");
+    const flip = page.getByRole("button", { name: "Flip fishhook barb", exact: true });
+    await flip.waitFor();
+    await page.keyboard.press("Escape");
+    await flip.waitFor({ state: "detached" });
+    const prior = await shaft.getAttribute("d");
+    await moveDot();
+    assert.notEqual(await shaft.getAttribute("d"), prior);
+    (await lineGeometry(canvas))[0].forEach((value, i) => near(value, bonds[0][i], 0.005));
+    await undo();
+  }
+
+  await open({ name: "inline-doublet.cdxml", mimeType: "application/xml", buffer: source });
+  await inline.waitFor();
+  await arrowStyle(tools, "Fishhook arrow");
+  const target = await screen(electron.pos);
+  await page.mouse.move(target[0] + 50, target[1] - 30);
+  await page.mouse.down();
+  await page.mouse.move(target[0] + 120, target[1] - 65, { steps: 5 });
+  await page.mouse.up();
+  await shaft.waitFor();
+  const grip = canvas.locator('[data-arrow-handle=":from"]');
+  await grip.waitFor();
+  const gripPoint = await svgScreenBox(grip);
+  await page.mouse.move(gripPoint.x + gripPoint.width / 2, gripPoint.y + gripPoint.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(...target, { steps: 8 });
+  await canvas.locator("[data-curve-contact]").waitFor();
+  await page.mouse.up();
+  await inline.waitFor({ state: "detached" });
+  (await dotPoint()).forEach((value, i) => near(value, electron.pos[i], 0.0001));
+  const reattached = await shaft.getAttribute("d");
+  await moveDot();
+  assert.notEqual(await shaft.getAttribute("d"), reattached);
+});
+
 test("follow a single radical dot with a fishhook through moves and native reopens", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const donor = [367, 303], acceptor = [575, 296];
@@ -32309,7 +32441,7 @@ test("keep a stationary mechanism attachment clear when moving the other end", a
   await drag([442, 394], donor);
   await tool("Oxygen (O)");
   await click(...donor);
-  const label = canvas.getByText("OH", { exact: true });
+  const label = canvas.locator("text").filter({ hasText: /^OH$/ });
   await label.waitFor();
   await arrowStyle(tools, "Curved arrow");
   await drag(donor, [668, 394]);
@@ -32318,7 +32450,7 @@ test("keep a stationary mechanism attachment clear when moving the other end", a
   const bonds = await lineGeometry(canvas);
   const original = await shaft.getAttribute("d");
   const fixed = await position("from", false);
-  const box = await label.boundingBox();
+  const box = await svgScreenBox(label);
   const crossesLabel = () => shaft.evaluate((path, { x, y, width, height }) => {
     const length = path.getTotalLength();
     for (let i = 0; i <= 240; i++) {
@@ -32337,10 +32469,18 @@ test("keep a stationary mechanism attachment clear when moving the other end", a
   await page.mouse.up();
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, original);
 
-  await page.mouse.move(...await position("to"));
+  await canvas.evaluate(svg => {
+    const record = event => { svg.dataset[event.type] = JSON.stringify([event.clientX, event.clientY]); };
+    svg.addEventListener("pointerdown", record);
+    svg.addEventListener("pointermove", record);
+  });
+  const gripStart = await position("to");
+  await page.mouse.move(...gripStart);
   await page.mouse.down();
+  const grabbedAt = JSON.parse(await canvas.getAttribute("data-pointerdown"));
   const across = await point([294, 382]);
   await page.mouse.move(...across, { steps: 10 });
+  const pointerEnd = JSON.parse(await canvas.getAttribute("data-pointermove"));
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== d, original);
   assert.equal(await crossesLabel(), false, "the moved arrow should leave its source label clear");
   assert.notDeepEqual(await position("from", false), fixed, "clearance follows the fixed attachment around the label");
@@ -32351,7 +32491,7 @@ test("keep a stationary mechanism attachment clear when moving the other end", a
   await page.keyboard.up("Control");
   await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, cleared);
   const tip = await position("to");
-  tip.forEach((coordinate, i) => near(coordinate, across[i], 0.1));
+  tip.forEach((coordinate, i) => near(coordinate, pointerEnd[i] + gripStart[i] - grabbedAt[i], 0.1));
   await screenshot(page, "retargeted-mechanism-clearance.png");
   await page.mouse.up();
   const moved = await shaft.getAttribute("d");

@@ -322,8 +322,13 @@
                (atoms/simple-label? (symbols/without-inline-electron node)))
       (let [[dot & more] (label-glyphs document id symbols/electron-glyph?)]
         (when (and dot (empty? more))
-          (let [{:keys [pos scale box run]} dot]
-            {:symbol :electron :run run :box (mapv #(v/translate pos (v/scale % scale)) box)}))))))
+          (let [{:keys [pos scale box run]} dot
+                [a b :as ink] (mapv #(v/translate pos (v/scale % scale)) box)
+                span (v/displacement a b)
+                colour (or (:color run) (get-in node [:style :color]))]
+            {:symbol :electron :electron-id 1 :run run :box ink :span span
+             :pos (v/box-center (into a b))
+             :style (cond-> {:line-width (/ (apply min span) 1.5)} colour (assoc :color colour))}))))))
 
 (defn inline-unit-charge [document id]
   (let [node (get-in document [:nodes id])

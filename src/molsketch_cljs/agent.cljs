@@ -55,20 +55,25 @@
       (if (= i (count text)) (str "v1-" (.toString (unsigned-bit-shift-right hash 0) 16) "-" (count text))
         (recur (inc i) (js/Math.imul (bit-xor hash (.charCodeAt text i)) 16777619))))))
 
+(defn- inspect-node [document [id node]]
+  (let [properties (concat atoms/chemical-keys
+                           [:pos :label :mol-alias :generic-nickname :style :label-visibility
+                            :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
+                            :atom-number :atom-number-hidden? :ring-bond-count :unsaturation :substitution-count
+                            :hydrogen-query :stereo-label-hidden? :attachment-point :chemical-symbols])
+        dot (drawing/inline-doublet document id)]
+    (cond-> (assoc (select-keys (symbols/identify-electrons node) properties) :id id)
+      (:abbreviation node) (assoc :expandable? true)
+      dot (update :chemical-symbols (fnil conj [])
+                  (assoc (select-keys dot [:symbol :electron-id :pos]) :inline? true)))))
+
 (defn inspect [document selection]
   (let [descriptors (seq (cip/descriptors document))
         records (filter #(map? (:properties %)) (m/drawing-records document))
         snapshot
         {:version 1 :revision (revision document selection) :selection (vec (sort selection))
          :style (:style document) :bounds (drawing/bounds document)
-         :nodes (mapv (fn [[id node]] (cond-> (assoc (select-keys (symbols/identify-electrons node) (concat atoms/chemical-keys
-                                                                            [:pos :label :mol-alias :generic-nickname :style :label-visibility
-                                                                             :label-alignment :hide-hydrogens? :stereo-group :tetrahedral-order
-                                                                             :atom-number :atom-number-hidden? :ring-bond-count :unsaturation :substitution-count
-                                                                             :hydrogen-query
-                                                                             :stereo-label-hidden? :attachment-point :chemical-symbols]))
-                                                    :id id)
-                                            (:abbreviation node) (assoc :expandable? true))) (sort-by key (:nodes document)))
+         :nodes (mapv (partial inspect-node document) (sort-by key (:nodes document)))
          :bonds (mapv (fn [[id bond]] (assoc (select-keys bond [:order :query-order :display :display2 :double-side :topology
                                                               :reaction-center :reaction-center-hidden? :reaction-center-explicit? :z-order :style])
                                            :id id :ends (m/ends bond))) (sort-by key (:bonds document)))
@@ -336,7 +341,9 @@
                 (require! (symbols/pair-by-id node pair)
                           "Choose a lone pair present on the atom"))
               (when electron?
-                (require! (symbols/electron-by-id (symbols/identify-electrons node) electron)
+                (require! (and (some? electron)
+                               (or (symbols/electron-by-id (symbols/identify-electrons node) electron)
+                                   (= electron (:electron-id (drawing/inline-doublet (:document context) id)))))
                           "Choose an electron dot present on the atom"))
               (cond-> {:item [:nodes id]}
                 pair? (assoc :pair-id pair)
