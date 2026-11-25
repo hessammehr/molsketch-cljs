@@ -1496,6 +1496,44 @@
     (is (re-find #"Another molecule is between" (:error failed)))
     (is (identical? blocked (:document failed)))))
 
+(deftest reconnecting-by-a-counterion-keeps-each-steps-other-groups
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/retarget-grouped-start.cdxml" "utf8"))
+        [[scheme [incoming outgoing]] [supply [supplier]]] (sort-by key (:schemes document))
+        old (first (:products incoming))
+        replacement (first (:products supplier))
+        ion (fn [element] (some (fn [[id node]] (when (= element (:elem node)) id)) (:nodes document)))
+        sodium (ion :Na)
+        lithium (ion :Li)
+        extra (m/next-id document)
+        ;; The other end of the outgoing shaft is also a disconnected participant.
+        ester (conj (first (:products outgoing)) extra)
+        document (-> document
+                     (assoc-in [:nodes extra] {:elem :Cl :charge -1 :pos [395 75]})
+                     (assoc-in [:schemes scheme 1 :products] [ester]))
+        incoming-id (first (:arrows incoming))
+        outgoing-id (first (:arrows outgoing))
+        retarget #(geometry/retarget-end %1 (geometry/reaction-end %1 incoming-id :to) %2 %3)
+        kept (retarget document #{sodium} :step)
+        {updated :document :keys [error route-count]} (retarget document #{lithium} :route)
+        [first-step second-step] (get-in updated [:schemes scheme])
+        shaft (get-in updated [:objects outgoing-id])
+        blocked (assoc-in document [:nodes (inc extra)]
+                          {:elem :Cl :pos (curves/interpolate (:from shaft) (:to shaft) 0.5)})
+        failed (retarget blocked #{lithium} :route)]
+    (is (some #{sodium} old))
+    (is (some #{lithium} replacement))
+    (is (:unchanged? kept))
+    (is (= document (:document kept)))
+    (is (nil? error))
+    (is (= 2 route-count))
+    (is (= [replacement] (:products first-step)))
+    (is (some #{replacement} (:reactants second-step)))
+    (is (= [ester] (:products second-step)))
+    (is (= [supplier] (get-in updated [:schemes supply])))
+    (is (= (:nodes document) (:nodes updated)))
+    (is (re-find #"Could not reconnect the route" (:error failed)))
+    (is (identical? blocked (:document failed)))))
+
 (deftest reconnecting-an-outer-role-respaces-its-plus-sign
   (let [drawing (assoc m/blank
                        :nodes {1 {:pos [20 62]} 2 {:pos [98 62]} 3 {:pos [230 62]}

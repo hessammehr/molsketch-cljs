@@ -17,6 +17,11 @@
 (defn linked-participant [document atom]
   (assigned-participant (mapcat val (:schemes document)) atom))
 
+(defn participant-for-pick [document picked & [steps]]
+  (when-let [atom (first picked)]
+    (let [assigned (or (assigned-participant steps atom) (linked-participant document atom))]
+      (if (set/subset? picked assigned) assigned picked))))
+
 (def roles
   (concat m/reaction-molecule-roles m/reaction-object-roles
           m/reaction-condition-roles m/reaction-map-roles))

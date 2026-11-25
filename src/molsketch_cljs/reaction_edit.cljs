@@ -458,12 +458,6 @@
      :reading (delay (suggestions/direct-context document boxes))
      :conditions (delay (geometry/new-arrow-condition-context document boxes))}))
 
-(defn link-participant [document picked & [steps]]
-  (when-let [atom (first picked)]
-    (let [assigned (or (reactions/assigned-participant steps atom)
-                       (reactions/linked-participant document atom))]
-      (if (set/subset? picked assigned) assigned picked))))
-
 (defn preview-direct-link [document {component-boxes :boxes :keys [reading conditions]} id arrow tail head
                            & [{:keys [previous snap-angle?]}]]
   (let [partial? (not (and tail head))
@@ -498,7 +492,7 @@
         {step :step scheme :scheme} (open-arrow-step document id)
         roles (reactions/endpoint-roles original)
         scope (get-in document [:schemes (or destination scheme)])
-        chosen (mapv #(link-participant document % scope) [tail head])
+        chosen (mapv #(reactions/participant-for-pick document % scope) [tail head])
         existing-boxes (geometry/step-participant-boxes document step component-boxes)
         assigned (when step (geometry/end-molecules existing-boxes step original))
         [tail head :as ends] (mapv (fn [index pick] (or pick (get assigned index))) [0 1] chosen)

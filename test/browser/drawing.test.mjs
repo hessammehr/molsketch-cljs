@@ -40471,6 +40471,143 @@ test("draw and complete a branch from a grouped intermediate", async t => {
   await screenshot(page, "branch-from-grouped-intermediate.png");
 });
 
+test("reconnect both arrows of a grouped intermediate by its replacement counterion", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const arrows = layer.locator('path[fill="none"][stroke-width]');
+  const lithium = layer.locator("text").filter({ hasText: /^Li/ });
+  const sodium = layer.locator("text").filter({ hasText: /^Na/ });
+  const marks = [layer.getByText("DMF", { exact: true }), layer.locator("text").filter({ hasText: /^\+$/ })];
+  const anchors = () => Promise.all(marks.map(mark => mark.evaluate(node =>
+    ["x", "y"].map(axis => Number(node.getAttribute(axis))))));
+  const paths = () => arrows.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const save = format => saveChainFixture(page, tools, "retarget-grouped-intermediate", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const original = [
+    "CC(=O)O>>CC(=O)[O-].[Na+] |f:1.2|",
+    "CC(=O)[O-].CI.[Na+]>>COC(C)=O |f:0.2|",
+    "CO>>CC(=O)[O-].[Li+] |f:1.2|",
+  ];
+  const expected = [
+    "CC(=O)O>>CC(=O)[O-].[Li+] |f:1.2|",
+    "CC(=O)[O-].CI.[Li+]>>COC(C)=O |f:0.2|",
+    original[2],
+    "CC(=O)[O-].[Na+]",
+  ].join("\n");
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(15);
+    await arrows.nth(2).waitFor({ state: "attached" });
+  }
+  async function dragEnd(index, end, atom) {
+    await click(1150, 130);
+    await page.mouse.click(...await shaftMidpoint(arrows.nth(index)));
+    const point = await canvas.locator(`[data-arrow-handle=":${end}"]`).evaluate(handle => {
+      const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...point);
+    await page.mouse.down();
+    await page.mouse.move(...await svgGlyphPoint(atom), { steps: 8 });
+  }
+  await open({
+    name: "retarget-grouped-start.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/retarget-grouped-start.cdxml", import.meta.url)),
+  });
+  await tool("Select");
+  assert.equal(await identity(), original.join("\n"));
+  const before = await paths();
+  const originalAnchors = await anchors();
+  const originalBonds = await lineGeometry(canvas);
+  await dragEnd(0, "to", sodium);
+  await status.getByText(/Release to keep this link/).waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await paths(), before);
+  assert.equal(await identity(), original.join("\n"));
+
+  const ready = status.getByText(/Release to replace the molecule in 2 steps/);
+  const box = canvas.locator('[data-arrow-participant="product"]');
+  await dragEnd(0, "to", lithium);
+  await status.getByText(/Release to replace the product/).waitFor();
+  const single = await paths();
+  assert.deepEqual(single.slice(1), before.slice(1));
+  const bounds = await box.evaluate(rect => [+rect.getAttribute("x"), +rect.getAttribute("width")]);
+  const li = await lithium.evaluate(text => text.getBBox().x);
+  assert.ok(bounds[0] < li - 40, "The preview includes acetate and lithium");
+  await page.keyboard.down("Control");
+  await ready.waitFor();
+  const both = await paths();
+  assert.equal(both[0], single[0]);
+  assert.notEqual(both[1], before[1]);
+  assert.equal(both[2], before[2]);
+  const movedAnchors = await anchors();
+  movedAnchors.forEach((anchor, i) => assert.notDeepEqual(anchor, originalAnchors[i]));
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await screenshot(page, "retarget-grouped-intermediate-preview.png");
+  await page.keyboard.up("Control");
+  await status.getByText(/Release to replace the product/).waitFor();
+  assert.deepEqual(await paths(), single);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await box.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), before);
+  assert.deepEqual(await anchors(), originalAnchors);
+
+  await dragEnd(1, "from", lithium);
+  await status.getByText(/Release to replace the reactant/).waitFor();
+  await page.keyboard.down("Control");
+  await ready.waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await status.getByText("Molecule replaced in 2 reaction steps", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), both);
+  assert.equal(await identity(), expected);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await identity(), original.join("\n"));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), both);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Commands…");
+  const dialog = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await dialog.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const id = snapshot.schemes.find(scheme => scheme.steps.length === 2).steps[0].arrows[0];
+  const atom = snapshot.nodes.find(node => node.elem === "Li").id;
+  await dialog.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "retarget-reaction-end", id, end: "to", atom, scope: "route" }],
+  }));
+  await dialog.getByRole("button", { name: "Preview commands" }).click();
+  await dialog.getByRole("img", { name: "After commands" }).waitFor();
+  assert.deepEqual(await paths(), before);
+  await dialog.getByRole("button", { name: "Apply commands" }).click();
+  await dialog.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await paths(), both);
+  assert.deepEqual(await anchors(), movedAnchors);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.equal(await identity(), expected);
+  await screenshot(page, "retarget-grouped-intermediate.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    assert.equal(await identity(), expected);
+  }
+  await open({
+    name: "retarget-grouped-intermediate-resaved.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/retarget-grouped-intermediate-resaved.cdx", import.meta.url)),
+  });
+  assert.equal(await identity(), expected);
+  await marks[0].waitFor();
+  await marks[1].waitFor();
+});
+
 test("move a grouped salt by its counterion and reopen the reaction", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

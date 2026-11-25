@@ -1457,7 +1457,9 @@
           {updated :document error :error :as fit}
           (cond
             (not= ends next-ends) (fit-reaction-step document (assoc target :step next-step) boxes next-ends)
-            (arrow-obstructed? document (select-keys boxes [replacement]) (first ends) (second ends) arrow)
+            (arrow-obstructed? document
+                               (filter #(set/subset? (key %) replacement) (participant-boxes document))
+                               (first ends) (second ends) arrow)
             {:error "The replacement would cross a reaction arrow"}
             :else {:document (assoc-in document path next-step)})]
       (if error
@@ -1471,13 +1473,14 @@
             {:document (:document shifted updated)
              :highlights (participant-highlights boxes arrow next-ends)}))))))
 
-(defn- reconnect-route [document paths boxes previous replacement]
+(defn- reconnect-route [document paths previous replacement]
   (let [arrow-uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
     (reduce (fn [{current :document highlights :highlights} path]
               (let [step (get-in current path)
                     id (reactions/participant-arrow current step)
                     arrow (get-in current [:objects id])
-                    boxes (if (identical? (:nodes document) (:nodes current)) boxes (participant-boxes current))
+                    boxes (step-participant-boxes current step (participant-boxes current))
+                    boxes (with-participant-boxes current boxes [replacement])
                     target {:path path :step step :id id :arrow arrow}
                     result (if (= 1 (arrow-uses id))
                              (reconnect-step current target boxes (end-molecules boxes step arrow) previous replacement)
@@ -1487,9 +1490,13 @@
                   (update result :highlights #(into highlights %)))))
             {:document document :highlights []} paths)))
 
-(defn retarget-end [document {:keys [index arrow step layout participant-steps] :as target} replacement & [scope]]
+(defn retarget-end [document {:keys [index arrow step path layout participant-steps] :as target} picked & [scope]]
   (let [{:keys [boxes ends]} @layout
         previous (ends index)
+        replacement (if (and (seq picked) (set/subset? picked previous))
+                      previous
+                      (reactions/participant-for-pick document picked (get-in document (pop path))))
+        boxes (with-participant-boxes document boxes [replacement])
         next-ends (assoc ends index replacement)
         paths (when (= scope :route) @participant-steps)
         result {:document document :highlights (participant-highlights boxes arrow next-ends)}]
@@ -1503,7 +1510,7 @@
         (merge result (fit-reaction-step document target boxes ends) {:rejoining? true}))
 
       (next paths)
-      (let [updated (reconnect-route document paths boxes previous replacement)]
+      (let [updated (reconnect-route document paths previous replacement)]
         (if-let [error (:error updated)]
           (merge result updated {:error (str "Could not reconnect the route. " error)})
           (assoc updated :route-count (count paths)
