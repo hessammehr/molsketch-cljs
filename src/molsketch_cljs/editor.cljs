@@ -3476,7 +3476,7 @@
         obstacles (or (when fixed-label #{fixed-label})
                       bend-obstacles
                       (when-not (or new-link (:align modifiers))
-                        (mechanism-arrows/new-obstructions base arrow attachment-base updated)))
+                        (mechanism-arrows/new-obstructions base attachment-base id updated)))
         curve-error (cond (and contact (nil? attached)) crowded-curve
                           bend-obstacles (str "The bend would cross " (mechanism-arrows/obstruction-description obstacles))
                           obstacles (str "Arrow would cross " (mechanism-arrows/obstruction-description obstacles)))

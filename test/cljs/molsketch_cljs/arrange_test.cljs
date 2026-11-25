@@ -38,8 +38,8 @@
         with-panel (assoc-in document panel (assoc (shapes/from-corners :rectangle [151 79] [166 88]) :filled? true))]
     (is (= document (:document blocked)))
     (is (= #{[:stationary-arrow arrow-id]} (:obstacles (ex-data (:mechanism-error blocked)))))
-    (is (= #{[:bonds 13]} (mechanism-arrows/new-obstructions document arrow overlapping (arrow-in overlapping))))
-    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (arrow-in clear))))
+    (is (= #{[:bonds 13]} (mechanism-arrows/new-obstructions document overlapping arrow-id (arrow-in overlapping))))
+    (is (nil? (mechanism-arrows/new-obstructions document clear arrow-id (arrow-in clear))))
     (is (= arrow (arrow-in clear) (arrow-in overlapping)))
     (is (= arrow (arrow-in (arrange/translate overlapping spectator [0 1]))))
     (is (thrown-with-msg? js/Error #"would cross a mechanism arrow"
@@ -61,8 +61,8 @@
         clear (arrange/reflect document selected :x)
         arrow-in #(get-in % [:objects id])
         stationary #(apply dissoc (:nodes %) atoms)]
-    (is (= #{[:bonds obstacle]} (mechanism-arrows/new-obstructions document arrow conflict (arrow-in conflict))))
-    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (arrow-in clear))))
+    (is (= #{[:bonds obstacle]} (mechanism-arrows/new-obstructions document conflict id (arrow-in conflict))))
+    (is (nil? (mechanism-arrows/new-obstructions document clear id (arrow-in clear))))
     (is (= (:anchors arrow) (:anchors (arrow-in conflict)) (:anchors (arrow-in clear))))
     (is (= (stationary document) (stationary conflict) (stationary clear)))
     (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a bond"
@@ -80,8 +80,8 @@
         clear (arrange/rotate document selected -120 pivot)
         rotated-arrow #(get-in % [:objects id])
         stationary #(apply dissoc (:nodes %) atoms)]
-    (is (seq (mechanism-arrows/new-obstructions document arrow colliding (rotated-arrow colliding))))
-    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (rotated-arrow clear))))
+    (is (seq (mechanism-arrows/new-obstructions document colliding id (rotated-arrow colliding))))
+    (is (nil? (mechanism-arrows/new-obstructions document clear id (rotated-arrow clear))))
     (is (= (:anchors arrow) (:anchors (rotated-arrow clear)) (:anchors (rotated-arrow colliding))))
     (is (= (stationary document) (stationary colliding) (stationary clear)))
     (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a bond"
@@ -107,8 +107,8 @@
         clear (arrange/scale document selected 1.3 pivot)
         arrow-in #(get-in % [:objects id])
         stationary #(apply dissoc (:nodes %) atoms)]
-    (is (= #{[:charges 9]} (mechanism-arrows/new-obstructions document arrow enlarged (arrow-in enlarged))))
-    (is (nil? (mechanism-arrows/new-obstructions document arrow clear (arrow-in clear))))
+    (is (= #{[:charges 9]} (mechanism-arrows/new-obstructions document enlarged id (arrow-in enlarged))))
+    (is (nil? (mechanism-arrows/new-obstructions document clear id (arrow-in clear))))
     (is (= (:anchors arrow) (:anchors (arrow-in enlarged)) (:anchors (arrow-in clear))))
     (is (= (stationary document) (stationary enlarged) (stationary clear)))
     (is (thrown-with-msg? js/Error #"The mechanism arrow would cross a charge sign"

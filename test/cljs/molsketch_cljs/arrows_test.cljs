@@ -53,8 +53,8 @@
         clear (assoc-in document [:objects 3] (assoc arrow :from [-9 -16] :to [42 -16]))
         both (assoc-in arrow [:anchors :to] {:item [:nodes 2]})]
     (is (= #{[:nodes 1]} (mechanism-arrows/obstructions document arrow)))
-    (is (= #{[:nodes 1]} (mechanism-arrows/obstructions document both)))
-    (is (empty? (mechanism-arrows/obstructions document arrow {:nodes #{2}} document)))
+    (is (= #{[:nodes 1]} (mechanism-arrows/obstructions document both {:arrow-id 3})))
+    (is (empty? (mechanism-arrows/obstructions document arrow {:candidates {:nodes #{2}} :base document})))
     (is (empty? (mechanism-arrows/obstructions document (dissoc arrow :anchors))))
     (is (thrown-with-msg? js/Error #"cross an atom label"
                           (mechanism-arrows/check-arrow-clearance clear document)))
@@ -584,6 +584,25 @@
       (is (= from (:from arrow)))
       (is (= to (:to arrow))))))
 
+(deftest two-ended-arrows-check-the-painted-heads-of-their-neighbours
+  (let [moving {:kind :arrow :from [34 4] :to [39 4] :head :none
+                :anchors {:from {:item [:nodes 1]} :to {:item [:nodes 2]}}
+                :style {:line-width 0.3}}
+        blocker {:kind :arrow :from [0 0] :to [40 0] :head :full}
+        document (assoc m/blank :nodes {1 {:pos [30 4]} 2 {:pos [44 4]}} :objects {3 moving 4 blocker})
+        crossing (assoc moving :from [34 1.7] :to [39 1.7])
+        original-crossing (assoc-in document [:objects 3] crossing)
+        headless (assoc-in document [:objects 4 :head] :none)
+        shifted (assoc-in document [:objects 4] (m/transform-object blocker #(v/translate % [0 2.3])))]
+    (is (nil? (mechanism-arrows/new-obstructions document document 3 moving)))
+    (is (= #{[:stationary-arrow 4]} (mechanism-arrows/new-obstructions document document 3 crossing)))
+    (is (nil? (mechanism-arrows/new-obstructions headless headless 3 crossing)))
+    (is (nil? (mechanism-arrows/new-obstructions original-crossing original-crossing 3 crossing)))
+    (is (thrown-with-msg? js/Error #"cross another arrow"
+                          (mechanism-arrows/check-neighbouring-arrows! document 3 crossing)))
+    (is (thrown-with-msg? js/Error #"cross a mechanism arrow"
+                          (mechanism-arrows/check-arrow-clearance document shifted)))))
+
 (deftest thickening-an-attached-curve-keeps-clear-of-other-atom-labels
   (let [arrow (arrows/set-handle {:kind :arrow :from [7 40] :to [103 40]
                                  :anchors {:from {:item [:nodes 1]} :to {:item [:nodes 2]}}}
@@ -601,8 +620,8 @@
                    (editor/preview-arrow :line-width width)))
         blocked (edit near-label "3")
         clear (edit near-label "0.65")]
-    (is (empty? (mechanism-arrows/obstructions near-label arrow)))
-    (is (= #{[:nodes 3]} (mechanism-arrows/obstructions existing-overlap arrow)))
+    (is (empty? (mechanism-arrows/obstructions near-label arrow {:arrow-id 4})))
+    (is (= #{[:nodes 3]} (mechanism-arrows/obstructions existing-overlap arrow {:arrow-id 4})))
     (is (re-find #"nearby label" (get-in blocked [:arrow-edit :error] "")))
     (is (= near-label (editor/document (editor/apply-arrow blocked))))
     (is (= 0.65 (get-in (editor/document (editor/apply-arrow clear)) [:objects 4 :style :line-width]))

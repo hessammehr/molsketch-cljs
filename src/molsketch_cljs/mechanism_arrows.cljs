@@ -288,8 +288,7 @@
   (or pair-id electron-id))
 
 (defn obstructions
-  ([document arrow] (obstructions document arrow nil nil))
-  ([document {:keys [anchors] :as arrow} candidates base]
+  [document {:keys [anchors] :as arrow} & [{:keys [arrow-id candidates base]}]]
    (let [complete? (and (:from anchors) (:to anchors))
          sites (vals anchors)
          electrons (into #{} (comp (filter electron-anchor?) (keep contact-atom)) sites)
@@ -308,33 +307,45 @@
                  participants (when (seq bonds) (drawing/arrow-participant-atoms document anchors))
                  objects (if candidates
                            (artwork-obstructions document paint (:objects candidates))
-                           (drawing/foreground-artwork-contact document paint))]
-             (into (into ink (map #(vector :objects %)) objects)
+                           (drawing/foreground-artwork-contact document paint))
+                 arrows (dissoc (drawing/arrow-obstacles document) arrow-id)
+                 arrows (if candidates (select-keys arrows (:arrows candidates)) arrows)
+                 ink (into (into ink (map #(vector :objects %)) objects)
+                           (map #(vector :stationary-arrow %)) (drawing/paint-contacts paint arrows))]
+             (into ink
                    (map #(vector :bonds %)) (drawing/bond-ink-contact document paint participants bonds base)))
-           ink))))))
+           ink)))))
 
 (defn obstruction-description [items]
   (let [kinds (set (map first items))]
     (str/join " and " (keep (fn [[kind name]] (when (kinds kind) name))
-                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"]
+                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"] [:stationary-arrow "another arrow"]
                            [:molecule "a molecule"] [:objects "foreground artwork"]]))))
 
 (defn new-obstructions
-  ([document original updated] (new-obstructions document original document updated))
-  ([before original after updated]
-   (when-let [hits (not-empty (obstructions after updated))]
-     (not-empty (set/difference hits (obstructions before original))))))
+  [before after id updated]
+  (let [options {:arrow-id id}]
+    (when-let [hits (not-empty (obstructions after updated options))]
+      (not-empty (set/difference hits (obstructions before (get-in before [:objects id]) options))))))
+
+(defn check-neighbouring-arrows! [document id candidate]
+  (let [others (dissoc (drawing/arrow-obstacles document) id)
+        contacts #(drawing/paint-contacts (drawing/arrow-paint-regions document %) others)
+        hits (contacts candidate)]
+    (when (seq hits)
+      (when-let [blocked (seq (set/difference hits (contacts (get-in document [:objects id]))))]
+        (throw (ex-info "The arrow would cross another arrow"
+                        {:feature :mechanism-clearance :arrow id
+                         :obstacles (into #{} (map #(vector :stationary-arrow %)) blocked)}))))))
 
 (defn- changed-obstruction-items [before after]
   (let [atoms (drawing/changed-components after before)
         bonds (when (seq atoms)
                 (into #{} (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id))) (:bonds after)))
-        artwork (into #{}
-                      (keep (fn [[id object]]
-                              (when (and (m/layerable-artwork? object)
-                                         (not (identical? object (get-in before [:objects id]))))
-                                id))) (:objects after))]
-    {:nodes atoms :bonds bonds :objects artwork}))
+        changed (remove (fn [[id object]] (identical? object (get-in before [:objects id]))) (:objects after))
+        artwork (into #{} (keep (fn [[id object]] (when (m/layerable-artwork? object) id))) changed)
+        arrows (into #{} (keep (fn [[id object]] (when (= :arrow (:kind object)) id))) changed)]
+    {:nodes atoms :bonds bonds :objects artwork :arrows arrows}))
 
 (defn check-arrow-clearance [before after]
   (when-not (identical? before after)
@@ -344,11 +355,11 @@
               :when (seq (:anchors arrow))]
         (if (= original arrow)
           (let [candidates @changed]
-            (when-let [hits (not-empty (obstructions after arrow candidates before))]
-              (when (seq (set/difference hits (obstructions before original candidates nil)))
+            (when-let [hits (not-empty (obstructions after arrow {:arrow-id id :candidates candidates :base before}))]
+              (when (seq (set/difference hits (obstructions before original {:arrow-id id :candidates candidates})))
                 (throw (ex-info "The edit would cross a mechanism arrow"
                                 {:feature :mechanism-clearance :arrow id :obstacles #{[:stationary-arrow id]}})))))
-          (when-let [blocked (new-obstructions before original after arrow)]
+          (when-let [blocked (new-obstructions before after id arrow)]
             (throw (ex-info (str "The mechanism arrow would cross " (obstruction-description blocked))
                             {:feature :mechanism-clearance :arrow id :obstacles blocked}))))))))
 
@@ -459,7 +470,7 @@
       (when-let [fitted (fit-ends document arrow {end contact})]
         (clear-fixed-end document arrow fitted end)))))
 
-(defn refit-appearance [document id arrow & [original-ends]]
+(defn refit-appearance [document id arrow & [{:keys [original-ends allow-overlap?]}]]
   (let [original (get-in document [:objects id])
         contacts (when (and (not= original arrow) (seq (:anchors arrow))) (appearance-contacts document arrow))]
     (if (seq contacts)
@@ -477,10 +488,15 @@
                           {:feature :mechanism-clearance :arrow id})))
         (let [layout (arrows/layout fitted (drawing/style document fitted))]
           (when (or (new-label-overlap? document original fitted (vals contacts))
-                    (some (fn [[end ink]] (head-overlap? layout (head-index fitted end) ink)) head-obstacles)
-                    (new-obstructions document original fitted))
+                    (some (fn [[end ink]] (head-overlap? layout (head-index fitted end) ink)) head-obstacles))
             (throw (ex-info "The arrow would cover its attachment, a nearby label, a bond, or artwork. Choose a smaller head or stroke."
                             {:feature :mechanism-clearance :arrow id})))
+          (when-let [blocked (not-empty (cond->> (new-obstructions document document id fitted)
+                                            allow-overlap? (remove #(= :stationary-arrow (first %)))))]
+            (throw (ex-info (if (some #(= :stationary-arrow (first %)) blocked)
+                              (str "The arrow would cross " (obstruction-description blocked))
+                              "The arrow would cover its attachment, a nearby label, a bond, or artwork. Choose a smaller head or stroke.")
+                            {:feature :mechanism-clearance :arrow id :obstacles blocked})))
           fitted))
       arrow)))
 
@@ -610,9 +626,9 @@
         existing (delay (into #{}
                               (remove (fn [[kind atom]]
                                         (and (#{:nodes :charges} kind) (moved-atoms atom))))
-                              (obstructions before original)))
+                              (obstructions before original {:arrow-id id})))
         collisions (fn [candidate]
-                     (let [hits (obstructions after candidate)]
+                     (let [hits (obstructions after candidate {:arrow-id id})]
                        (into (if (seq hits) (set/difference hits @existing) #{})
                              (for [{:keys [anchor] :as contact} direct
                                    :when (new-label-overlap? after original candidate [contact])]

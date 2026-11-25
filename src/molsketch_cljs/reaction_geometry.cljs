@@ -102,34 +102,6 @@
               boxes))
       (obstructed? boxes source product from to margin))))
 
-(defonce ^:private arrow-obstacle-cache (js/WeakMap.))
-
-(defn- painted-obstacle [regions]
-  (let [ink (vec regions)]
-    (when (seq ink)
-      {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))})))
-
-(defn- arrow-obstacle [document arrow]
-  (painted-obstacle (drawing/arrow-paint-regions document arrow)))
-
-(defn- arrow-obstacles [document]
-  (or (.get arrow-obstacle-cache document)
-      (let [obstacles (into {}
-                            (for [[id arrow] (:objects document)
-                                  :when (= :arrow (:kind arrow))
-                                  :let [obstacle (arrow-obstacle document arrow)]
-                                  :when obstacle]
-                              [id obstacle]))]
-        (.set arrow-obstacle-cache document obstacles)
-        obstacles)))
-
-(defn- arrow-contacts [paint arrows]
-  (into #{} (keep (fn [[id {:keys [ink bounds]}]]
-                    (when (some (fn [part]
-                                  (and (v/boxes-intersect? (:box part) bounds)
-                                       (some #(drawing/ink-contact? part %) ink))) paint)
-                      id))) arrows))
-
 (defn- check-arrow-fit [document boxes source product arrow
                         {:keys [carried-objects stationary-arrows molecule-obstructed?]}]
   (cond
@@ -140,7 +112,7 @@
                            "Another molecule is between the arrow ends")}
     :else
     (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
-          artwork (into (arrow-contacts paint stationary-arrows)
+          artwork (into (drawing/paint-contacts paint stationary-arrows)
                         (set/difference (drawing/foreground-artwork-contact document paint) carried-objects))]
       (if (seq artwork)
         {:arrow nil :error "The arrow would cross foreground artwork" :artwork artwork}
@@ -216,6 +188,7 @@
 (defn bend-clearance [document id]
   (when (reactions/linked-step document id)
     (let [original (get-in document [:objects id])
+          arrows (dissoc (drawing/arrow-obstacles document) id)
           molecules (mapv (fn [atoms]
                             (let [bonds (m/bonds-in-selection document (map #(vector :nodes %) atoms))]
                               [atoms (drawing/bounds-with-bond-ink document atoms [] bonds document)
@@ -226,11 +199,13 @@
           carried? (fn [[kind item]]
                      (case kind
                        :molecule (every? moving-atoms item)
-                       :objects (contains? moving [kind item])))
+                       :objects (contains? moving [kind item])
+                       :stationary-arrow (contains? moving [:objects item])))
           contacts (fn [arrow]
                      (let [paint (vec (drawing/arrow-paint-regions document arrow))
                            artwork (drawing/foreground-artwork-contact document paint)]
-                       (into (into #{} (map #(vector :objects %)) artwork)
+                       (into (into (into #{} (map #(vector :objects %)) artwork)
+                                   (map #(vector :stationary-arrow %)) (drawing/paint-contacts paint arrows))
                              (keep (fn [[atoms box ink]]
                                      (when (and (some #(v/boxes-intersect? (:box %) box) paint)
                                                 (some (fn [part] (some #(drawing/ink-contact? part %) @ink)) paint))
@@ -1616,7 +1591,7 @@
 (defn- first-new-arrow-crossing [ids ink contacts]
   (some (fn [id]
           (when-let [arrow (ink id)]
-            (when-let [other (->> (arrow-contacts (:ink arrow) (dissoc ink id))
+            (when-let [other (->> (drawing/paint-contacts (:ink arrow) (dissoc ink id))
                                   (remove (contacts id))
                                   sort first)]
               [id other])))
@@ -1624,7 +1599,7 @@
 
 (defn- separate-following-arrows [document fits plans original-ink contacts fit]
   (let [ids (sort (keys plans))
-        obstacle #(arrow-obstacle document (:arrow %))]
+        obstacle #(drawing/arrow-obstacle document (:arrow %))]
     (loop [fits fits
            ink (into {} (keep (fn [[id pose]] (when-let [part (obstacle pose)] [id part]))) fits)]
       (if-let [[first-id second-id] (first-new-arrow-crossing ids ink contacts)]
@@ -1641,17 +1616,17 @@
         fits))))
 
 (defn- following-arrow-fits [before document plans fit]
-  (let [original-ink (arrow-obstacles before)
+  (let [original-ink (drawing/arrow-obstacles before)
         refitting (set (map :id plans))
         contacts (into {} (map (fn [{:keys [id arrow]}]
-                                 [id (arrow-contacts (drawing/arrow-paint-regions before arrow)
+                                 [id (drawing/paint-contacts (drawing/arrow-paint-regions before arrow)
                                                      (dissoc original-ink id))])) plans)
         same-style? (= (:style before) (:style document))
         stationary (into {} (keep (fn [[id arrow]]
                                     (when (and (not (refitting id)) (= :arrow (:kind arrow)))
                                       (when-let [ink (if (and same-style? (= arrow (get-in before [:objects id])))
                                                        (original-ink id)
-                                                       (arrow-obstacle document arrow))]
+                                                       (drawing/arrow-obstacle document arrow))]
                                         [id ink]))))
                          (:objects document))
         parked? (fn [fits {:keys [id arrow]}]
@@ -1749,7 +1724,7 @@
                 parked-ink (into {} (keep (fn [id]
                                             (let [mark (get-in document [:objects id])]
                                               (when (= :plus (:kind mark))
-                                                [id (painted-obstacle (drawing/plus-paint-regions document mark))])))) parked)
+                                                [id (drawing/painted-obstacle (drawing/plus-paint-regions document mark))])))) parked)
                 fits (when (seq pending)
                        (following-arrow-fits before document pending
                          (fn [plan clearance]
@@ -1957,7 +1932,7 @@
 
 (defn reverse-arrow [document id]
   (let [reversed (arrows/reverse-direction (get-in document [:objects id]))
-        fitted (mechanism-arrows/refit-appearance document id reversed {:from :to :to :from})]
+        fitted (mechanism-arrows/refit-appearance document id reversed {:original-ends {:from :to :to :from}})]
     (assoc-in document [:objects id] fitted)))
 
 (defn update-arrow [document id updated follow?]
@@ -1974,7 +1949,7 @@
                         {:feature :reaction-arrow-clearance :arrow id :obstacles obstacles}))))))
 
 (defn update-arrow-appearance [document id updated & [{:keys [allow-overlap? clearance-base]}]]
-  (let [fitted (mechanism-arrows/refit-appearance document id updated)]
+  (let [fitted (mechanism-arrows/refit-appearance document id updated {:allow-overlap? allow-overlap?})]
     (check-arrow-appearance! (or clearance-base document) id fitted allow-overlap?)
     (update-arrow document id fitted true)))
 
@@ -1999,16 +1974,20 @@
                           (reactions/linked-step document id))
             basis (if reverse? (assoc-in document [:objects id] (arrows/reverse-direction arrow)) document)
             updated (if reverse? (arrows/reverse-direction updated) updated)
-            fitted (mechanism-arrows/refit-appearance basis id updated)]
+            fitted (mechanism-arrows/refit-appearance basis id updated {:allow-overlap? allow-overlap?})]
         (check-arrow-appearance! document id fitted allow-overlap?)
         ;; Keep the reactant and product roles, and measure condition clearance from the same physical path.
         (update-arrow basis id fitted true)))))
 
-(defn set-arrow-handle [document id handle point follow?]
+(defn set-arrow-handle [document id handle point follow? & [allow-overlap?]]
   (let [arrow (get-in document [:objects id])
         updated (arrows/set-handle arrow handle point)
         fitted (mechanism-arrows/clear-fixed-end document arrow updated handle)]
     (when-not fitted
       (throw (ex-info "The arrow would cross its fixed attachment"
                       {:feature :mechanism-clearance :arrow id})))
+    (when (and (not allow-overlap?)
+               (or (reactions/linked-step document id)
+                   (and (get-in fitted [:anchors :from]) (get-in fitted [:anchors :to]))))
+      (mechanism-arrows/check-neighbouring-arrows! document id fitted))
     (update-arrow document id fitted follow?)))

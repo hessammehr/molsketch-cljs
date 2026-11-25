@@ -35592,6 +35592,163 @@ test("draw a carbonyl mechanism past bonds on both sides of its preferred bend",
   }
 });
 
+test("route an attached mechanism around another arrow and preview an intentional crossing", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t, { viewport: { width: 1100, height: 650 } });
+  const donor = [345, 305], acceptor = [595, 305], oxygen = [595, 269];
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-stationary-mechanism-obstacle] *)');
+  const obstruction = canvas.locator("[data-stationary-mechanism-obstacle]");
+  const status = page.getByRole("status");
+  const contacts = canvas.locator("[data-curve-contact]");
+  const bend = page.getByRole("slider", { name: "New arrow bend" });
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const start = async () => {
+    await page.mouse.move(...await point(donor));
+    await page.mouse.down();
+    await page.mouse.move(...await point(acceptor), { steps: 6 });
+  };
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await page.mouse.up();
+    await contacts.first().waitFor({ state: "detached" });
+  };
+  const position = (path, ratio) => path.evaluate((node, fraction) => {
+    const p = node.getPointAtLength(fraction * node.getTotalLength()).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  }, ratio);
+  // The stationary shaft is straight. Test the sampled curve against the
+  // finite shaft, including the width of both strokes.
+  const crossesShaft = () => shafts.nth(1).evaluate(curve => {
+    const shaft = curve.closest("[data-canvas-layer]").querySelector('path[fill="none"][stroke-width]');
+    const a = shaft.getPointAtLength(0), b = shaft.getPointAtLength(shaft.getTotalLength());
+    const margin = (Number(shaft.getAttribute("stroke-width")) + Number(curve.getAttribute("stroke-width"))) / 2;
+    return Array.from({ length: 201 }, (_, i) => curve.getPointAtLength(curve.getTotalLength() * i / 200))
+      .some(p => Math.abs(p.x - a.x) <= margin && p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y));
+  });
+
+  await tool("Double bond");
+  await drag(acceptor, oxygen);
+  await tool("Bond");
+  await drag(acceptor, [626, 323]);
+  await drag([314, 323], donor);
+  await countBonds(3);
+  await tool("Select");
+  for (const [site, key] of [[oxygen, "o"], [donor, "o"], [donor, "-"]]) {
+    await page.mouse.move(...await point(site));
+    await canvas.press(key);
+  }
+  const chemistry = await lineGeometry(canvas);
+
+  await arrowStyle(tools, "Curved arrow");
+  await bend.fill("-28");
+  await start();
+  await contacts.nth(1).waitFor();
+  const [preferred] = await paths();
+  const [middleX, middleY] = await position(shafts.first(), 0.5);
+  const { x, y } = await canvas.boundingBox();
+  const crossing = [middleX - x, middleY - y];
+  await cancel();
+  await shafts.first().waitFor({ state: "detached" });
+
+  await arrowStyle(tools, "Straight arrow");
+  await page.keyboard.down("Alt");
+  await drag([crossing[0], crossing[1] - 38], [crossing[0], crossing[1] + 24]);
+  await page.keyboard.up("Alt");
+  await shafts.first().waitFor({ state: "attached" });
+  const [stationary] = await paths();
+
+  await arrowStyle(tools, "Curved arrow");
+  await bend.fill("-28");
+  await start();
+  await status.getByText(/Bent away from another arrow/).waitFor();
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const routed = (await paths())[1];
+  assert.notEqual(routed, preferred);
+  assert.equal(await crossesShaft(), false);
+  await page.keyboard.down("Control");
+  await contacts.first().waitFor({ state: "detached" });
+  await page.waitForFunction(routed => document.querySelectorAll('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]')[1]
+    ?.getAttribute("d") !== routed, routed);
+  await page.keyboard.up("Control");
+  await status.getByText(/Bent away from another arrow/).waitFor();
+  await cancel();
+  await shafts.nth(1).waitFor({ state: "detached" });
+
+  await start();
+  await status.getByText(/Bent away from another arrow/).waitFor();
+  assert.deepEqual(await paths(), [stationary, routed]);
+  await page.mouse.up();
+  await contacts.first().waitFor({ state: "detached" });
+  const grip = canvas.locator('[data-arrow-handle=":bend"]');
+  const grab = await grip.evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.mouse.move(...await point(crossing), { steps: 6 });
+  await obstruction.waitFor({ state: "attached" });
+  await status.getByText(/Arrow would cross another arrow/).waitFor();
+  assert.deepEqual(await paths(), [stationary, routed]);
+  await screenshot(page, "mechanism-arrow-crossing-highlight.png");
+  await page.keyboard.down("Control");
+  await obstruction.waitFor({ state: "detached" });
+  assert.equal(await crossesShaft(), true);
+  await page.keyboard.up("Control");
+  await obstruction.waitFor({ state: "attached" });
+  await cancel();
+  await obstruction.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), [stationary, routed]);
+
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await paths(), [stationary, routed]);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await tool("Select");
+  await canvas.click({ position: { x: 780, y: 480 } });
+  await screenshot(page, "mechanism-clear-of-another-arrow.png");
+
+  await canvas.press("Control+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const [blocker, mechanism] = snapshot.objects;
+  const at = blocker.from.map((value, i) => (value + blocker.to[i]) / 2);
+  const edit = { op: "set-arrow-handle", id: mechanism.id, handle: "bend", at };
+  const preview = async command => {
+    await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+      version: 1, base: snapshot.revision, commands: [command],
+    }));
+    await panel.getByRole("button", { name: "Preview commands" }).click();
+  };
+  await preview(edit);
+  await panel.getByRole("alert").getByText(/cross another arrow/).waitFor();
+  await preview({ ...edit, "allow-overlap": true });
+  await panel.getByRole("img", { name: "After commands", exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.equal(await crossesShaft(), true);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), [stationary, routed]);
+
+  const save = format => saveChainFixture(page, tools, "mechanism-clear-of-another-arrow", format);
+  const file = tools.getByLabel("File", { exact: true });
+  const savedFiles = [];
+  for (const format of ["svg", "cdx", "cdxml"]) savedFiles.push(await save(format));
+  for (const saved of savedFiles) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await shafts.nth(1).waitFor({ state: "attached" });
+    assert.equal(await crossesShaft(), false);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC=O.C[O-]");
+    const check = await saveChainFixture(page, tools, "reopen-mechanism-crossing", "cdxml");
+    assert.equal((check.buffer.toString().match(/arrow-anchor\/(?:from|to)\//g) || []).length, 4);
+  }
+});
+
 test("move an attached molecule past an obstructed mechanism arrow", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

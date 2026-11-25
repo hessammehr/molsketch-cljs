@@ -391,8 +391,8 @@
    "move-bracket-annotation" [:id :at]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties :allow-overlap]
-   "set-arrow-handle" [:id :handle :at :follow-conditions]
-   "attach-arrow" [:id :end :atom :bond :pair :electron :fraction]
+   "set-arrow-handle" [:id :handle :at :follow-conditions :allow-overlap]
+   "attach-arrow" [:id :end :atom :bond :pair :electron :fraction :allow-overlap]
    "link-arrow" [:arrow :reactant :product :scheme]
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
@@ -827,16 +827,20 @@
                                         (= "outer-controls" (first (when (vector? handle) handle))) (mapv keyword handle)
                                         (vector? handle) (update handle 0 keyword)
                                         :else (keyword handle))
-                               follow? (:follow-conditions command true)]
+                               follow? (:follow-conditions command true)
+                               allow-overlap? (:allow-overlap command false)]
                            (require! (= :arrow (:kind object)) "Choose an arrow")
                            (require! (some #(= handle (:key %)) (arrows/handles object)) "Choose a handle present on this arrow")
                            (require! (boolean? follow?) "follow-conditions must be true or false")
-                           (update context :document reaction-geometry/set-arrow-handle id handle (point (:at command)) follow?))
+                           (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                           (update context :document reaction-geometry/set-arrow-handle id handle (point (:at command)) follow? allow-overlap?))
       "attach-arrow" (let [id (reference context :objects id)
                             arrow (get-in document [:objects id])
                             end (choice (:end command) #{:from :to} "arrow end")
-                            anchor (arrow-anchor context command)]
+                            anchor (arrow-anchor context command)
+                            allow-overlap? (:allow-overlap command false)]
                         (require! (= :arrow (:kind arrow)) "Choose an arrow")
+                        (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                         (cond
                           (= anchor (get-in arrow [:anchors end])) context
                           (nil? anchor) (update-in context [:document :objects id]
@@ -851,6 +855,8 @@
                                     contact (mechanism-arrows/attached-contact document (arrow end) anchor)
                                     attached (mechanism-arrows/attach-end document arrow end contact)]
                                 (require! attached "Leave space between the attachment and the opposite arrow end")
+                                (when (and (not allow-overlap?) (get-in attached [:anchors :from]) (get-in attached [:anchors :to]))
+                                  (mechanism-arrows/check-neighbouring-arrows! document id attached))
                                 (assoc context :document (assoc-in document [:objects id] attached))))))
       "link-arrow" (let [id (reference context :objects (:arrow command))
                          arrow (get-in document [:objects id])

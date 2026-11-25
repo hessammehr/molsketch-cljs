@@ -1872,6 +1872,34 @@
          other-axis (v/stroke-intersects-box? other-axis other-radius box)
          :else true)))
 
+(defn painted-obstacle [regions]
+  (let [ink (vec regions)]
+    (when (seq ink)
+      {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))})))
+
+(defn arrow-obstacle [document arrow]
+  (painted-obstacle (arrow-paint-regions document arrow)))
+
+(defonce ^:private arrow-obstacle-cache (js/WeakMap.))
+
+(defn arrow-obstacles [document]
+  (or (.get arrow-obstacle-cache document)
+      (let [obstacles (into {}
+                            (for [[id arrow] (:objects document)
+                                  :when (= :arrow (:kind arrow))
+                                  :let [obstacle (arrow-obstacle document arrow)]
+                                  :when obstacle]
+                              [id obstacle]))]
+        (.set arrow-obstacle-cache document obstacles)
+        obstacles)))
+
+(defn paint-contacts [paint obstacles]
+  (into #{} (keep (fn [[id {:keys [ink bounds]}]]
+                    (when (some (fn [part]
+                                  (and (v/boxes-intersect? (:box part) bounds)
+                                       (some #(ink-contact? part %) ink))) paint)
+                      id))) obstacles))
+
 (defn arrow-participant-atoms [document anchors]
   (into #{} (mapcat #(m/component document %))
         (m/selection-nodes document (map :item (vals anchors)))))
