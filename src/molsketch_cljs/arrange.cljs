@@ -15,6 +15,7 @@
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as picking]
             [molsketch-cljs.shapes :as shapes]
@@ -1430,6 +1431,35 @@
               (join-overlapping-units units (reaction-geometry/with-conditions document part stationary)))
             [] parts)))
 
+(defn- layout-parts [document parts]
+  (let [atoms (mapv #(m/selection-nodes document %) parts)
+        moving-atoms (into #{} cat atoms)
+        steps (mapcat val (:schemes document))
+        following (into {} (keep (fn [step]
+                                   (when (:follow-participants? step)
+                                     (when-let [id (reactions/participant-arrow document step)]
+                                       [id step])))) steps)
+        plus-uses (frequencies (mapcat :pluses steps))
+        ;; Distribute molecules first, then fit the arrows that depend on them.
+        ;; A group carrying all of its own attachments can still move as one unit.
+        deferred (into #{} cat
+                       (for [[part local] (map vector parts atoms)
+                             [kind id :as item] part
+                             :when (= kind :objects)
+                             :let [step (following id)
+                                   attached (if step
+                                              (apply set/union (reactions/atom-roles step))
+                                              (mapcat #(m/anchor-atoms document %)
+                                                      (vals (get-in document [:objects id :anchors]))))]
+                             :when (and (some moving-atoms attached) (not (every? local attached)))]
+                         (if step
+                           (into (reaction-geometry/with-conditions document #{item})
+                                 (keep #(when (= 1 (plus-uses %)) [:objects %])) (:pluses step))
+                           [item])))
+        selected (into #{} cat parts)]
+    {:parts (into [] (keep #(not-empty (set/difference % deferred))) parts)
+     :followers (set/intersection selected deferred)}))
+
 (defn- translate-parts [document placements]
   (let [placements (remove #(every? zero? (second %)) placements)
         moving (into #{} (mapcat first) placements)
@@ -1461,7 +1491,7 @@
 
 (defn alignment [document selection mode reference]
   (let [anchor (first (units document reference))
-        parts (include-linked-conditions document (units document selection) anchor)
+        {:keys [parts followers]} (layout-parts document (include-linked-conditions document (units document selection) anchor))
         moving (into #{} cat parts)
         _ (if reference
             (when (or (empty? parts) (empty? anchor) (some moving anchor))
@@ -1474,23 +1504,22 @@
         target (anchor-coordinate frame mode)
         placements (map (fn [part box]
                           [part (assoc [0 0] axis (- target (anchor-coordinate box mode)))]) parts boxes)
-        result (translate-parts document placements)]
+        result (reaction-geometry/follow-participants document (translate-parts document placements) (into moving anchor))]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
-    (let [result (reaction-geometry/follow-participants document result (into moving anchor))]
-      (cond-> {:document result :selection moving}
-        anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame))))))
+    (cond-> {:document result :selection (into moving followers)}
+      anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame)))))
 
 (defn align [document selection mode & [reference]]
   (:document (alignment document selection mode reference)))
 
-(defn- spacing-units [document selection]
-  (include-linked-conditions document (units document selection)))
+(defn- spacing-parts [document selection]
+  (layout-parts document (include-linked-conditions document (units document selection))))
 
 (def spacing-anchors #{:start :center :end})
 
 (defn spacing-available? [document selection]
-  (boolean (next (spacing-units document selection))))
+  (boolean (next (:parts (spacing-parts document selection)))))
 
 (defn distribution [document selection axis gap & [anchor]]
   (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))
@@ -1499,7 +1528,8 @@
     (throw (ex-info "Choose the start, centre or end of the selection to keep fixed" {})))
   (let [index (if (= axis :x) 0 1)
         edge (+ index 2)
-        parts (->> (spacing-units document selection)
+        {:keys [parts followers]} (spacing-parts document selection)
+        parts (->> parts
                    (map (fn [part] [part (arrangement-bounds document part)]))
                    (sort-by (fn [[part box]] [(nth box index) (apply min (map second part))])))
         boxes (mapv second parts)
@@ -1523,7 +1553,7 @@
         result (reaction-geometry/reflow-participants document moved selected)
         boxes (mapv #(arrangement-bounds (:document result) (first %) document) parts)
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
-    (assoc result :selection selected :gap gap :axis axis :guides guides)))
+    (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)))
 
 (defn distribute
   ([document selection axis] (distribute document selection axis nil))

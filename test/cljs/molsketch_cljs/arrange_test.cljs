@@ -1396,13 +1396,41 @@
                                                                            (get-in nominal [:nodes 3 :pos]))))
                      (assoc-in [:objects 10] arrow))
         {spaced :document :keys [guides]} (arrange/distribution document items :x gap)
+        selected-arrow (conj items [:objects 10])
+        with-arrow (arrange/distribution document selected-arrow :x gap)
         placed (get-in spaced [:objects 10])]
     (is (some? (:arc arrow)))
     (is (= (:nodes nominal) (:nodes spaced)))
     (is (= anchors (:anchors placed)))
     (is (some? (:arc placed)))
     (is (close? (get-in arrow [:arc :angle]) (get-in placed [:arc :angle])))
-    (is (every? #(close? gap (apply v/distance %)) guides))))
+    (is (every? #(close? gap (apply v/distance %)) guides))
+    (is (= spaced (:document with-arrow)))
+    (is (= guides (:guides with-arrow)))
+    (is (= selected-arrow (:selection with-arrow)))))
+
+(deftest reaction-annotations-follow-selected-participants-during-alignment-and-spacing
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [15 40]} 2 {:pos [59 42]} 3 {:pos [147 47]}}
+                        :objects {10 (m/plus-mark m/blank [37 41])
+                                  11 {:kind :arrow :from [76 43] :to [131 46]}
+                                  12 {:kind :text :text "Heat" :pos [103 31] :text-anchor "middle"}}
+                        :schemes {15 [{:id 16 :arrows [11] :reactants [[1] [2]] :products [[3]]
+                                       :pluses [10] :above [{:object 12}] :follow-participants? true}]})
+        molecules #{[:nodes 1] [:nodes 2] [:nodes 3]}
+        selection (m/all-items document)
+        space #(arrange/distribution document % :x 36)
+        align #(arrange/alignment document % :top nil)
+        {spaced :document guides :guides :as spaced-result} (space selection)
+        {aligned :document :as aligned-result} (align selection)]
+    (is (= spaced (:document (space molecules))))
+    (is (= aligned (:document (align molecules))))
+    (is (= 2 (count guides)))
+    (is (every? #(close? 36 (apply v/distance %)) guides))
+    (is (= selection (:selection spaced-result) (:selection aligned-result)))
+    (is (get-in spaced [:schemes 15 0 :follow-participants?]))
+    (is (not= (:objects document) (:objects spaced)))
+    (is (not= (:objects document) (:objects aligned)))))
 
 (deftest exact-spacing-keeps-connected-molecules-and-imported-groups-rigid
   (let [document (assoc m/blank

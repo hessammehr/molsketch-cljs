@@ -19498,15 +19498,11 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
     shaft: await shaft.getAttribute("d"),
     head: await head.getAttribute("d"),
   });
-  const tail = () => shaft.evaluate(path => {
-    const p = path.getPointAtLength(0);
-    return [p.x, p.y];
+  const tail = () => shaft.evaluate(path => path.getAttribute("d").split(/\s+/, 3).slice(1).map(Number));
+  const arrowGap = () => head.evaluate(path => {
+    const label = [...path.ownerSVGElement.querySelectorAll("text")].find(text => text.textContent === "18O");
+    return path.getBoundingClientRect().left - label.getBoundingClientRect().right;
   });
-  const arrowGap = async () => {
-    const box = await isotope.boundingBox();
-    const tip = await head.evaluate(path => path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x);
-    return tip - (box.x + box.width);
-  };
   const file = tools.getByLabel("File", { exact: true });
   const save = (format, name = "aligned-mechanism") => saveChainFixture(page, tools, name, format);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "unaligned-mechanism");
@@ -19572,6 +19568,92 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
     assert.ok([...atom.getElementsByTagName("objecttag")].some(tag =>
       tag.getAttribute("Name") === `/molsketch/arrow-anchor/to/${arrow.getAttribute("id")}`));
     assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.C1CCCCC1.CC(C)=[18O]");
+  }
+});
+
+test("space a selected reaction without detaching its mechanism or counting its arrows as molecules", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 360, height: 660 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const source = {
+    name: "duplicate-reaction-mechanism.cdxml",
+    mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/duplicate-reaction-mechanism.cdxml", import.meta.url)),
+  };
+  const status = page.getByRole("status");
+  const open = async drawing => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(34);
+  };
+  await open(source);
+  const save = (format, phase = "spaced-reaction-mechanism") => saveChainFixture(page, tools, phase, format);
+  const before = await save("cdx", "before-spaced-reaction-mechanism");
+  const identity = (await save("smiles", "before-spaced-reaction-mechanism")).buffer;
+  const paths = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const geometry = () => paths.evaluateAll(elements => elements.map(path => path.getAttribute("d")));
+  const original = await geometry();
+  assert.equal(original.length, 6);
+  const ranges = [[0, 6], [6, 12], [12, 17], [17, 23], [23, 29], [29, 34]];
+  const boxes = () => paintedRingBoxes(canvas, ranges);
+  const initialBoxes = await boxes();
+  const selectRoute = async () => {
+    const point = await paths.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...point);
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  };
+  const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  const gap = dialog.getByLabel("Gap (pt)", { exact: true });
+  const begin = async () => {
+    await selectRoute();
+    await page.mouse.click(...await lineEnd(canvas, 0, 1), { button: "right" });
+    await page.getByRole("menuitem", { name: "Space selection…", exact: true }).click();
+    await gap.fill("40");
+  };
+  await begin();
+  await gap.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), original);
+  await begin();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+
+  const inspect = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const curves = [...xml.getElementsByTagName("arrow")].filter(arrow => arrow.hasAttribute("AngularSize"));
+    assert.equal(curves.length, 2);
+    for (const curve of curves) {
+      const names = Array.from(curve.getElementsByTagName("objecttag"), tag => tag.getAttribute("Name"));
+      for (const end of ["from", "to"])
+        assert.ok(names.includes(`/molsketch/arrow-anchor/${end}/${curve.getAttribute("id")}`), "spacing keeps both attachments");
+    }
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, 4);
+    assert.ok(steps.every(step => step.hasAttribute("ReactionStepObjectsAboveArrow")));
+    const [left, middle, right, ...other] = await boxes();
+    near(middle[0] - left[2], 40, 0.025);
+    near(right[0] - middle[2], 40, 0.025);
+    other.forEach((box, i) => box.forEach((coordinate, j) => near(coordinate, initialBoxes[i + 3][j], 0.01)));
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  };
+  await inspect();
+  const spaced = await geometry();
+  assert.notDeepEqual(spaced.slice(0, 3), original.slice(0, 3));
+  assert.deepEqual(spaced.slice(3), original.slice(3));
+  await screenshot(page, "spaced-reaction-mechanism.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx", "undone-spaced-reaction-mechanism")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), spaced);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    await inspect();
   }
 });
 
