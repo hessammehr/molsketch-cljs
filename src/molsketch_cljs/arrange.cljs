@@ -1471,7 +1471,7 @@
         fitted (abbreviations/follow-linker-attachments document placed (m/selection-nodes document moving))]
     (mechanism-arrows/refit-translated-anchors document (restore fitted))))
 
-(defn- check-layout-clearance [before {:keys [document] :as layout} {:keys [allow-overlap?]}]
+(defn- check-mechanism-clearance [before {:keys [document] :as layout} {:keys [allow-overlap?]}]
   (try
     (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance before document))
     layout
@@ -1505,11 +1505,11 @@
                     (let [original-a (get @before-a item-a)
                           original-b (get @before-b item-b)]
                       (or (nil? original-a) (nil? original-b)
-                          (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b})))))
-                  (drawing/paint-contacts ink @(:after b))))
+                          (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b} drawing/ink-overlap?)))))
+                  (drawing/paint-contacts ink @(:after b) drawing/ink-overlap?)))
           @(:after a))))
 
-(defn- aligned-molecule-overlaps [before after]
+(defn- new-molecule-overlaps [before after]
   (when-not (identical? (:nodes before) (:nodes after))
     (let [molecules
           (mapv (fn [atoms]
@@ -1533,13 +1533,12 @@
         {:moved (into #{} (comp (filter :moved?) (map :atoms)) contacts)
          :molecules (into #{} (map :atoms) contacts)}))))
 
-(defn- check-alignment-clearance [before {:keys [document] :as layout} options]
-  (let [result (check-layout-clearance before layout options)]
-    (if-let [overlap (aligned-molecule-overlaps before document)]
-      (cond-> (assoc result :molecule-overlap overlap)
+(defn- check-layout-clearance [before {:keys [document] :as layout} options overlap-message]
+  (let [result (check-mechanism-clearance before layout options)]
+    (if-let [overlap (new-molecule-overlaps before document)]
+      (cond-> (assoc result :molecule-overlap (assoc overlap :message overlap-message))
         (not (:allow-overlap? options))
-        (assoc :overlap-error (ex-info "The alignment would overlap another molecule"
-                                      {:feature :molecule-overlap :molecules (:molecules overlap)})))
+        (assoc :overlap-error (ex-info overlap-message {:feature :molecule-overlap :molecules (:molecules overlap)})))
       result)))
 
 (defn atom-alignment [document atom axis reference & [options]]
@@ -1559,10 +1558,10 @@
           aligned (reaction-geometry/follow-participants document moved (into moving stationary))]
       (when (some #(not= (get-in document %) (get-in aligned %)) stationary)
         (throw (ex-info "Choose an atom in artwork that stays fixed during alignment" {})))
-      (check-alignment-clearance document
+      (check-layout-clearance document
         {:document aligned :selection moving :reference-atom reference
          :guide {:ends [(assoc from index coordinate) to]}}
-        options))))
+        options "The alignment would overlap another molecule"))))
 
 (defn align-atom [document atom axis reference & [options]]
   (apply-layout (atom-alignment document atom axis reference options)))
@@ -1585,10 +1584,10 @@
         result (reaction-geometry/follow-participants document (translate-parts document placements) (into moving anchor))]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
-    (check-alignment-clearance document
+    (check-layout-clearance document
       (cond-> {:document result :selection (into moving followers)}
         anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame)))
-      options)))
+      options "The alignment would overlap another molecule")))
 
 (defn align [document selection mode & [reference options]]
   (apply-layout (alignment document selection mode reference options)))
@@ -1636,7 +1635,7 @@
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
     (check-layout-clearance document
       (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)
-      options)))
+      options "Spacing would overlap another molecule")))
 
 (defn distribute [document selection axis & [gap anchor options]]
   (apply-layout (distribution document selection axis gap anchor options)))

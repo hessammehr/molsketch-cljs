@@ -4329,22 +4329,29 @@
 (defn preview-spacing-edit [state value]
   (let [{:keys [base selection axis anchor allow-overlap?] :as draft} (:transform-edit state)
         draft (-> draft (assoc-in [:fields :gap] value)
-                  (dissoc :preview :gap :guides :expanded-selection :blocked? :error :error-field :obstacles :notice))]
+                  (dissoc :preview :gap :guides :expanded-selection :blocked? :error :error-field :obstacles :molecule-overlap :notice))]
     (try
       (let [gap (when-not (str/blank? value) (js/Number value))
-            {:keys [document guides mechanism-error] :as result}
+            {:keys [document guides mechanism-error molecule-overlap] :as result}
             (arrange/distribution base selection axis gap anchor {:allow-overlap? allow-overlap?})
             {:keys [arrow obstacles]} (ex-data mechanism-error)
+            error (arrange/layout-error result)
             next (assoc state :transform-edit
                         (cond-> (assoc draft :preview document :gap (:gap result) :guides guides
-                                             :expanded-selection (:selection result) :notice (reaction-spacing-message result))
-                          mechanism-error (assoc :blocked? true :error (.-message mechanism-error) :obstacles obstacles)))]
+                                             :expanded-selection (:selection result) :notice (reaction-spacing-message result)
+                                             :molecule-overlap molecule-overlap :obstacles obstacles)
+                          error (assoc :blocked? true :error (.-message error))))]
         ;; Keep a manual pan or zoom. Automatic framing starts from the view
         ;; before spacing, so smaller gaps can return to that view.
         (if (or (nil? (:framed-view draft)) (= (:view state) (:framed-view draft)))
-          (let [items (cond-> (:selection result) arrow (conj [:objects arrow]))
-                bounds (arrange/arrangement-bounds document items base)]
-            (frame-layout next :transform-edit (v/points-box (into (v/box-corners bounds) cat guides))))
+          (let [items (cond-> (:selection result)
+                        arrow (conj [:objects arrow])
+                        molecule-overlap (into (m/molecular-items document (into #{} cat (:molecules molecule-overlap)))))
+                bounds (arrange/arrangement-bounds document items base)
+                original (when molecule-overlap
+                           (arrange/arrangement-bounds base (m/molecular-items base (into #{} cat (:moved molecule-overlap)))))]
+            (frame-layout next :transform-edit
+                          (v/points-box (into (v/box-corners bounds) cat (cond-> guides original (conj (v/box-corners original)))))))
           next))
       (catch :default error
         (unframe-layout (assoc state :transform-edit (assoc draft :error (.-message error) :error-field :gap))

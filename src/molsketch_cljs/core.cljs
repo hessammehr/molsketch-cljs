@@ -1310,15 +1310,15 @@
             :fill colour :fill-opacity 0.08 :stroke-opacity 0.7
             (if marker? :data-stereo-highlight :data-text-highlight) id}]))
 
-(defn- alignment-overlap-overlay [base proposal {:keys [moved molecules]} zoom]
+(defn- molecule-overlap-overlay [base proposal {:keys [moved molecules]} zoom]
   (let [source (into #{} (mapcat #(m/molecular-items base %)) moved)
         boxes (distinct (map #(drawing/bounds proposal % []) molecules))]
-    [:g {:pointer-events "none" :aria-hidden true :data-alignment-molecule-overlap true}
+    [:g {:pointer-events "none" :aria-hidden true :data-layout-molecule-overlap true}
      (for [box boxes]
        ^{:key box}
        [:g {:stroke "#A86B00" :stroke-width (/ 1.5 zoom)}
         (text-highlight box zoom nil "#A86B00")])
-     [:g {:opacity 0.5 :data-alignment-original-position true}
+     [:g {:opacity 0.5 :data-layout-original-position true}
       (for [[kind id :as item] (sort source)
             :let [shape (case kind
                           :bonds (bond-highlight base id "#367d80" true)
@@ -4009,8 +4009,7 @@
         width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes))))
         state @app-state
         blocked (arrange/layout-error preview)
-        issue (or (some-> blocked .-message)
-                  (when (:molecule-overlap preview) "The alignment would overlap another molecule"))
+        issue (or (some-> blocked .-message) (get-in preview [:molecule-overlap :message]))
         overlap? (or blocked allow-overlap?)
         height (+ (if (< (first (:size state)) (+ width 12)) 70 38)
                   (if issue 40 0) (if overlap? 24 0))
@@ -4890,7 +4889,7 @@
 
 (defn- spacing-editor [{:keys [app-state] :as session}
                        {:keys [base selection axis anchor anchors-open? fields preview gap guides notice error error-field
-                               blocked? obstacles allow-overlap?]} docked?]
+                               blocked? obstacles molecule-overlap allow-overlap?]} docked?]
   (let [state @app-state
         horizontal? (= :x axis)
         anchors [[:start :space-start (if horizontal? "Keep left edge" "Keep top edge")]
@@ -4898,8 +4897,8 @@
                  [:end :space-end (if horizontal? "Keep right edge" "Keep bottom edge")]]
         icon-node (fn [icon] [:span {:style {:transform (when-not horizontal? "rotate(90deg)")}} (tool-icons/icon icon)])
         [_ current label] (some #(when (= anchor (first %)) %) anchors)
-        issue (or error notice)
-        overlap? (or (seq obstacles) allow-overlap?)
+        issue (or error (:message molecule-overlap) notice)
+        overlap? (or molecule-overlap (seq obstacles) allow-overlap?)
         height (+ (if (< (first (:size state)) 274) 70 38) (if anchors-open? 35 0) (if issue 40 0)
                   (if overlap? 24 0))
         style (when-not docked?
@@ -4937,12 +4936,12 @@
            [:button {:type "button" :title label :aria-label label :aria-pressed (= choice anchor)
                      :on-click #(swap! app-state editor/spacing-options {:anchor choice})}
             (icon-node icon)])])
-      (when issue [:p.atom-error {:role "alert"} issue])
+      (when issue [:p.atom-error {:role (when (or error (not molecule-overlap)) "alert")} issue])
       (when overlap?
         [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/spacing-options {:allow-overlap? (.. % -target -checked)})}]
-         "Allow arrow overlap"])]]))
+         (if molecule-overlap "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
                          {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles allow-overlap? ratio]}]
@@ -5258,6 +5257,8 @@
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [:<>
                      [spacing-overlay spacing zoom]
+                     (when-let [overlap (:molecule-overlap spacing)]
+                       [molecule-overlap-overlay (:base spacing) document overlap zoom])
                      (when (seq (:obstacles spacing))
                        [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
                         (arrow-obstruction-overlay document (:obstacles spacing) zoom)])]
@@ -5272,7 +5273,7 @@
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
              (when aligned [alignment-overlay aligned zoom])
              (when-let [overlap (:molecule-overlap aligned)]
-               [alignment-overlap-overlay (:base alignment) (:document aligned) overlap zoom])
+               [molecule-overlap-overlay (:base alignment) (:document aligned) overlap zoom])
              (when-let [obstacles (:obstacles (ex-data (:mechanism-error aligned)))]
                [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
                 (arrow-obstruction-overlay (:document aligned) obstacles zoom)])

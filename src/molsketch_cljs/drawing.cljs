@@ -2108,6 +2108,17 @@
     (when (seq ink)
       {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))})))
 
+(defn ink-overlap?
+  "Check the shared area of two filled outlines or boxes. Their edges may touch."
+  [{[left top right bottom :as box] :box contours :contours :as first-region}
+   {[other-left other-top other-right other-bottom :as other-box] :box other-contours :contours :as second-region}]
+  (and (> (- (min right other-right) (max left other-left)) 1e-8)
+       (> (- (min bottom other-bottom) (max top other-top)) 1e-8)
+       (or (not (or contours other-contours))
+           (and (ink-contact? first-region second-region)
+                (polygon/areas-overlap? (or contours [(v/box-corners box)])
+                                        (or other-contours [(v/box-corners other-box)]))))))
+
 (defn arrow-obstacle [document arrow]
   (painted-obstacle (arrow-paint-regions document arrow)))
 
@@ -2124,12 +2135,14 @@
         (.set arrow-obstacle-cache document obstacles)
         obstacles)))
 
-(defn paint-contacts [paint obstacles]
-  (into #{} (keep (fn [[id {:keys [ink bounds]}]]
-                    (when (some (fn [part]
-                                  (and (v/boxes-intersect? (:box part) bounds)
-                                       (some #(ink-contact? part %) ink))) paint)
-                      id))) obstacles))
+(defn paint-contacts
+  ([paint obstacles] (paint-contacts paint obstacles ink-contact?))
+  ([paint obstacles contact?]
+   (into #{} (keep (fn [[id {:keys [ink bounds]}]]
+                     (when (some (fn [part]
+                                   (and (v/boxes-intersect? (:box part) bounds)
+                                        (some #(contact? part %) ink))) paint)
+                       id))) obstacles)))
 
 (defn arrow-participant-atoms [document anchors]
   (into #{} (mapcat #(m/component document %))

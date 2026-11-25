@@ -1341,7 +1341,7 @@
                  (m/connect 1 2) (m/connect 3 4))
         moving #{[:nodes 1]} fixed #{[:nodes 3]}
         preview (arrange/alignment base moving :center fixed)
-        collision {:moved #{#{1 2}} :molecules #{#{1 2} #{3 4}}}
+        collision {:moved #{#{1 2}} :molecules #{#{1 2} #{3 4}} :message "The alignment would overlap another molecule"}
         placed (:document preview)
         pre-overlap (assoc-in placed [:objects 9] {:kind :text :text "X" :pos [68 70] :text-anchor "middle"})
         label-only (assoc m/blank :nodes {1 {:pos [10 20] :elem :O} 2 {:pos [58 20] :elem :N}})
@@ -1358,6 +1358,38 @@
     (is (nil? (:molecule-overlap (arrange/alignment offset moving :center fixed))))
     (is (nil? (:molecule-overlap (arrange/alignment (assoc-in base [:bonds 6 :hidden?] true) moving :center fixed))))
     (is (thrown-with-msg? js/Error #"overlap another molecule" (arrange/align-atom label-only 1 :x 2)))))
+
+(deftest distribution-allows-touching-edges-and-reports-overlapping-strokes
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [10 12]} 2 {:pos [10 28]}
+                                       3 {:pos [51 12]} 4 {:pos [51 28]}
+                                       5 {:pos [81 12]} 6 {:pos [81 28]}})
+                 (m/connect 1 2) (m/connect 3 4) (m/connect 5 6))
+        selected #{[:nodes 1] [:nodes 3]}
+        width (:line-width (drawing/style base {}))
+        gap (- 81 10 width)
+        touching (arrange/distribution base selected :x 0 :start)
+        blocked (arrange/distribution base selected :x gap :start)
+        allowed (arrange/distribute base selected :x gap :start {:allow-overlap? true})]
+    (is (nil? (:molecule-overlap touching)))
+    (is (close? (+ 10 width) (get-in touching [:document :nodes 3 :pos 0])))
+    (is (= :molecule-overlap (:feature (ex-data (arrange/layout-error blocked)))))
+    (is (= {:moved #{#{3 4}} :molecules #{#{3 4} #{5 6}} :message "Spacing would overlap another molecule"}
+           (:molecule-overlap blocked)))
+    (is (thrown-with-msg? js/Error #"Spacing would overlap" (arrange/distribute base selected :x gap :start)))
+    (is (= allowed (:document blocked)))
+    (is (close? 81 (get-in allowed [:nodes 3 :pos 0])))
+    (is (= (get-in base [:nodes 5]) (get-in allowed [:nodes 5])))))
+
+(deftest painted-overlap-requires-area-even-with-intersecting-bounds
+  (let [triangle (fn [points]
+                   (first (drawing/bond-shape-regions [:g {} [[:polygon {:fill "#000" :points points}]]])))
+        first-side (triangle "0,0 12,0 0,12")
+        other-side (triangle "12,0 12,12 0,12")
+        intersects (triangle "11,0 12,12 0,11")]
+    (is (drawing/ink-contact? first-side other-side))
+    (is (not (drawing/ink-overlap? first-side other-side)))
+    (is (drawing/ink-overlap? first-side intersects))
+    (is (drawing/ink-overlap? intersects first-side))))
 
 (deftest distribution-spaces-visible-ink-with-fixed-outer-items
   (let [document (assoc m/blank :objects {1 {:kind :text :text "I" :pos [0 20]}

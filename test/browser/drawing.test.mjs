@@ -20360,8 +20360,8 @@ test("show both molecules before applying an overlapping alignment", async t => 
   const apply = bar.getByRole("button", { name: "Apply", exact: true });
   const permit = page.getByRole("checkbox", { name: "Allow overlap", exact: true });
   const warning = page.getByRole("alert").getByText("The alignment would overlap another molecule", { exact: true });
-  const overlay = canvas.locator("[data-alignment-molecule-overlap]");
-  const source = overlay.locator("[data-alignment-original-position] [data-bond-highlight]");
+  const overlay = canvas.locator("[data-layout-molecule-overlap]");
+  const source = overlay.locator("[data-layout-original-position] [data-bond-highlight]");
   const intermediate = await point([560, 300]);
   const product = await point([920, 455]);
   const downstream = await shafts.nth(1).getAttribute("d");
@@ -20765,6 +20765,109 @@ test("show a new mechanism arrow crossing before applying reaction spacing", asy
     for (const end of ["from", "to"])
       assert.ok(tags.includes(`/molsketch/arrow-anchor/${end}/${mechanism.getAttribute("id")}`));
     assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+});
+
+test("show a stationary molecule that would overlap during exact reaction spacing", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  await tool("5-ring");
+  await click(1140, 300);
+  await countBonds(22);
+  await tool("Select");
+
+  const status = page.getByRole("status");
+  const save = (format, name = "spacing-molecule-overlap") => saveChainFixture(page, tools, name, format);
+  const original = await save("cdx", "before-spacing-molecule-overlap");
+  const identity = (await save("smiles")).buffer;
+  const boxes = () => paintedRingBoxes(canvas, [[0, 6], [6, 12], [12, 17], [17, 22]]);
+  const [first, middle, , blocker] = await boxes();
+  const collidingGap = (blocker[0] - first[2] - (middle[2] - middle[0])) / 2;
+  const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  const gap = dialog.getByRole("spinbutton", { name: "Gap (pt)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const permit = dialog.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  const warning = dialog.getByRole("alert").getByText("Spacing would overlap another molecule", { exact: true });
+  const overlap = canvas.locator("[data-layout-molecule-overlap]");
+  const guide = canvas.locator('[data-spacing-guide="x"] [data-gap-line]');
+
+  async function begin() {
+    await page.mouse.move(...await midpoint(0));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("space-x");
+    await gap.fill(collidingGap.toFixed(5));
+    await page.waitForFunction(value => {
+      const lines = [...document.querySelectorAll("[data-spacing-guide] [data-gap-line]")];
+      return lines.length === 2 && lines.every(line => Math.abs(line.x2.baseVal.value - line.x1.baseVal.value - value) < 0.001);
+    }, collidingGap);
+    const [ , , proposed, stationary] = await boxes();
+    proposed.forEach((coordinate, axis) => near(coordinate, stationary[axis], 0.001));
+    assert.deepEqual(stationary, blocker);
+    await warning.waitFor();
+    await overlap.waitFor({ state: "attached" });
+    assert.equal(await overlap.locator("[data-layout-original-position] [data-bond-highlight]").count(), 5);
+    assert.equal(await apply.isDisabled(), true);
+  }
+
+  await begin();
+  await screenshot(page, "spacing-molecule-blocked.png");
+  await gap.press("Enter");
+  await warning.waitFor();
+  await gap.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await begin();
+  await permit.click();
+  await warning.waitFor({ state: "detached" });
+  await overlap.waitFor({ state: "attached" });
+  assert.equal(await permit.isChecked(), true);
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  await overlap.waitFor({ state: "detached" });
+  assert.deepEqual((await save("smiles")).buffer, identity);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await begin();
+  await gap.fill("0");
+  await overlap.waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  const touching = await boxes();
+  near(touching[1][0] - touching[0][2], 0, 0.001);
+  near(touching[2][0] - touching[1][2], 0, 0.001);
+  await gap.fill("92");
+  await guide.nth(1).waitFor({ state: "attached" });
+  assert.equal(await apply.isEnabled(), true);
+  await gap.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const spaced = await save("cdx");
+  const finished = await boxes();
+  assert.deepEqual(finished[3], blocker);
+  await screenshot(page, "spacing-molecule-clear.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, spaced.buffer);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(22);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+    const [a, b, c] = await boxes();
+    near(b[0] - a[2], 92, 0.004);
+    near(c[0] - b[2], 92, 0.004);
   }
 });
 
@@ -22201,7 +22304,10 @@ test("space selected rings around a fixed edge or centre in a narrow drawing", a
     assert.equal(await gap.evaluate(node => node === document.activeElement), true);
   }
   await open();
-  assert.deepEqual(await transform(), view);
+  const previewView = await transform();
+  assert.deepEqual(previewView.slice(0, 4), view.slice(0, 4));
+  assert.equal(previewView[5], view[5]);
+  assert.ok(previewView[4] < view[4], "Reveal the last ring in the initial horizontal preview");
   assert.ok((await bar.boundingBox()).height <= 34);
   await gap.fill("6");
   await waitGap("x", 6);
@@ -22228,6 +22334,7 @@ test("space selected rings around a fixed edge or centre in a narrow drawing", a
   await gap.press("Escape");
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), initial);
+  assert.deepEqual(await transform(), view);
 
   await open();
   await option("Space vertically").click();
