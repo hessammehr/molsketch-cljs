@@ -235,7 +235,7 @@
 :where(.molsketch-editor) .floating-formatting-toolbar { position: sticky; top: 0; z-index: 1; background: #fff; }
 :where(.molsketch-editor) .bond-toolbar button[aria-pressed=mixed] { color: #23544e; background: linear-gradient(135deg, #e1ece6 50%, #fff 50%); }
 :where(.molsketch-editor) :is(.floating-formatting-toolbar, .bond-strokes, .format-drawer-options) button { display: grid; place-items: center; flex: 0 0 30px; min-height: 30px; padding: 3px; }
-:where(.molsketch-editor) .bond-toolbar button { flex-basis: 27px; min-height: 27px; }
+:where(.molsketch-editor) .bond-toolbar button { flex-basis: 27px; min-height: 27px; padding-block: 2px; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[aria-expanded=true] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[data-format-drawer] { position: relative; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[data-format-drawer]::after { content: ""; position: absolute; inset-inline-end: 2px; bottom: 6px; width: 4px; height: 4px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
@@ -258,6 +258,11 @@
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .brush-preview { width: 21px; height: 14px; }
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .second-stroke-icon { width: 24px; height: 21px; }
 :where(.molsketch-editor) :is(.bond-strokes, .format-drawer-options) { padding: 4px 0 0; margin-top: 3px; border-top: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .bond-tools[data-drawer-above] { display: flex; flex-direction: column-reverse; }
+:where(.molsketch-editor) .bond-tools[data-drawer-above] > * { flex-shrink: 0; }
+:where(.molsketch-editor) .bond-tools[data-drawer-above] .bond-toolbar { top: auto; bottom: 0; }
+:where(.molsketch-editor) .bond-tools[data-drawer-above] [data-format-drawer]::after { top: 6px; bottom: auto; transform: rotate(225deg); }
+:where(.molsketch-editor) .bond-tools[data-drawer-above] .bond-strokes { padding: 0 0 4px; margin: 0 0 3px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) :is(.bond-settings, .arrow-settings) { margin-top: 3px; }
 :where(.molsketch-editor) :is(.bond-tools, .arrow-edit-tools) .atom-error { margin: 5px 4px; }
 :where(.molsketch-editor) .arrow-clearance { flex-wrap: nowrap; }

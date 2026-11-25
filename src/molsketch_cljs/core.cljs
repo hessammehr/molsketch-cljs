@@ -2589,26 +2589,28 @@
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
 (defn- bond-toolbar-style [{:keys [size view] :as state} {:keys [id ids anchor base preview panel error]} button-count]
-  (let [document (or preview base)
+  (let [settings? (= panel :settings)
+        document (if settings? (or preview base) base)
         bond (or id anchor)
         targets (map #(vector :bonds %) (if bond [bond] ids))
         shallow? (< (second size) 200)
         ;; Match the caption buttons: 27 px, with a 2 px gap and 8 px of outer padding and border.
         button-pitch 29
-        toolbar-width (if (= panel :settings) 318 (+ 6 (* button-pitch button-count)))
+        toolbar-width (if settings? 318 (+ 6 (* button-pitch button-count)))
         available-width (min toolbar-width (- (first size) 12))
         buttons-per-row (max 1 (quot (- available-width 6) button-pitch))
         toolbar-height (+ 8 (* button-pitch (js/Math.ceil (/ button-count buttons-per-row))))
-        panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))
-        minimum-height (case panel :settings 126 :strokes (+ toolbar-height 40)
-                             :positions (+ toolbar-height 40) toolbar-height)
-        ;; Leave room for the sticky action row and the start of the options.
-        minimum-height (if (and shallow? panel) (+ toolbar-height 22) minimum-height)]
-    (artwork-formatting-style state document targets toolbar-width panel-height minimum-height
-                              (when shallow?
-                                {:avoid (when bond (some->> (drawing/bond document bond) drawing/bond-ink-box
-                                                            (screen-ink-box view)))
-                                 :ink (delay (formatting-ink document))}))))
+        ;; Reserve space on the same side before opening either icon drawer.
+        panel-height (+ toolbar-height (if settings? (+ 250 (if error 52 0)) 78))
+        minimum-height (cond shallow? (+ toolbar-height 22) settings? 126 :else (+ toolbar-height 38))
+        options (when shallow?
+                  {:avoid (when bond (some->> (drawing/bond document bond) drawing/bond-ink-box
+                                              (screen-ink-box view)))
+                   :ink (delay (formatting-ink document))})
+        layout (artwork-formatting-style state document targets toolbar-width panel-height minimum-height options)]
+    (if (:max-width layout)
+      layout
+      (artwork-formatting-style state document targets toolbar-width panel-height toolbar-height options))))
 
 (defn- toggle-format-drawer! [app-state edit-key drawer & [focus?]]
   (swap! app-state update edit-key
@@ -2745,13 +2747,14 @@
         choose-order! (fn [order]
                         (change! :order order)
                         (when (and (= panel :positions) (not= 2 order)) (toggle! :positions)))
-        side (if ids shown-side (:double-side fields))]
+        side (if ids shown-side (:double-side fields))
+        style (bond-toolbar-style @app-state edit button-count)]
     [:form.inline-text-editor.bond-editor
      {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
       :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
-      {:style (bond-toolbar-style @app-state edit button-count)
+      {:style style :data-drawer-above (when (and (not= panel :settings) (number? (:bottom style))) true)
        :on-click #(focus-inline-button! app-state :bond-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]

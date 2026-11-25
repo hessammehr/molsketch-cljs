@@ -7545,7 +7545,7 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   const panel = dialog.locator(".bond-tools");
   const status = page.getByRole("status");
   await tool("Ring");
-  await click(140, 139);
+  await click(140, 179);
   await countBonds(6);
   const ring = canvas.locator("[data-bond]");
   const edge = ring.first();
@@ -7580,16 +7580,24 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await edge.locator("line").nth(1).waitFor();
   const placement = bar.getByRole("button", { name: "Second stroke position", exact: true });
   const expanded = await panel.boundingBox();
+  const anchored = await bar.boundingBox();
   assert.ok(expanded.height <= 40 && expanded.x + expanded.width <= area.x + area.width,
     "a double bond's placement button and Apply stay on the same row at 280px");
+  async function checkAnchor() {
+    const current = await bar.boundingBox();
+    near(current.x, anchored.x, 0.5);
+    near(current.y, anchored.y, 0.5);
+  }
   await placement.click();
   const positions = dialog.getByRole("group", { name: "Second stroke position", exact: true });
   await positions.waitFor();
+  await checkAnchor();
   assert.equal(await focused(placement), true);
   const left = positions.getByRole("button", { name: "Left of bond", exact: true });
   const centre = positions.getByRole("button", { name: "Centred on bond", exact: true });
   await left.click();
   await left.and(positions.locator('[aria-pressed="true"]')).waitFor();
+  await checkAnchor();
   assert.equal(await canvas.locator("[data-bond-end]").count(), 0);
   await canvas.locator(`[data-bond-highlight="${id}"]`).waitFor();
   const slant = await edge.locator("line").first().evaluate(line =>
@@ -7609,6 +7617,7 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   await screenshot(page, "floating-double-bond-placement.png");
   await placement.click();
   await positions.waitFor({ state: "detached" });
+  await checkAnchor();
   await bold.click();
   await edge.locator('line[stroke-width="2"]').first().waitFor();
   await screenshot(page, "floating-bond-toolbar-narrow.png");
@@ -7637,10 +7646,17 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
 
   await edit();
   const strokePicker = bar.getByRole("button", { name: "Stroke styles", exact: true });
+  const beforeStrokes = await bar.boundingBox();
   await strokePicker.focus();
   await page.keyboard.press("ArrowDown");
   const styles = dialog.getByRole("group", { name: "Stroke styles", exact: true });
   assert.equal(await focused(styles.getByRole("button", { name: "Solid", exact: true })), true);
+  const afterStrokes = await bar.boundingBox();
+  const optionsBox = await styles.boundingBox();
+  near(afterStrokes.x, beforeStrokes.x, 0.5);
+  near(afterStrokes.y, beforeStrokes.y, 0.5);
+  assert.ok(optionsBox.y + optionsBox.height <= afterStrokes.y,
+    "the stroke drawer opens above the toolbar when the bond is low in the pane");
   assert.equal(await canvas.locator("[data-bond-end]").count(), 0);
   await canvas.locator(`[data-bond-highlight="${id}"]`).waitFor();
   await page.keyboard.press("ArrowRight");
