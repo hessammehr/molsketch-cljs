@@ -4,6 +4,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-geometry :as geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
@@ -105,15 +106,13 @@
                     (map (fn [[id box]] (positioned {:kind :plus :object id} box)))
                     pluses)}))
 
-(defn read-participant-groups [context groups]
-  (if (and (seq groups) (seq (:plus-boxes context)))
-    (update context :entries
-            (fn [entries]
-              (into (filterv (fn [{:keys [atoms]}]
-                               (not (and (seq atoms) (some #(every? % atoms) (keys groups)))))
-                             entries)
-                    (map molecule-entry) groups)))
-    context))
+(defn grouped-entries [entries groups]
+  (if-let [members (seq (keys groups))]
+    (into (filterv (fn [{:keys [atoms]}]
+                     (not (and (seq atoms) (some #(every? % atoms) members))))
+                   entries)
+          (map molecule-entry) groups)
+    entries))
 
 (defn direct-roles [{:keys [shafts entries unit plus-boxes]} id roles fitted tail head & [previous]]
   ;; A clear lane can extend an explicit pick. It cannot replace the picked molecule.
@@ -133,25 +132,29 @@
             {:pluses (vec (:pluses previous))} sides)))
 
 (defn separator-context [document boxes]
-  (let [steps (mapcat val (:schemes document))
+  (let [{:keys [entries] :as context} (direct-context document boxes)
+        steps (mapcat val (:schemes document))
         uses (frequencies (mapcat :arrows steps))]
-    (assoc (direct-context document boxes)
-           :boxes boxes :claimed (into #{} (mapcat m/step-atoms) steps)
+    (assoc (dissoc context :entries)
+           :claimed (into #{} (mapcat m/step-atoms) steps)
            :steps (vec (for [[scheme steps] (:schemes document)
                              [index step] (map-indexed vector steps)
                              :let [arrow (reactions/single-participant-arrow document step)
                                    span (some-> (get-in document [:objects arrow]) reaction-span)]
-                             :when (and span (= 1 (uses arrow)))]
-                         [[:schemes scheme index] arrow step span])))))
+                             :when (and span (= 1 (uses arrow)))
+                             :let [step-boxes (geometry/step-participant-boxes document step boxes)
+                                   groups (select-keys step-boxes (remove boxes (keys step-boxes)))]]
+                         {:path [:schemes scheme index] :arrow arrow :step step :span span
+                          :boxes step-boxes :entries (grouped-entries entries groups)})))))
 
-(defn separator-link [{:keys [boxes claimed steps entries plus-boxes unit shafts]} id box]
-  (let [entries (cond->> entries (contains? plus-boxes id) (filterv #(not= id (:object %))))
-        entries (conj entries (positioned {:kind :plus :object id} box))
+(defn separator-link [{:keys [claimed steps plus-boxes unit shafts]} id box]
+  (let [sign (positioned {:kind :plus :object id} box)
         [target other]
         (take 2
-              (for [[path arrow step span] steps
+              (for [{:keys [path arrow step span boxes entries]} steps
                     ;; A linked bend leaves the participant lane between its endpoints intact.
-                    :let [reading (read-arrow step (assoc shafts arrow span) entries unit true)]
+                    :let [entries (cond->> entries (contains? plus-boxes id) (filterv #(not= id (:object %))))
+                          reading (read-arrow step (assoc shafts arrow span) (conj entries sign) unit true)]
                     role m/reaction-molecule-roles
                     :let [{:keys [molecules pluses]} (get reading role)
                           prior (into #{} (map set) (step role))

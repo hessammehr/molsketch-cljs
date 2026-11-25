@@ -47934,6 +47934,117 @@ test("replace a shared intermediate from either reaction arrow", async t => {
 });
 
 
+test("place and drag a plus sign beside a grouped reactant", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const link = canvas.locator('[data-plus-link="reactants"]');
+  const drop = canvas.locator('[data-plus-drop="reactants"]');
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  const save = format => saveChainFixture(page, tools, "grouped-reactant-separator", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const before = "CC(=O)[O-].[Na+]>>COC(C)=O |f:0.1|\nCI";
+  const after = "CC(=O)[O-].CI.[Na+]>>COC(C)=O |f:0.2|";
+  async function open(input) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+  }
+  await open({
+    name: "grouped-separator-start.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/grouped-separator-start.cdxml", import.meta.url)),
+  });
+  assert.equal(await identity(), before);
+  const bonds = await lineGeometry(canvas);
+  const [gap, inside] = await layer.evaluate(layer => {
+    const labels = Array.from(layer.querySelectorAll("text"));
+    const iodide = labels.find(label => label.textContent === "I").getBBox();
+    const sodium = labels.find(label => label.textContent.startsWith("Na")).getBBox();
+    return [
+      [iodide.x + iodide.width + 30, sodium.y + sodium.height / 2 - 4],
+      [sodium.x - 7, sodium.y + sodium.height / 2],
+    ].map(([x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+      return [p.x, p.y];
+    });
+  });
+  await tool("Arrow");
+
+  await plus.click();
+  await page.mouse.move(...gap);
+  await link.waitFor();
+  const drawn = await link.locator("line").first().evaluate(line => ["x1", "y1", "x2", "y2"].map(axis =>
+    +line.getAttribute(axis)));
+  await screenshot(page, "grouped-reactant-separator-preview.png");
+  await page.keyboard.down("Shift");
+  await link.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await link.waitFor();
+  await page.mouse.click(...gap);
+  const linked = status.getByText("Reactant and plus sign linked", { exact: true });
+  await linked.waitFor();
+  assert.equal(await identity(), after);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await identity(), before);
+
+  await plus.click();
+  await page.mouse.move(...inside);
+  await link.waitFor({ state: "detached" });
+  await page.mouse.click(...inside);
+  assert.equal(await identity(), before);
+  await tool("Select");
+  await page.mouse.move(...inside);
+  await page.mouse.down();
+  await page.mouse.move(...gap, { steps: 8 });
+  await drop.waitFor();
+  assert.deepEqual(await layer.locator("line:not([data-bond] line)").first().evaluate(line => ["x1", "y1", "x2", "y2"].map(axis =>
+    +line.getAttribute(axis))), drawn);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await drop.waitFor({ state: "detached" });
+  assert.equal(await identity(), before);
+  await page.mouse.move(...inside);
+  await page.mouse.down();
+  await page.mouse.move(...gap, { steps: 8 });
+  await drop.waitFor();
+  await page.mouse.up();
+  await linked.waitFor();
+  assert.equal(await identity(), after);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await identity(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await identity(), after);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const cdxml = await save("cdxml");
+  const xml = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const [step] = Array.from(xml.getElementsByTagName("step"));
+  const reactants = step.getAttribute("ReactionStepReactants").split(/\s+/).map(id => xml.getElementById(id));
+  assert.equal(reactants.length, 2);
+  const salt = reactants.find(fragment =>
+    Array.from(fragment.getElementsByTagName("n")).some(atom => atom.getAttribute("Element") === "11"));
+  assert.equal(salt.getElementsByTagName("b").length, 3);
+  assert.ok(step.getAttribute("ReactionStepPlusses"));
+  await screenshot(page, "grouped-reactant-separator.png");
+  for (const input of [await save("svg"), await save("cdx"), cdxml]) {
+    await open(input);
+    assert.equal(await identity(), after);
+    await layer.getByText("DMF", { exact: true }).waitFor();
+  }
+  await open({
+    name: "grouped-reactant-separator-resaved.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/grouped-reactant-separator-resaved.cdx", import.meta.url)),
+  });
+  assert.equal(await identity(), after);
+  const nativeSign = layer.locator("text").filter({ hasText: /^\+$/ });
+  await page.mouse.click(...await svgGlyphPoint(nativeSign), { button: "right" });
+  await page.getByRole("menuitem", { name: "Unlink plus sign", exact: true }).waitFor();
+});
+
 test("place a plus sign to add a co-reactant to an existing two-step route", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["5-ring", 108], ["Ring", 300], ["Benzene", 620], ["5-ring", 940]]) {

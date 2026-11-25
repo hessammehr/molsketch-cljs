@@ -1710,6 +1710,26 @@
              (some #(when (= :restored-free-captions (:kind %)) (:items %)) (:warnings reopened))))
       (is (every? (fn [[id point]] (< (v/distance point (reopened-positions id)) 0.002)) before)))))
 
+(deftest separators-treat-each-steps-grouped-participants-as-units
+  (let [step {:id 21 :reactants [[2 13]] :products [[3]] :arrows [8]}
+        base (-> suggestion-document
+                 (update :objects dissoc 9)
+                 (assoc-in [:nodes 13] {:pos [82 90] :elem :Na :charge 1})
+                 (assoc :schemes {20 [step]
+                                  22 [{:id 23 :arrows [7] :reactants [[13 5]] :products [[4]]}]}))
+        link (fn [document point]
+               (let [context (suggestions/separator-context document (geometry/participant-boxes document))]
+                 (suggestions/separator-link context 40 (into [] cat (drawing/plus-corners (m/plus-mark document point))))))
+        found (link base [43 90])]
+    (is (= {:path [:schemes 20 0] :arrow 8 :role :reactants :molecule [1]}
+           (select-keys found [:path :arrow :role :molecule])))
+    (is (some #{(drawing/bounds base [2 13] [])} (:gap found)))
+    (is (nil? (link base [73 90])))
+    (let [already (link (assoc-in base [:schemes 20 0 :reactants] [[1] [2 13]]) [43 90])]
+      (is (= (:gap found) (:gap already)))
+      (is (nil? (:molecule already))))
+    (is (nil? (link (assoc-in base [:schemes 20 0 :below] [{:atoms [1]}]) [43 90])))))
+
 (deftest placing-a-separator-keeps-existing-reaction-roles
   (let [step {:id 21 :reactants [[2]] :products [[3]] :arrows [8] :above [{:object 10}]}
         base (-> suggestion-document

@@ -472,7 +472,7 @@
                :else
                (geometry/arrow-between document boxes tail head arrow [(:from arrow) (:to arrow)] clearance))
         groups (select-keys boxes (remove component-boxes (map set participants)))
-        reading (suggestions/read-participant-groups @reading groups)
+        reading (update @reading :entries suggestions/grouped-entries groups)
         roles (suggestions/direct-roles reading id (reactions/endpoint-roles arrow) (:arrow link) tail head previous)
         participants (for [[kind role] [[:reactant :reactants] [:product :products]]
                            atoms (get roles role)]
