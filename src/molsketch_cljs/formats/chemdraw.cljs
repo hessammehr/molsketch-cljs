@@ -1515,8 +1515,6 @@
           (abbreviations/chemical-nodes (decorations/project-electrons document)))
     (conj "A doublet in a custom label may be reinterpreted on binary CDX import. Use CDXML or MOL to transfer the doublet chemistry.")))
 
-(def mac-roman-characters (delay (set (text/decode (vec (range 256)) 10000))))
-
 (defn binary-caption [object]
   (if (= :text (:kind object))
     (let [runs (or (:runs object) [{:text (:text object)}])
@@ -1538,20 +1536,6 @@
                      objects
                      (assoc objects id (binary-caption caption)))))
                objects objects)))))
-
-(defn cdx-caption-warnings [document tree]
-  (let [retained (into #{} (keep (fn [object]
-                                  (when (and (= 0x8006 (:tag object)) (prop object 0x709))
-                                    (:id object))))
-                       (source/objects tree))
-        captions (for [[id caption] (:objects document) :when (= :text (:kind caption))] [id caption])]
-    (cond-> []
-      (some (fn [[id caption]] (and (not (retained id)) (re-find #"[−₋⁻]" (:text caption "")))) captions)
-      (conj "CDX uses an en dash for Unicode minus signs in captions.")
-      (some (fn [[id caption]]
-              (let [caption (if (retained id) caption (binary-caption caption))]
-                (not-every? @mac-roman-characters (:text caption)))) captions)
-      (conj "ChemDraw 18 on macOS can truncate Unicode captions when re-saving CDX. CDXML preserves the tested captions."))))
 
 (defn stereo-warnings [document tree]
   (cond-> []
@@ -1605,7 +1589,7 @@
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
                (write-for-transfer document))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
-                         (cdx-caption-warnings document tree) (bond-warnings document tree)
+                         (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (curve-warnings document)
                          (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)))

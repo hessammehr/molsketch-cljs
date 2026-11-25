@@ -93,12 +93,12 @@
         transfer (cdxml/read (cdxml/write-for-transfer authored))
         runs (get-in transfer [:objects 2 :runs])]
     (is (= text (get-in archive [:objects 2 :text])))
-    (is (= "–H2O and x2–" (get-in transfer [:objects 2 :text])))
-    (is (= [["–H" 2] ["2" 34] ["O and x" 2] ["2–" 66]]
+    (is (= "−H2O and x2−" (get-in transfer [:objects 2 :text])))
+    (is (= [["−H" 2] ["2" 34] ["O and x" 2] ["2−" 66]]
            (mapv (juxt :text :face) runs)))
     (is (every? #(= ["Arial" 11 "#394e53"] ((juxt :font :size :color) %)) runs))
     (is (= "y²" (get-in transfer [:objects 3 :text])))
-    (is (some #(str/includes? % "uses an en dash") (cdxml/export-warnings authored)))))
+    (is (empty? (cdxml/export-warnings authored)))))
 
 (deftest cdxml-transfer-retains-an-untouched-native-caption
   (let [file (str "<CDXML><page id='1'><t id='2' p='60 60' Extra='keep'><s>H₂O</s></t>"
@@ -110,7 +110,7 @@
     (is (= file (cdxml/write-for-transfer document)))
     (is (= "H₂O" (get-in reopened [:objects 2 :text])))
     (is (str/includes? exported "Extra=\"keep\""))
-    (is (= ["SO" "4" "2–"] (mapv :text (get-in reopened [:objects 3 :runs]))))
+    (is (= ["SO" "4" "2−"] (mapv :text (get-in reopened [:objects 3 :runs]))))
     (is (= [0 32 64] (mapv :face (get-in reopened [:objects 3 :runs]))))))
 
 (deftest atom-number-display-inherits-and-can-be-overridden

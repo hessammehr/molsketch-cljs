@@ -87,7 +87,7 @@
       (is (= 4 (count (:bonds expanded))))
       (is (= [-1] (keep :charge (vals (:nodes expanded))))))))
 
-(deftest caption-charge-glyphs-have-a-compatible-binary-export
+(deftest caption-charge-glyphs-keep-the-mathematical-minus-in-native-exports
   (let [fresh (-> (editor/create m/blank) (editor/begin-caption [30 40] nil)
                   (editor/change-caption-text "BF4- at low-temperature") editor/apply-caption editor/document)
         previous (-> fresh
@@ -98,7 +98,7 @@
     (is (= (drawing/structure fresh) (drawing/structure previous)))
     (is (= "BF4− at low-temperature" (get-in fresh [:objects 1 :text])))
     (is (= "BF4− at low-temperature" (:text (first (vals (:objects xml))))))
-    (is (= "BF4– at low-temperature" (:text (first (vals (:objects binary))))))))
+    (is (= "BF4− at low-temperature" (:text (first (vals (:objects binary))))))))
 
 (deftest caption-size-is-editable-without-resizing-an-existing-drawing
   (let [base (assoc-in m/blank [:objects 1]

@@ -271,20 +271,31 @@
     (is (< right 51))))
 
 (deftest binary-captions-encode-chemical-scripts-as-formatting
-  (let [text "−¹³C, H₂O, Na⁺, café"
+  (let [text "−¹³C, H₂O, BF₄⁻, café · λ = 450 nm · 室温"
         caption {:kind :text :text text :pos [180 90] :text-anchor "middle"
                  :runs [{:text text :face 3 :color "#3b7e88" :size 12 :font "Arial"}]}
         document (assoc-in m/blank [:objects 1] caption)
         binary (-> document chemdraw/write-binary cdx/read chemdraw/read)
-        reopened (get-in binary [:objects 1])
-        warn? #(some (fn [message] (re-find #"truncate Unicode captions" message)) (chemdraw/export-warnings %))]
-    (is (= [["–" 3] ["13" 67] ["C, H" 3] ["2" 35] ["O, Na" 3] ["+" 67] [", café" 3]]
+        reopened (get-in binary [:objects 1])]
+    (is (= [["−" 3] ["13" 67] ["C, H" 3] ["2" 35] ["O, BF" 3] ["4" 35] ["−" 67]
+            [", café · λ = 450 nm · 室温" 3]]
            (mapv (juxt :text :face) (:runs reopened))))
     (is (every? #(= ["Arial" 12 "#3b7e88"] ((juxt :font :size :color) %)) (:runs reopened)))
     (is (= ["middle" [180 90]] ((juxt :text-anchor :pos) reopened)))
     (is (= text (get-in (cdxml/read (cdxml/write document)) [:objects 1 :text])))
-    (is (not (warn? document)))
-    (is (warn? (assoc-in document [:objects 2] {:kind :text :text "β" :pos [135 145]})))))
+    (is (empty? (chemdraw/export-warnings document)))))
+
+(deftest unmeasured-east-asian-glyphs-use-a-full-em-for-layout-and-picking
+  (let [style {:font "Helvetica" :font-size 12}
+        runs [{:text "室温"}]
+        [first-glyph last-glyph] (typography/glyph-ink style {} runs [0 0])]
+    (is (near? 24 (:width (typography/measure-run style (first runs)))))
+    (is (= [0 0] (:pos first-glyph)))
+    (is (= [12 0] (:pos last-glyph)))
+    (is (near? 24 (typography/ink-support last-glyph 0)))
+    (is (= 2 (typography/caret-offset style "start" runs [0 0] [22 0])))
+    (is (= {:width 12 :box nil}
+           (select-keys (typography/measure-run style {:text "　"}) [:width :box])))))
 
 (deftest authored-caption-keeps-its-baselines-and-caret-through-editable-formats
   (let [caption {:kind :text :pos [100 90] :text "First\nH2O\nLast" :style {:font-size 12}

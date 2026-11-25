@@ -2890,7 +2890,6 @@
         (is (= "+" (get-in document [:objects 56 :text])))
         (is (= [59 60] (mapv #(get-in % [:above 0 :object]) [first-step second-step])))))
     (is (= ["−H₂O" "H₂ / Pd"] (mapv #(get-in xml [:objects % :text]) [59 60])))
-    (is (some #(re-find #"uses an en dash" %) (chemdraw/export-warnings xml)))
     (is (empty? (get-in (first (vals (:schemes duplicated))) [0 :pluses])))
     (is (every? (comp empty? :pluses) (mapcat val (:schemes unlinked))))
     (is (not (re-find #"/molsketch/reaction-separator/" (cdxml/write unlinked))))
@@ -2918,7 +2917,6 @@
     (is (= expected (conditions (cdxml/read (cdxml/write origin)) caption-ids)))
     (is (= expected (conditions (cdxml/read (cdxml/write-for-transfer origin)) caption-ids)))
     (is (= expected (conditions (svg/read (svg/write origin)) caption-ids)))
-    (is (not-any? #(re-find #"uses an en dash" %) (chemdraw/export-warnings origin)))
     (let [output (serialize origin)]
       (is (= original (mapv #(record output % 0x709) caption-ids)))
       (is (= expected (conditions (chemdraw/read output) caption-ids))))

@@ -296,7 +296,7 @@ Copying or saving SMILES uses CXSMILES when the source contains an assigned V200
 
 Copy/paste and insertion retain ChemDraw source fragments, including hidden abbreviation graphs, known reaction references, and enhanced-stereo groups. Copies receive independent object, font, colour, and stereo-group identifiers. A copied selection keeps its owned source content and complete reaction steps, with the captions, reagents and separators you selected. An empty canvas adopts the style of an incoming styled drawing. When combining differently styled drawings, editable exports retain the incoming stroke settings, colours and text styles. Structures generated from SMILES use the current default bond length and inherit later changes to the drawing’s stroke and label settings.
 
-CDX and CDXML save common Unicode subscripts and superscripts in new or edited captions as editable ChemDraw text formatting. Editable SVG keeps the original characters. For ChemDraw 18 compatibility, converted captions use an en dash in place of a Unicode minus sign.
+CDX and CDXML save common Unicode subscripts and superscripts in new or edited captions as editable ChemDraw text formatting and preserve the mathematical minus sign. Editable SVG keeps the original characters.
 
 New drawings and selection exports are placed inside the ChemDraw page, with a 36pt margin. Imported document layouts remain unchanged. This prevents page-edge clipping and isotope-label wrapping observed in native ChemDraw exports.
 

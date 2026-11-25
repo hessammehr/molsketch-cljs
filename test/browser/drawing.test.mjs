@@ -50952,7 +50952,7 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   assert.equal(separators[0].getAttribute("InterpretChemically"), "no");
   assert.equal(first.getAttribute("ReactionStepPlusses"), separators[0].getAttribute("id"));
   assert.equal(second.getAttribute("ReactionStepPlusses"), null);
-  for (const [id, expected] of [[first.getAttribute("ReactionStepObjectsAboveArrow"), "–H2O"],
+  for (const [id, expected] of [[first.getAttribute("ReactionStepObjectsAboveArrow"), "−H2O"],
     [second.getAttribute("ReactionStepObjectsAboveArrow"), "H2 / Pd"]]) {
     const text = [...xml.getElementsByTagName("t")].find(caption => caption.getAttribute("id") === id);
     assert.equal(text.textContent, expected);
@@ -50961,16 +50961,13 @@ test("draw and export a reductive amination with a co-reactant", async t => {
   const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
   assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
   const binary = await exportDrawing("cdx");
-  const status = page.getByRole("status");
-  await status.getByText("uses an en dash for Unicode minus signs", { exact: false }).waitFor();
-  assert.ok(!(await status.innerText()).includes("can truncate Unicode captions"));
   const svg = await exportDrawing("svg");
-  const formats = [["cdxml", file], ["cdx", binary], ["svg", svg]];
+  const formats = [["cdxml", file, "−"], ["cdx", binary, "−"], ["svg", svg, "−"]];
   for (const format of ["cdx", "cdxml"]) {
     const source = new URL(`../fixtures/native/styled-literal-reaction-captions.${format}`, import.meta.url);
-    formats.push([format, await readFile(source)]);
+    formats.push([format, await readFile(source), "–"]);
   }
-  for (const [format, buffer] of formats) {
+  for (const [format, buffer, sign] of formats) {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
     await countBonds(0);
@@ -50978,11 +50975,11 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(27);
     if (format !== "svg") {
-      const caption = canvas.locator("text").filter({ hasText: "–H2O" });
+      const caption = canvas.locator("text").filter({ hasText: `${sign}H2O` });
       await caption.waitFor();
       const runs = await caption.locator("tspan").evaluateAll(spans => spans.map(span =>
         [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
-      assert.deepEqual(runs.map(([text]) => text), ["–H", "2", "O"]);
+      assert.deepEqual(runs.map(([text]) => text), [`${sign}H`, "2", "O"]);
       assert.equal(runs[0][1], runs[2][1]);
       assert.ok(runs[1][1] > runs[0][1] && runs[1][2] < runs[0][2]);
       await canvas.locator("text").filter({ hasText: "H2 / Pd" }).waitFor();
@@ -51046,8 +51043,8 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
   }
 });
 
-test("recover truncated native Unicode conditions, edit them and reopen the reaction", async t => {
-  const { page, canvas, tools, countBonds } = await drawing(t);
+test("recover native Unicode conditions, keep exact minus signs and reopen the reaction", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const buffer = await readFile(new URL("../fixtures/native/reaction-route.cdx", import.meta.url));
   const file = tools.getByLabel("File", { exact: true });
   async function open(drawing) {
@@ -51063,36 +51060,81 @@ test("recover truncated native Unicode conditions, edit them and reopen the reac
   await water.waitFor();
   await catalyst.waitFor();
   await screenshot(page, "recovered-native-conditions.png");
-  await water.hover();
+  await page.mouse.move(...await svgGlyphPoint(water));
   await canvas.press("t");
   const condition = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const input = condition.getByRole("textbox", { name: "Caption", exact: true });
   assert.equal(await input.textContent(), "−H₂O");
   await water.waitFor({state: "detached"});
-  await input.press("End");
-  await input.pressSequentially(", 20 °C");
+  await input.evaluate(editor => {
+    const caret = new Range();
+    caret.selectNodeContents(editor);
+    caret.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    const data = new DataTransfer();
+    data.setData("text/plain", ", −78 °C");
+    editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
   await input.press("Enter");
   await condition.waitFor({state: "detached"});
-  const revised = captions(/^−H₂O, 20 °C$/);
+  const revised = captions(/^−H₂O, −78 °C$/);
   await revised.waitFor();
   await canvas.press("ControlOrMeta+z");
   await water.waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await revised.waitFor();
 
+  await tool("Text");
+  await click(700, 480);
+  const draft = page.getByRole("dialog", { name: "Place caption" });
+  const captionText = "BF₄⁻ · λ = 450 nm · 室温";
+  await draft.getByRole("textbox", { name: "Caption" }).fill(captionText);
+  await draft.getByRole("button", { name: "Place", exact: true }).click();
+  await captions(captionText).waitFor();
+  await tool("Select");
+  await click(1100, 620);
+  const lastGlyph = await captions(captionText).evaluate(text => {
+    const glyph = text.getExtentOfChar(text.getNumberOfChars() - 1);
+    const p = new DOMPoint(glyph.x + 0.8 * glyph.width, glyph.y + 0.5 * glyph.height).matrixTransform(text.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...lastGlyph);
+  await canvas.press("t");
+  await condition.waitFor();
+  assert.equal(await condition.getByRole("textbox", { name: "Caption" }).textContent(), captionText);
+  await page.keyboard.press("Escape");
+  await condition.waitFor({ state: "detached" });
+  await screenshot(page, "precise-unicode-captions.png");
+
   const save = format => saveChainFixture(page, tools, "recovered-native-conditions", format);
   const expected = ["CN.O=Cc1ccccc1>>C/N=C/c1ccccc1", "C/N=C/c1ccccc1>>CNCc1ccccc1"];
   const exports = [];
   for (const format of ["svg", "cdxml", "cdx"]) exports.push([format, await save(format)]);
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `precise-unicode-captions.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    exports.push([format, { name, mimeType: "application/octet-stream", buffer }]);
+  }
   for (const [format, drawing] of exports) {
     await open(drawing);
     await catalyst.waitFor();
     if (format === "svg") {
       await revised.waitFor();
+      await captions(captionText).waitFor();
     } else {
-      const script = captions(/^–H2O, 20 °C$/).locator("tspan").filter({ hasText: /^2$/ });
+      const script = captions(/^−H2O, −78 °C$/).locator("tspan").filter({ hasText: /^2$/ });
       await script.waitFor();
       assert.ok(Number(await script.getAttribute("font-size")) < 9);
+      const expression = captions(/^BF4− · λ = 450 nm · 室温$/);
+      await expression.waitFor();
+      const glyphs = await expression.locator("tspan").evaluateAll(spans => spans.map(span =>
+        [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
+      const [baseline, subscript, superscript] = glyphs;
+      assert.deepEqual(glyphs.map(([text]) => text), ["BF", "4", "−", " · λ = 450 nm · 室温"]);
+      assert.ok(subscript[1] > baseline[1] && superscript[1] < baseline[1]);
+      assert.ok(subscript[2] < baseline[2] && superscript[2] < baseline[2]);
     }
     assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), expected);
   }

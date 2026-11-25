@@ -32,13 +32,27 @@
 (defn translate-box [box [x y]]
   (when box (mapv (fn [[a b]] [(+ x a) (+ y b)]) box)))
 
+(def ^:private wide-glyph
+  (js/RegExp. "[\\p{Ideographic}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Bopomofo}\\u3001-\\u303f\\uff01-\\uff60\\uffe0-\\uffe6]" "u"))
+
+(defn- glyph-metrics [metrics character]
+  (or (get-in metrics [:glyphs character])
+      (let [em (:units metrics)]
+        (cond
+          (= character 0x3000) [em 0 0 0 0]
+          ;; Use the full em for unmeasured East Asian glyphs in both the canvas and headless exports.
+          (and (not (<= 0xff61 character 0xffdc))
+               (.test wide-glyph (js/String.fromCodePoint character)))
+          [em 0 (* -0.14 em) em (* 0.9 em)]
+          :else (get-in metrics [:glyphs 63])))))
+
 (defn measure-run [style run]
   (let [{:keys [metrics]} (font style run)
         size (run-size style run) scale (/ size (:units metrics))
         characters (map #(.codePointAt % 0) (array-seq (js/Array.from (:text run))))]
     (loop [characters characters previous nil x 0 box nil glyphs []]
       (if-let [character (first characters)]
-        (let [[advance left bottom right top] (or (get-in metrics [:glyphs character]) (get-in metrics [:glyphs 63]))
+        (let [[advance left bottom right top] (glyph-metrics metrics character)
               x (+ x (get-in metrics [:kern [previous character]] 0))
               ink (when-not (= left bottom right top 0)
                     [[(* scale (+ x left)) (* scale (- top))]
@@ -226,7 +240,7 @@
                 :let [metrics (:metrics (font style run))]
                 {cp :character gx :x} glyphs
                 :when (or (nil? include?) (include? cp))
-                :let [[_ left bottom right top] (get-in metrics [:glyphs cp] (get-in metrics [:glyphs 63]))]
+                :let [[_ left bottom right top] (glyph-metrics metrics cp)]
                 :when (not= left bottom right top 0)]
             (cond-> {:pos [(+ x dx gx (anchor-offset layout (:text-anchor entity "start") line)) (+ y dy)]
                      :scale (/ size (:units metrics)) :box [[left (- top)] [right (- bottom)]]
