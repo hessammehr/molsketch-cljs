@@ -1353,7 +1353,7 @@
         box (boxes molecule)
         role (participants molecule)]
     (if-not (and box role)
-      {:molecule-box box :error "Choose a side with another reactant or product to keep"}
+      {:molecule-box (or box (boxes picked)) :error "Choose a side with another reactant or product to keep"}
       (let [detached (into {} (keep (fn [[id {:keys [pair box]}]] (when (some #{molecule} pair) [id box])))
                            (step-separators document boxes step arrow))
             revised (-> step (update role #(filterv (fn [atoms] (not= molecule (set atoms))) %))

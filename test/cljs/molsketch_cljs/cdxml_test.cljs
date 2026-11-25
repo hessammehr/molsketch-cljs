@@ -184,7 +184,7 @@
             (is (= "32" (get-in (second (cdxml/children text "s")) [:attrs "face"])))
             (is (= "OH" (cdxml/contents (find-element tree "t" 5))))))))))
 
-(deftest removing-a-condition-retains-the-surviving-native-step
+(deftest removing-a-condition-or-product-retains-the-surviving-native-step
   (let [source (str "<CDXML><page id='1'><fragment id='2'><n id='3' p='10 40' Element='7'/></fragment>"
                     "<fragment id='4'><n id='5' p='90 40' Element='8'/></fragment>"
                     "<graphic id='7' GraphicType='Line' SupersededBy='8' BoundingBox='30 40 70 40'/>"
@@ -197,7 +197,10 @@
         removed (m/delete-selection document #{[:objects 9]})
         exported (cdxml/write removed)
         tree (parsed exported)
-        step (find-element tree "step" 11)]
+        step (find-element tree "step" 11)
+        without-product (m/delete-selection removed #{[:nodes 5]})
+        open-source (cdxml/write without-product)
+        open-step (get-in (cdxml/read open-source) [:schemes 10 0])]
     (is (= [{:object 9}] (get-in document [:schemes 10 0 :above])))
     (is (= [8] (get-in document [:schemes 10 0 :arrows])))
     (is (empty? (get-in (cdxml/read exported) [:schemes 10 0 :above])))
@@ -206,7 +209,12 @@
     (is (= "scheme" (get-in (find-element tree "scheme" 10) [:attrs "VendorNote"])))
     (is (str/includes? exported "<!-- keep native step metadata -->"))
     (is (nil? (find-element tree "t" 9)))
-    (is (nil? (find-element (parsed (cdxml/write (m/delete-selection removed #{[:nodes 5]}))) "step" 11)))))
+    (is (= [[3]] (:reactants open-step)))
+    (is (empty? (:products open-step)))
+    (is (= [8] (:arrows open-step)))
+    (is (str/includes? open-source "<!-- keep native step metadata -->"))
+    (let [blank-step (m/delete-selection without-product #{[:nodes 3]})]
+      (is (nil? (find-element (parsed (cdxml/write blank-step)) "step" 11))))))
 
 (deftest explicit-abnormal-valence-survives-binary-interchange
   (let [original (str/replace source "Z='-1'" "Z='-1' AbnormalValence='yes'")

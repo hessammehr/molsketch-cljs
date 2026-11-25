@@ -325,8 +325,8 @@
          (let [step (reduce (fn [step [roles f]] (reduce #(update %1 %2 f) step roles)) previous roles)
                left (set (mapcat identity (:reactants step)))
                right (set (mapcat identity (:products step)))]
+           ;; An empty side is an open end that can be connected again.
            (when (and (seq (:arrows step)) (step-assigned? step)
-                      (every? #(or (empty? (get previous %)) (seq (get step %))) reaction-molecule-roles)
                       (empty? (set/intersection left right)))
              step)))))))
 

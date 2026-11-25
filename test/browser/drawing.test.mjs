@@ -55708,6 +55708,102 @@ test("draw an unfinished branch directly in an existing reaction route", async t
     "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1\nC1CCCC1>>C1CCC1");
 });
 
+test("delete and replace a branch product without unlinking the route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const file = tools.getByLabel("File", { exact: true });
+  const sites = [[150, 245], [415, 245], [790, 245], [655, 518]];
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const arrows = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const verify = (saved, complete) => {
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const [scheme, ...others] = [...xml.getElementsByTagName("scheme")];
+    assert.ok(scheme);
+    assert.equal(others.length, 0);
+    const steps = [...scheme.getElementsByTagName("step")];
+    assert.equal(steps.length, 3, "The altered branch keeps its place in the scheme");
+    const [upstream, downstream, branch] = steps;
+    const intermediate = upstream.getAttribute("ReactionStepProducts");
+    assert.ok(intermediate);
+    assert.equal(downstream.getAttribute("ReactionStepReactants"), intermediate);
+    assert.equal(branch.getAttribute("ReactionStepReactants"), intermediate);
+    assert.equal(Boolean(branch.getAttribute("ReactionStepProducts")), complete);
+    const condition = branch.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(condition);
+    assert.equal(xml.getElementById(condition)?.textContent, "Heat");
+  };
+
+  for (const [index, name] of ["Benzene", "5-ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...sites[index]);
+  }
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tool("4-membered ring");
+  await click(...sites[3]);
+  await countBonds(21);
+  await tool("Arrow");
+  for (const pair of [[0, 1], [1, 2], [1, 3]]) await drag(...pair.map(i => sites[i]));
+  const branch = shafts.nth(2);
+  await branch.waitFor({ state: "attached" });
+  await tool("Select");
+  await page.mouse.click(...await shaftMidpoint(branch));
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Add reaction condition" });
+  await editor.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await editor.getByRole("button", { name: "Place", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  verify(await save("branch-before-deletion", "cdxml"), true);
+  const before = await arrows();
+
+  await tool("Select");
+  await page.mouse.dblclick(...await point(sites[3]));
+  await canvas.press("Delete");
+  await countBonds(17);
+  verify(await save("branch-with-deleted-product", "cdxml"), false);
+  assert.deepEqual(await arrows(), before);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(21);
+  verify(await save("branch-deletion-undone", "cdxml"), true);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(17);
+  await screenshot(page, "branch-with-deleted-product.png");
+
+  const copies = [{
+    name: "branch-with-deleted-product-native.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/branch-with-deleted-product.cdx", import.meta.url)),
+  }];
+  for (const format of ["cdx", "cdxml", "svg"]) copies.push(await save("branch-with-deleted-product", format));
+  for (const drawing of copies) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    verify(await save("reopened-branch-with-deleted-product", "cdxml"), false);
+  }
+
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tool("3-membered ring");
+  await click(...sites[3]);
+  await countBonds(20);
+  await tool("Select");
+  await page.mouse.click(...await shaftMidpoint(branch));
+  const tip = await canvas.locator('[data-arrow-handle=":to"]').evaluate(node => {
+    const point = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...tip);
+  await page.mouse.down();
+  await page.mouse.move(...await point(sites[3]), { steps: 6 });
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  verify(await save("branch-with-replacement-product", "cdxml"), true);
+  assert.equal((await save("branch-with-replacement-product", "smiles")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1\nC1CCCC1>>C1CC1");
+  await screenshot(page, "branch-with-replacement-product.png");
+});
+
 test("arrange an open reaction branch and finish it after reopening", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[179, 300], [570, 182], [697, 455]];

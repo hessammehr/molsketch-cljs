@@ -1044,6 +1044,34 @@
     (is (= [{:atoms [7 8]} {:atoms [9 10]}] (:above step)))
     (is (= [[2 5] [3 6]] (:manual-map step)))))
 
+(deftest deleting-a-participant-keeps-the-opposite-side-and-remaining-step-assignments
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [30 40]} 2 {:pos [120 40]}
+                                3 {:pos [210 40]} 4 {:pos [210 110]}}
+                        :objects {5 {:kind :arrow :from [48 40] :to [102 40]}
+                                  6 {:kind :arrow :from [138 40] :to [192 40]}
+                                  7 {:kind :arrow :from [132 50] :to [194 100]}
+                                  8 {:kind :text :pos [170 65] :text "Heat"}}
+                        :schemes {9 [{:id 10 :reactants [[1]] :products [[2]] :arrows [5] :manual-map [[1 2]]}
+                                     {:id 11 :reactants [[2]] :products [[3]] :arrows [6] :auto-map [[2 3]]}
+                                     {:id 12 :reactants [[2]] :products [[4]] :arrows [7] :manual-map [[2 4]]
+                                      :above [{:object 8}] :follow-participants? true}]})
+        without-product (m/delete-selection document #{[:nodes 4]})
+        without-intermediate (m/delete-selection document #{[:nodes 2]})
+        [incoming outgoing branch] (get-in without-product [:schemes 9])
+        open-steps (get-in without-intermediate [:schemes 9])]
+    (is (= [10 11 12] (mapv :id [incoming outgoing branch])))
+    (is (= [[1 2]] (:manual-map incoming)))
+    (is (= [[2 3]] (:auto-map outgoing)))
+    (is (= {:reactants [[2]] :products [] :arrows [7] :above [{:object 8}]
+            :manual-map [] :follow-participants? true}
+           (select-keys branch [:reactants :products :arrows :above :manual-map :follow-participants?])))
+    (is (= [[[[1]] []] [[] [[3]]] [[] [[4]]]]
+           (mapv (juxt :reactants :products) open-steps)))
+    (is (every? #(empty? (reactions/mapped-pairs %)) open-steps))
+    (is (= (:objects document) (:objects without-intermediate)))
+    (is (= [10 11] (mapv :id (get-in (m/delete-selection without-product #{[:objects 7]}) [:schemes 9]))))))
+
 (deftest transfer-restores-missing-and-duplicated-native-arrow-owners
   (let [arrow (fn [x y] {:kind :arrow :from [x y] :to [(+ 38 x) y] :arrow-type :normal})
         step (fn [id arrow left right]
