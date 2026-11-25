@@ -28058,7 +28058,7 @@ test("type and expand condensed chains on either side of hand-drawn rings", asyn
   }, n);
   const sites = [
     { point: [260, 260], input: "O(CH2)3OH", display: "O(CH2)3OH", right: true },
-    { point: [812, 486], input: "O[CH₂CH₂O]₂Me", display: "Me[OCH2CH2]2O", right: false },
+    { point: [812, 486], input: "O[CH₂CH₂O]₂Me", display: "Me[OH2CH2C]2O", right: false },
   ];
   for (const [index, site] of sites.entries()) {
     const oldBonds = index * 7;
@@ -28206,6 +28206,80 @@ test("type and expand branched formulas from either side of a bond", async t => 
       await screenshot(page, "branched-formulas-expanded.png");
       await save("cdxml", "branched-formulas-expanded");
     }
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(21);
+    await checkLabels();
+  }
+});
+
+test("type and expand condensed amide, ester and sulfonamide labels", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "condensed-acyl-labels", format);
+  const end = (index, n) => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate((line, n) => {
+    const p = new DOMPoint(line[`x${n}`].baseVal.value, line[`y${n}`].baseVal.value)
+      .matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }, n);
+  const groups = [
+    { center: [258, 213], right: true, value: "CON(CH₃)₂", text: "CON(CH3)2", digits: ["3", "2"] },
+    { center: [834, 402], right: false, value: "CO₂(CH₂)₃CH₃", text: "H3C(H2C)3O2C", digits: ["3", "2", "3", "2"] },
+    { center: [279, 601], right: true, value: "SO₂N(Me)₂", text: "SO2N(Me)2", digits: ["2", "2"] },
+  ];
+  const label = group => canvas.getByText(group.text, { exact: true });
+  for (const [i, group] of groups.entries()) {
+    const start = i * 7;
+    await tool("Benzene");
+    await click(...group.center);
+    await countBonds(start + 6);
+    const vertices = (await Promise.all(Array.from({ length: 6 }, (_, n) => end(start + n, 1))))
+      .sort(([x], [y]) => x - y);
+    await tool("Bond");
+    await page.mouse.click(...(group.right ? vertices.at(-1) : vertices[0]));
+    await countBonds(start + 7);
+    await page.mouse.move(...await end(start + 6, 2));
+    await canvas.press("t");
+    await input.fill(group.value);
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+    await page.mouse.click(...await svgGlyphPoint(label(group), !group.right), { button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+  }
+  await tool("Select");
+  await canvas.press("Escape");
+  const expected = ["CCCCOC(=O)c1ccccc1", "CN(C)C(=O)c1ccccc1", "CN(C)S(=O)(=O)c1ccccc1"];
+  async function checkIdentity() {
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), expected);
+  }
+  async function checkLabels() {
+    for (const group of groups) {
+      await label(group).waitFor();
+      const digits = await label(group).locator("tspan").evaluateAll(runs => runs
+        .filter(run => /^\d+$/.test(run.textContent) && Number(run.getAttribute("font-size")) < 10)
+        .map(run => run.textContent));
+      assert.deepEqual(digits, group.digits);
+    }
+  }
+  await checkLabels();
+  await checkIdentity();
+  await screenshot(page, "condensed-acyl-labels.png");
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) exports.push(await save(format));
+  for (const payload of exports) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    await checkLabels();
+    await checkIdentity();
+    await canvas.press("ControlOrMeta+a");
+    await canvas.press("e");
+    await countBonds(36);
+    if (payload.name.endsWith(".cdxml")) await screenshot(page, "condensed-acyl-expanded.png");
+    await checkIdentity();
     await canvas.press("ControlOrMeta+z");
     await countBonds(21);
     await checkLabels();

@@ -198,7 +198,10 @@
         (str (mirror-end tail) (get reverse-unit prefix prefix)))
       text))
 
-(declare branch-formula)
+(declare branch-formula oxo-formula)
+
+(defn- substituted-formula [text]
+  (or (branch-formula text 1) (oxo-formula text)))
 
 (defn- terminal-formula [text]
   (let [known (if-let [element (chain-ends text)]
@@ -206,7 +209,7 @@
                 (standard text))]
     (if (and known (not (:isolated? known)))
       {:fragment known :mirrored (mirror-end text)}
-      (branch-formula text 1))))
+      (substituted-formula text))))
 
 (def ^:private chain-piece
   #"^(CH2|H2C|NH|HN|O|S)|^(?:\(((?:CH2|H2C|NH|HN|O|S)+)\)|\[((?:CH2|H2C|NH|HN|O|S)+)\])([1-9][0-9]?)")
@@ -214,7 +217,8 @@
 (defn- read-chain [label & [linker?]]
   (when (and (string? label) (<= (count label) 80))
     (let [atoms (if linker? (assoc chain-atoms "H2C" :C "HN" :N) chain-atoms)
-          reverse-unit (if linker? (assoc reverse-unit "H2C" "CH2" "HN" "NH") reverse-unit)]
+          reverse-unit (if linker? (assoc reverse-unit "H2C" "CH2" "HN" "NH") reverse-unit)
+          reverse-repeat (if linker? identity #(get reverse-unit % %))]
       (loop [remaining label, elements [], mirrored ()]
         (let [tail (when (and (not linker?) (seq elements)) (terminal-formula remaining))]
           (cond
@@ -225,7 +229,9 @@
                           copies (if unit 1 (js/Number repeat-count))
                           length (+ (count elements) (* copies (count parts)))
                           backwards (if unit (get reverse-unit unit unit)
-                                       (str (if round "(" "[") (apply str (reverse parts)) (if round ")" "]") repeat-count))]
+                                       (str (if round "(" "[")
+                                            (apply str (map reverse-repeat (reverse parts)))
+                                            (if round ")" "]") repeat-count))]
                       (when (and (<= length 64) (every? atoms parts))
                         (recur (subs remaining (count token))
                                (into elements (comp cat (map atoms)) (repeat copies parts))
@@ -311,6 +317,23 @@
                    :fragment (reduce append-ligand (fragment [[node 0 0]] [])
                                      (map vector angles children))})))))))))
 
+(defn- oxo-formula [text]
+  ;; Conventional condensed prefixes leave a single bond to a written ligand.
+  (when (and (string? text) (<= (count text) 80))
+    (when-let [[_ prefix tail] (re-matches #"(CO2|SO2|CO)(.+)" text)]
+      (when-let [{ligand :fragment mirrored :mirrored} (formula-ligand tail 1)]
+        (let [h (/ (js/Math.sqrt 3) 2)
+              up [:O 0.5 (- h)]
+              down [:O 0.5 h]
+              [atoms bonds site direction suffix]
+              (case prefix
+                "CO"  [[[:C 0 0] up] [[1 2 2]] 1 [0.5 h] "OC"]
+                "CO2" [[[:C 0 0] up down] [[1 2 2] [1 3]] 3 [1 0] "O2C"]
+                "SO2" [[[:S 0 0] up down] [[1 2 2] [1 3 2]] 1 [1 0] "O2S"])]
+          (when (<= (+ (count atoms) (count (:nodes ligand))) 64)
+            {:mirrored (str mirrored suffix)
+             :fragment (append-fragment (fragment atoms bonds) site direction ligand)}))))))
+
 (defn linker-formula [label]
   (when (and (string? label) (re-find #"[\])][1-9]" label))
     (let [{:keys [elements] :as chain} (read-chain label true)]
@@ -346,11 +369,11 @@
         (= (reverse elements) path) {:label mirrored :elements path}))))
 
 (defn known-label? [label]
-  (or (contains? standard label) (some? (branch-formula label 1)) (some? (read-chain label))))
+  (or (contains? standard label) (some? (substituted-formula label)) (some? (read-chain label))))
 
 (defn group [label]
   (or (standard label)
-      (:fragment (branch-formula label 1))
+      (:fragment (substituted-formula label))
       (:fragment (chain-formula label))))
 
 (defn outward-label [label abbreviation]
@@ -360,7 +383,7 @@
         (cond
           (and (= :Si attachment-element) (#{"TMS" "TBS" "TBDMS" "TIPS"} label)) label
           (and attachment-element (= (first (name attachment-element)) (first label))) (reversed-label label)))
-      (or (:mirrored (branch-formula label 1)) (:mirrored (read-chain label))))))
+      (or (:mirrored (substituted-formula label)) (:mirrored (read-chain label))))))
 
 (defn condense-label [label]
   (let [label (some-> label str/trim)]

@@ -64,6 +64,9 @@
                     ["NCO" "CN=C=O"] ["NCS" "CN=C=S"] ["OCN" "COC#N"] ["SCN" "CSC#N"]
                     ["CF₃" "CC(F)(F)F"] ["CCl3" "CC(Cl)(Cl)Cl"] ["CHO" "CC=O"]
                     ["COMe" "CC(C)=O"] ["COCH3" "CC(C)=O"] ["CONH₂" "CC(N)=O"]
+                    ["CON(CH₃)₂" "CC(=O)N(C)C"] ["CO₂(CH₂)₃CH₃" "CC(=O)OCCCC"]
+                    ["SO₂N(Me)₂" "CS(=O)(=O)N(C)C"] ["CO(CH₂)₃CH₃" "CC(=O)CCCC"]
+                    ["O(CH₂)₂CON(Me)₂" "COCCC(=O)N(C)C"] ["COOH" "CC(=O)O"]
                     ["Cbz" "CC(=O)OCc1ccccc1"] ["CO₂Et" "CC(=O)OCC"] ["SO₂Me" "CS(C)(=O)=O"]
                     ["SO2CH3" "CS(C)(=O)=O"] ["SO₂NH₂" "CS(N)(=O)=O"] ["SO3H" "CS(=O)(=O)O"]
                     ["NHBoc" "CNC(=O)OC(C)(C)C"] ["NHCbz" "CNC(=O)OCc1ccccc1"]
@@ -95,6 +98,11 @@
                     (.then (fn [results] (is (apply = results) (str label ": " (str/join ", " results))))))))))
           (.then (fn [_] (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest oxo-prefixes-require-a-complete-valence-valid-ligand
+  (doseq [label ["CO2" "SO2" "CO2(CH2)3" "CON(CH3)3" "SO2C(Me)4" "CO2(CH2)63CH3"]]
+    (is (not (abbreviations/known-label? label)) label)
+    (is (nil? (abbreviations/group label)) label)))
 
 (deftest prefixed-abbreviations-face-their-attachment
   (doseq [[input forward backwards root] [["BocHN" "NHBoc" "BocHN" :N]
@@ -226,10 +234,10 @@
 
 (deftest condensed-chains-specify-their-bond-path-and-repeat-direction
   (doseq [[input forward backwards elements]
-          [["O(CH₂)₃OH" "O(CH2)3OH" "HO(CH2)3O" [:O :C :C :C :O]]
-           ["O[CH2CH2O]2Me" "O[CH2CH2O]2Me" "Me[OCH2CH2]2O" [:O :C :C :O :C :C :O :C]]
+          [["O(CH₂)₃OH" "O(CH2)3OH" "HO(H2C)3O" [:O :C :C :C :O]]
+           ["O[CH2CH2O]2Me" "O[CH2CH2O]2Me" "Me[OH2CH2C]2O" [:O :C :C :O :C :C :O :C]]
            ["CH2N3" "CH2N3" "N3H2C" [:C :N :N :N]]
-           ["NH(CH2)2CO2Me" "NH(CH2)2CO2Me" "MeO2C(CH2)2HN" [:N :C :C :C :O :O :C]]]]
+           ["NH(CH2)2CO2Me" "NH(CH2)2CO2Me" "MeO2C(H2C)2HN" [:N :C :C :C :O :O :C]]]]
     (let [node (atoms/update-node {:pos [50 50]} (atoms/parse-label input))
           {:keys [nodes bonds]} (:abbreviation node)
           graph (fn [x] (m/connect (assoc m/blank :nodes {1 {:pos [x 50]} 2 node}) 1 2))
@@ -272,31 +280,62 @@
     (is (nil? (abbreviations/group input)) input)
     (is (nil? (formula-text/interpreted-label input)) input)))
 
-(deftest native-branched-formula-renders-match-both-directions
-  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/branched-formulas.cdxml" "utf8"))
-        reflected (arrange/reflect source (m/all-items source) :x)
-        tags (fn [node tag]
+(defn- check-native-formula-runs [document name]
+  (let [tags (fn [node tag]
                (let [matches (.getElementsByTagName node tag)]
                  (map #(.item matches %) (range (.-length matches)))))
         run (fn [glyph]
               [(.-textContent glyph) (js/Number (.getAttribute glyph "font-size"))
+               (js/Number (.getAttribute glyph "x"))
                (js/Number (.getAttribute glyph "y"))])
         native-run (fn [glyph]
-                     (let [[a _ _ _ _ y] (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute glyph "transform"))
+                     (let [[a _ _ _ x y] (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute glyph "transform"))
                            [_ size] (re-find #"([\d.]+)px" (.getAttribute glyph "style"))]
-                       [(str/trim (.-textContent glyph)) (* (js/Number a) (js/Number size)) (js/Number y)]))]
-    (doseq [[document name] [[source "branched-formulas"] [reflected "branched-formulas-reflected"]]]
-      (let [art (tags (xml/parse (svg/write document)) "text")
-            reference (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
-            native (->> (tags reference "text") (map native-run)
-                        ;; The three labels are 82 pt apart, with a 2.3 pt script offset.
-                        (partition-by #(js/Math.floor (/ (nth % 2) 40))))]
-        (is (= 3 (count art) (count native)))
-        (doseq [[label expected] (map vector art native)
-                :let [actual (mapv run (tags label "tspan"))
-                      offsets (fn [runs] (map #(- (nth % 2) (nth (first runs) 2)) runs))]]
-          (is (= (mapv #(subvec % 0 2) expected) (mapv #(subvec % 0 2) actual)))
-          (is (every? #(< (abs %) 0.001) (map - (offsets expected) (offsets actual)))))))))
+                       [(str/trim (.-textContent glyph)) (* (js/Number a) (js/Number size)) (js/Number x) (js/Number y)]))
+        art (tags (xml/parse (svg/write document)) "text")
+        reference (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        native (->> (tags reference "text") (map native-run)
+                    ;; These fixture rows are over 75 pt apart, with a 2.3 pt script offset.
+                    (partition-by #(js/Math.floor (/ (peek %) 40))))]
+    (is (= (count art) (count native)) name)
+    (doseq [[label expected] (map vector art native)
+            :let [actual (mapv run (tags label "tspan"))
+                  offsets (fn [runs] (map #(v/displacement (subvec (first runs) 2) (subvec % 2)) runs))]]
+      (is (= (mapv #(subvec % 0 2) expected) (mapv #(subvec % 0 2) actual)) name)
+      (is (every? #(< % 0.001) (map v/distance (offsets expected) (offsets actual))) name))))
+
+(deftest native-condensed-formula-renders-match-both-directions
+  (let [read-formulas #(cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" % ".cdxml") "utf8"))
+        branched (read-formulas "branched-formulas")]
+    (doseq [name ["branched-formulas" "condensed-chains" "condensed-acyl-labels"]]
+      (check-native-formula-runs (read-formulas name) name))
+    (check-native-formula-runs (arrange/reflect branched (m/all-items branched) :x) "branched-formulas-reflected")))
+
+(deftest conventional-acyl-labels-expand-after-native-resave
+  (async done
+    (let [path "test/fixtures/native/condensed-acyl-labels"
+          native [(-> (fs/readFileSync (str path ".cdx")) cdx/read chemdraw/read)
+                  (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))]
+          expanded (abbreviations/expand-all (second native))
+          native-expansion (cdxml/read (fs/readFileSync "test/fixtures/native/condensed-acyl-expanded.cdxml" "utf8"))
+          native-nodes (vals (:nodes native-expansion))
+          expanded-nodes (vals (:nodes expanded))
+          centre #(abbreviations/center (mapv :pos %))
+          offset (v/displacement (centre expanded-nodes) (centre native-nodes))
+          sites (group-by #(get % :elem :C) native-nodes)
+          expected "CCCCOC(=O)c1ccccc1.CN(C)C(=O)c1ccccc1.CN(C)S(=O)(=O)c1ccccc1"]
+      (doseq [document native]
+        (is (= #{"CON(CH3)2" "CO2(CH2)3CH3" "SO2N(Me)2"}
+               (into #{} (keep #(when (:abbreviation %) (:label %))) (vals (:nodes document)))))
+        (is (= 21 (count (:bonds document))))
+        (is (= 36 (count (:bonds (abbreviations/expand-all document))))))
+      (is (= 36 (count native-nodes) (count (:bonds native-expansion))))
+      (is (not-any? :abbreviation native-nodes))
+      (doseq [{:keys [elem pos] :or {elem :C}} expanded-nodes]
+        (is (some #(< (v/distance (:pos %) (v/translate pos offset)) 0.001) (sites elem))))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles (conj native native-expansion))))
+          (.then (fn [identities] (is (= (repeat 3 expected) (vec identities))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest native-expansion-keeps-the-authored-protecting-groups-in-place
   (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))
