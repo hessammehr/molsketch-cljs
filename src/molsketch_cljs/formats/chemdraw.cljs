@@ -1968,7 +1968,9 @@
              (if-not (some (fn [[[kind _ :as item] new-id]]
                              (and (not (contains? shared item)) (get-in document [kind new-id]))) ids)
                [tree additions last-id]
-               (let [fragment (cond-> fragment
+               ;; Rebuild nested copy records with the same placeholders used
+               ;; by the outer native export and keep their baseline in sync.
+               (let [fragment (cond-> (drawing/with-artwork-placeholders fragment)
                                 inherit-drawing-style? (assoc :style (:style document))
                                 inherit-drawing-style? (m/with-import-style-mode :combined))
                      original (write-edited fragment)

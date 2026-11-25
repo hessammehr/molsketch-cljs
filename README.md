@@ -251,7 +251,7 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 **Open** accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. Use **Edit → Paste and place…** (⌘/Ctrl-Shift-V), **Shift-drop**, or **Preview placement** in **Insert…** to position artwork before committing with a click or **Enter**. Hold **Shift** over an atom or bond to preview joining a single molecule. Use **[ / ]** to rotate and **Esc** to cancel.
 
-If the browser restricts direct clipboard access, **Paste and place…** prompts for the regular paste shortcut to start the preview.
+When the browser exposes several clipboard items, **Paste and place…** keeps them together in one placement. Typed CDX and CDXML take precedence over image previews of the same item. If the browser restricts direct clipboard access, Molsketch prompts for the regular paste shortcut.
 
 Right-click an atom or bond and choose **SDF data…** to give its record a title or edit its data fields. A counterion opens the same imported record as the rest of the salt. **Apply** saves the edits as one Undo step. Keep the data in SDF, an editable drawing, or editable SVG.
 

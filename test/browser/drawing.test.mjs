@@ -22444,6 +22444,106 @@ test("place readable clipboard artwork when another representation cannot be rea
   await countBonds(39);
 });
 
+test("place each clipboard item once and keep native chemistry ahead of its own previews", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const cdx = [...await readFile(new URL("../fixtures/native/mapped-route-centres-resaved.cdx", import.meta.url))];
+  const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
+  const vector = '<svg xmlns="http://www.w3.org/2000/svg" width="70" height="28"><path d="M2 2H68V26H2Z" fill="#367d80"/></svg>';
+  const placed = canvas.locator("[data-template-free-preview]");
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = async format => {
+    try {
+      return await saveChainFixture(page, tools, "multiple-clipboard-items", format);
+    } catch (error) {
+      throw new Error((await status.allTextContents()).join(" "), { cause: error });
+    }
+  };
+  const records = [
+    { "image/png": png, "text/plain": "Mapped reaction", "web chemical/x-cdx": cdx },
+    { "text/plain": "C1CCCC1" },
+    { "image/png": png, "image/svg+xml": vector },
+    { "chemical/x-cdx": [0, 1, 2], "image/png": png },
+    { "text/plain": null },
+  ];
+  await page.evaluate(records => {
+    navigator.clipboard.read = async () => records.map(formats => ({
+      types: Object.keys(formats),
+      async getType(type) {
+        const value = formats[type];
+        if (value === null) throw new DOMException("Representation unavailable", "NotReadableError");
+        return new Blob([Array.isArray(value) ? new Uint8Array(value) : value], { type: type.replace(/^web /, "") });
+      },
+    }));
+  }, records);
+  await tool("Benzene");
+  await click(170, 260);
+  await countBonds(6);
+  await tool("Select");
+  const stationary = await lineGeometry(canvas);
+  await page.mouse.move(...await point([850, 360]));
+  await tools.getByLabel("Edit", { exact: true }).click();
+  await tool("Paste and place…");
+  await placed.locator("[data-bond]").first().waitFor({ state: "attached" });
+  assert.equal(await placed.locator("[data-bond]").count(), 11);
+  assert.equal(await placed.locator("[data-svg-artwork]").count(), 1);
+  assert.equal(await placed.locator("[data-raster-artwork]").count(), 1);
+  await status.getByText(/Skipped 1 clipboard item/).waitFor();
+  await status.getByText(/Could not read the CDX. Pasted another clipboard format/).waitFor();
+  await canvas.press("Enter");
+  await placed.waitFor({ state: "detached" });
+  await countBonds(17);
+  await status.getByText(/Skipped 1 clipboard item/).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), stationary);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(17);
+  const expected = [
+    "[NH2:1][CH2:2][OH:3]>>[NH2:1][CH:2]=[O:3]",
+    "[NH2:1][CH:2]=[O:3]>>[NH:1]([CH3:2])[OH:3]",
+    "C1CCCC1.c1ccccc1",
+  ];
+  async function checkChemistry() {
+    const smiles = (await save("smiles")).buffer.toString().trim().split("\n");
+    assert.deepEqual(smiles.sort(), [...expected].sort());
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("scheme")].flatMap(scheme => [...scheme.getElementsByTagName("step")]);
+    assert.equal(steps.length, 2);
+    assert.ok(steps.every(step => step.hasAttribute("ReactionStepAtomMap")));
+    const frames = [...xml.getElementsByTagName("graphic")].filter(graphic =>
+      graphic.getAttribute("GraphicType") === "Rectangle" && graphic.getAttribute("RectangleType").includes("Dashed"));
+    assert.equal(frames.length, 2);
+  }
+  const svg = await save("svg");
+  await checkChemistry();
+  await status.getByText(/embedded artwork as dashed frames/).waitFor();
+  for (const exported of [await save("cdx"), await save("cdxml"), svg]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await checkChemistry();
+  }
+  assert.equal(await canvas.locator("[data-svg-artwork]").count(), 1);
+  assert.equal(await canvas.locator("[data-raster-artwork]").count(), 1);
+  await canvas.press("f");
+  await screenshot(page, "multiple-clipboard-items.png");
+
+  await canvas.evaluate((element, { cdx, vector }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([new Uint8Array(cdx)], "drawing", { type: "chemical/x-cdx" }));
+    dataTransfer.items.add(new File([vector], "diagram.svg", { type: "image/svg+xml" }));
+    const box = element.getBoundingClientRect();
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, clientX: box.x + 350, clientY: box.y + 260,
+      bubbles: true, cancelable: true }));
+  }, { cdx, vector });
+  await countBonds(23);
+  assert.equal(await canvas.locator("[data-svg-artwork]").count(), 2);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+});
+
 test("paste placement falls back to a normal clipboard event when direct reading is denied", async t => {
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t,
     { permissions: ["clipboard-read", "clipboard-write"] });

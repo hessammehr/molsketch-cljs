@@ -91,11 +91,23 @@
 (defn- cdxml-text? [text] (re-find #"<CDXML\b" text))
 (defn- rxn-text? [text] (re-find #"^\uFEFF?\$RXN\b" text))
 
+(def ^:private chemical-file-types
+  {"chemical/x-cdx" [".cdx" "CDX"]
+   "chemical/x-cdxml" [".cdxml" "CDXML"]
+   "chemical/x-mdl-rxnfile" [".rxn" "RXN"]
+   "chemical/x-mdl-sdfile" [".sdf" "SDF"]
+   "chemical/x-mdl-molfile" [".mol" "MOL"]
+   "chemical/x-daylight-smiles" [".smi" "SMILES"]})
+
+(defn- mime-type [type]
+  (-> (or type "") str/lower-case (str/replace #"^web " "") (str/split #";" 2) first str/trim))
+
 (defn- read-text-document [text filename style {:keys [link-steps?]}]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
       (cond
         (or (str/ends-with? name ".rxn") (rxn-text? text)) (js/Promise.resolve (rxn/read source style))
+        (str/ends-with? name ".cdxml") (restore-native-aromatic (cdxml/read source))
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
         (raster-artwork/data-url? (str/triml text)) (raster-document (raster-artwork/from-data-url (str/triml text)))
@@ -104,7 +116,7 @@
         (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (js/Promise.resolve (svg/read text))
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
         (js/Promise.resolve (chemistry/combine-records (mapv chemistry/display-mol (molfile/sdf-records text))))
-        (re-find #"V(?:2000|3000)" text) (js/Promise.resolve (chemistry/read-mol source))
+        (or (str/ends-with? name ".mol") (re-find #"V(?:2000|3000)" text)) (js/Promise.resolve (chemistry/read-mol source))
         (or (str/ends-with? name ".smi") (str/ends-with? name ".smiles")
             (> (count (remove str/blank? (str/split-lines text))) 1))
         (read-smiles-input (remove str/blank? (str/split-lines text)) style link-steps?)
@@ -124,10 +136,15 @@
   (or (pdf/filename? (.-name file)) (pdf/mime? (.-type file))))
 
 (defn read-file [file & [style]]
-  (let [filename (.-name file)]
+  (let [name (.-name file)
+        [extension] (chemical-file-types (mime-type (.-type file)))
+        filename (if (and extension (not (str/ends-with? (str/lower-case name) extension)))
+                   (str name extension)
+                   name)]
     (cond
       (str/ends-with? (str/lower-case filename) ".cdx") (.then (.arrayBuffer file) read-binary)
-        (pdf-file? file) (-> (.arrayBuffer file) (.then read-pdf) (.then raster-ink/prepare-document!))
+      extension (.then (.text file) #(read-text % filename style))
+      (pdf-file? file) (-> (.arrayBuffer file) (.then read-pdf) (.then raster-ink/prepare-document!))
       (raster-file? file) (.then (.arrayBuffer file) read-raster)
       (svg-file? file) (.then (.text file) #(read-text % "artwork.svg" style))
       :else (.then (.text file) #(read-text % filename style)))))
@@ -163,15 +180,15 @@
       {:source text :format "SDF" :filename "clipboard.sdf"}
       {:source text :format "MOL" :filename "clipboard.mol"})))
 
-(defn- transferred-svg [data text]
+(defn- transferred-svg [get-data text]
   (let [text (str/trim text)]
     (or (when (or (svg/data-url? text) (re-find #"<svg\b" text)) text)
-        (not-empty (.getData data "image/svg+xml"))
+        (not-empty (get-data "image/svg+xml"))
         (some (fn [entry]
                 (let [source (str/trim entry)]
                   (when (svg/data-url? source) source)))
-              (str/split-lines (.getData data "text/uri-list")))
-        (when-let [html (not-empty (.getData data "text/html"))]
+              (str/split-lines (get-data "text/uri-list")))
+        (when-let [html (not-empty (get-data "text/html"))]
           ;; A detached template keeps linked images and scripts inert.
           (let [template (.createElement js/document "template")
                 _ (set! (.-innerHTML template) html)
@@ -197,6 +214,11 @@
                                                        :message (str "Could not read the " format ". Pasted another clipboard format.")}]
                                                      %))))))))))
 
+(defn- read-formats [formats style fallback]
+  (when-let [read (reduce (fn [fallback format] #(read-clipboard-format format style fallback))
+                          fallback (reverse formats))]
+    (read)))
+
 (defn drop-kind [data]
   ;; A drag-over exposes MIME types, but the files and text can only be read at drop.
   (let [types (set (array-seq (some-> data .-types)))]
@@ -217,18 +239,19 @@
                          (keep (fn [item] (when (= "file" (.-kind item)) (.getAsFile item)))
                                (array-seq (.-items data)))))
           text (.getData data "text/plain")
+          get-data #(.getData data %)
           ;; Files and a full drawing take precedence over alternate artwork.
           dropped-svg (when (and (not clipboard?) (empty? files)
                                  (not (str/starts-with? (str/triml text) "{"))
                                  (not (clipboard-chemical-text text)))
-                        (transferred-svg data text))
+                        (transferred-svg get-data text))
           pdf-preview? (and clipboard? (= 2 (count files)) (some pdf-file? files) (some raster-file? files))
           formats (when clipboard?
                     (into [] (keep identity)
                           [(when (every? (some-fn raster-file? svg-file? pdf-file?) files)
                              (clipboard-chemical-text text))
                            (when (every? (some-fn raster-file? pdf-file?) files)
-                             (when-let [source (transferred-svg data text)]
+                             (when-let [source (transferred-svg get-data text)]
                                {:source source :filename "clipboard.svg" :format "SVG"}))
                            (when pdf-preview?
                              {:files (filterv pdf-file? files) :format "PDF"})]))
@@ -239,61 +262,96 @@
                      (and (not (str/blank? text))
                           (not-any? (fn [entry] (= (str/trim text) (str/trim (:source entry)))) formats))
                      #(read-text text nil style))]
-      (when-let [read (reduce (fn [fallback format] #(read-clipboard-format format style fallback))
-                              ordinary (reverse formats))]
-        (read)))))
+      (read-formats formats style ordinary))))
 
-(def ^:private clipboard-text-types #{"text/plain" "text/html" "image/svg+xml"})
+(def ^:private clipboard-text-types #{"text/plain" "text/html" "text/uri-list" "image/svg+xml"})
+
+(def ^:private clipboard-format-rank
+  (zipmap ["CDX" "CDXML" "draw.io" "RXN" "SDF" "MOL" "SMILES" "SVG" "PDF" "PNG" "WebP" "GIF" "JPEG"] (range)))
 
 (defn- read-clipboard-entry [item type]
-  (-> (js/Promise.resolve nil)
-      (.then #(.getType item type))
-      (.then (fn [blob]
-               (if (clipboard-text-types type)
-                 (.then (.text blob) #(vector type %))
-                 [type blob])))
-      (.catch (constantly [type nil]))))
+  (let [mime (mime-type type)
+        [extension chemical] (chemical-file-types mime)
+        artwork ({"image/svg+xml" "SVG" "application/pdf" "PDF"
+                  "image/png" "PNG" "image/webp" "WebP" "image/gif" "GIF" "image/jpeg" "JPEG"} mime)
+        format (or chemical artwork)]
+    (when (or format (clipboard-text-types mime))
+      (-> (js/Promise.resolve nil)
+          (.then #(.getType item type))
+          (.then (fn [blob]
+                   (if (clipboard-text-types mime)
+                     (.then (.text blob) #(hash-map :mime mime :text % :format format))
+                     {:mime mime :format format
+                      :files [(js/File. #js [blob] (str "clipboard" extension) #js {:type mime})]})))
+          (.catch (constantly {:mime mime :format format :unreadable? true}))))))
 
-(defn- clipboard-transfer [entries]
-  (let [data (js/DataTransfer.)]
-    (doseq [[type value] entries]
-      (if (clipboard-text-types type)
-        (when (str/blank? (.getData data type))
-          (.setData data type value))
-        (.add (.-items data) (js/File. #js [value] "clipboard-image" #js {:type type}))))
-    data))
+(defn- add-import-notices [fragment notices]
+  (let [notices (distinct (remove nil? (cons (m/import-notice fragment) notices)))]
+    (cond-> fragment (seq notices) (m/with-import-notice (str/join " · " notices)))))
 
-(defn- read-clipboard-entries [entries style]
-  (let [entries (array-seq entries)
-        available (filter second entries)
-        unreadable (map first (remove second entries))]
-    (if-let [read (read-data (clipboard-transfer available) style true)]
-      (let [formats (distinct (keep {"image/svg+xml" "SVG" "application/pdf" "PDF"}
-                                    (remove (into #{} (map first) available) unreadable)))]
-        (cond-> read
-          (seq formats)
-          (.then (fn [fragment]
-                   (m/with-import-notice fragment
-                     (str (when-let [notice (m/import-notice fragment)] (str notice " · "))
-                          "Could not read the clipboard’s " (str/join " and " formats)
-                          ". Using another clipboard format."))))))
-      ;; A paste event may still expose the data if direct access to the bytes failed.
+(defn- read-item-representations [entries style]
+  (let [unreadable (filter :unreadable? entries)
+        available (remove :unreadable? entries)
+        available-mimes (into #{} (map :mime) available)
+        texts (into {} (comp (filter :text) (map (juxt :mime :text))) available)
+        get-data #(get texts % "")
+        text (get-data "text/plain")
+        svg (transferred-svg get-data text)
+        formats (sort-by #(clipboard-format-rank (:format %))
+                         (concat (filter :files available)
+                                 (keep identity [(clipboard-chemical-text text)
+                                                 (when svg {:source svg :filename "clipboard.svg" :format "SVG"})])))
+        fallback (when (and (not (str/blank? text))
+                            (not-any? #(= (str/trim text) (some-> (:source %) str/trim)) formats))
+                   #(read-text text nil style))]
+    (if-let [read (read-formats formats style fallback)]
+      (.then read (fn [fragment]
+                    ;; A missing optional bitmap does not limit an editable transfer.
+                    (let [failed (distinct
+                                  (keep (fn [{:keys [mime format]}]
+                                          (when (and (not (available-mimes mime))
+                                                     (or (chemical-file-types mime) (#{"SVG" "PDF"} format)))
+                                            format))
+                                        unreadable))]
+                      (cond-> fragment
+                        (seq failed)
+                        (add-import-notices [(str "Could not read the clipboard’s " (str/join " and " failed)
+                                                  ". Using another clipboard format.")])))))
+      ;; A paste event may still receive the bytes if the direct read failed.
       (when-not (seq unreadable)
         (throw (ex-info "No supported drawing on the clipboard." {}))))))
 
+(defn- read-clipboard-item [item style]
+  (let [reads (into-array (keep #(read-clipboard-entry item %) (array-seq (.-types item))))]
+    (if (pos? (alength reads))
+      (-> (js/Promise.all reads)
+          (.then #(read-item-representations (array-seq %) style))
+          (.then #(hash-map :fragment %))
+          (.catch #(hash-map :error %)))
+      (js/Promise.resolve nil))))
+
+(defn- combine-clipboard-items [results]
+  (let [results (array-seq results)
+        fragments (into [] (keep :fragment) results)
+        skipped (- (count results) (count fragments))]
+    (cond
+      (seq fragments)
+      (add-import-notices (chemistry/combine-records fragments)
+        (cond-> (vec (keep m/import-notice fragments))
+          (pos? skipped) (conj (str "Skipped " skipped " clipboard item" (when (> skipped 1) "s") "."))))
+
+      (some :error results) (throw (some :error results))
+      (not-any? some? results) (throw (ex-info "No supported drawing on the clipboard." {})))))
+
 (defn read-clipboard [style]
   (let [clipboard (.-clipboard js/navigator)]
-    (if (and clipboard (.-read clipboard) (exists? js/DataTransfer))
+    (if (and clipboard (.-read clipboard))
       (-> (.read clipboard)
           (.catch (constantly nil))
           (.then (fn [items]
                    (when items
-                     (let [entries (for [item (array-seq items)
-                                         type (array-seq (.-types item))
-                                         :when (or (clipboard-text-types type) (raster-artwork/mime? type) (pdf/mime? type))]
-                                     (read-clipboard-entry item type))]
-                       (-> (js/Promise.all (into-array entries))
-                           (.then #(read-clipboard-entries % style))))))))
+                     (-> (js/Promise.all (into-array (map #(read-clipboard-item % style) (array-seq items))))
+                         (.then combine-clipboard-items))))))
       ;; A normal Paste event can still provide access when Clipboard.read is unavailable.
       (js/Promise.resolve nil))))
 
