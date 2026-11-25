@@ -32246,8 +32246,16 @@ test("attach a fishhook directly to an imported inline doublet", async t => {
   assert.deepEqual(await lineGeometry(canvas), bonds);
   await screenshot(page, "inline-fishhook-moved.png");
   assert.match((await save("smiles")).buffer.toString().trim(), /^(C\[CH2\]|\[CH2\]C)$/);
+  const files = [];
   for (const format of ["svg", "cdx", "cdxml"]) {
-    const saved = await save(format);
+    files.push(await save(format));
+  }
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `inline-doublet-fishhook-resaved.${format}`;
+    files.push({ name, mimeType: "application/octet-stream",
+      buffer: await readFile(new URL(`../fixtures/native/${name}`, import.meta.url)) });
+  }
+  for (const saved of files) {
     await open(saved);
     await dot.waitFor();
     await tool("Select");

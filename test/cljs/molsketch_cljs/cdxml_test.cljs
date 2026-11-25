@@ -478,6 +478,35 @@
       (is (str/includes? dots-only "/molsketch/arrow-anchor/electron/"))
       (is (not (str/includes? (cdxml/write-for-transfer cleared) "/molsketch/arrow-anchor/electron/"))))))
 
+(deftest chemdraw-binary-doublet-can-be-written-as-a-hydrogen-count-and-a-tagged-dot
+  (let [fixture #(str "test/fixtures/native/inline-doublet-fishhook-resaved." %)
+        tree (cdx/read (fs/readFileSync (fixture "cdx")))
+        binary (chemdraw/read tree)
+        xml (cdxml/read (fs/readFileSync (fixture "cdxml") "utf8"))
+        path (get-in binary [:nodes 2 :cdx-path])
+        without-owner (chemdraw/read (update-in tree (conj path :children)
+                                              #(filterv (fn [child] (not= 0x8011 (:tag child))) %)))
+        saturated (chemdraw/read (assoc-in tree (conj path :properties 0x42b) (cdx/bytes 3 2)))
+        singlet (chemdraw/read (assoc-in tree (conj path :properties 0x422) [1]))
+        atom-radical #(get-in % [:nodes 2 :radical])
+        arrow #(some (fn [object] (when (= :arrow (:kind object)) object)) (vals (:objects %)))]
+    (is (nil? (get-in tree (conj path :properties 0x422))))
+    (is (= [2 0] (get-in tree (conj path :properties 0x42b))))
+    (is (nil? (atom-radical without-owner)))
+    (is (nil? (atom-radical saturated)))
+    (is (= 1 (atom-radical singlet)))
+    (doseq [drawing [binary xml]
+            :let [{:keys [anchors from to arrow-type head]} (arrow drawing)
+                  [dot] (drawing/atom-symbols drawing 2)]]
+      (is (= 2 (atom-radical drawing) (m/hydrogens drawing 2)))
+      (is (= :fishhook arrow-type))
+      (is (= :half-left head))
+      (is (= :electron (:symbol dot)))
+      (is (= {:item [:nodes 2] :electron-id (:electron-id dot)} (:from anchors)))
+      (is (< (v/distance [117.172119140625 56.303466796875] (:pos dot)) 0.005))
+      (is (< (v/distance [117.68992367875823 53.48623183733478] from) 0.005))
+      (is (< (v/distance [164.172119140625 39.303466796875] to) 0.005)))))
+
 (deftest a-saved-inline-doublet-gets-a-native-electron-on-binary-transfer
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/legacy-keyboard-doublet.cdxml" "utf8"))
         old (-> (fs/readFileSync "test/fixtures/native/legacy-keyboard-doublet-before.cdx") cdx/read chemdraw/read)

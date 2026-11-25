@@ -75,17 +75,30 @@
            (hash [elem (or charge 0) (or isotope 0) (m/hydrogens document id)
                   (m/bond-order document id) (count (m/incident-bonds document id)) label])))))
 
-(defn restore-triplets [tree document attachments]
-  (let [recovered (into #{} (keep #(when (:recovered-electron? %) (:atom %))) (vals attachments))]
+(defn- implied-doublet? [document id {:keys [radical hydrogen-count abbreviation chemical-symbols] :as node}]
+  (and (nil? radical) (some? hydrogen-count) (not abbreviation) (atoms/simple-label? node)
+       (= 1 (count (filter #(= :electron (:symbol %)) chemical-symbols)))
+       (let [valence (+ hydrogen-count (m/bond-order document id))
+             closed-shell (first (filter #(>= % valence) (m/allowed-valences node)))]
+         (= closed-shell (inc valence)))))
+
+(defn restore-radicals [tree document attachments]
+  (let [recovered (frequencies (keep #(when (:recovered-electron? %) (:atom %)) (vals attachments)))]
     (reduce-kv
-     (fn [document id {:keys [radical label cdx-path]}]
-       (if-let [name (when (or (= 1 radical) (and (= 2 radical) (recovered id)))
-                       (triplet-name document id label))]
-         (let [stored (filter triplet-marker? (:children (get-in tree cdx-path)))]
-           (if (= [(text/utf8 name)] (mapv #(get-in % [:properties 0x8]) stored))
+     (fn [document id {:keys [radical label cdx-path] :as node}]
+       (cond
+         ;; ChemDraw can encode a binary doublet by its H count and leave the dot unlinked.
+         (and (= 1 (recovered id)) (implied-doublet? document id node))
+         (assoc-in document [:nodes id :radical] 2)
+
+         (or (= 1 radical) (and (= 2 radical) (recovered id)))
+         (let [name (triplet-name document id label)
+               stored (filter triplet-marker? (:children (get-in tree cdx-path)))]
+           (if (and name (= [(text/utf8 name)] (mapv #(get-in % [:properties 0x8]) stored)))
              (assoc-in document [:nodes id :radical] 3)
              document))
-         document))
+
+         :else document))
      document (:nodes document))))
 
 (defn write-triplets [tree document]

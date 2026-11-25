@@ -852,7 +852,7 @@
             document (cond-> document (seq groups) (assoc :groups groups))
             document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
             document (labels/restore tree document)
-            document (decorations/restore-triplets tree document symbol-attachments)
+            document (decorations/restore-radicals tree document symbol-attachments)
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             document (double-position/restore tree document)
