@@ -23717,7 +23717,8 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
 
 test("assemble the reference ouabain by sharing a template oxygen directly", async t => {
   const { page, canvas, tools, click, countBonds } = await drawing(t);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const canReadClipboard = process.env.MOLSKETCH_BROWSER_ENGINE !== "webkit";
+  if (canReadClipboard) await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const library = page.getByRole("dialog", { name: "Drawing templates" });
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
@@ -23739,10 +23740,15 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   });
 
   const chooseSugar = () => pick("rhamnose", "α-L-Rhamnopyranose");
-  const copySmiles = async () => {
-    await file.click();
-    await chooseDrawingTool(tools, "SMILES");
-    await page.waitForFunction(expected => navigator.clipboard.readText().then(s => s.trim() === expected), identity);
+  const checkIdentity = async () => {
+    if (canReadClipboard) {
+      await file.click();
+      await chooseDrawingTool(tools, "SMILES");
+      await page.waitForFunction(expected => navigator.clipboard.readText().then(s => s.trim() === expected), identity);
+    } else {
+      const smiles = await saveChainFixture(page, tools, "ouabain-assembly", "smiles");
+      assert.equal(smiles.buffer.toString().trim(), identity);
+    }
   };
 
   await pick("ouabagenin", "Ouabagenin");
@@ -23775,7 +23781,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   await canvas.press("Control+Shift+z");
   await countBonds(48);
   await click(995, 620);
-  await copySmiles();
+  await checkIdentity();
   await screenshot(page, "ouabain-assembly.png");
 
   const downloads = [];
@@ -23802,7 +23808,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(payload);
     await countBonds(48);
-    await copySmiles();
+    await checkIdentity();
   }
 });
 

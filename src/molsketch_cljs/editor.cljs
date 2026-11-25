@@ -1056,7 +1056,6 @@
           radius (m/incident-bonds document id)))
 
 (defonce ^:private label-pick-cache (js/WeakMap.))
-(defonce ^:private atom-pick-cache (js/WeakMap.))
 
 (defn- label-pick-bounds [document]
   (or (.get label-pick-cache document)
@@ -1070,17 +1069,8 @@
         (.set label-pick-cache document boxes)
         boxes)))
 
-(defn- atom-pick-bounds [nodes]
-  (when nodes
-    (or (.get atom-pick-cache nodes)
-        (let [bounds (pick-bounds/index (fn [[_ {pos :pos}]]
-                                          (when-let [[x y] pos] [x y x y]))
-                                        nodes)]
-          (.set atom-pick-cache nodes bounds)
-          bounds))))
-
 (defn- atom-centre-hits [document point radius pick?]
-  (for [[id {pos :pos}] (pick-bounds/nearby (atom-pick-bounds (:nodes document)) point radius)
+  (for [[id {pos :pos}] (pick-bounds/nearby (pick-bounds/atom-index (:nodes document)) point radius)
         :let [distance (v/distance point pos)]
         :when (and (< distance radius)
                    (or (not pick?) (< distance (atom-pick-radius document id pos radius))))]
@@ -2283,7 +2273,7 @@
                                         (v/segment-circle-interval from to pos
                                                                    (atom-pick-radius document id pos radius)))
                           id)))
-                (pick-bounds/overlapping (atom-pick-bounds (:nodes document)) broad))
+                (pick-bounds/overlapping (pick-bounds/atom-index (:nodes document)) broad))
           (keep (fn [[id _ box]]
                   (when (exposed? [:nodes id] (v/segment-box-interval from to box)) id)))
           (pick-bounds/overlapping (label-pick-bounds document) (v/segment-box span 0)))))

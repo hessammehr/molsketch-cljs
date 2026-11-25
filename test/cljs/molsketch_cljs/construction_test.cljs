@@ -580,6 +580,17 @@
       (is (thrown-with-msg? js/Error #"Chain would cross the existing structure"
                             (construction/chain blocked options))))))
 
+(deftest chain-clearance-follows-moved-obstacles-with-the-same-ids
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [6 -30]} 2 {:pos [6 -24]}}) (m/connect 1 2))
+        layout {:at [0 0] :bonds 2 :flip? false}
+        moved (-> base (assoc-in [:nodes 1 :pos] [6 1]) (assoc-in [:nodes 2 :pos] [6 7]))
+        coincident (assoc-in base [:nodes 1 :pos] (second (construction/chain-points [0 0] 2
+                                                                         (:bond-length m/default-style) 0 false)))]
+    (is (= 3 (count (:bonds (:document (construction/chain base layout))))))
+    (is (thrown-with-msg? js/Error #"Chain would cross the existing structure" (construction/chain moved layout)))
+    (is (thrown-with-msg? js/Error #"Chain would cross the existing structure" (construction/chain coincident layout)))
+    (is (= 3 (count (:bonds (:document (construction/chain base layout))))))))
+
 (deftest an-open-chain-avoids-a-coincident-terminal-atom
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [-14.4 0]}}) (m/connect 1 2))
         options {:atom 1 :angle 30 :flip? false :keep-first? true :auto-flip? true :bonds 4}

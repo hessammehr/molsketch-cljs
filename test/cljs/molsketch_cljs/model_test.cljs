@@ -17,6 +17,19 @@
          :nodes {1 {:pos [0 0]} 2 {:pos [12 -7]} 3 {:pos [24 0] :elem :O}}
          :bonds {4 {:nodes #{1 2} :ends [1 2]} 5 {:nodes #{2 3} :ends [2 3]}}))
 
+(deftest appended-items-use-the-next-id-of-their-own-drawing
+  (let [document (assoc ethanol :last-id 80 :schemes {81 [{:id 92}]})
+        [first-edit carbon] (m/add-atom document [38 3])
+        connected (m/connect first-edit 3 carbon)
+        [branched oxygen] (m/add-atom document [40 -10] {:elem :O})]
+    (is (= 93 (m/next-id document) carbon oxygen))
+    (is (= :O (get-in branched [:nodes oxygen :elem])))
+    (is (= [3 carbon] (m/ends (get-in connected [:bonds 94]))))
+    (is (identical? connected (m/connect connected carbon 3)))
+    (is (= 95 (m/next-id connected)))
+    (is (= 106 (m/next-id (assoc-in connected [:objects 105] {:kind :plus :pos [0 20]}))))
+    (is (= 94 (m/next-id (update connected :bonds dissoc 94))))))
+
 (deftest displayed-lone-pairs-respect-implicit-hydrogens-and-formal-charge
   (let [oxygen 3
         neutral (-> ethanol (annotations/set-lone-pair oxygen [24 -25] true)

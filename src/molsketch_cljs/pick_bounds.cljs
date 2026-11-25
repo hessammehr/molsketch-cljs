@@ -24,6 +24,17 @@
                           entries))
       {}))
 
+(defonce ^:private atom-indexes (js/WeakMap.))
+
+(defn atom-index [nodes]
+  (when nodes
+    (or (.get atom-indexes nodes)
+        (let [tree (index (fn [[_ {pos :pos}]]
+                            (when-let [[x y] pos] [x y x y]))
+                          nodes)]
+          (.set atom-indexes nodes tree)
+          tree))))
+
 (defn overlapping [tree region]
   (letfn [(candidates [{:keys [box children entries]}]
             (when (and box (v/boxes-intersect? region box))

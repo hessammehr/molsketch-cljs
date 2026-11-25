@@ -31,10 +31,24 @@
 
 (def blank {:nodes {} :bonds {} :objects {} :style default-style})
 
+(defonce ^:private next-ids (js/WeakMap.))
+
 (defn next-id [document]
-  (inc (reduce max 0 (concat (keys (:nodes document)) (keys (:bonds document))
-                             (keys (:objects document)) (keys (:groups document)) (keys (:schemes document))
-                             (map :id (mapcat val (:schemes document))) [(:last-id document 0)]))))
+  (if-not document 1
+    (or (.get next-ids document)
+        (let [id (inc (reduce max 0
+                              (concat (keys (:nodes document)) (keys (:bonds document))
+                                      (keys (:objects document)) (keys (:groups document)) (keys (:schemes document))
+                                      (map :id (mapcat val (:schemes document))) [(:last-id document 0)])))]
+          (.set next-ids document id)
+          id))))
+
+(defn- append-item [document kind item]
+  (let [id (next-id document)
+        result (assoc-in document [kind id] item)]
+    ;; A fresh ID is the only addition. The previous drawing still has its own next ID.
+    (.set next-ids result (inc id))
+    [result id]))
 
 (defn ends [bond]
   (or (:ends bond) (vec (sort (:nodes bond)))))
@@ -1020,8 +1034,7 @@
           (assoc-in [:style :bond-length] length))) document))
 
 (defn add-atom [document pos & [properties]]
-  (let [id (next-id document)]
-    [(assoc-in document [:nodes id] (merge {:pos pos} properties)) id]))
+  (append-item document :nodes (merge {:pos pos} properties)))
 
 (defn edit-atom [document id node]
   (let [original (get-in document [:nodes id])
@@ -1065,7 +1078,8 @@
     (dissoc bond :query-order)))
 
 (defn connect [document a b & [properties]]
-  (if (or (= a b) (some (fn [[_ bond]] (= #{a b} (set (:nodes bond)))) (:bonds document)))
+  (if (or (= a b) (let [pair #{a b}]
+                    (some (fn [bond] (= pair (set (:nodes bond)))) (vals (:bonds document)))))
     document
     (let [ports [(nearest-free-port document a b) (nearest-free-port document b a)]
           bond (query-bond-appearance
@@ -1080,7 +1094,7 @@
       (when (or (and (:abbreviation-ports bond) (not (plain-single-bond? bond)))
                 (and (not= 1 (:order bond)) (some #(one-ended-abbreviation? document %) [a b])))
         (throw (ex-info "Expand the abbreviation to draw this attachment bond type" {})))
-      (retain-tetrahedral-orders (assoc-in document [:bonds (next-id document)] bond) [a b]))))
+      (retain-tetrahedral-orders (first (append-item document :bonds bond)) [a b]))))
 
 (defn edit-bond [document id properties]
   (let [before (get-in document [:bonds id])

@@ -7,6 +7,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
@@ -74,25 +75,27 @@
   (let [exposed (unshared-pairs points seams)]
     (cond->> exposed link (cons link))))
 
+(defonce ^:private bond-axis-indexes (js/WeakMap.))
+
+(defn- bond-axis-index [{:keys [nodes bonds] :as document}]
+  (or (.get bond-axis-indexes document)
+      (let [axes (map (fn [[id bond]] [id (mapv #(get-in nodes [% :pos]) (m/ends bond))]) bonds)
+            index (pick-bounds/index #(v/segment-box (second %) 0) axes)]
+        (.set bond-axis-indexes document index)
+        index)))
+
 (defn- crossing-bonds
   ([document edges shared-bond] (crossing-bonds document edges shared-bond nil 0))
-  ([{:keys [nodes bonds]} edges shared-bond new-atoms radius]
-   (let [bounded-edges (mapv #(vector % (v/segment-box % 0)) edges)]
-     (into #{}
-           (keep (fn [[id bond]]
-                   (when (not= id shared-bond)
-                     (let [[a b :as axis] (mapv #(get-in nodes [% :pos]) (m/ends bond))
-                           bounds (v/segment-box axis 0)]
-                       (when (or (some (fn [[edge box]]
-                                         (and (v/boxes-intersect? bounds box)
-                                              (crossings/crossing-point [axis edge])))
-                                       bounded-edges)
-                                 (some (fn [point]
-                                         (and (v/boxes-intersect? (v/segment-box [point point] radius) bounds)
-                                              (< (v/distance-line-section a b point) radius)))
-                                       new-atoms))
-                         id)))))
-           bonds))))
+  ([document edges shared-bond new-atoms radius]
+   (let [index (bond-axis-index document)]
+     (into (into #{} (for [edge edges
+                           [id axis] (pick-bounds/overlapping index (v/segment-box edge 0))
+                           :when (and (not= id shared-bond) (crossings/crossing-point [axis edge]))]
+                       id))
+           (for [point new-atoms
+                 [id [a b]] (pick-bounds/nearby index point radius)
+                 :when (and (not= id shared-bond) (< (v/distance-line-section a b point) radius))]
+             id)))))
 
 (defn- ring-strokes [document edges]
   (let [radius (/ (:line-width (drawing/style document nil)) 2)]
@@ -106,14 +109,12 @@
     (assoc :objects (:objects preview))))
 
 (defn- atoms-on-edges [document edges attachments radius]
-  (let [bounded (mapv (fn [edge] [edge (v/segment-box edge radius)]) edges)]
+  (let [index (pick-bounds/atom-index (:nodes document))]
     (into #{}
-          (for [[id {:keys [pos]}] (:nodes document)
-                :when (not (attachments id))
-                :let [point-box (v/segment-box [pos pos] 0)]
-                :when (some (fn [[edge bounds]]
-                              (and (v/boxes-intersect? bounds point-box)
-                                   (v/stroke-intersects-box? edge radius point-box))) bounded)]
+          (for [edge edges
+                [id {:keys [pos]}] (pick-bounds/overlapping index (v/segment-box edge radius))
+                :when (and (not (attachments id))
+                           (v/stroke-intersects-box? edge radius (v/segment-box [pos pos] 0)))]
             id))))
 
 (defn- enclosed-atoms [document points attachments]
