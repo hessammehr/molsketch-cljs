@@ -40557,7 +40557,9 @@ test("reconnect both arrows of a grouped intermediate by its replacement counter
   async function dragEnd(index, end, atom) {
     await click(1150, 130);
     await page.mouse.click(...await shaftMidpoint(arrows.nth(index)));
-    const point = await canvas.locator(`[data-arrow-handle=":${end}"]`).evaluate(handle => {
+    // The previous arrow's overlay can still be on screen for one frame.
+    const id = [28, 29][index];
+    const point = await canvas.locator(`[data-arrow-id="${id}"][data-arrow-handle=":${end}"]`).evaluate(handle => {
       const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
       return [p.x, p.y];
     });
