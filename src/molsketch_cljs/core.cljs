@@ -4792,6 +4792,7 @@
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
+                           :data-reaction-edit (when reaction true)
                            :data-structure-search (when (:structure-search state) true)
                            :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)

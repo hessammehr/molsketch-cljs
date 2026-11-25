@@ -39190,6 +39190,98 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("keep a reaction in place while opening, mapping and reviewing it", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, countBonds } = session;
+  const { midpoint } = await drawCaptionedRoute(session);
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const button = name => scheme.getByRole("button", { name, exact: true });
+  const status = scheme.getByRole("status");
+  const source = canvas.locator("[data-map-source]");
+  const pairs = canvas.locator('[data-atom-map="existing"]');
+  const ink = await lineGeometry(canvas);
+  const save = format => saveChainFixture(page, tools, "stationary-reaction-mapping", format);
+  const original = (await save("cdx")).buffer;
+  const settled = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 620 });
+    await canvas.press("f");
+    await settled();
+    const matrix = await canvasMatrix(canvas);
+    const firstAtom = await lineEnd(canvas, 0, 1);
+    const productAtom = await lineEnd(canvas, 9, 1);
+    const stationary = async () => {
+      await settled();
+      (await canvasMatrix(canvas)).forEach((value, i) => near(value, matrix[i], 0.02));
+    };
+
+    await page.mouse.click(...await midpoint(0), { button: "right" });
+    await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+    await scheme.waitFor();
+    await stationary();
+    const feedback = scheme.locator(".reaction-feedback");
+    const footer = await feedback.boundingBox();
+    const viewport = await canvas.boundingBox();
+    near(footer.y, viewport.y + viewport.height, 0.1);
+    assert.ok((await scheme.boundingBox()).height <= (width === 320 ? 79 : 44));
+
+    // Aim at the positions from before the mode switch.
+    await page.mouse.click(...firstAtom);
+    await source.waitFor();
+    await page.mouse.click(...productAtom);
+    await pairs.nth(1).waitFor();
+    await stationary();
+
+    await button("Suggest atom maps").click();
+    await status.getByText(/Review \d+ suggested pair/).waitFor();
+    await stationary();
+    assert.deepEqual(await feedback.boundingBox(), footer);
+    assert.ok(await status.evaluate(node => node.scrollHeight <= node.clientHeight + 1),
+      "the complete suggestion should be readable at this width");
+    await button("Bond changes").click();
+    await status.getByText(/Map both ends of a bond to review it/).waitFor();
+    await stationary();
+    assert.deepEqual(await feedback.boundingBox(), footer);
+    const active = scheme.getByRole("combobox", { name: "Reaction step", exact: true });
+    await active.selectOption("1");
+    await stationary();
+    if (width === 320) await screenshot(page, "stationary-reaction-mapping.png");
+
+    if (width === 1280) {
+      await button("Cancel").click();
+      await scheme.waitFor({ state: "detached" });
+      await stationary();
+      assert.deepEqual((await save("cdx")).buffer, original);
+    } else {
+      await button("Apply scheme").click();
+      await scheme.waitFor({ state: "detached" });
+      await stationary();
+    }
+  }
+
+  async function mapCounts() {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("step")].map(step =>
+      (step.getAttribute("ReactionStepAtomMapManual") ?? "").trim().split(/\s+/).filter(Boolean).length);
+  }
+  assert.deepEqual(await lineGeometry(canvas), ink);
+  assert.deepEqual(await mapCounts(), [2, 0]);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await mapCounts(), [0, 0]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await mapCounts(), [2, 0]);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.deepEqual(await mapCounts(), [2, 0]);
+  }
+});
+
 test("click a condition to edit it while mapping a different reaction step", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, countBonds } = session;
@@ -51281,7 +51373,6 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   await click(520, y);
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-  // The extra header changes screen coordinates, so use the canvas position.
   await scheme.getByRole("button", { name: "Reactants", exact: true }).click();
   if ((await canvas.locator('[data-reaction-role="reactants"]').count()) === 0) await click(245, y);
   await scheme.getByRole("button", { name: "Products", exact: true }).click();

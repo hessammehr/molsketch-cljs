@@ -46,16 +46,21 @@
                                height (.-clientHeight parent)
                                pane-height (.-clientHeight pane)
                                top (.-offsetTop parent)
-                               compact? (.hasAttribute pane "data-compact-inline-edit")
-                               [old-top old-compact? edit-offset] @previous
-                               ;; Keep the drawing at the same screen position when the toolbar is hidden or restored.
-                               shift (cond
-                                       (= compact? old-compact?) 0
-                                       compact? (/ (- top (or old-top top)) (get-in @app-state [:view :zoom]))
-                                       :else (- (or edit-offset 0)))
+                               reaction? (.hasAttribute pane "data-reaction-edit")
+                               compact? (and (not reaction?) (.hasAttribute pane "data-compact-inline-edit"))
+                               [old-top old-reaction? old-compact? compact-offset] @previous
                                visible? (and (pos? width) (pos? height))
+                               offset (/ (- top (or old-top top)) (get-in @app-state [:view :zoom]))
+                               shift (cond
+                                       (not visible?) 0
+                                       (or reaction? old-reaction?) offset
+                                       (= compact? old-compact?) 0
+                                       compact? offset
+                                       ;; Restore the original canvas margin after a compact edit, even after resizing.
+                                       :else (- (or compact-offset 0)))
                                fit-initial? (and visible? @fit?)]
-                           (vreset! previous [top compact? (when compact? (+ (or edit-offset 0) shift))])
+                           (when visible?
+                             (vreset! previous [top reaction? compact? (when compact? (+ (or compact-offset 0) shift))]))
                            (when fit-initial? (reset! fit? false))
                            (swap! app-state
                                   (fn [state]

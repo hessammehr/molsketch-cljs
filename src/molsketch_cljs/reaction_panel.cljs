@@ -243,11 +243,9 @@
                                :disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                                :on-click #(finish! true)}
          [icons/icon :apply] [:span "Apply"]]]]]
-     (when (or prompt pointer-hint)
+     (when-let [feedback (or pointer-hint prompt)]
        [:div.reaction-feedback
-        [:p.reaction-prompt {:role "status"}
-         [:span {:aria-hidden (when pointer-hint true)} prompt]
-         (when pointer-hint [:span.reaction-pointer-hint {:title pointer-hint} pointer-hint])]
+        [:p.reaction-prompt {:role "status" :title feedback} [:span feedback]]
         (when (pos? mark-count)
           [:button {:type "button" :aria-label "Apply scheme and mark bond changes"
                     :title (if (= :scheme (:scope bond-review)) "Apply the scheme and annotate unmarked bonds in the reviewed steps"
