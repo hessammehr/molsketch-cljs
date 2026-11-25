@@ -9247,6 +9247,18 @@ test("wrap a wide reaction caption while editing in a narrow pane", async t => {
       area.y >= Math.max(...painted.map(bond => bond.bottom)));
     return caretVisible && controlsClear && reactionClear;
   }, await field.elementHandle());
+  await field.press("Home");
+  const wrappedStart = await field.evaluate(input => {
+    const selection = input.ownerDocument.getSelection();
+    const prefix = input.ownerDocument.createRange();
+    prefix.selectNodeContents(input);
+    prefix.setEnd(selection.anchorNode, selection.anchorOffset);
+    return prefix.toString().length;
+  });
+  assert.ok(wrappedStart > 0 && wrappedStart < final.length, "Home stays on the wrapped line");
+  await field.press("Shift+End");
+  assert.equal(await field.evaluate(input => input.ownerDocument.getSelection().toString()), final.slice(wrappedStart));
+  await field.press("End");
   await screenshot(page, "caption-wrap-to-pane.png");
   await page.mouse.click(...await point([358, 40]));
   await field.waitFor({ state: "detached" });
@@ -10026,6 +10038,12 @@ test("keep caption controls steady while typing and clear the whole field withou
   await caption.press("Shift+Enter");
   await caption.press("O");
   assert.equal(await value(), "AgWfy\n\nO", "intentional blank lines remain in the draft");
+  const selected = () => caption.evaluate(input => input.ownerDocument.getSelection().toString());
+  await caption.press("Shift+Home");
+  assert.equal(await selected(), "O");
+  await caption.press("Home");
+  await caption.press("Shift+End");
+  assert.equal(await selected(), "O");
   await caption.press("Backspace");
   await page.waitForFunction(() =>
     document.querySelector(".caption-input")?.textContent.replaceAll("\u200b", "") === "AgWfy\n\n");
@@ -10334,7 +10352,7 @@ test("drop formula text at the pointer inside a linked reaction caption", async 
   await start.press("Enter");
   await start.waitFor({ state: "detached" });
   const caption = canvas.getByText("Heat, 20 min", { exact: true });
-  await caption.click();
+  await page.mouse.click(...await svgGlyphPoint(caption));
   const field = page.getByRole("textbox", { name: "Caption", exact: true });
   const italic = field.locator('[data-text-face="2"]').filter({ hasText: /^Heat$/ });
   await italic.waitFor();
@@ -48114,17 +48132,18 @@ test("move a selection of conditions between reaction steps in one drag", async 
 
   const labels = ["H2O", "Heat"].map(text => canvas.getByText(text, { exact: true }));
   const centres = () => Promise.all(labels.map(async label => {
-    const { x, y, width, height } = await label.boundingBox();
+    const { x, y, width, height } = await svgScreenBox(label);
     return [x + width / 2, y + height / 2];
   }));
   const before = await centres();
-  const input = before.reduce((a, b) => a[1] < b[1] ? a : b);
+  const grips = await Promise.all(labels.map(label => svgGlyphPoint(label)));
+  const input = grips.reduce((a, b) => a[1] < b[1] ? a : b);
   const aim = [midpoints[0][0], midpoints[0][1] + 28];
   const conditionMarker = canvas.locator('[data-condition-drop="below"]');
   await tool("Select");
-  await page.mouse.click(...before[0]);
+  await page.mouse.click(...grips[0]);
   await page.keyboard.down("Shift");
-  await page.mouse.click(...before[1]);
+  await page.mouse.click(...grips[1]);
   await page.keyboard.up("Shift");
   const startTransfer = async () => {
     await page.mouse.move(...input);
@@ -49198,7 +49217,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   const arrowGeometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
   const originalArrows = await arrowGeometry();
   const caption = canvas.getByText("EtOH", { exact: true });
-  const originalCaption = await caption.boundingBox();
+  const originalCaption = await svgScreenBox(caption);
   const marker = canvas.locator("[data-condition-drop]");
   const ghost = canvas.locator("[data-template-free-preview]");
   const sodium = canvas.locator("text").filter({ hasText: /^Na/ });
@@ -49234,7 +49253,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   await marker.waitFor({ state: "detached" });
   const firstPlacement = await ions();
   assert.deepEqual(await identity(), first);
-  assert.ok((await sodium.boundingBox()).y < originalCaption.y - 5);
+  assert.ok((await svgScreenBox(sodium)).y < originalCaption.y - 5);
   await canvas.press("ControlOrMeta+z");
   await sodium.waitFor({ state: "detached" });
   assert.deepEqual(await identity(), original);
@@ -49243,10 +49262,10 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await ions(), firstPlacement);
 
   async function startTransfer() {
-    const [a, b] = await Promise.all([sodium.boundingBox(), chloride.boundingBox()]);
+    const [a, b] = await Promise.all([sodium, chloride].map(svgScreenBox));
     const center = [(Math.min(a.x, b.x) + Math.max(a.x + a.width, b.x + b.width)) / 2,
       (Math.min(a.y, b.y) + Math.max(a.y + a.height, b.y + b.height)) / 2];
-    const grip = [a.x + a.width / 2, a.y + a.height / 2];
+    const grip = await svgGlyphPoint(sodium);
     const target = await middle(1, 27);
     await page.mouse.move(...grip);
     await page.mouse.down();
@@ -49254,7 +49273,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
     await marker.waitFor();
     assert.equal(await marker.getAttribute("data-condition-drop"), "below");
   }
-  const [a, b] = await Promise.all([sodium.boundingBox(), chloride.boundingBox()]);
+  const [a, b] = await Promise.all([sodium, chloride].map(svgScreenBox));
   const left = Math.min(a.x, b.x) - 13;
   const top = Math.min(a.y, b.y) - 8;
   const right = Math.max(a.x + a.width, b.x + b.width) + 13;
@@ -49275,7 +49294,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), second);
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
   assert.deepEqual(await arrowGeometry(), originalArrows);
-  assert.deepEqual(await caption.boundingBox(), originalCaption);
+  assert.deepEqual(await svgScreenBox(caption), originalCaption);
   (await separation()).forEach((value, i) => near(value, previewSpacing[i]));
   const secondPlacement = await ions();
   await canvas.press("ControlOrMeta+z");
@@ -49315,7 +49334,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), first);
   (await ions()).flat().forEach((value, i) => near(value, firstPlacement.flat()[i], 0.011));
 
-  const memberBoxes = () => Promise.all([caption, sodium, chloride].map(item => item.boundingBox()));
+  const memberBoxes = () => Promise.all([caption, sodium, chloride].map(svgScreenBox));
   const memberCentres = boxes => boxes.map(box => [box.x + box.width / 2, box.y + box.height / 2]);
   const routeBonds = await lineGeometry(canvas);
   const routeArrows = await arrowGeometry();

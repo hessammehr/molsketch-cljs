@@ -245,11 +245,22 @@
           :onKeyDown (fn [^js event]
                        (if (or (.-current composing) (.-isComposing (.-nativeEvent event)))
                          (.stopPropagation event)
-                         (let [key (.-key event)]
+                         (let [key (.-key event)
+                               ^js input (.-currentTarget event)
+                               command? (or (.-ctrlKey event) (.-metaKey event))]
                            (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
                              (on-navigate event))
-                           (when (and (= "Enter" key) (not (or (.-ctrlKey event) (.-metaKey event)))
-                                      (or (.-shiftKey event) (not ((.-submitOnEnter props)))))
-                             (.preventDefault event)
-                             (.stopPropagation event)
-                             (insert! (.-currentTarget event) "\n")))))})))
+                           (cond
+                             (and (#{"Home" "End"} key) (not (or command? (.-altKey event))))
+                             (let [^js range (.getSelection (.-ownerDocument input))]
+                               ;; Some engines scroll the page on Home and End in editable text.
+                               (when (some-> range .-modify)
+                                 (.preventDefault event)
+                                 (.modify range (if (.-shiftKey event) "extend" "move")
+                                          (if (= "Home" key) "backward" "forward") "lineboundary")))
+
+                             (and (= "Enter" key) (not command?)
+                                  (or (.-shiftKey event) (not ((.-submitOnEnter props)))))
+                             (do (.preventDefault event)
+                                 (.stopPropagation event)
+                                 (insert! input "\n"))))))})))
