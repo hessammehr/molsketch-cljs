@@ -1319,12 +1319,15 @@
         (not= ends (end-molecules boxes step arrow)) {:error "Leave more space from the other molecules in the step"}
         :else {:document (follow-step-arrow document (assoc-in document path step) id arrow rows)}))))
 
-(defn prepare-step-edit [document id]
-  (let [target (reaction-end document id :from)
-        uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
-    (when-not (and (= id (reactions/single-participant-arrow document (:step target))) (= 1 (uses id)))
-      (throw (ex-info "Choose a linked step with its own reaction arrow" {})))
-    target))
+(defn prepare-step-edit
+  ([document id] (prepare-step-edit document id :insert-intermediate))
+  ([document id operation]
+   (let [unlink? (= operation :unlink-participant)
+         target (or (reaction-end document id :from) (when unlink? (reaction-end document id :to)))]
+     (when-not (and target (reactions/unlinkable-step document id)
+                    (or unlink? (reactions/single-participant-arrow document (:step target))))
+       (throw (ex-info "Choose a linked step with its own reaction arrow" {})))
+     target)))
 
 (defn- separate-step-pluses [document boxes step arrow]
   (let [reactants (reactions/molecule-sets step :reactants)]
@@ -1338,10 +1341,9 @@
             {:reactants [] :products []} (:pluses step))))
 
 (defn removable-participants [step]
-  (into {} (for [role m/reaction-molecule-roles
-                 :let [molecules (step role)] :when (next molecules)
-                 atoms molecules]
-             [(set atoms) role])))
+  (let [participants (into {} (for [role m/reaction-molecule-roles, atoms (step role)]
+                                [(set atoms) role]))]
+    (if (< 1 (count participants)) participants {})))
 
 (defn unlink-participant [document {:keys [arrow step path layout] :as target} picked]
   (let [{:keys [boxes ends]} @layout
@@ -1353,20 +1355,24 @@
         box (boxes molecule)
         role (participants molecule)]
     (if-not (and box role)
-      {:molecule-box (or box (boxes picked)) :error "Choose a side with another reactant or product to keep"}
+      {:molecule-box (or box (boxes picked))
+       :error (if (seq participants) "Choose a reactant or product assigned to this step"
+                  "Keep at least one reactant or product in the step")}
       (let [detached (into {} (keep (fn [[id {:keys [pair box]}]] (when (some #{molecule} pair) [id box])))
                            (step-separators document boxes step arrow))
             revised (-> step (update role #(filterv (fn [atoms] (not= molecule (set atoms))) %))
                         (update :pluses #(filterv (complement detached) %)))
             roles (reactions/atom-roles revised)
             revised (reactions/update-maps revised #(filterv (partial reactions/valid-pair? roles) %))
-            next-ends (end-molecules boxes revised arrow)
-            refit (when (and (:follow-participants? step) (not= next-ends ends))
-                    (fit-reaction-step document (assoc target :step revised) boxes next-ends))
+            open-end? (empty? (revised role))
+            refit (when (and (:follow-participants? step) (not open-end?))
+                    (let [next-ends (end-molecules boxes revised arrow)]
+                      (when (not= next-ends ends)
+                        (fit-reaction-step document (assoc target :step revised) boxes next-ends))))
             manual? (boolean (:error refit))]
         {:document (or (:document refit)
                        (assoc-in document path (cond-> revised manual? (dissoc :follow-participants?))))
-         :role role :molecule-box box :detached-boxes detached :manual? manual?
+         :role role :molecule-box box :detached-boxes detached :manual? manual? :open-end? open-end?
          :selection #{[:objects (:id target)]}}))))
 
 (defn- intermediate-map-notice [carried unresolved]

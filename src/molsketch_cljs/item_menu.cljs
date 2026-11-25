@@ -155,14 +155,14 @@
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-atom-maps id)) false)}
         "Map reaction atoms…"])
      (when (= id (reactions/single-participant-arrow document step))
-       [:<>
-        [:button {:type "button" :role "menuitem"
-                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :insert-intermediate)) false)}
-         "Insert intermediate…"]
-        (when (and (reactions/unlinkable-step document id) (seq (reaction-geometry/removable-participants step)))
-          [:button {:type "button" :role "menuitem"
-                    :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :unlink-participant)) false)}
-           "Unlink participant…"])])
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :insert-intermediate)) false)}
+        "Insert intermediate…"])
+     (when (and (= id (reactions/participant-arrow document step))
+                (reactions/unlinkable-step document id) (seq (reaction-geometry/removable-participants step)))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :unlink-participant)) false)}
+        "Unlink participant…"])
      (when (and linked (reactions/unlinkable-step document id))
        [:button {:type "button" :role "menuitem" :title "Keep the arrow, molecules, and captions on the canvas"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-reaction-step id)) false)}

@@ -1456,8 +1456,9 @@
                          [{:arrows [10] :reactants [[1] [2]] :products [[3] [4]]
                            :above [{:object 14}] :pluses [12 13]
                            :manual-map [[1 4]] :auto-map [[2 3]] :follow-participants? true}
-                          {:arrows [11] :reactants [[4]] :products [[5]] :atom-map [[4 5]]}])
-        unlink (fn [id atom] (geometry/unlink-participant base (geometry/prepare-step-edit base id) #{atom}))
+                          {:arrows [11] :reactants [[4]] :products [[5]] :atom-map [[4 5]] :follow-participants? true}])
+        unlink (fn [id atom]
+                 (geometry/unlink-participant base (geometry/prepare-step-edit base id :unlink-participant) #{atom}))
         path [:schemes scheme]
         cases [[1 :reactants 2 12 13 [2 3] false]
                [2 :reactants 1 12 13 [1 4] true]
@@ -1477,10 +1478,25 @@
         (is (= (get-in base (conj path 1)) later))
         (is (= (:nodes base) (:nodes document)))
         (is (= (:objects base) (:objects document)))))
-    (doseq [[id atom] [[10 5] [11 4] [11 5]]]
-      (let [{:keys [document error]} (unlink id atom)]
-        (is (nil? document))
-        (is (re-find #"another reactant or product" error))))))
+    (let [{:keys [document error]} (unlink 10 5)]
+      (is (nil? document))
+      (is (= "Choose a reactant or product assigned to this step" error)))
+    (doseq [[removed role remaining] [[4 :reactants 5] [5 :products 4]]]
+      (let [{:keys [document open-end?]} (unlink 11 removed)
+            [earlier step] (get-in document path)
+            opposite (if (= role :reactants) :products :reactants)
+            target (geometry/prepare-step-edit document 11 :unlink-participant)
+            rejected (geometry/unlink-participant document target #{remaining})]
+        (is open-end?)
+        (is (empty? (step role)))
+        (is (= [[remaining]] (step opposite)))
+        (is (empty? (reactions/mapped-pairs step)))
+        (is (:follow-participants? step))
+        (is (= (get-in base (conj path 0)) earlier))
+        (is (= (:nodes base) (:nodes document)))
+        (is (= (:objects base) (:objects document)))
+        (is (= "Keep at least one reactant or product in the step" (:error rejected)))
+        (is (nil? (:document rejected)))))))
 
 (deftest reconnecting-a-shared-intermediate-keeps-other-maps-and-is-atomic
   (let [drawing (assoc m/blank

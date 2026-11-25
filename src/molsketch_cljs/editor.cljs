@@ -616,7 +616,7 @@
   (let [state (cancel state)
         base (document state)]
     (try
-      (let [target (reaction-geometry/prepare-step-edit base id)
+      (let [target (reaction-geometry/prepare-step-edit base id operation)
             candidates (when (= :unlink-participant operation)
                          (select-keys (:boxes @(:layout target))
                                       (keys (reaction-geometry/removable-participants (:step target)))))]
@@ -635,10 +635,11 @@
   (or error (:error preview)
       (cond
         (= :unlink-participant operation)
-        (if preview
-          (if (:manual? preview) "Arrow will stay in place · Enter unlinks · Esc cancels"
-            "Click or press Enter to unlink · Esc cancels")
-          "Point at an extra reactant or product · Esc cancels")
+        (cond
+          (:manual? preview) "Arrow will stay in place · Enter unlinks · Esc cancels"
+          (:open-end? preview) "Arrow end will be freed · Enter unlinks · Esc cancels"
+          preview "Click or press Enter to unlink · Esc cancels"
+          :else "Point at a reactant or product · Esc cancels")
         target (if preview (str (when-let [note (:mapping-notice preview)] (str note " · "))
                                 "Click or press Enter to insert this intermediate · Esc cancels")
                  "Point at a molecule to preview the two steps · Esc cancels")
@@ -661,7 +662,8 @@
                               :insert-intermediate (str "Reaction intermediate inserted"
                                                         (when-let [note (:mapping-notice preview)] (str " · " note)))
                               :unlink-participant (str (if (= :reactants (:role preview)) "Reactant" "Product") " unlinked"
-                                                       (when (:manual? preview) " · Arrow stays in place"))
+                                                       (cond (:manual? preview) " · Arrow stays in place"
+                                                             (:open-end? preview) " · Arrow end open"))
                               "Reaction step placed"))))
       :else state)))
 

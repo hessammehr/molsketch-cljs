@@ -48269,11 +48269,11 @@ test("unlink an extra participant directly from a reaction arrow", async t => {
     await page.mouse.click(...await shaftMidpoint(), { button: "right" });
     await page.getByRole("menuitem", { name: "Unlink participant…", exact: true }).click();
     await panel.waitFor();
-    assert.equal(await canvas.locator("[data-removable-participant]").count(), 2);
+    assert.equal(await canvas.locator("[data-removable-participant]").count(), 3);
   };
   const ready = canvas.locator('[data-reaction-placement="ready"]');
   await start();
-  await page.mouse.move(...await point([625, 271]));
+  await page.mouse.move(...await point([948, 271]));
   await canvas.locator('[data-reaction-placement="blocked"]').waitFor();
   assert.equal(await panel.getByRole("button", { name: "Unlink participant" }).isDisabled(), true);
   await page.mouse.move(...await point([125, 271]));
@@ -48331,6 +48331,113 @@ test("unlink an extra participant directly from a reaction arrow", async t => {
     await countBonds(22);
     assert.deepEqual(await identity(), expected);
     await heat.waitFor();
+  }
+});
+
+test("detach a shared product without deleting the molecule or unlinking the next step", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const sites = [[152, 248], [474, 248], [811, 248]];
+  const shaftsAsPaths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const verify = ({ buffer }, open) => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const [scheme, ...others] = [...xml.getElementsByTagName("scheme")];
+    assert.ok(scheme);
+    assert.equal(others.length, 0);
+    const steps = [...scheme.getElementsByTagName("step")];
+    assert.equal(steps.length, 2);
+    const [first, second] = steps;
+    const intermediate = second.getAttribute("ReactionStepReactants");
+    assert.ok(intermediate);
+    assert.equal(first.getAttribute("ReactionStepProducts") || "", open ? "" : intermediate);
+    assert.ok(first.getAttribute("ReactionStepReactants"));
+    assert.ok(second.getAttribute("ReactionStepProducts"));
+    const condition = first.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.equal(xml.getElementById(condition)?.textContent, "Heat");
+    assert.equal(xml.getElementsByTagName("b").length, 17);
+  };
+
+  for (const [index, name] of ["Benzene", "5-ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...sites[index]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  await page.mouse.click(...await shaftMidpoint(shafts.first()));
+  await page.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await caption.waitFor({ state: "detached" });
+  const heat = canvas.getByText("Heat", { exact: true });
+  const original = { bonds: await lineGeometry(canvas), arrows: await shaftsAsPaths(), caption: await heat.boundingBox() };
+  verify(await save("before-detaching-product", "cdxml"), false);
+
+  const panel = page.getByRole("region", { name: "Unlink reaction participant" });
+  const begin = async () => {
+    await page.mouse.click(...await shaftMidpoint(shafts.first()), { button: "right" });
+    await page.getByRole("menuitem", { name: "Unlink participant…", exact: true }).click();
+    await panel.waitFor();
+    assert.equal(await canvas.locator("[data-removable-participant]").count(), 2);
+    await page.mouse.move(...await point(sites[1]));
+    await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  };
+  await begin();
+  await screenshot(page, "unlink-sole-product-preview.png");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  verify(await save("detaching-product-cancelled", "cdxml"), false);
+  await begin();
+  await page.keyboard.press("Enter");
+  await panel.waitFor({ state: "detached" });
+  const open = [];
+  for (const format of ["cdx", "cdxml", "svg"]) open.push(await save("detached-product", format));
+  verify(open[1], true);
+  assert.deepEqual(await lineGeometry(canvas), original.bonds);
+  assert.deepEqual(await shaftsAsPaths(), original.arrows);
+  assert.deepEqual(await heat.boundingBox(), original.caption);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  verify(await save("detaching-product-undone", "cdxml"), false);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  verify(await save("detaching-product-redone", "cdxml"), true);
+
+  const relocated = [470, 403];
+  await drag(sites[1], relocated);
+  const movedArrows = await shaftsAsPaths();
+  assert.equal(movedArrows[0], original.arrows[0], "The first step no longer follows its old product");
+  assert.notEqual(movedArrows[1], original.arrows[1], "The next step still follows the intermediate");
+  assert.deepEqual(await heat.boundingBox(), original.caption);
+
+  await page.mouse.click(...await shaftMidpoint(shafts.first()));
+  const tip = await canvas.locator('[data-arrow-handle=":to"]').evaluate(node => {
+    const point = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...tip);
+  await page.mouse.down();
+  await page.mouse.move(...await point(relocated), { steps: 6 });
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  verify(await save("reattached-product", "cdxml"), false);
+  assert.equal((await save("reattached-product", "smiles")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1");
+
+  for (const input of open) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    verify(await save("detached-product-reopened", "cdxml"), true);
   }
 });
 
