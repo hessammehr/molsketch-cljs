@@ -16,6 +16,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.emf-test :refer [records]]
@@ -681,6 +682,48 @@
                               (transfer/read-text (fs/readFileSync (str base ".cdxml") "utf8"))])
           (.then #(js/Promise.all (into-array (map check (array-seq %)))))
           (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest styled-template-fusion-keeps-each-circles-settings
+  (async done
+    (let [paint (fn [document style]
+                  (circle-style/change-circle document (-> document m/current-aromatic first :systems first :boundary) style))
+          style-system (fn [document colour]
+                         (some (fn [system]
+                                 (some #(when (= colour (get-in % [:shape 1 :stroke])) %) (drawing/aromatic-circles document system)))
+                               (mapcat :systems (m/current-aromatic document))))
+          check (fn [document]
+                  (doseq [[colour size radius width] [["#E54438" 6 5.7 1.25] ["#21773F" 5 5 0.8]]
+                          :let [{:keys [face shape]} (style-system document colour)
+                                {:keys [r stroke-width]} (second shape)]]
+                    (is (= size (count face)))
+                    (is (< (abs (- radius r)) 0.001))
+                    (is (= width stroke-width))))]
+      (-> (js/Promise.all #js [(chemistry/read-smiles "c1ccccc1") (chemistry/read-smiles "c1cc[nH]c1")])
+          (.then #(js/Promise.all (into-array (map (fn [doc] (chemistry/aromatic-depiction doc #{} :circle)) (array-seq %)))))
+          (.then (fn [[{benzene :document} {pyrrole :document}]]
+                   (let [fixed (paint benzene {:color "#E54438" :radius 5.7 :line-width 1.25})
+                         moving (paint pyrrole {:color "#21773F" :radius 5 :line-width 0.8})
+                         [other-ring] (m/append-document fixed benzene [92 0])
+                         hidden #(assoc-in % [:aromatic 0 :systems 0 :hidden?] true)
+                         seam (first (sort (keys (:bonds fixed))))
+                         nitrogen (some (fn [[id node]] (when (= :N (:elem node)) id)) (:nodes moving))
+                         neighbours (m/neighbours moving nitrogen)
+                         edge (some (fn [[id {:keys [nodes]}]]
+                                      (when (and (not (nodes nitrogen)) (some neighbours nodes)) id))
+                                    (sort-by key (:bonds moving)))
+                         visible (:document (templates/fuse other-ring (hidden moving) seam {:edge edge}))
+                         dormant (:document (templates/fuse (hidden fixed) (hidden moving) seam {:edge edge}))]
+                     (check visible)
+                     (is (= 3 (count (mapcat #(drawing/aromatic-circles visible %)
+                                                     (mapcat :systems (m/current-aromatic visible))))))
+                     (is (empty? (m/current-aromatic dormant)))
+                     (is (= 2 (count (:face-styles (-> dormant m/aromatic-entries first :systems first)))))
+                     (-> (chemistry/aromatic-depiction dormant #{} :circle)
+                         (.then (fn [{:keys [document]}]
+                                  (check document)
+                                  (chemistry/write-smiles document)))))))
+          (.then (fn [identity] (is (= "c1ccc2[nH]ccc2c1" identity)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest a-circle-only-colour-is-written-to-the-native-palette

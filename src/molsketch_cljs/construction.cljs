@@ -631,7 +631,7 @@
           (circle-style/replace-systems after systems systems)
 
           (benzenoid-face? after atoms old-and-new)
-          (circle-style/extend-system before after systems atoms bonds)
+          (circle-style/fuse-systems after [atoms] (mapv #(hash-map :document before :system % :node-id identity) systems))
 
           :else after))
       after)))

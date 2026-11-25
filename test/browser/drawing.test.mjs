@@ -4171,23 +4171,62 @@ test("fuse independently drawn aromatic rings from their single strokes", async 
   await countBonds(11);
   await canvas.press("ControlOrMeta+z");
   await countBonds(12);
-  await click(780, 415);
-  await page.mouse.move(...await point([565, 263]));
-  await canvas.press("m");
   const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
-  await circles.first().waitFor();
-  assert.equal(await circles.count(), 1);
+  const red = { colour: "#E54438", radius: 5.7, width: 1.25 };
+  const green = { colour: "#21773F", radius: 6.1, width: 0.8 };
+  const redCircle = circles.and(canvas.locator(`[stroke="${red.colour}" i]`));
+  const greenCircle = circles.and(canvas.locator(`[stroke="${green.colour}" i]`));
+  const dimensions = locator => locator.evaluate(circle => ({
+    radius: circle.r.baseVal.value, width: Number(circle.getAttribute("stroke-width")),
+  }));
+  const checkStyles = async () => {
+    for (const [locator, expected] of [[redCircle, red], [greenCircle, green]]) {
+      await locator.waitFor({ state: "attached" });
+      const actual = await dimensions(locator);
+      near(actual.radius, expected.radius, 0.002);
+      near(actual.width, expected.width, 0.002);
+    }
+    assert.equal(await circles.count(), 2);
+  };
+  for (const [centre, style] of [[[254, 263], red], [[565, 263], green]]) {
+    await click(780, 415);
+    await page.mouse.move(...await point(centre));
+    await canvas.press("m");
+    await page.getByRole("status").getByText("Delocalised depiction enabled", { exact: true }).waitFor();
+    await canvas.press("Shift+Enter");
+    const edit = page.getByRole("dialog", { name: "Edit delocalisation circle", exact: true });
+    await edit.getByRole("spinbutton", { name: "Radius (pt)" }).fill(String(style.radius));
+    await edit.getByRole("spinbutton", { name: "Stroke width (pt)" }).fill(String(style.width));
+    await edit.getByRole("button", { name: "Circle stroke colour" }).click();
+    await edit.getByRole("button", { name: style.colour, exact: true }).click();
+    await edit.getByRole("button", { name: "Apply", exact: true }).click();
+    await edit.waitFor({ state: "detached" });
+  }
+  await checkStyles();
+  const fixedCentre = () => redCircle.evaluate(circle => [circle.cx.baseVal.value, circle.cy.baseVal.value]);
+  const stationary = await fixedCentre();
   await page.mouse.dblclick(...source.center);
   await moveToTarget();
   await seam.waitFor();
-  await circles.nth(1).waitFor();
+  await checkStyles();
+  assert.deepEqual(await fixedCentre(), stationary);
+  await screenshot(page, "styled-aromatic-fusion-preview.png");
   await page.mouse.up();
   await page.getByText("Rings fused", { exact: true }).waitFor();
   assert.equal(await canvas.locator("[data-bond] line").count(), 11);
   const circular = await lineGeometry(canvas);
   await canvas.press("ControlOrMeta+z");
   await countBonds(12);
+  await checkStyles();
+
+  await click(780, 415);
+  await page.mouse.move(...await point([565, 263]));
+  await canvas.press("m");
+  await greenCircle.waitFor({ state: "detached" });
   assert.equal(await circles.count(), 1);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "styled-aromatic-before-fusion", "svg");
+  }
 
   await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Commands…");
@@ -4204,13 +4243,19 @@ test("fuse independently drawn aromatic rings from their single strokes", async 
   await countBonds(11);
   await commands.getByRole("button", { name: "Close drawing commands" }).click();
   assert.deepEqual(await lineGeometry(canvas), circular);
+  await checkStyles();
   await click(780, 415);
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await screenshot(page, "aromatic-seam-circles.png");
 
   const files = [];
-  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    files.push(await saveChainFixture(page, tools, "styled-aromatic-seam-fusion", format));
+  }
   files.push(resolve(import.meta.dirname, "../fixtures/native/aromatic-seam-fusion-resaved.cdx"));
+  for (const format of ["cdx", "cdxml"]) {
+    files.push(resolve(import.meta.dirname, `../fixtures/native/styled-aromatic-seam-fusion.${format}`));
+  }
   const file = tools.getByLabel("File", { exact: true });
   for (const input of files) {
     await file.click();
@@ -4221,6 +4266,7 @@ test("fuse independently drawn aromatic rings from their single strokes", async 
     await countBonds(11);
     await circles.nth(1).waitFor();
     assert.equal(await circles.count(), 2);
+    if (typeof input !== "string" || input.includes("styled-aromatic")) await checkStyles();
     assert.deepEqual(await fills(), colours);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }

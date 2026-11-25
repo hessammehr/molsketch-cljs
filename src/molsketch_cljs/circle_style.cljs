@@ -14,30 +14,47 @@
     (assoc document :aromatic (conj (vec entries)
                                {:atoms atoms :signature (m/aromatic-signature document atoms) :systems systems}))))
 
-(defn extend-system [before after prior face ring-bonds]
-  (let [faces (mapcat #(drawing/aromatic-faces before %) prior)
-        faces (cons face faces)
+(defn- mapped-source [{:keys [document system node-id]}]
+  {:faces (mapv (fn [{:keys [face bonds]}]
+                  {:face (mapv node-id face)
+                   :style (merge (:circle-style system) (get (:face-styles system) bonds))})
+                (drawing/aromatic-face-bonds document system))
+   :edges (map (fn [id] (into #{} (map node-id) (get-in document [:bonds id :nodes]))) (:bonds system))
+   :color (m/aromatic-colour document system)
+   :line-width (drawing/aromatic-ring-width document (:bonds system))
+   :hidden? (:hidden? system)})
+
+(defn- face-edges [face] (set (aromatic/edges face)))
+
+(defn fuse-systems
+  "Retain the ink of previously verified aromatic faces when adding verified faces."
+  [document added-faces sources]
+  (let [mapped (mapv mapped-source sources)
+        cycles (into {} (map (juxt face-edges identity))
+                     (concat added-faces (map :face (mapcat :faces mapped))))
+        faces (vals cycles)
+        edges (into (into #{} (mapcat aromatic/edges) added-faces) (mapcat :edges) mapped)
+        bond-ids (into {} (keep (fn [[id {:keys [nodes]}]] (when (edges nodes) [nodes id]))) (:bonds document))
+        bonds (set (vals bond-ids))
         atoms (into #{} cat faces)
-        bonds (into (set ring-bonds) (mapcat :bonds) prior)
-        bond-ids (into {} (map (fn [id] [(get-in after [:bonds id :nodes]) id])) bonds)
-        [system] (aromatic/systems faces atoms bonds bond-ids)]
-    (if (= bonds (:bonds system))
-      (let [new-colour (m/aromatic-colour after system)
-            new-width (drawing/aromatic-ring-width after bonds)
-            styles (into {} (mapcat (fn [source]
-                                      (let [colour (m/aromatic-colour before source)
-                                            width (drawing/aromatic-ring-width before (:bonds source))]
-                                        (for [{:keys [bonds]} (drawing/aromatic-face-bonds before source)
-                                              :let [style (merge (:circle-style source) (get (:face-styles source) bonds))
-                                                    style (cond-> style
-                                                            (and (nil? (:color style)) (not= colour new-colour)) (assoc :color colour)
-                                                            (and (nil? (:line-width style)) (not= width new-width)) (assoc :line-width width))]
-                                              :when (seq style)]
-                                          [bonds style])))) prior)
-            styled (cond-> system (seq styles) (assoc :face-styles styles)
-                     (every? :hidden? prior) (assoc :hidden? true))]
-        (replace-systems after prior [styled]))
-      after)))
+        [system] (when (= edges (set (keys bond-ids))) (aromatic/systems faces atoms bonds bond-ids))]
+    (if (and system (= bonds (:bonds system)))
+      (let [new-colour (m/aromatic-colour document system)
+            new-width (drawing/aromatic-ring-width document bonds)
+            styles (into {} (for [{:keys [faces color line-width]} mapped
+                                  {:keys [face style]} faces
+                                  :let [style (cond-> style
+                                                (and (nil? (:color style)) (not= color new-colour)) (assoc :color color)
+                                                (and (nil? (:line-width style)) (not= line-width new-width)) (assoc :line-width line-width))]
+                                  :when (seq style)]
+                              [(face-edges face) style]))
+            face-styles (into {} (keep (fn [{:keys [face bonds]}]
+                                        (when-let [style (styles (face-edges face))] [bonds style])))
+                              (drawing/aromatic-face-bonds document system))
+            styled (cond-> system (seq face-styles) (assoc :face-styles face-styles)
+                     (every? :hidden? mapped) (assoc :hidden? true))]
+        (replace-systems document [system] [styled]))
+      document)))
 
 (defn site [document face]
   (let [atoms (set face)]
