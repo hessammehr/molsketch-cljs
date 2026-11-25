@@ -51466,6 +51466,8 @@ test("keep an exact reaction transform visible as it leaves the original view", 
   const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
   const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
   const documentInk = canvas.locator("[data-canvas-layer] > g[shape-rendering]");
+  const strokes = () => documentInk.locator("[data-bond] line").evaluateAll(lines => lines.map(line =>
+    ["x1", "y1", "x2", "y2"].map(key => Number(line.getAttribute(key)))));
 
   const visible = async () => {
     const [area, ink] = await Promise.all([canvas.boundingBox(), documentInk.boundingBox()]);
@@ -51535,7 +51537,7 @@ test("keep an exact reaction transform visible as it leaves the original view", 
   assert.ok(controls.y + controls.height <= ink.y, "Dock the controls clear of the reaction");
   assert.ok((await canvas.boundingBox()).height >= 130);
   await screenshot(page, "framed-exact-transform.png");
-  const proposed = await lineGeometry(canvas);
+  const proposed = await strokes();
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await page.locator(".molsketch-editor[data-compact-inline-edit]").waitFor({ state: "detached" });
@@ -51546,7 +51548,7 @@ test("keep an exact reaction transform visible as it leaves the original view", 
   assert.deepEqual((await save("cdx")).buffer, before.buffer);
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
-  assert.deepEqual(await lineGeometry(canvas), proposed);
+  assert.deepEqual(await strokes(), proposed);
   assert.deepEqual((await save("cdx")).buffer, placed.buffer);
   await page.setViewportSize({ width: 1280, height: 850 });
   const positions = async () => {
@@ -51565,9 +51567,7 @@ test("keep an exact reaction transform visible as it leaves the original view", 
     await caption("Heat").waitFor();
     assert.deepEqual((await save("smiles")).buffer, identity);
     (await positions()).forEach((pos, i) => pos.forEach((value, j) => near(value, expectedPositions[i][j], 0.00003)));
-    // CDX and CDXML round the adjusted inner-stroke spacing to 0.1%.
-    const precision = format === "svg" ? 0.0001 : 0.008;
-    (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, j) => near(value, proposed[i][j], precision)));
+    (await strokes()).forEach((line, i) => line.forEach((value, j) => near(value, proposed[i][j], 0.00003)));
   }
 });
 

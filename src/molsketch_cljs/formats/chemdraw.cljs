@@ -1139,6 +1139,7 @@
                    (some? (:display2 bond)) (assoc 0x602 (cdx/bytes (get {:solid 0 :dash 1} (:display2 bond)) 2))
                    (some? (:double-side bond)) (assoc 0x603 (double-position/explicit-position (:double-side bond)))
                    (get-in bond [:style :color]) (assoc 0x301 (cdx/bytes (color-id resources (get-in bond [:style :color])) 2)))}
+      true (spacing/preserve-relative (:style bond))
       (decorative-bold? bond) bold-stroke/authored)))
 
 (defn ordered-native-ports [document id {:keys [point port connections]} abbreviation]

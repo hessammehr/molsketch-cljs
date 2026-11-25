@@ -642,14 +642,37 @@
   (let [document (-> m/blank (m/add-atom [20 20]) first (m/add-atom [40 20]) first
                      (m/add-atom [20 50]) first (m/add-atom [40 50]) first
                      (m/connect 1 2 {:order 2}) (m/connect 3 4 {:order 3}))
-        stretched (m/transform-selection document #{[:nodes 2] [:nodes 4]} #(v/translate % [30 0]))
-        reopened (cdxml/read (cdxml/write stretched))]
-    (doseq [id [5 6]
-            :let [gap (drawing/bond-separation document (get-in document [:bonds id]))]]
-      (is (= 50 (apply v/distance (map #(get-in reopened [:nodes % :pos])
-                                     (m/ends (get-in reopened [:bonds id]))))))
-      (is (< (abs (- gap (drawing/bond-separation stretched (get-in stretched [:bonds id])))) 1e-8))
-      (is (< (abs (- gap (drawing/bond-separation reopened (get-in reopened [:bonds id])))) 0.025)))))
+        stretch #(m/transform-selection % #{[:nodes 2] [:nodes 4]} (fn [point] (v/translate point [27 0])))
+        stretched (stretch document)
+        xml (cdxml/write-for-transfer stretched)
+        resaved [(cdxml/read xml) (-> stretched chemdraw/write-binary cdx/read chemdraw/read)
+                 (-> document cdxml/write-for-transfer cdxml/read stretch chemdraw/write-binary cdx/read chemdraw/read)]
+        native-edit (cdxml/read (str/replace-first xml "BondSpacing=\"7.7\"" "BondSpacing=\"21\""))]
+    (doseq [drawing (cons stretched resaved)
+            id [5 6]
+            :let [bond (get-in drawing [:bonds id])
+                  gap (drawing/bond-separation document (get-in document [:bonds id]))]]
+      (is (= 47 (m/bond-length drawing bond)))
+      (is (= (/ gap 47) (get-in bond [:style :bond-spacing])))
+      (is (< (abs (- gap (drawing/bond-separation drawing bond))) 1e-8)))
+    (is (str/includes? xml "BondSpacing=\"7.7\""))
+    (is (= 0.21 (get-in native-edit [:bonds 5 :style :bond-spacing])))
+    (let [cleared (-> (first resaved) (update-in [:bonds 5 :style] dissoc :bond-spacing)
+                      cdxml/write-for-transfer cdxml/read)]
+      (is (nil? (get-in cleared [:bonds 5 :style :bond-spacing]))))))
+
+(deftest native-re-save-retains-the-precise-percentage-on-a-scaled-reaction
+  (let [document (-> (fs/readFileSync "test/fixtures/native/relative-spacing-native-resave.cdx")
+                     cdx/read chemdraw/read)
+        doubles (filter #(= 2 (:order %)) (vals (:bonds document)))
+        captions (filter #(= :text (:kind %)) (vals (:objects document)))]
+    (is (= 17 (count (:nodes document)) (count (:bonds document))))
+    (is (= 2 (count (mapcat val (:schemes document)))))
+    (is (= ["Heat" "Pd/C"] (sort (map :text captions))))
+    (is (= 3 (count doubles)))
+    (doseq [bond doubles]
+      (is (< (abs (- (/ 0.18 1.1) (get-in bond [:style :bond-spacing]))) 1e-12))
+      (is (< (abs (- (* 14.3984375 0.18) (drawing/bond-separation document bond))) 0.00001)))))
 
 (deftest native-point-spacing-contours-document-the-transfer-discrepancy
   (let [input (cdxml/read (fs/readFileSync "test/fixtures/transfer/bond-style-edits-input.cdxml" "utf8"))

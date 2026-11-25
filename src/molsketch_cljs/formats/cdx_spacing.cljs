@@ -1,5 +1,6 @@
 (ns molsketch-cljs.formats.cdx-spacing
   (:require [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-text :as text]
@@ -46,6 +47,17 @@
     {:tag 0x8011 :id 0 :children []
      :properties {0x8 (text/utf8 (str tag-prefix token)) 0xd00 [3 0] 0xd04 [1]}}))
 
+(defn- rounded-relative? [{:keys [bond-spacing bond-spacing-abs]}]
+  (and (nil? bond-spacing-abs) (m/relative-spacing? bond-spacing)
+       (> (abs (- bond-spacing (/ (js/Math.round (* 1000 bond-spacing)) 1000))) 1e-12)))
+
+(defn preserve-relative
+  "Store the full local percentage beside the rounded native property."
+  [object {:keys [bond-spacing] :as style}]
+  (if (rounded-relative? style)
+    (update object :children conj (spacing-tag (js/Math.round (* 1000 bond-spacing)) style))
+    object))
+
 (defn point-bonds [document]
   (into {} (keep (fn [[id bond]]
                    (when (> (:order bond 1) 1)
@@ -69,6 +81,9 @@
               "Absolute bond spacing is retained as source format data. ChemDraw 18 can display these gaps differently. Use SVG for the exact artwork."))
       (some :limited? (vals bonds))
       (conj "Some point gaps fall outside ChemDraw's supported range. Use SVG for the exact artwork.")
+      (some (comp rounded-relative? :style)
+            (abbreviations/chemical-bonds document))
+      (conj "ChemDraw rounds local bond-spacing percentages. Molsketch restores their full precision on reopen.")
       (some (fn [node]
               (some #(and (> (:order % 1) 1)
                           (:bond-spacing-abs (drawing/style document %)))
@@ -83,7 +98,7 @@
 (defn write-bonds [tree document]
   (let [bonds (:bonds document)
         points (point-bonds document)]
-    (if (and (empty? points) (not (encoded? tree)))
+    (if (and (empty? points) (not-any? (comp rounded-relative? :style) (vals bonds)) (not (encoded? tree)))
       tree
       (letfn [(visit [{:keys [tag id children] :as object}]
                 (if-let [bond (when (= tag 0x8005) (bonds id))]
@@ -96,6 +111,7 @@
                       (-> object
                           (update :properties #(-> % (dissoc 0x822) (assoc 0x804 (cdx/bytes native 2))))
                           (update :children conj (spacing-tag native (:style bond))))
-                      (if tags? (update object :properties original-spacing (:style bond)) object)))
+                      (preserve-relative (if tags? (update object :properties original-spacing (:style bond)) object)
+                                         (:style bond))))
                   (cond-> object (seq children) (update :children #(mapv visit %)))))]
         (visit tree)))))
