@@ -47766,7 +47766,7 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   await click(340, 400);
   const original = await paint(paths);
   assert.deepEqual(original.map(([ink, , fill]) => [ink, fill]), [[originalInk, "none"], [originalInk, "white"]]);
-  assert.ok(Number(original[0][1]) > Number(original[1][1]));
+  assert.deepEqual(original.map(([, width]) => width), ["2", "2"]);
   const geometry = await lineGeometry(canvas);
 
   await start();

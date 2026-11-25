@@ -651,6 +651,7 @@
   [object style]
   (let [{:keys [shafts heads decoration] :as geometry} (layout object style)
         outline (straight-barb-outline object geometry style)
+        outline-width (if (= :bold (:line-type object)) (:bold-width style) (:line-width style))
         attrs {:fill "none" :stroke (:color style) :stroke-width (:line-width style)
                :stroke-linecap "butt" :stroke-linejoin "miter"}]
     (concat
@@ -668,11 +669,11 @@
               :let [outline? (#{:hollow :open} type)]]
           {:key (str "h" i) :path contour :closed? true
            :attrs (cond-> (assoc attrs :fill (case type :hollow "white" :open "none" (:color style))
-                                      :stroke-width (if outline? (:line-width style) 0.05))
+                                      :stroke-width (if outline? outline-width 0.05))
                     (and (or joined? (:outer-controls object)) (not outline?)) (assoc :stroke "none"))})))
      (for [[i path] (map-indexed vector decoration)]
        {:key (str "d" i) :path path
-        :attrs (cond-> attrs (= :bold (:line-type object)) (assoc :stroke-width (:bold-width style)))}))))
+        :attrs (assoc attrs :stroke-width outline-width)}))))
 
 (defn- ink-points [path]
   (let [segment-points (fn [[from _ _ to :as segment]]

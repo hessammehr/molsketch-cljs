@@ -863,6 +863,21 @@
                   (mapv vec (partition 4 3 points))))))
           (array-seq paths))))
 
+(deftest outlined-heads-use-the-native-shaft-weight
+  (let [name "outlined-arrow-weights"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        heads (filter #(str/includes? (.getAttribute % "d") " C ")
+                      (array-seq (.getElementsByTagName native "path")))
+        controls (map val (sort-by key (:objects document)))]
+    (is (= 6 (count controls) (count heads)))
+    (doseq [[arrow head] (map vector controls heads)]
+      (let [style (drawing/style document arrow)
+            outline (first (filter #(= "h0" (:key %)) (arrows/ink-paths arrow style)))
+            expected (* 0.05 (js/Number (.getAttribute head "stroke-width")))]
+        (is (< (abs (- expected (get-in outline [:attrs :stroke-width]))) 0.01)
+            (str (:head-type arrow) " head on a " (:line-type arrow) " shaft"))))))
+
 (deftest no-reaction-marks-match-native-straight-and-curved-arrows
   (let [name "reaction-mark-controls"
         document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))

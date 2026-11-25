@@ -1,0 +1,16 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="84px" height="152px" viewBox="0 0 84 152" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2431.56,809 L 960,809 L 960,791 L 2431.56,791 Z " />
+<path stroke="#21773f" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,800 C 2520,800 2417.86,852.522 2417.86,852.522 C 2417.86,852.522 2430.56,822.996 2430.56,800 C 2430.56,776.566 2417.86,746.478 2417.86,746.478 C 2417.86,746.478 2520,800 2520,800 " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2431.56,1380 L 960,1380 L 960,1340 L 2431.56,1340 Z " />
+<path stroke="#21773f" stroke-width="40" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,1360 C 2520,1360 2417.86,1412.52 2417.86,1412.52 C 2417.86,1412.52 2430.56,1383 2430.56,1360 C 2430.56,1336.57 2417.86,1306.48 2417.86,1306.48 C 2417.86,1306.48 2520,1360 2520,1360 " />
+<path stroke="#21773f" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" stroke-dasharray="39" d="M 2431.56,1920 L 960,1920 " />
+<path stroke="#21773f" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,1920 C 2520,1920 2417.86,1972.52 2417.86,1972.52 C 2417.86,1972.52 2430.56,1943 2430.56,1920 C 2430.56,1896.57 2417.86,1866.48 2417.86,1866.48 C 2417.86,1866.48 2520,1920 2520,1920 " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,2489 L 960,2489 L 960,2471 L 2520,2471 Z " />
+<path stroke="#21773f" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,2480 C 2520,2480 2417.86,2532.52 2417.86,2532.52 C 2417.86,2532.52 2520,2480 2520,2480 C 2520,2480 2417.86,2426.48 2417.86,2426.48 C 2417.86,2426.48 2520,2480 2520,2480 " />
+<path stroke="transparent" fill="#21773f" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,3060 L 960,3060 L 960,3020 L 2520,3020 Z " />
+<path stroke="#21773f" stroke-width="40" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,3040 C 2520,3040 2417.86,3092.52 2417.86,3092.52 C 2417.86,3092.52 2520,3040 2520,3040 C 2520,3040 2417.86,2986.48 2417.86,2986.48 C 2417.86,2986.48 2520,3040 2520,3040 " />
+<path stroke="#21773f" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" stroke-dasharray="39" d="M 2520,3600 L 960,3600 " />
+<path stroke="#21773f" stroke-width="18" fill="transparent" transform="matrix(0.05 0 0 0.05 -45 -34)" d="M 2520,3600 C 2520,3600 2417.86,3652.52 2417.86,3652.52 C 2417.86,3652.52 2520,3600 2520,3600 C 2520,3600 2417.86,3546.48 2417.86,3546.48 C 2417.86,3546.48 2520,3600 2520,3600 " />
+</svg>
