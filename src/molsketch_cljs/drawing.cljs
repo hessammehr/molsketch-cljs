@@ -1537,15 +1537,20 @@
   ;; strokes for picking and join them only after cutting crossing gaps.
   (let [pieces (map (fn [{:keys [bond] :as piece}]
                       (assoc piece :owner (if (= bond preview) :preview (owners bond)))) pieces)
-        at-end (group-by first (for [piece pieces, end (:ends piece)] [[end (:fill piece)] piece]))
-        joined (into #{} (keep (fn [[end members]]
-                                 (let [strokes (map second members)]
-                                   (when (and (= 1 (count (into #{} (map :owner) strokes)))
-                                              (not= :preview (:owner (first strokes)))
-                                              (> (count (into #{} (map :bond) strokes)) 1))
-                                     end)))) at-end)
+        at-end (reduce (fn [index {:keys [bond owner fill ends]}]
+                         (reduce #(update-in %1 [[%2 fill] owner] (fnil conj #{}) bond) index ends))
+                       {} pieces)
+        ;; A wedge on a different layer (or faded during preview) must keep its
+        ;; own paint position. The other bonds can still join within their layer.
+        joined-owners (into #{} (for [[end stacks] at-end, [owner ids] stacks
+                                     :when (and (not= owner :preview) (< 1 (count ids)))]
+                                 [end owner]))
+        joined (into #{} (for [[end stacks] at-end
+                               :when (and (= 1 (count stacks)) (joined-owners [end (ffirst stacks)]))]
+                           end))
         patches (group-by (juxt :owner :fill)
-                          (filter (fn [{:keys [fill ends]}] (some #(joined [% fill]) ends)) pieces))
+                          (filter (fn [{:keys [owner fill ends]}]
+                                    (some #(joined-owners [[% fill] owner]) ends)) pieces))
         removed (reduce (fn [by-id {:keys [bond index]}] (update by-id bond (fnil conj #{}) index))
                         {} (mapcat val patches))
         paths (reduce-kv (fn [by-id [_ fill] parts]

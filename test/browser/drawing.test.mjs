@@ -252,11 +252,39 @@ function paintedBondPolygons(canvas, id) {
 }
 
 function paintedBondOutline(canvas, id) {
-  return paintedBondPolygons(canvas, id).first().evaluate((shape, id) => {
-    if (shape.localName === "polygon") return shape.getAttribute("points");
-    const index = shape.getAttribute("data-stereo-junction").split(" ").indexOf(id);
-    return shape.getAttribute("d").match(/M[^Z]+Z/g)[index].slice(1, -2).replaceAll(" L", " ");
-  }, id);
+  return paintedBondPolygons(canvas, id).first().evaluate(shape =>
+    shape.getAttribute("points") ?? shape.getAttribute("d"));
+}
+
+function includesBondOutline(paint, outline) {
+  return paint.evaluate((shape, outline) => {
+    const corners = outline.split(/\s+/).map(point => point.split(",").map(Number));
+    const mid = [0, 1].map(i => corners.reduce((sum, point) => sum + point[i], 0) / corners.length);
+    return corners.every(([x, y]) =>
+      shape.isPointInFill(new DOMPoint(x * 0.96 + mid[0] * 0.04, y * 0.96 + mid[1] * 0.04)));
+  }, outline);
+}
+
+function bondInkWidth(paint, ends, fraction) {
+  return paint.evaluate((shape, { ends, fraction }) => {
+    if (shape.localName === "line") return Number(shape.getAttribute("stroke-width"));
+    const matrix = shape.getScreenCTM().inverse();
+    const [from, to] = ends.map(end => new DOMPoint(...end).matrixTransform(matrix));
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    const x = from.x + dx * fraction, y = from.y + dy * fraction;
+    const painted = offset => shape.isPointInFill(new DOMPoint(x - dy * offset / length, y + dx * offset / length));
+    const edge = sign => {
+      let inside = 0, outside = 4;
+      for (let i = 0; i < 18; i++) {
+        const sample = (inside + outside) / 2;
+        if (painted(sign * sample)) inside = sample;
+        else outside = sample;
+      }
+      return inside;
+    };
+    return painted(0) ? edge(1) + edge(-1) : 0;
+  }, { ends, fraction });
 }
 
 function svgScreenBox(locator) {
@@ -5813,7 +5841,7 @@ test("contract a filled seven-membered lactone and keep its nearby wedge", async
 });
 
 test("edit a coloured outer ring without shifting the fused tricyclic core", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");
   await click(420, 240);
   await countBonds(6);
@@ -5844,9 +5872,11 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   const face = await outer.getAttribute("points");
   const wedgeId = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
   const wedge = paintedBondPolygons(canvas, wedgeId);
-  // Joins are recomputed at the junction. The wide end and the tip stay put.
-  const wedgeEnds = async () => (await paintedBondOutline(canvas, wedgeId)).split(/\s+/).filter((_, index) => [0, 1, 3].includes(index));
+  // Measure the wedge on its axis, clear of the joint that merges into the ring.
+  const wedgeAxis = await Promise.all([[402, 209], [365, 209]].map(point));
+  const wedgeEnds = () => Promise.all([0.25, 0.75].map(f => bondInkWidth(wedge.first(), wedgeAxis, f)));
   const stationaryWedge = await wedgeEnds();
+  assert.ok(stationaryWedge[0] > 0 && stationaryWedge[1] > stationaryWedge[0]);
   const outerBond = Number(await canvas.locator("[data-bond]").nth(8).getAttribute("data-bond"));
 
   const file = tools.getByLabel("File", { exact: true });
@@ -5886,10 +5916,12 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   assert.deepEqual(await lineGeometry(canvas, core), coreStrokes);
   const expanded = await outer.getAttribute("points");
   assert.notEqual(expanded, face);
-  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
+  const compare = preview.getByRole("button", { name: "Show original structure", exact: true });
+  await compare.click();
   await countBonds(17);
   assert.equal(await outer.getAttribute("points"), face);
-  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
+  assert.equal(await compare.getAttribute("aria-pressed"), "true");
+  await compare.click();
   await countBonds(18);
   await canvas.press("Enter");
   await preview.waitFor({ state: "detached" });
@@ -8421,12 +8453,16 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   await countBonds(6);
   const bondId = index => bonds.nth(index).getAttribute("data-bond");
   const wedgePaint = async () => paintedBondPolygons(canvas, await bondId(2)).first().waitFor();
-  const middle = async index => bonds.nth(index).locator("line").first().evaluate(line => {
-    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
-      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
-    return [p.x, p.y];
-  });
-  const [single, double, wedge] = await Promise.all([0, 1, 2].map(middle));
+  const axis = index => bonds.nth(index).locator("line").first().evaluate(line =>
+    [1, 2].map(i => {
+      const p = new DOMPoint(line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    }));
+  const axes = await Promise.all([0, 1, 2].map(axis));
+  const anchor = await axis(4);
+  const length = ([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const [single, double, wedge] = axes.map(([a, b]) => a.map((v, i) => (v + b[i]) / 2));
   await page.mouse.move(...double);
   await canvas.press("2");
   await bonds.nth(1).locator("line").nth(1).waitFor({ state: "attached" });
@@ -8437,23 +8473,14 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   const original = await read();
   const identity = (await save("smiles")).buffer.toString().trim();
   const thickStrokes = async () => {
+    const current = await axis(4);
+    const scale = length(current) / length(anchor);
     for (const i of [0, 1]) {
       const id = await bondId(i);
-      let width;
-      if (await paintedBondPolygons(canvas, id).count()) {
-        const outline = await paintedBondOutline(canvas, id);
-        const points = outline.split(/\s+/).map(point => point.split(",").map(Number));
-        const edges = points.map(([x, y], index) => {
-          const next = points[(index + 1) % points.length];
-          const dx = next[0] - x, dy = next[1] - y;
-          return { x, y, dx, dy, length: Math.hypot(dx, dy) };
-        }).sort((a, b) => b.length - a.length);
-        const [a, b] = edges;
-        width = Math.abs((b.x - a.x) * a.dy - (b.y - a.y) * a.dx) / a.length;
-      } else {
-        width = Number(await bonds.nth(i).locator("line").first().getAttribute("stroke-width"));
-      }
-      near(width, 2, 0.001);
+      const joined = paintedBondPolygons(canvas, id);
+      const paint = await joined.count() ? joined.first() : bonds.nth(i).locator("line").first();
+      const ends = axes[i].map(point => point.map((v, j) => current[0][j] + scale * (v - anchor[0][j])));
+      near(await bondInkWidth(paint, ends, 0.5), 2, 0.001);
     }
   };
   const edit = async () => {
@@ -24961,6 +24988,71 @@ test("keep two-colour stereobond junctions free of pale seams", async t => {
   }
 });
 
+test("keep plain bond joins solid when a stereo branch is previewed or layered", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async (source, bonds) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(bonds);
+  };
+  const plain = Buffer.from(`<CDXML LineWidth="0.907073974609375" BoldWidth="2"><page id="1">
+    <fragment id="10">
+      <n id="11" p="45 55"/><n id="12" p="57 55"/><n id="13" p="39 44.608"/><n id="14" p="39 65.392"/>
+      <b id="15" B="11" E="12"/><b id="16" B="11" E="13"/><b id="17" B="11" E="14"/>
+    </fragment>
+  </page></CDXML>`);
+  const plainJoin = canvas.locator('path[data-stereo-junction="15 16"]');
+  const ghost = canvas.locator('[data-bond="17"][data-bond-hover-preview]');
+  async function branchPoint(fraction) {
+    return canvas.locator("[data-canvas-layer]").evaluate((layer, f) => {
+      const point = new DOMPoint(45 - 6 * f, 55 + 10.392 * f).matrixTransform(layer.getScreenCTM());
+      return [point.x, point.y];
+    }, fraction);
+  }
+  for (const [instrument, name] of [["Wedge bond", "solid"], ["Hashed wedge", "hashed"]]) {
+    await open({ name: `preview-${name}.cdxml`, mimeType: "application/xml", buffer: plain }, 3);
+    if (name === "hashed") await tools.getByLabel("Bond options", { exact: true }).click();
+    await tool(instrument);
+    const directions = [];
+    for (const fraction of [0.38, 0.65]) {
+      await page.mouse.move(...await branchPoint(fraction));
+      await ghost.waitFor();
+      assert.equal(await ghost.locator("polygon").count() > 1, name === "hashed");
+      assert.equal(await plainJoin.count(), 1, `${name} brush at ${fraction}`);
+      directions.push(await ghost.locator("polygon").first().getAttribute("points"));
+    }
+    assert.notEqual(directions[0], directions[1], `${name} preview follows the pointed end`);
+  }
+
+  const filename = "layered-stereobond-joins";
+  await open({
+    name: filename + ".cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL(`../fixtures/transfer/${filename}.cdxml`, import.meta.url)),
+  }, 12);
+  await tool("Select");
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const exported = await saveChainFixture(page, tools, filename, format);
+    await open(exported, 12);
+    for (const start of [15, 35, 55, 75]) {
+      assert.equal(await canvas.locator(`path[data-stereo-junction="${start} ${start + 1}"]`).count(), 1);
+    }
+    if (format === "svg") {
+      const xml = new DOMParser().parseFromString(exported.buffer.toString(), "image/svg+xml");
+      const paintOrder = [...xml.getElementsByTagName("*")]
+        .map(el => el.getAttribute("data-bond") ?? el.getAttribute("data-shape"));
+      for (const [i, start] of [15, 35, 55, 75].entries()) {
+        const wedge = paintOrder.indexOf(String(start + 2));
+        const frame = paintOrder.indexOf(String(91 + i));
+        const plain = paintOrder.indexOf(String(start));
+        assert.ok(wedge >= 0 && wedge < frame && frame < plain, `paint order of bond ${start}`);
+      }
+    }
+  }
+  await screenshot(page, "layered-stereobond-joins.png");
+});
+
 test("choose a clear chair projection beside artwork in a drawn reaction", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, drag, point, countBonds } = context;
@@ -31846,14 +31938,16 @@ test("aim a wedge at either end of an existing bond before painting", async t =>
   await screenshot(page, "pointed-wedge-preview.png");
   await page.mouse.click(...axis[1]);
   await preview.waitFor({ state: "detached" });
-  assert.equal(await outline(), second);
+  const joint = canvas.locator(`path[data-stereo-junction~="${bondId}"]`);
+  const committed = await joint.getAttribute("d");
+  assert.ok(await includesBondOutline(joint, second), "the joined outline keeps the ink of the previewed wedge");
   await tool("Select");
   await canvas.press("Control+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.equal(await wedge.count(), 0);
   await canvas.press("Control+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
-  assert.equal(await outline(), second);
+  assert.equal(await joint.getAttribute("d"), committed);
 
   await tools.getByLabel("Bond options", { exact: true }).click();
   await tool("Hollow wedge");
@@ -32988,13 +33082,15 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
   await page.mouse.down();
   await page.mouse.move(...end, { steps: 1 });
   await wedge(ids[1]).waitFor();
-  assert.equal(await outline(ids[0]), firstAim, "drag starts with the wedge that was previewed");
+  assert.ok(await includesBondOutline(wedge(ids[0]).first(), firstAim), "drag starts with the wedge that was previewed");
+  const secondAxis = await Promise.all([[620, 252], [620, 288]].map(point));
+  const [upper, lower] = await Promise.all([0.25, 0.75].map(f => bondInkWidth(wedge(ids[1]).first(), secondAxis, f)));
+  assert.ok(upper > 0 && upper < lower, "the second wedge is narrow at the nearest, upper end");
   const vertexY = async index => {
     const vertex = (await outline(ids[1])).split(/\s+/).at(index).split(",").map(Number);
     return wedge(ids[1]).first().evaluate((shape, vertex) =>
       new DOMPoint(...vertex).matrixTransform(shape.getScreenCTM()).y, vertex);
   };
-  assert.ok(await vertexY(-2) < end[1], "the second wedge is narrow at the nearest, upper end");
   const placed = await Promise.all(ids.map(outline));
 
   await page.keyboard.press("h");

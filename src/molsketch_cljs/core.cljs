@@ -5043,7 +5043,8 @@
                                                (.preventDefault %) (.stopPropagation %)
                                                (finish! (= "Enter" (.-key %))))}
      [:div.inline-text-tools.linker-preview-tools
-      {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
+      {:style style :on-mouse-down focus-pressed-button!
+       :on-click #(focus-inline-button! app-state :structure-preview %)}
       [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label title}
        (when insertion
          (for [element arrange/insertion-elements]
