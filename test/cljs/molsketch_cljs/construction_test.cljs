@@ -580,6 +580,36 @@
     (is (= [points (mapv (fn [[x y]] [x (- y)]) points)]
            (sort-by #(second (% 1)) (map build [{:flip? false} {:flip? true}]))))))
 
+(deftest fitted-chains-prefer-equally-spaced-straight-alkyne-attachments
+  (let [axis (v/rotate-degrees [1 0] 31)
+        pos #(v/translate [20 18] (v/scale axis %))
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos (pos 0)} 2 {:pos (pos 52)} 3 {:pos (pos -14)} 4 {:pos (pos 66)}})
+                 (m/connect 1 3 {:order 3})
+                 (m/connect 2 4 {:order 3}))
+        one-end (m/edit-bond base (construction/edge-id base 2 4) {:order 1})
+        build (fn [document options]
+                (let [{:keys [document atoms]} (construction/chain document (merge {:atom 1 :join 2 :bonds 4} options))]
+                  (mapv #(get-in document [:nodes % :pos]) atoms)))
+        direction (fn [a b] (v/normalize (v/displacement a b) 1))]
+    (doseq [[document joined-ends] [[base 2] [one-end 1]]
+            phase [false true]
+            :let [[start second-point _ penultimate end :as points] (build document {:flip? phase})
+                  lengths (map #(apply v/distance %) (partition 2 1 points))]]
+      (is (every? #(< (abs (- (first lengths) %)) 1e-8) lengths))
+      (is (= [(pos 0) (pos 52)] [start end]))
+      (is (near? axis (direction start second-point)))
+      (when (= 2 joined-ends) (is (near? axis (direction penultimate end)))))
+    (let [[start elbow & _] (build base {:free-angle? true})
+          [start-short elbow-short] (build base {:bonds 2})]
+      (is (not (near? axis (direction start elbow))))
+      (is (not (near? axis (direction start-short elbow-short)))))
+    (let [[_ _ middle] (build base {:flip? false})
+          [_ _ opposite] (build base {:flip? true})
+          crowded (assoc-in base [:nodes 9 :pos] middle)]
+      (is (not (near? middle opposite)))
+      (is (near? opposite ((build crowded {}) 2))))))
+
 (deftest fitted-chains-avoid-crossings-and-coincident-atoms
   (let [base (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [50 0]}})
         options {:atom 1 :join 2 :bonds 4}

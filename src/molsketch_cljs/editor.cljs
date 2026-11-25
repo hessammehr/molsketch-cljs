@@ -3163,6 +3163,7 @@
         layout (if (:alt modifiers) aimed parameters)]
     (cond-> (assoc layout :at start :atom atom :join join
                           :alternate? (:shift modifiers) :auto-flip? (not (:alt modifiers))
+                          :free-angle? (:alt modifiers)
                           :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers))
       join (assoc :flip? nil))))
 

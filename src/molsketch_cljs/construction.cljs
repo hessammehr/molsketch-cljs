@@ -748,13 +748,59 @@
                       (m/sprout-positions document atom 1))))
     0))
 
-(defn- preferred-join-flip? [document start atom join bonds]
-  (let [end (get-in document [:nodes join :pos])
-        error (fn [flip?]
-                (let [points (fit-chain (chain-points start bonds 1 0 flip?) end)]
-                  (+ (chain-attachment-error document atom (points 1))
-                     (chain-attachment-error document join (points (dec bonds))))))]
-    (< (error true) (- (error false) 1e-9))))
+(defn- linear-chain-direction [document atom]
+  (let [[bond & others] (m/incident-bonds document atom)]
+    (when (and (empty? others) (not (:query-order bond))
+               (m/linear-continuation? (:order bond) 1))
+      (let [peer (first (disj (:nodes bond) atom))
+            position #(get-in document [:nodes % :pos])
+            direction (v/displacement (position peer) (position atom))]
+        (when (> (v/len direction) 1e-8) (v/normalize direction 1))))))
+
+(defn- fitted-bond-length [span fixed zigzag-span nominal-length]
+  ;; The two fixed directions consume fixed * length of the full span.
+  ;; The remaining zigzag must span zigzag-span * length.
+  (let [a (- (v/inner-product fixed fixed) (* zigzag-span zigzag-span))
+        b (- (v/inner-product span fixed))
+        c (v/inner-product span span)
+        discriminant (- (* b b) (* a c))
+        roots (cond
+                (< (abs a) 1e-9) (when (> (abs b) 1e-9) [(/ (- c) (* 2 b))])
+                (>= discriminant 0) (let [root (js/Math.sqrt discriminant)]
+                                     [(/ (- root b) a) (/ (- (+ b root)) a)]))]
+    ;; Fall back to the ordinary fit if the only straight route needs
+    ;; severely distorted bond lengths.
+    (->> roots
+         (filter #(and (pos? %) (<= (* 0.5 nominal-length) % (* 1.5 nominal-length))))
+         (sort-by #(abs (- % nominal-length)))
+         first)))
+
+(defn- visible-zigzag-turn? [[before corner after]]
+  (let [enter (v/displacement before corner)
+        exit (v/displacement corner after)
+        turn (abs (v/signed-angle (- (v/angle enter) (v/angle exit))))]
+    (<= 10 turn 105)))
+
+(defn- linear-chain-paths [document start end {:keys [atom join bonds]} phases]
+  (let [start-direction (linear-chain-direction document atom)
+        end-direction (linear-chain-direction document join)
+        middle (- bonds (count (keep identity [start-direction end-direction])))]
+    (when (and (< middle bonds) (pos? middle))
+      (let [unit-path #(chain-points [0 0] middle 1 0 %)
+            fixed (v/displacement (or end-direction [0 0]) (or start-direction [0 0]))
+            span (v/displacement start end)
+            nominal (/ (v/len span) (v/len (peek (chain-points [0 0] bonds 1 0 false))))]
+        (when-let [length (fitted-bond-length span fixed (v/len (peek (unit-path false))) nominal)]
+          (let [inner-start (if start-direction (v/translate start (v/scale start-direction length)) start)
+                inner-end (if end-direction (v/translate end (v/scale end-direction length)) end)]
+            (seq (keep (fn [phase]
+                         (let [zigzag (fit-chain (mapv #(v/translate inner-start %) (unit-path phase)) inner-end)
+                               points (cond-> (if start-direction (into [start] zigzag) zigzag)
+                                        end-direction (conj end))]
+                           (when (and (or (not start-direction) (visible-zigzag-turn? (take 3 points)))
+                                      (or (not end-direction) (visible-zigzag-turn? (take-last 3 points))))
+                             points)))
+                       phases))))))))
 
 (defn- add-chain-path [document atom join points]
   (let [[document first-id] (if atom [document atom] (m/add-atom document (first points)))
@@ -813,11 +859,17 @@
       (throw (ex-info error {:chain-collision obstacles})))
     result))
 
-(defn- fitted-chain [document start {:keys [atom join bonds flip?] :as options} preview]
+(defn- fitted-chain [document start {:keys [atom join bonds flip? free-angle?] :as options} preview]
   (let [end (get-in document [:nodes join :pos])
-        phase (if (some? flip?) flip? (preferred-join-flip? document start atom join bonds))
-        phases (cond-> [phase] (and (> bonds 1) (nil? flip?)) (conj (not phase)))]
-    (choose-chain document options (map #(fit-chain (chain-points start bonds 1 0 %) end) phases) preview)))
+        phases (if (and (> bonds 1) (nil? flip?)) [false true] [(boolean flip?)])
+        paths (or (when-not free-angle? (linear-chain-paths document start end options phases))
+                  (map #(fit-chain (chain-points start bonds 1 0 %) end) phases))
+        [first-path alternate] paths
+        error (fn [points] (+ (chain-attachment-error document atom (points 1))
+                             (chain-attachment-error document join (points (dec bonds)))))
+        paths (if (and alternate (< (error alternate) (- (error first-path) 1e-9)))
+                [alternate first-path] paths)]
+    (choose-chain document options paths preview)))
 
 (defn- open-chain [document start {:keys [atom bonds angle flip? auto-flip? allow-crossings? allow-overlap?] :as options} preview]
   (let [phase (if (some? flip?) flip? (preferred-flip? document atom angle))

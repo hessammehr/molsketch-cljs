@@ -364,7 +364,7 @@
    "fuse-rings" [:from :to :id :fit]
    "copy-branch" [:bond :root :atom :angle :id]
    "move-branch" [:bond :root :atom :angle :id]
-   "chain" [:id :at :atom :bonds :angle :flip :join :allow-crossings :allow-overlap]
+   "chain" [:id :at :atom :bonds :angle :flip :join :allow-crossings :allow-overlap :free-angle]
    "bridge" [:ends :length :elements :side :allow-overlap :atoms :bonds]
    "ring" [:at :atom :bond :attach-to :size :angle :side :alternating :allow-crossings :allow-overlap :atoms :bonds :attachment]
    "fill-ring" [:at :color]
@@ -500,10 +500,11 @@
                      (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)))
       "chain" (let [_ (require! (not= (contains? command :at) (contains? command :atom)) "Supply a chain start point or atom, exclusively")
                     _ (when (contains? command :flip) (require! (boolean? (:flip command)) "flip must be true or false"))
-                    _ (doseq [key [:allow-crossings :allow-overlap] :when (contains? command key)]
+                    _ (doseq [key [:allow-crossings :allow-overlap :free-angle] :when (contains? command key)]
                         (require! (boolean? (get command key)) (str (name key) " must be true or false")))
                     options (cond-> {:bonds (:bonds command) :angle (finite-number (:angle command 0) "Angle") :flip? (:flip command)
-                                     :allow-crossings? (:allow-crossings command) :allow-overlap? (:allow-overlap command)}
+                                     :allow-crossings? (:allow-crossings command) :allow-overlap? (:allow-overlap command)
+                                     :free-angle? (:free-angle command)}
                               (contains? command :at) (assoc :at (point (:at command)))
                               (contains? command :atom) (assoc :atom (reference context :nodes (:atom command)))
                               (contains? command :join) (assoc :join (reference context :nodes (:join command))))

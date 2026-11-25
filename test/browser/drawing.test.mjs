@@ -30252,6 +30252,96 @@ test("draw bonds and chains past a covered oxygen without joining it", async t =
   }
 });
 
+test("join alkyne fragments with a fitted chain that keeps both ends straight", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const start = [365, 300], end = [485, 300];
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Triple/ }).click();
+  await drag([329, 300], start);
+  await drag([521, 300], end);
+  await countBonds(2);
+  const original = await lineGeometry(canvas);
+  await tool("Chain");
+  const target = canvas.locator("[data-connect-to]");
+  const begin = async () => {
+    await page.mouse.move(...await point(start));
+    await page.mouse.down();
+    await page.mouse.move(...await point(end), { steps: 8 });
+    await target.waitFor();
+    await countBonds(6);
+  };
+  const straight = (expected = true) => page.waitForFunction(expected => {
+    const bonds = [...document.querySelectorAll("svg.canvas [data-bond]")].slice(2);
+    if (bonds.length !== 4) return false;
+    return [bonds[0], bonds.at(-1)].every(bond => {
+      const line = bond.querySelector("line");
+      if (!line) return false;
+      const slope = Math.abs((line.y2.baseVal.value - line.y1.baseVal.value)
+        / (line.x2.baseVal.value - line.x1.baseVal.value));
+      return expected ? slope < 1e-6 : slope > 0.4;
+    });
+  }, expected);
+  await begin();
+  await straight();
+  await page.keyboard.down("Alt");
+  await straight(false);
+  await target.waitFor();
+  await page.keyboard.up("Alt");
+  await straight();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+  const [, left, right] = [...snapshot.nodes].sort((a, b) => a.pos[0] - b.pos[0]);
+  await panel.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "chain", atom: left.id, join: right.id, bonds: 4, "free-angle": true }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands", exact: true }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const preview = JSON.parse(await panel.getByLabel("Preview snapshot").inputValue());
+  const joined = preview.bonds.find(bond => bond.order === 1 && bond.ends.includes(left.id));
+  const adjacent = preview.nodes.find(node => node.id !== left.id && joined.ends.includes(node.id));
+  assert.ok(Math.abs(adjacent.pos[1] - left.pos[1]) > 5);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await begin();
+  await page.mouse.up();
+  await target.waitFor({ state: "detached" });
+  await tool("Select");
+  await click(860, 440);
+  await canvas.locator(".transform-grip").first().waitFor({ state: "detached" });
+  const fitted = await lineGeometry(canvas);
+  await screenshot(page, "fitted-alkyne-linker.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+
+  const save = format => saveChainFixture(page, tools, "fitted-alkyne-linker", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "C#CCCCC#C");
+  const file = tools.getByLabel("File", { exact: true });
+  const native = { name: "chemdraw-fitted-alkyne-linker.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/fitted-alkyne-linker.cdx", import.meta.url)) };
+  for (const saved of [await save("svg"), await save("cdx"), await save("cdxml"), native]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await straight();
+    assert.equal(await identity(), "C#CCCCC#C");
+  }
+});
+
 test("aim a fitted alkyl chain into the open angle at an oxygen", async t => {
   const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
   await tool("Bond");
