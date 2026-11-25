@@ -51407,6 +51407,101 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), second);
 });
 
+test("stop a held keyboard move at the last clear reaction position", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, countBonds } = session;
+  const { caption, shafts } = await drawCaptionedRoute(session);
+  await tool("Ring");
+  await click(560, 406);
+  await countBonds(23);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([514, 224], [606, 248]);
+  await tool("Select");
+  await page.waitForFunction(() => Math.abs(document.querySelector("svg.canvas [data-shape]")
+    ?.getBoundingClientRect().width - 92) < 1);
+  const geometry = () => paintedRingBoxes(canvas, [[0, 6], [6, 12], [12, 17], [17, 23]]);
+  const arrows = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const original = await geometry();
+  const originalArrows = await arrows();
+  const save = (format, name = "reaction-keyboard-clearance") => saveChainFixture(page, tools, name, format);
+  const before = await save("cdx", "before-reaction-keyboard-clearance");
+  const identity = (await save("smiles")).buffer;
+  await click(560, 300);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const status = page.getByRole("status");
+  const artwork = canvas.locator("[data-layout-artwork-overlap]");
+  const molecule = canvas.locator("[data-layout-molecule-overlap]");
+  const collision = status.getByText("The move would overlap another molecule", { exact: true });
+  const crossing = status.getByText("The move would put a molecule under foreground artwork", { exact: true });
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("ArrowUp");
+  await crossing.waitFor();
+  await artwork.waitFor({ state: "attached" });
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual(await arrows(), originalArrows);
+  await screenshot(page, "keyboard-move-blocked-by-frame.png");
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.up("Shift");
+  await artwork.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  async function nudgeToObstruction() {
+    await page.keyboard.down("Shift");
+    await page.keyboard.down("ArrowDown");
+    await status.getByText("Moving selection · Esc cancels", { exact: true }).waitFor();
+    const clear = await geometry();
+    near(clear[1][1] - original[1][1], 10, 0.001);
+    for (const i of [0, 2, 3]) assert.deepEqual(clear[i], original[i]);
+    const clearArrows = await arrows();
+    for (let i = 0; i < 2; i++) assert.notEqual(clearArrows[i], originalArrows[i]);
+    await page.keyboard.down("ArrowDown");
+    await collision.waitFor();
+    await molecule.waitFor({ state: "attached" });
+    await page.keyboard.down("ArrowDown");
+    await collision.waitFor();
+    assert.deepEqual(await geometry(), clear);
+    assert.deepEqual(await arrows(), clearArrows);
+    return { clear, clearArrows };
+  }
+
+  await nudgeToObstruction();
+  await screenshot(page, "keyboard-move-last-clear-position.png");
+  await canvas.press("Escape");
+  await molecule.waitFor({ state: "detached" });
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  const { clear, clearArrows } = await nudgeToObstruction();
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("Shift");
+  await molecule.waitFor({ state: "detached" });
+  await collision.waitFor();
+  assert.deepEqual(await geometry(), clear);
+  assert.deepEqual(await arrows(), clearArrows);
+  const after = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(23);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+  await screenshot(page, "keyboard-move-refitted-reaction.png");
+});
+
 test("drag a shared reaction intermediate clear of molecules and foreground artwork", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, drag, point, countBonds } = session;

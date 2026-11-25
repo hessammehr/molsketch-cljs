@@ -478,13 +478,21 @@
     (:symbol-selection state) (assoc :symbol-selection (:symbol-selection state))))
 
 (defn finish-nudge [state]
-  (let [{:keys [preview mark]} (:nudge state)]
+  (let [{:keys [preview mark obstruction]} (:nudge state)]
     (if preview
-      (cond-> (assoc (commit state preview) :message (cond (:bracket mark) "Bracket annotation moved"
-                                                          mark "Atom symbol moved"
-                                                          :else "Selection moved"))
+      (cond-> (assoc (commit state preview) :message (or obstruction (cond (:bracket mark) "Bracket annotation moved"
+                                                                          mark "Atom symbol moved"
+                                                                          :else "Selection moved")))
         mark (assoc :symbol-selection mark))
       (dissoc state :nudge))))
+
+(defn- block-nudge [state key error layout]
+  (let [message (.-message error)]
+    (-> state
+        (update :nudge assoc :key key :obstruction message :obstacles (:obstacles (ex-data error))
+                :placement (when (:overlap-error layout)
+                             (select-keys layout [:document :molecule-overlap :artwork-overlap])))
+        (assoc :message message))))
 
 (defn nudge [state key delta repeat?]
   (let [continuing? (and repeat? (= key (get-in state [:nudge :key])))]
@@ -495,20 +503,20 @@
             mark (when (empty? selection) (annotations/resolve-mark base (:symbol-selection state)))
             offset (v/translate (get-in state [:nudge :offset] [0 0]) delta)]
         (try
-          (if-let [preview (cond mark (annotations/move-mark base mark offset)
-                                 (seq selection) (arrange/translate base selection offset))]
-            (assoc state :nudge {:key key :offset offset :preview preview :mark mark}
-                   :message (cond (:bracket mark) "Moving bracket annotation · Esc cancels"
-                                  mark "Moving atom symbol · Esc cancels"
-                                  :else "Moving selection · Esc cancels"))
-            state)
+          (let [{preview :document :as layout}
+                (cond mark {:document (annotations/move-mark base mark offset)}
+                      (seq selection) (arrange/translation-placement base (arrange/translation base selection offset) nil))]
+            (if-let [error (arrange/layout-error layout)]
+              (block-nudge state key error layout)
+              (cond-> state preview
+                (assoc :nudge {:key key :offset offset :preview preview :mark mark}
+                       :message (cond (:bracket mark) "Moving bracket annotation · Esc cancels"
+                                      mark "Moving atom symbol · Esc cancels"
+                                      :else "Moving selection · Esc cancels")))))
           (catch :default error
-            (let [{:keys [feature obstacles]} (ex-data error)]
-              (if (= :mechanism-clearance feature)
-                (-> state
-                    (update :nudge assoc :key key :obstacles obstacles)
-                    (assoc :message (.-message error)))
-                (throw error))))))
+            (if (= :mechanism-clearance (:feature (ex-data error)))
+              (block-nudge state key error nil)
+              (throw error)))))
       state)))
 
 (defn reaction-selection [document selection hover]
