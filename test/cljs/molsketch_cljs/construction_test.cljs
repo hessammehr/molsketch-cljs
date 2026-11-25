@@ -712,6 +712,22 @@
     (is (= 1 (m/hydrogens joined 3)))
     (is (= "#3b7e88" (:color (drawing/style joined (get-in joined [:nodes 3])))))))
 
+(deftest removing-bond-valence-refreshes-imported-formulas
+  (let [carbonyl (m/connect (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [35 20] :elem :O}})
+                            1 2 {:order 2})
+        imported (-> carbonyl chemdraw/write-binary cdx/read chemdraw/read)
+        alcohol (construction/change-bond imported 3 {:order 1})
+        explicit (assoc-in alcohol [:nodes 2 :hydrogen-count] 1)
+        assert-water (fn [document]
+                       (is (= "OH2" (apply str (map :text (drawing/atom-runs document 2)))))
+                       (is (= 2 (m/hydrogens document 2))))]
+    (is (= "OH" (apply str (map :text (drawing/atom-runs alcohol 2)))))
+    (assert-water (construction/delete-items alcohol #{[:nodes 1]}))
+    (let [erased (construction/delete-items explicit #{[:bonds 3]} {:prune-carbons? true})]
+      (assert-water erased)
+      (is (= 2 (get-in erased [:nodes 2 :hydrogen-count])))
+      (is (= #{2} (set (keys (:nodes erased))))))))
+
 (deftest a-native-join-writes-one-connection-table
   (async done
     (let [moving (construction/ring m/blank {:at [96 84] :size 5 :angle 180})

@@ -1147,7 +1147,7 @@
                               (assoc :shape (choice (:shape command) repeat-units/shapes "bracket shape"))
                               (contains? command :connectivity)
                               (assoc :connectivity (choice (:connectivity command) repeat-units/connectivities "repeat connectivity"))))
-      "delete" (let [document (m/delete-selection document (targets context command))]
+      "delete" (let [document (construction/delete-items document (targets context command))]
                  (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
       "insert" (let [text (:text command)]
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")

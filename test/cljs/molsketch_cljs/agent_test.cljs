@@ -1600,10 +1600,31 @@
                      (is (= [13 (first atom-ids)] (m/ends (get-in document (ids "link")))))
                      (is (every? (fn [[a b]] (< (v/distance (pos authored a) (pos document b)) 0.0001))
                                  (map vector attachment-atoms atom-ids)))
-                     (is (= (apply dissoc (:nodes authored) attachment-atoms)
-                            (apply dissoc (:nodes document) atom-ids))))
+                     ;; Deleting the attachment regenerates the host label before reattaching it.
+                     (is (= (apply dissoc (:nodes authored) 13 attachment-atoms)
+                            (apply dissoc (:nodes document) 13 atom-ids)))
+                     (is (= (pos authored 13) (pos document 13)))
+                     (let [before (drawing/label-layout authored 13)
+                           after (drawing/label-layout document 13)]
+                       (is (= (mapv :text (:runs before)) (mapv :text (:runs after))))
+                       (is (every? #(< % 0.012) (map v/distance (:box before) (:box after))))))
                    (js/Promise.all (into-array (map chemistry/write-smiles [document binary xml])))))
           (.then (fn [identities] (is (= [expected expected expected] (vec identities))) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest deleting-one-arrow-anchor-refits-the-other-to-its-enlarged-label
+  (async done
+    (let [original (cdxml/read (fs/readFileSync "test/fixtures/transfer/joined-mechanism-oxygen.cdxml" "utf8"))
+          before (get-in original [:objects 8])
+          request (plan original #{} [{:op "delete" :items [[:nodes 2] [:nodes 5]]}])]
+      (-> (agent/apply-plan original #{} request)
+          (.then (fn [{:keys [document]}]
+                   (let [arrow (get-in document [:objects 8])]
+                     (is (= (:from before) (:from arrow)))
+                     (is (> (- (first (:to before)) (first (:to arrow))) 3))
+                     (is (= {:to {:item [:nodes 7]}} (:anchors arrow)))
+                     (is (= 2 (m/hydrogens document 7))))
+                   (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest assembling-amino-sugar-chairs-keeps-all-stereocentres

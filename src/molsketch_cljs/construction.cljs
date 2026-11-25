@@ -225,6 +225,20 @@
       (m/edit-atom document id (atoms/update-node node {:hydrogen-count (- hydrogen-count increase)}))
       document)))
 
+(defn delete-items
+  "Remove drawing items and refresh the hydrogen labels at surviving bond ends."
+  [document items & [{:keys [prune-carbons?]}]]
+  (let [remove-items (if prune-carbons? m/erase-selection m/delete-selection)
+        removed (remove-items document items)
+        endpoints (into #{} (comp (remove (comp (:bonds removed) key))
+                                  (mapcat (comp :nodes val)) (filter (:nodes removed)))
+                        (:bonds document))
+        restored (reduce (fn [after atom]
+                           (restore-hydrogens document after atom
+                                              (- (m/bond-order removed atom) (m/bond-order document atom))))
+                         removed endpoints)]
+    (drawing/reflow-imported-labels document restored endpoints)))
+
 (defn clear-planar-carbon-stereo [before document endpoints]
   (let [already-multiple (into #{} (comp (filter #(> (:order % 1) 1)) (mapcat :nodes)) (vals (:bonds before)))
         centers (into #{} (filter (fn [id]
@@ -333,6 +347,8 @@
                                 (neg? delta) (restore-hydrogens document doc atom delta)
                                 :else doc))
                             changed valences)
+        adjusted (drawing/reflow-imported-labels document adjusted
+                                               (keep (fn [[id {:keys [delta]}]] (when-not (zero? delta) id)) valences))
         planar (into #{} (mapcat (fn [id]
                                    (when (and (= 1 (get-in document [:bonds id :order] 1))
                                               (> (get-in changed [:bonds id :order] 1) 1))

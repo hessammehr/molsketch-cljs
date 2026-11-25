@@ -2231,9 +2231,9 @@
     (if (= targets erased) state
       (let [{items true marks false} (group-by vector? targets)
             preview (cond-> base
-                      (seq items) (m/erase-selection (set items))
-                      (seq marks) (-> (annotations/remove-marks marks) (->> (reflow-annotations base))))
-            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
+                      (seq items) (construction/delete-items (set items) {:prune-carbons? true})
+                      (seq marks) (annotations/remove-marks marks))
+            {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base (reflow-annotations base preview))]
         (update state :gesture assoc :erased targets :preview document :reaction-arrow-obstacles (:arrow-artwork reflow)
                 :reaction-spacing-message (reaction-spacing-message reflow))))))
 
@@ -4398,7 +4398,7 @@
   ([state items]
    (if (and (seq items) (nil? (:gesture state)))
      (let [doc (document state)]
-       (-> state (commit (m/erase-selection doc (m/expand-selection doc items)))
+       (-> state (commit (construction/delete-items doc (m/expand-selection doc items) {:prune-carbons? true}))
            (assoc :selection #{} :hover nil)))
      state)))
 

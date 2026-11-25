@@ -666,14 +666,21 @@
                     [end anchor]))))
         previous))
 
+(defn- retained-arrow-pose [original arrow]
+  (let [anchors (:anchors arrow)]
+    (when (and (seq anchors)
+               (= anchors (select-keys (:anchors original) (keys anchors)))
+               (= arrow (m/with-arrow-anchors original anchors)))
+      arrow)))
+
 (defn reflow-edited-ink [before after & [{:keys [require-mark-clearance? require-bond-clearance?]}]]
   (if (every? #(identical? (before %) (after %)) [:nodes :bonds :style])
     after
     (reduce-kv
-     (fn [result id {:keys [anchors from to] :as arrow}]
-       (if (and (seq anchors) (= arrow (get-in after [:objects id])))
+     (fn [result id original]
+       (if-let [{:keys [from to] :as arrow} (retained-arrow-pose original (get-in after [:objects id]))]
          (let [style (drawing/style after arrow)
-               previous (appearance-contacts before arrow)
+               previous (appearance-contacts before original)
                current (appearance-contacts after arrow)
                moved-marks (when require-mark-clearance? (moved-mark-contacts previous current))
                _ (when (and (seq moved-marks)

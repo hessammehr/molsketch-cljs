@@ -39349,6 +39349,92 @@ test("erase a sweep of bonds and annotations with one undo", async t => {
   assert.equal(await canvas.getByText("CH4", { exact: true }).count(), 0);
 });
 
+test("erase the last bond of an imported hydroxyl and preview the enlarged label and arrow", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const fixture = resolve(import.meta.dirname, "../fixtures/transfer/joined-mechanism-oxygen.cdxml");
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const labels = canvas.locator("[data-canvas-layer] text");
+  const hydroxyl = labels.filter({ hasText: /^(OH|HO)$/ });
+  const water = labels.filter({ hasText: /^(H2O|OH2)$/ });
+  const save = (format, name = "erased-imported-hydroxyl") => saveChainFixture(page, tools, name, format);
+  const open = async (input, name) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  };
+  const grip = () => canvas.locator('[data-bond="6"] line').first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const checkHead = async () => {
+    const right = await shaft.evaluate(line => line.parentElement.querySelector('path:not([fill="none"])')
+      .getBoundingClientRect().right);
+    const ink = await water.evaluate(text => {
+      const { x, y } = text.getExtentOfChar(0);
+      return new DOMPoint(x, y).matrixTransform(text.getScreenCTM()).x;
+    });
+    assert.ok(right < ink, `arrow tip ${right} clears the new H2O label at ${ink}`);
+  };
+
+  await open(fixture, "joined-mechanism-oxygen.cdxml");
+  await countBonds(2);
+  await hydroxyl.waitFor();
+  const before = await shaft.getAttribute("d");
+  const original = await lineGeometry(canvas);
+  const source = await save("cdx", "before-erased-imported-hydroxyl");
+  const erase = async () => {
+    await tool("Eraser");
+    await page.mouse.move(...await grip());
+    await page.mouse.down();
+    await countBonds(1);
+    await water.waitFor();
+    await screenshot(page, "erase-imported-hydroxyl-preview.png");
+    await checkHead();
+  };
+  await erase();
+  const preview = await shaft.getAttribute("d");
+  assert.notEqual(preview, before);
+  assert.deepEqual(await lineGeometry(canvas), original.slice(0, 1));
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(2);
+  await hydroxyl.waitFor();
+  assert.equal(await shaft.getAttribute("d"), before);
+
+  await erase();
+  assert.equal(await shaft.getAttribute("d"), preview);
+  await page.mouse.up();
+  assert.equal(await shaft.getAttribute("d"), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx", "undone-erased-hydroxyl")).buffer, source.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await water.waitFor();
+  assert.equal(await shaft.getAttribute("d"), preview);
+
+  const after = await save("cdx");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = format === "cdx" ? after : await save(format);
+    await open(saved, saved.name);
+    await countBonds(1);
+    await water.waitFor();
+    await checkHead();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC.O");
+  }
+
+  await open(fixture, "joined-mechanism-oxygen.cdxml");
+  await tool("Select");
+  await page.mouse.click(...await grip());
+  await canvas.press("Backspace");
+  await countBonds(1);
+  await water.waitFor();
+  assert.equal(await shaft.getAttribute("d"), preview);
+  assert.deepEqual((await save("cdx", "keyboard-erased-hydroxyl")).buffer, after.buffer);
+});
+
 test("erase a fast stroke without picking nearby bonds or arrow ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");
