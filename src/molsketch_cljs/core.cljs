@@ -4014,7 +4014,7 @@
                                                 (.stopPropagation event)
                                                 (finish! (= "Enter" (.-key event)))))}
      [:div.inline-text-tools.branch-tools
-      {:style style :on-click #(focus-inline-button! app-state :branch-edit %)}
+      {:style style :on-mouse-down focus-pressed-button!}
       [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label label}
        (when switch?
          [:button {:type "button" :aria-label "Switch end"

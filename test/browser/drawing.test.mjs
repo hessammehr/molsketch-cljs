@@ -6473,7 +6473,9 @@ test("reflect a branch across a wedge without changing either stereocentre or th
   await controls.waitFor({ state: "detached" });
   assert.deepEqual(await ink(), start);
   await begin();
-  await controls.getByRole("button", { name: "Switch end", exact: true }).click();
+  const switchEnd = controls.getByRole("button", { name: "Switch end", exact: true });
+  await switchEnd.click();
+  assert.equal(await switchEnd.evaluate(button => button === button.ownerDocument.activeElement), true);
   await controls.getByRole("button", { name: "Apply", exact: true }).click();
   await controls.waitFor({ state: "detached" });
   assert.deepEqual(await ink(), reversed);
