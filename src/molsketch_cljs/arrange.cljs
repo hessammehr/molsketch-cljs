@@ -1521,7 +1521,7 @@
 (defn spacing-available? [document selection]
   (boolean (next (:parts (spacing-parts document selection)))))
 
-(defn distribution [document selection axis gap & [anchor]]
+(defn distribution [document selection axis gap & [anchor {:keys [allow-overlap?]}]]
   (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))
     (throw (ex-info "Enter a nonnegative gap in points" {})))
   (when-not (or (nil? anchor) (spacing-anchors anchor))
@@ -1551,11 +1551,19 @@
         moved (translate-parts document placements)
         selected (into #{} (mapcat first) parts)
         result (reaction-geometry/reflow-participants document moved selected)
-        boxes (mapv #(arrangement-bounds (:document result) (first %) document) parts)
+        arranged (:document result)
+        boxes (mapv #(arrangement-bounds arranged (first %) document) parts)
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
-    (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)))
+    (let [result (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)]
+      (try
+        (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document arranged))
+        result
+        (catch :default error
+          ;; The fitted layout is still useful for previewing the obstruction.
+          (if (= :mechanism-clearance (:feature (ex-data error)))
+            (assoc result :mechanism-error error)
+            (throw error)))))))
 
-(defn distribute
-  ([document selection axis] (distribute document selection axis nil))
-  ([document selection axis gap] (distribute document selection axis gap nil))
-  ([document selection axis gap anchor] (:document (distribution document selection axis gap anchor))))
+(defn distribute [document selection axis & [gap anchor options]]
+  (let [{:keys [document mechanism-error]} (distribution document selection axis gap anchor options)]
+    (if mechanism-error (throw mechanism-error) document)))

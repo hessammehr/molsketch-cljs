@@ -416,7 +416,8 @@
    "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width :color] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
-   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to] "distribute" [:items :axis :gap :anchor]
+   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to]
+   "distribute" [:items :axis :gap :anchor :allow-overlap]
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
    "align-by-atom" [:atom :axis :to]
@@ -1128,10 +1129,13 @@
                             (assoc context :document (:document (arrange/bond-alignment document bond :length target))))
       "match-bond-style" (update context :document m/match-bond-style (reference context :bonds (:bond command))
                                  (reference context :bonds (:to command)))
-      "distribute" (update context :document arrange/distribute (targets context command)
-                           (choice (:axis command) #{:x :y} "distribution axis")
-                           (when (contains? command :gap) (finite-number (:gap command) "Gap"))
-                           (when (contains? command :anchor) (choice (:anchor command) arrange/spacing-anchors "spacing anchor")))
+      "distribute" (let [allow-overlap? (:allow-overlap command false)]
+                     (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
+                     (update context :document arrange/distribute (targets context command)
+                             (choice (:axis command) #{:x :y} "distribution axis")
+                             (when (contains? command :gap) (finite-number (:gap command) "Gap"))
+                             (when (contains? command :anchor) (choice (:anchor command) arrange/spacing-anchors "spacing anchor"))
+                             {:allow-overlap? allow-overlap?}))
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command))
                   (update-in context [:document :style]

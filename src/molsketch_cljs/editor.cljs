@@ -4226,15 +4226,18 @@
                :tool :select :hover nil)))))
 
 (defn preview-spacing-edit [state value]
-  (let [{:keys [base selection axis anchor] :as draft} (:transform-edit state)
+  (let [{:keys [base selection axis anchor allow-overlap?] :as draft} (:transform-edit state)
         draft (-> draft (assoc-in [:fields :gap] value)
-                  (dissoc :preview :gap :guides :expanded-selection :error :notice))]
+                  (dissoc :preview :gap :guides :expanded-selection :blocked? :error :error-field :obstacles :notice))]
     (try
       (let [gap (when-not (str/blank? value) (js/Number value))
-            {:keys [document guides] :as result} (arrange/distribution base selection axis gap anchor)]
+            {:keys [document guides mechanism-error] :as result}
+            (arrange/distribution base selection axis gap anchor {:allow-overlap? allow-overlap?})]
         (assoc state :transform-edit
-               (assoc draft :preview document :gap (:gap result) :guides guides
-                      :expanded-selection (:selection result) :notice (reaction-spacing-message result))))
+               (cond-> (assoc draft :preview document :gap (:gap result) :guides guides
+                                    :expanded-selection (:selection result) :notice (reaction-spacing-message result))
+                 mechanism-error (assoc :blocked? true :error (.-message mechanism-error)
+                                        :obstacles (:obstacles (ex-data mechanism-error))))))
       (catch :default error
         (assoc state :transform-edit (assoc draft :error (.-message error) :error-field :gap))))))
 
@@ -4249,12 +4252,12 @@
         (preview-spacing-edit ""))))
 
 (defn apply-transform-edit [state]
-  (let [{:keys [base preview selection expanded-selection kind atom-id notice]} (:transform-edit state)
+  (let [{:keys [base preview selection expanded-selection kind atom-id notice blocked?]} (:transform-edit state)
         selection (or expanded-selection (when (and preview (= :artwork-size kind))
                                            (m/expand-selection preview selection)))]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Transform again.")
-      preview (cond-> (assoc (commit state preview) :message (case kind
+      (and preview (not blocked?)) (cond-> (assoc (commit state preview) :message (case kind
                                                                :spacing "Selection spaced"
                                                                :reflect "Selection reflected"
                                                                :artwork-size "Artwork resized"

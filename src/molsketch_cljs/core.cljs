@@ -1437,6 +1437,24 @@
                   shape)
        {:key (str (name kind) id)}))])
 
+(defn- arrow-obstruction-overlay [document obstacles zoom]
+  (for [[kind id :as item] obstacles]
+    (case kind
+      :bonds ^{:key item} [:g {:data-curve-bond id} (bond-highlight document id "#A86B00")]
+      :charges ^{:key item} [:g {:data-curve-charge id}
+                             (for [mark (drawing/atom-symbols document id)
+                                   :when (symbols/charge-signs (:symbol mark))]
+                               ^{:key (:symbol mark)}
+                               (text-highlight (apply into (symbols/bounds mark)) zoom nil "#A86B00"))]
+      :nodes (let [[a b] (:box (drawing/label-layout document id))]
+               ^{:key item} [:g {:data-curve-label id :stroke "#A86B00"}
+                             (text-highlight (into a b) zoom nil "#A86B00")])
+      :molecule ^{:key item} [:g {:data-arrow-molecule true :stroke "#A86B00"}
+                              (text-highlight (drawing/bounds document id []) zoom nil "#A86B00")]
+      :stationary-arrow (with-meta (mechanism-obstruction document id) {:key item})
+      :objects (when-let [shape (item-highlight document item zoom false true)]
+                 ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")]))))
+
 (defn overlay [document state fill-target]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -1636,27 +1654,13 @@
                :data-arrow-separator (when (= :separator kind) item)
                :data-arrow-condition (when (#{:above :below} kind) (name kind))
                :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
-   (for [[kind id :as item] (or (get-in state [:gesture :curve-obstacles])
-                               (get-in state [:arrow-edit :obstacles])
-                               (get-in state [:nudge :obstacles])
-                               (when-not (get-in state [:transform-edit :allow-overlap?])
-                                 (get-in state [:transform-edit :obstacles]))
-                               (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))]
-     (case kind
-       :bonds ^{:key item} [:g {:data-curve-bond id} (bond-highlight document id "#A86B00")]
-       :charges ^{:key item} [:g {:data-curve-charge id}
-                              (for [mark (drawing/atom-symbols document id)
-                                    :when (symbols/charge-signs (:symbol mark))]
-                                ^{:key (:symbol mark)}
-                                (text-highlight (apply into (symbols/bounds mark)) zoom nil "#A86B00"))]
-       :nodes (let [[a b] (:box (drawing/label-layout document id))]
-                ^{:key item} [:g {:data-curve-label id :stroke "#A86B00"}
-                              (text-highlight (into a b) zoom nil "#A86B00")])
-       :molecule ^{:key item} [:g {:data-arrow-molecule true :stroke "#A86B00"}
-                               (text-highlight (drawing/bounds document id []) zoom nil "#A86B00")]
-       :stationary-arrow (with-meta (mechanism-obstruction document id) {:key item})
-       :objects (when-let [shape (item-highlight document item zoom false true)]
-                  ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")])))
+   (arrow-obstruction-overlay document (or (get-in state [:gesture :curve-obstacles])
+                                           (get-in state [:arrow-edit :obstacles])
+                                           (get-in state [:nudge :obstacles])
+                                           (when-not (get-in state [:transform-edit :allow-overlap?])
+                                             (get-in state [:transform-edit :obstacles]))
+                                           (map #(vector :objects %) (get-in state [:gesture :reaction-link :artwork])))
+                              zoom)
    (when-let [{[x y] :contact :keys [role]} condition-drop]
      [:circle {:cx x :cy y :r (/ 5 zoom) :data-condition-drop (name role)}])
    (when-let [[x y] (get-in state [:caption-condition :contact])]
@@ -4797,7 +4801,8 @@
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn- spacing-editor [{:keys [app-state] :as session}
-                       {:keys [base selection axis anchor anchors-open? fields preview gap notice error]}]
+                       {:keys [base selection axis anchor anchors-open? fields preview gap notice error error-field
+                               blocked? obstacles allow-overlap?]}]
   (let [state @app-state
         horizontal? (= :x axis)
         anchors [[:start :space-start (if horizontal? "Keep left edge" "Keep top edge")]
@@ -4806,7 +4811,9 @@
         icon-node (fn [icon] [:span {:style {:transform (when-not horizontal? "rotate(90deg)")}} (tool-icons/icon icon)])
         [_ current label] (some #(when (= anchor (first %)) %) anchors)
         issue (or error notice)
-        height (+ (if (< (first (:size state)) 286) 70 38) (if anchors-open? 35 0) (if issue 40 0))
+        overlap? (or (seq obstacles) allow-overlap?)
+        height (+ (if (< (first (:size state)) 286) 70 38) (if anchors-open? 35 0) (if issue 40 0)
+                  (if overlap? 24 0))
         style (artwork-formatting-style state (or preview base) selection 292 height 38)
         finish! (partial finish-transform! session)]
     [:form.inline-text-editor (floating-edit-form (if horizontal? "Space horizontally" "Space vertically") finish!)
@@ -4820,7 +4827,7 @@
           (tool-icons/icon icon)])
        [:label.spacing-gap "Gap (pt)"
         [:input {:type "number" :step "any" :input-mode "decimal" :value (:gap fields) :auto-focus true
-                 :aria-invalid (some? error) :title "Clear to use automatic spacing"
+                 :aria-invalid (= :gap error-field) :title "Clear to use automatic spacing"
                  :placeholder (when gap (.toFixed gap 2))
                  :on-change #(swap! app-state editor/preview-spacing-edit (.. % -target -value))}]]
        [:button {:type "button" :aria-label "Spacing anchor" :title (str "Spacing anchor · " label)
@@ -4829,7 +4836,7 @@
         (icon-node current)]
        [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
-       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (or (nil? preview) blocked?)}
         (tool-icons/icon :apply)]]
       (when anchors-open?
         [:div.caption-controls.floating-formatting-toolbar.spacing-anchors {:role "toolbar" :aria-label "Keep fixed"}
@@ -4838,7 +4845,12 @@
            [:button {:type "button" :title label :aria-label label :aria-pressed (= choice anchor)
                      :on-click #(swap! app-state editor/spacing-options {:anchor choice})}
             (icon-node icon)])])
-      (when issue [:p.atom-error {:role "alert"} issue])]]))
+      (when issue [:p.atom-error {:role "alert"} issue])
+      (when overlap?
+        [:label.transform-overlap
+         [:input {:type "checkbox" :checked (boolean allow-overlap?)
+                  :on-change #(swap! app-state editor/spacing-options {:allow-overlap? (.. % -target -checked)})}]
+         "Allow arrow overlap"])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
                          {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles allow-overlap? ratio]}]
@@ -5140,7 +5152,11 @@
                       ^{:key id} [:g {:data-stereo-preview-target id}
                                   [item-highlight (or (:preview stereo) document) [:nodes id] zoom false]])]
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
-            spacing [spacing-overlay spacing zoom]
+            spacing [:<>
+                     [spacing-overlay spacing zoom]
+                     (when (seq (:obstacles spacing))
+                       [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
+                        (arrow-obstruction-overlay document (:obstacles spacing) zoom)])]
             alignment
             [:<>
              (when (= :stroke-style (:mode alignment))
@@ -5373,6 +5389,7 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
+             (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (:message state)
              (when-let [draft (:math-edit state)]

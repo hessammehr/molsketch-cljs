@@ -19862,6 +19862,127 @@ test("space a selected reaction without detaching its mechanism or counting its 
   }
 });
 
+test("show a new mechanism arrow crossing before applying reaction spacing", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { shafts, midpoint, caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const bottomAtom = from => canvas.locator("[data-bond]").evaluateAll((bonds, from) => {
+    const points = bonds.slice(from, from + 6).flatMap(bond => {
+      const line = bond.querySelector("line");
+      return [0, line.getTotalLength()].map(length => line.getPointAtLength(length).matrixTransform(line.getScreenCTM()));
+    });
+    const bottom = points.reduce((a, b) => b.y > a.y ? b : a);
+    return [bottom.x, bottom.y];
+  }, from);
+  const [donor, acceptor] = await Promise.all([bottomAtom(0), bottomAtom(6)]);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("30");
+  await page.mouse.move(...donor);
+  await page.mouse.down();
+  await page.mouse.move(...acceptor, { steps: 6 });
+  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
+  await page.mouse.up();
+  await tool("Select");
+  const curve = shafts.nth(2);
+  const initial = await curve.getAttribute("d");
+  const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  const gap = dialog.getByLabel("Gap (pt)", { exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const save = (format, name = "spaced-mechanism-overlap") => saveChainFixture(page, tools, name, format);
+  async function begin() {
+    await page.mouse.move(...await midpoint(0));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection", { exact: true }).selectOption("space-x");
+    await gap.fill("180");
+  }
+  async function cancel() {
+    await gap.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+  }
+
+  await begin();
+  const [x, y] = await curve.evaluate(path => {
+    const p = path.getPointAtLength(0.88 * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  assert.ok(x > acceptor[0] + 20, "the stationary frame must clear the original curve");
+  await cancel();
+  assert.equal(await curve.getAttribute("d"), initial);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await page.mouse.move(x - 9, y - 12);
+  await page.mouse.down();
+  await page.mouse.move(x + 9, y + 12, { steps: 4 });
+  await page.mouse.up();
+  await tool("Select");
+  const frame = canvas.locator("[data-shape]");
+  const framePath = await frame.getAttribute("d");
+  const before = await save("cdx", "before-spaced-mechanism-overlap");
+  await save("cdxml", "before-spaced-mechanism-overlap");
+  const identity = (await save("smiles")).buffer;
+
+  await begin();
+  const warning = dialog.getByRole("alert").getByText("The mechanism arrow would cross foreground artwork");
+  const obstacle = canvas.locator("[data-arrow-artwork]");
+  const override = dialog.getByRole("checkbox", { name: "Allow arrow overlap" });
+  await warning.waitFor();
+  await obstacle.waitFor();
+  await status.getByText("Adjust spacing or allow the overlap · Esc cancels", { exact: true }).waitFor();
+  assert.equal(await apply.isEnabled(), false);
+  assert.notEqual(await curve.getAttribute("d"), initial, "show the proposed shaft while Apply is disabled");
+  await gap.press("Enter");
+  assert.equal(await dialog.isVisible(), true);
+  await screenshot(page, "spacing-mechanism-blocked.png");
+
+  await gap.fill("145");
+  await obstacle.waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  await gap.fill("180");
+  await warning.waitFor();
+  await cancel();
+  assert.equal(await curve.getAttribute("d"), initial);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin();
+  await override.check();
+  await obstacle.waitFor({ state: "detached" });
+  await override.uncheck();
+  await warning.waitFor();
+  assert.equal(await apply.isEnabled(), false);
+  await override.check();
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  const spaced = await curve.getAttribute("d");
+  assert.notEqual(spaced, initial);
+  assert.equal(await frame.getAttribute("d"), framePath);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await curve.getAttribute("d"), spaced);
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const mechanism = [...xml.getElementsByTagName("arrow")].find(arrow => arrow.hasAttribute("AngularSize"));
+    const tags = [...mechanism.getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    for (const end of ["from", "to"])
+      assert.ok(tags.includes(`/molsketch/arrow-anchor/${end}/${mechanism.getAttribute("id")}`));
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+});
+
 test("space and align linked arrows with their own conditions", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

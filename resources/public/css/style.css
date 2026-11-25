@@ -253,7 +253,8 @@
 :where(.molsketch-editor) .circle-edit-tools .atom-error { margin: 4px; }
 :where(.molsketch-editor) .repeat-label-input { box-sizing: border-box; width: 68px; min-height: 27px; padding: 3px 5px; border: 1px solid #cdd6d2; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
 :where(.molsketch-editor) :is(.repeat-connectivity, .spacing-anchors) { position: static; padding-top: 3px; border-top: 1px solid #e1e8e5; }
-:where(.molsketch-editor) :is(.repeat-edit-tools, .spacing-tools) .atom-error { margin: 4px; }
+:where(.molsketch-editor) .repeat-edit-tools .atom-error,
+:where(.molsketch-editor) .spacing-tools :is(.atom-error, .transform-overlap) { margin: 4px; }
 :where(.molsketch-editor) .exact-transform-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 120px; min-width: 0; gap: 3px 5px; }
 :where(.molsketch-editor) .exact-transform-fields label { display: grid; grid-template-columns: 1em minmax(0, 1fr); align-items: center; gap: 3px; color: #526865; }
 :where(.molsketch-editor) .exact-transform-fields input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 27px; padding: 3px; border: 1px solid #cdd6d2; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
