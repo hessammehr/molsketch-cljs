@@ -1745,6 +1745,23 @@
     (is (= [before (old 0) (old 1) (old 2) after] (:steps result)))
     (is (= after (edit/current-step result)))))
 
+(deftest direct-open-steps-join-a-unique-route
+  (let [old {:id 30 :arrows [12] :reactants [[2 3]] :products [[4]]}
+        base {:schemes {29 [old]}}
+        infer (fn [base step] (edit/attach-inferred {:base base :steps [step] :active 0} {:join-open? true}))
+        precursor {:arrows [11] :products [[2 3]]}
+        branch {:arrows [13] :reactants [[4]]}
+        ambiguous (assoc-in base [:schemes 40] [{:id 41 :arrows [14] :reactants [[4]] :products [[5]]}])]
+    (doseq [[step order] [[precursor [precursor old]] [branch [old branch]]]
+            :let [result (infer base step)]]
+      (is (= 29 (:scheme result)))
+      (is (= order (:steps result)))
+      (is (= step (edit/current-step result))))
+    (let [result (infer ambiguous branch)]
+      (is (nil? (:scheme result)))
+      (is (nil? (:candidate-schemes result)))
+      (is (= [branch] (:steps result))))))
+
 (deftest requires-review-before-attaching-ambiguous-or-disconnected-steps
   (let [document (assoc-in suggestion-document [:objects 14] {:kind :arrow :from [300 160] :to [370 180]})
         [base a] (reactions/save-scheme document nil [{:arrows [8] :reactants [[2]] :products [[3]]}])

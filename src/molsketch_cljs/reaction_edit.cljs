@@ -277,28 +277,31 @@
         (empty? near) false
         :else (recur (into reached cat near) distant)))))
 
-(defn attach-inferred [{:keys [base scheme steps] :as draft}]
-  (if (and (nil? scheme) (seq steps) (every? mappable? steps))
-    (let [combined (route-molecules steps)
-          routes (for [[id existing] (sort-by key (:schemes base))
-                       :let [molecules (route-molecules existing)]
-                       :when (some combined molecules)]
-                   [id existing molecules])
-          [id existing molecules] (first routes)]
-      (cond
-        (empty? routes) draft
-        (next routes)
-        (assoc draft :attachment-warning "Several schemes share a participant. Enter saves a separate scheme."
-               :candidate-schemes (mapv first routes))
-        (not (connected-to? molecules steps))
-        (assoc draft :attachment-warning "Some new steps are disconnected. Enter saves a separate scheme.")
-        :else
-        (let [chosen (:arrows (current-step draft))
-              ordered (suggestions/sequence-order (into existing steps))
-              index (get (indexes-by-arrow ordered) (first chosen) 0)]
-          (assoc draft :scheme id :steps ordered :active index
-                 :suggestion "New steps join the existing scheme. Enter applies the scheme."))))
-    draft))
+(defn attach-inferred [{:keys [base scheme steps] :as draft} & [{:keys [join-open?]}]]
+  (let [complete? (every? mappable? steps)]
+    (if (and (nil? scheme) (seq steps) (or complete? join-open?))
+      (let [combined (route-molecules steps)
+            routes (for [[id existing] (sort-by key (:schemes base))
+                         :let [molecules (route-molecules existing)]
+                         :when (some combined molecules)]
+                     [id existing molecules])
+            [id existing molecules] (first routes)]
+        (cond
+          (empty? routes) draft
+          ;; The missing end may help identify which route this arrow belongs to.
+          (next routes)
+          (cond-> draft complete?
+            (assoc :attachment-warning "Several schemes share a participant. Enter saves a separate scheme."
+                   :candidate-schemes (mapv first routes)))
+          (not (connected-to? molecules steps))
+          (assoc draft :attachment-warning "Some new steps are disconnected. Enter saves a separate scheme.")
+          :else
+          (let [chosen (:arrows (current-step draft))
+                ordered (suggestions/sequence-order (into existing steps))
+                index (get (indexes-by-arrow ordered) (first chosen) 0)]
+            (assoc draft :scheme id :steps ordered :active index
+                   :suggestion "New steps join the existing scheme. Enter applies the scheme."))))
+      draft)))
 
 (defn- open-arrow-step [document id]
   (when-let [{:keys [steps active] :as link} (reactions/unlinkable-step document id)]
@@ -397,9 +400,11 @@
           (or destination (next original-steps))
           {:scheme previous-scheme :steps (assoc original-steps active step)}
 
-          :else (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}))]
+          :else (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}
+                                 {:join-open? true}))]
     (if error draft
       {:document (reactions/apply-draft document (or scheme previous-scheme) steps)
+       :joined? (and scheme (not= scheme previous-scheme))
        :attachment-warning attachment-warning :candidate-schemes candidate-schemes})))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]

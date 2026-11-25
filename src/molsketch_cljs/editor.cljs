@@ -3917,7 +3917,7 @@
       :else (assoc (cancel state) :message "Start on an atom"))))
 
 (defn- commit-reaction-arrow [state proposal id link]
-  (let [{:keys [document candidate-schemes]} (reaction-edit/apply-direct-link proposal id link)]
+  (let [{:keys [document candidate-schemes joined?]} (reaction-edit/apply-direct-link proposal id link)]
     (if (seq candidate-schemes)
       (let [base (get-in state [:history :present])
             choices (mapv (fn [scheme] [scheme (into [] (distinct) (mapcat :arrows (get-in base [:schemes scheme])))])
@@ -3928,7 +3928,8 @@
                                                     :separate document :before-selection (get-in state [:gesture :before-selection])}}))
       (assoc (commit state document)
              :message (if (:partial? link) (str (if (seq (get-in link [:roles :reactants])) "Reactant" "Product")
-                                               " linked · Drag the free tip onto a molecule to complete the step")
+                                               (if joined? " linked to route" " linked")
+                                               " · Drag the free tip onto a molecule to complete the step")
                         "Reaction step linked")))))
 
 (defn- finish-element [state]

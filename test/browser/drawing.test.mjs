@@ -49822,6 +49822,111 @@ test("arrange a direct reaction step past its alternate route through an interme
   }
 });
 
+test("draw an unfinished branch directly in an existing reaction route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const save = (format, name = "pointer-open-route") => saveChainFixture(page, tools, name, format);
+  const site = [[158, 244], [428, 244], [789, 244]];
+  const paths = () => shafts.evaluateAll(nodes => nodes.map(path => path.getAttribute("d")));
+  const centre = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const verify = (saved, open = true) => {
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const schemes = Array.from(xml.getElementsByTagName("scheme"));
+    assert.equal(schemes.length, 1, "drawing from a unique shared intermediate should keep one scheme");
+    const steps = Array.from(schemes[0].getElementsByTagName("step"));
+    assert.equal(steps.length, 3);
+    const role = (step, name) => step.getAttribute(`ReactionStep${name}`);
+    const intermediate = role(steps[0], "Products");
+    assert.ok(intermediate);
+    assert.equal(role(steps[1], "Reactants"), intermediate);
+    assert.equal(role(steps[2], "Reactants"), intermediate);
+    assert.equal(Boolean(role(steps[2], "Products")), !open);
+    return { xml, steps };
+  };
+
+  for (const [i, name] of ["Benzene", "5-ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...site[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(site[0], site[1]);
+  await drag(site[1], site[2]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const backbone = await paths();
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "pointer-branch-backbone");
+
+  await drag(site[1], [510, 503]);
+  await status.getByText(/Reactant linked to route/).waitFor();
+  await shafts.nth(2).waitFor({ state: "attached" });
+  assert.deepEqual((await paths()).slice(0, 2), backbone);
+  verify(await save("cdxml", "pointer-branch-before-caption"));
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), backbone);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(2).waitFor({ state: "attached" });
+  await tool("Text");
+  await page.mouse.click(...await centre(2));
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+  const before = await paths();
+
+  await tool("Select");
+  await page.mouse.click(...await centre(2));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.waitFor();
+  assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).locator("option").count(), 3);
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  await page.waitForFunction(prior => [...document.querySelectorAll('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]')]
+    .some((path, index) => path.getAttribute("d") !== prior[index]), before);
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await screenshot(page, "pointer-open-route.png");
+
+  const copies = [];
+  for (const format of ["cdxml", "cdx", "svg"]) copies.push(await save(format));
+  for (const input of copies) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const { xml, steps } = verify(await save("cdxml", "pointer-open-route-reopened"));
+    const condition = steps[2].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(condition);
+    assert.equal(xml.getElementById(condition).textContent, "H2O");
+  }
+
+  const product = [990, 548];
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "4-membered ring", exact: true }).click();
+  await click(...product);
+  await countBonds(21);
+  await tool("Select");
+  await page.mouse.click(...await centre(2));
+  const tip = await canvas.locator('[data-arrow-handle=":to"]').evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...tip);
+  await page.mouse.down();
+  await page.mouse.move(...await point(product), { steps: 6 });
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  verify(await save("cdxml", "pointer-branch-completed"), false);
+  assert.equal((await save("smiles", "pointer-branch-completed")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCC1\nC1CCCC1>>C1CCCCC1\nC1CCCC1>>C1CCC1");
+});
+
 test("arrange an open reaction branch and finish it after reopening", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[179, 300], [570, 182], [697, 455]];
