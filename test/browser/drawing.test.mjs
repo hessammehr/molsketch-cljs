@@ -1344,6 +1344,12 @@ test("export SVG glyph silhouettes as vector clips", t => checkVectorClipExport(
   minimumColours: 18, textRuns: ["Vector apertures"], dropAt: [770, 320],
 }));
 
+test("export SVG type, hard gradient stops and repeated stencils as vector masks", t => checkVectorClipExport(t, {
+  fixture: "painted-svg-masks.svg", filename: "Benzene with vector masks",
+  sourceSelector: "mask use", clipCount: 4, fillColours: [0x887d40, 0x634cb3, 0x247cad],
+  textRuns: ["Type knockout", "Gradient windows", "Repeat stencil"], dropAt: [770, 320],
+}));
+
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,
@@ -1449,15 +1455,21 @@ test("pick chemistry through a transparent gap in embedded SVG hatching", async 
     .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
 });
 
-test("edit a bond through the hole of an SVG glyph clip", async t => {
+async function checkGlyphBoundary(t, boundary) {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 800, height: 550 } });
   const figure = canvas.locator("[data-svg-artwork] svg");
   const artworkMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
   const bondMenu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const clipped = boundary === "clip";
+  const font = clipped ? "Georgia, serif" : "Arial, sans-serif";
+  const text = `<text x="13" y="44" font-size="48" font-family="${font}" font-weight="bold"`;
+  const stencil = clipped
+    ? `${text} id="letter">O</text><clipPath id="aperture"><use href="#letter"/></clipPath>`
+    : `<g id="letter">${text}>O</text></g><mask id="aperture" mask-type="alpha"><use href="#letter"/></mask>`;
+  const selector = clipped ? "clipPath use" : "mask use";
+  const filename = `bond-through-svg-glyph-${boundary}`;
   const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="50" viewBox="0 0 64 50">' +
-    '<defs><text id="letter" x="13" y="44" font-size="48" font-family="Georgia, serif" font-weight="bold">O</text>' +
-    '<clipPath id="aperture"><use href="#letter"/></clipPath></defs>' +
-    '<rect width="64" height="50" clip-path="url(#aperture)" fill="#407d88"/></svg>';
+    `<defs>${stencil}</defs><rect width="64" height="50" ${clipped ? "clip-path" : "mask"}="url(#aperture)" fill="#407d88"/></svg>`;
   await tool("Bond");
   await drag([382, 237], [418, 237]);
   await countBonds(1);
@@ -1474,7 +1486,7 @@ test("edit a bond through the hole of an SVG glyph clip", async t => {
   }, source);
   await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
   await dataTransfer.dispose();
-  await figure.locator("clipPath use").waitFor({ state: "attached" });
+  await figure.locator(selector).waitFor({ state: "attached" });
   const figurePoint = ([x, y]) => figure.evaluate((svg, [x, y]) => {
     const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
     return [p.x, p.y];
@@ -1511,20 +1523,23 @@ test("edit a bond through the hole of an SVG glyph clip", async t => {
   await openArtworkMenu();
   await canvas.press("ControlOrMeta+z");
   await waitForStem([inkX, inkY]);
-  await screenshot(page, "bond-through-svg-glyph-clip.png");
+  await screenshot(page, `${filename}.png`);
 
-  const file = await saveChainFixture(page, tools, "bond-through-svg-glyph-clip", "svg");
+  const file = await saveChainFixture(page, tools, filename, "svg");
   await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(file);
   await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   await countBonds(1);
-  await figure.locator("clipPath use").waitFor({ state: "attached" });
+  await figure.locator(selector).waitFor({ state: "attached" });
   await openArtworkMenu();
   await page.mouse.click(...await figurePoint([32, 25]), { button: "right" });
   await bondMenu.waitFor();
   await page.keyboard.press("Escape");
-  assert.equal((await saveChainFixture(page, tools, "bond-through-svg-glyph-clip", "smiles")).buffer.toString().trim(), "C=C");
-});
+  assert.equal((await saveChainFixture(page, tools, filename, "smiles")).buffer.toString().trim(), "C=C");
+}
+
+test("edit a bond through the hole of an SVG glyph clip", t => checkGlyphBoundary(t, "clip"));
+test("edit a bond through the hole of an SVG glyph mask", t => checkGlyphBoundary(t, "mask"));
 
 test("edit a carbonyl through an SVG mask and export the open window as vectors", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);

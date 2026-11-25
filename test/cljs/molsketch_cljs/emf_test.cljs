@@ -321,22 +321,23 @@
     (is (empty? (:warnings safe)))
     (is (= (vec (:bytes safe)) (vec bytes)))))
 
-(deftest an-unsupported-text-clip-in-a-mask-cannot-reveal-extra-paint
-  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='50'>"
-                    "<defs><clipPath id='hole'><text x='8' y='32' font-family='Georgia'>O</text></clipPath>"
-                    "<mask id='mask'><rect width='50' height='40' fill='white'/>"
-                    "<rect width='50' height='40' fill='black' clip-path='url(#hole)'/></mask></defs>"
-                    "<rect width='50' height='40' fill='#407d88' mask='url(#mask)'/>"
-                    "<rect x='60' width='12' height='12' fill='#ad7c24'/></svg>")
-        {:keys [bytes warnings]} (emf/export (svg/read source))
-        supported (emf/export (svg/read (str/replace source " font-family='Georgia'" "")))
+(deftest unsupported-text-in-a-mask-cannot-reveal-extra-paint
+  (let [glyph "<text x='8' y='32' font-family='Georgia'>O</text>"
         brush-colours (fn [file]
                         (for [[tag view] (records file) :when (= tag (emf/record-types :brush))]
                           (.getUint32 view 16 true)))]
-    (is (some #(str/includes? % "SVG text clipping geometry in fonts or scripts without vector outlines") warnings))
-    (is (= [(emf/color-ref "#ad7c24")] (brush-colours bytes)))
-    (is (empty? (:warnings supported)))
-    (is (= (map emf/color-ref ["#407d88" "#ad7c24"]) (brush-colours (:bytes supported))))))
+    (doseq [knockout [glyph "<rect width='50' height='40' fill='black' clip-path='url(#hole)'/>"]
+            :let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='50'>"
+                              "<defs><clipPath id='hole'>" glyph "</clipPath>"
+                              "<mask id='mask'><rect width='50' height='40' fill='white'/>" knockout "</mask></defs>"
+                              "<rect width='50' height='40' fill='#407d88' mask='url(#mask)'/>"
+                              "<rect x='60' width='12' height='12' fill='#ad7c24'/></svg>")
+                  {:keys [bytes warnings]} (emf/export (svg/read source))
+                  supported (emf/export (svg/read (str/replace source " font-family='Georgia'" "")))]]
+      (is (some #(str/includes? % "SVG text clipping geometry in fonts or scripts without vector outlines") warnings))
+      (is (= [(emf/color-ref "#ad7c24")] (brush-colours bytes)))
+      (is (empty? (:warnings supported)))
+      (is (= (map emf/color-ref ["#407d88" "#ad7c24"]) (brush-colours (:bytes supported)))))))
 
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
@@ -444,6 +445,53 @@
         scene (emf-svg/scene source warn! (constantly {}))
         points (mapcat identity (emf-clip/painted-polygons scene))]
     (is (= [60 20 100 60] (v/points-box points)))))
+
+(deftest vector-mask-paint-honours-knockouts-transparent-tiles-and-fill-order
+  (let [source [:g
+                [:defs
+                 [:linearGradient {:id "bands"}
+                  [:stop {:offset 0 :stop-color "white"}]
+                  [:stop {:offset 0.25 :stop-color "white"}]
+                  [:stop {:offset 0.25 :stop-color "black"}]
+                  [:stop {:offset 0.75 :stop-color "black"}]
+                  [:stop {:offset 0.75 :stop-color "white"}]
+                  [:stop {:offset 1 :stop-color "white"}]]
+                 [:pattern {:id "tile" :patternUnits "userSpaceOnUse" :width 16 :height 20}
+                  [:rect {:width 8 :height 20 :fill "black"}]
+                  [:rect {:x 2 :y 4 :width 4 :height 4 :fill "white"}]]
+                 [:mask {:id "ordered" :maskUnits "userSpaceOnUse" :x 0 :y 0 :width 64 :height 40}
+                  [:rect {:width 64 :height 40 :fill "white"}]
+                  [:rect {:width 48 :height 16 :fill "url(#bands)"}]
+                  [:rect {:y 20 :width 64 :height 20 :fill "url(#tile)"}]
+                  [:rect {:x 22 :y 8 :width 10 :height 10 :fill "white" :stroke "black"
+                          :stroke-width 4 :paint-order "stroke fill"}]]]
+                [:rect {:width 64 :height 40 :mask "url(#ordered)" :fill "#407d88"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! emf-svg/measure-text)
+        [prepared] (emf-clip/prepare scene warn! emf-svg/measure-text)
+        paint (partial shade-at (:items prepared))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))
+        teal [64 125 136]]
+    (is (= :clip (:kind prepared)))
+    (doseq [[position colour] [[[8 10] teal] [[16 10] nil] [[40 10] teal]
+                               [[34.6 17] teal] [[33.2 16.6] nil] [[31 17] teal]
+                               [[3 25] teal] [[7 25] nil] [[12 25] teal] [[19 25] teal]
+                               [[3 32] nil] [[10 32] teal]]]
+      (is (= colour (paint position)) (str position))
+      (is (= (some? colour) (v/inside-polygon? edges position)) (str position)))))
+
+(deftest luminance-masks-report-gradual-grayscale-while-alpha-ignores-hue
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'><defs>"
+                    "<linearGradient id='gray'><stop stop-color='black'/><stop offset='1' stop-color='white'/></linearGradient>"
+                    "<mask id='luma'><rect width='30' height='25' fill='url(#gray)'/></mask>"
+                    "<mask id='alpha' mask-type='alpha'><rect x='36' width='30' height='25' fill='url(#gray)'/></mask>"
+                    "</defs><rect width='30' height='25' fill='#407d88' mask='url(#luma)'/>"
+                    "<rect x='36' width='30' height='25' fill='#ad7c24' mask='url(#alpha)'/></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        brushes (for [[tag view] (records bytes) :when (= tag (emf/record-types :brush))]
+                  (.getUint32 view 16 true))]
+    (is (= [(emf/color-ref "#ad7c24")] brushes))
+    (is (some #(str/includes? % "SVG luminance masks with intermediate gradient colours") warnings))))
 
 (deftest unsupported-mask-paint-reports-a-specific-vector-export-omission
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40'><defs>"

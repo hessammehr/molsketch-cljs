@@ -392,7 +392,7 @@
     (into-array (map #(integer-path (map to-page (array-seq %)))
                      (array-seq polygons)))))
 
-(declare mask-region)
+(declare mask-region mask-layers)
 
 (defn- mask-operation [type colour]
   (if (= type :alpha)
@@ -402,28 +402,65 @@
       "#000000" (.. clipper -ClipType -ctDifference)
       (throw (ex-info "SVG luminance masks with intermediate colours" {})))))
 
-(defn- mask-path-layers [{:keys [style] :as item} type]
-  (let [{:keys [fill stroke fill-rule stroke-first?]} style]
-    (when (some style [:fill-pattern :fill-gradient :stroke-pattern :stroke-gradient])
-      (throw (ex-info "SVG masks painted with gradients or patterns" {})))
-    (let [fills (when fill [[(mask-operation type fill) (region-paths (assoc item :rule fill-rule))]])
-          strokes (when stroke [[(mask-operation type stroke) (stroke-region item)]])]
-      (if stroke-first? (concat strokes fills) (concat fills strokes)))))
+(defn- mask-gradient [{:keys [stops] :as gradient} type]
+  (if (= type :alpha)
+    (assoc gradient :stops (mapv (fn [[offset colour]] [offset (when colour [255 255 255])]) stops))
+    (do
+      (when (or (some (fn [[_ colour]] (and colour (not (#{[0 0 0] [255 255 255]} colour)))) stops)
+                (some (fn [[[left a] [right b]]] (and (< left right) (not= a b))) (partition 2 1 stops)))
+        (throw (ex-info "SVG luminance masks with intermediate gradient colours" {})))
+      gradient)))
 
-(defn- mask-layers [{:keys [kind paths items] :as item} type outline-text]
+(defn- composite-mask [layers]
+  (reduce (fn [visible [operation polygons]]
+            (if (or (empty? polygons) (and (empty? visible) (= operation (.. clipper -ClipType -ctDifference))))
+              visible
+              (combine operation visible polygons nil)))
+          #js [] layers))
+
+(defn- tiled-mask-layers [polygons matrix pattern type {:keys [pattern-budget] :as options}]
+  (let [tiles (for [[local visible] (pattern-tiles polygons pattern matrix pattern-budget)]
+                (vec (for [child (:items pattern)
+                           [operation ink] (mask-layers (transform-item local child) type options)]
+                       [operation (intersection ink visible nil)])))
+        revealed (into-array (mapcat (comp array-seq composite-mask) tiles))]
+    ;; Each tile replaces previous mask paint only where it is opaque.
+    ;; Compose tiles locally to avoid repeatedly clipping the whole mask.
+    (if (= type :alpha)
+      [[(.. clipper -ClipType -ctUnion) revealed]]
+      (let [coverage (into-array (mapcat (fn [layers] (mapcat (comp array-seq second) layers)) tiles))]
+        [[(.. clipper -ClipType -ctDifference) coverage]
+         [(.. clipper -ClipType -ctUnion) revealed]]))))
+
+(defn- mask-paint-layers [polygons matrix colour gradient pattern type options]
+  (cond
+    colour [[(mask-operation type colour) polygons]]
+    gradient (mapcat #(mask-layers % type options)
+                     (gradient-ink polygons (mask-gradient gradient type) matrix))
+    pattern (tiled-mask-layers polygons matrix pattern type options)))
+
+(defn- mask-path-layers [{:keys [matrix style] :as item} type options]
+  (let [{:keys [fill fill-gradient fill-pattern stroke stroke-gradient stroke-pattern fill-rule stroke-first?]} style
+        fills (when (or fill fill-gradient fill-pattern)
+                (mask-paint-layers (region-paths (assoc item :rule fill-rule)) matrix fill fill-gradient fill-pattern type options))
+        strokes (when (or stroke stroke-gradient stroke-pattern)
+                  (mask-paint-layers (stroke-region item) matrix stroke stroke-gradient stroke-pattern type options))]
+    (if stroke-first? (concat strokes fills) (concat fills strokes))))
+
+(defn- mask-layers [{:keys [kind paths items] :as item} type {:keys [outline-mask-text] :as options}]
   (case kind
-    :path (mask-path-layers item type)
-    (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-text) (mask-region item outline-text))]
+    :path (mask-path-layers item type options)
+    :text (if outline-mask-text
+            (when-let [path (outline-mask-text item)] (mask-path-layers path type options))
+            (throw (ex-info "SVG text masks require font outlines" {})))
+    (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-mask-text) (mask-region item options))]
                     (for [child items
-                          [operation polygons] (mask-layers child type outline-text)]
+                          [operation polygons] (mask-layers child type options)]
                       [operation (intersection polygons extent nil)]))
-    (throw (ex-info "SVG masks with text or raster content" {}))))
+    (throw (ex-info "SVG masks with raster content" {}))))
 
-(defn- mask-region [{:keys [type mask-items area]} outline-text]
-  (let [;; A luminance mask can knock out a hole and then paint back into it.
-        visible (reduce (fn [visible [operation polygons]]
-                          (combine operation visible polygons nil))
-                        #js [] (mapcat #(mask-layers % type outline-text) mask-items))]
+(defn- mask-region [{:keys [type mask-items area]} options]
+  (let [visible (composite-mask (mapcat #(mask-layers % type options) mask-items))]
     (intersection visible (region-paths area) nil)))
 
 (declare clip-items)
@@ -578,7 +615,8 @@
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
     :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
-    :mask (clip-group items (mask-region item #(outline-clip-text % options true)) nil clip options)
+    :mask (let [mask (mask-region item (assoc options :outline-mask-text #(outline-clip-text % options true)))]
+            (clip-group items mask nil clip options))
     :path (path-items item clip options)
     :image [(assoc item :clip clip)]
     :text (text-ink item clip options)))
@@ -599,7 +637,8 @@
 (defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
     :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths nil) nil))
-    :mask (array-seq (intersection (painted-region items pattern-budget) (mask-region item nil) nil))
+    :mask (array-seq (intersection (painted-region items pattern-budget)
+                                  (mask-region item {:pattern-budget pattern-budget}) nil))
     :path (let [paint (fn [polygons pattern]
                         (if pattern
                           (into [] (mapcat (fn [[local visible]]

@@ -236,20 +236,23 @@
       (.set painted-outlines object outline)
       outline)))
 
-(defn- text-clipping? [tree]
+(defn- text-boundary? [tree]
   (let [nodes (tree-seq map? :children tree)
-        text-ids (into #{} (keep #(when (= "text" (:name %)) (get-in % [:attrs "id"]))) nodes)
-        glyph? (fn [{:keys [name attrs]}]
-                 (or (= "text" name)
-                     (and (= "use" name)
-                          (some-> (or (attrs "href") (attrs "xlink:href")) local-ref text-ids))))]
-    (some #(and (= "clipPath" (:name %)) (some glyph? (tree-seq map? :children %))) nodes)))
+        definitions (into {} (keep (fn [node] (when-let [id (get-in node [:attrs "id"])] [id node]))) nodes)]
+    (loop [pending (filter #(#{"clipPath" "mask"} (:name %)) nodes) seen #{}]
+      (when-let [{:keys [name attrs children]} (first pending)]
+        (if (= "text" name) true
+          (let [href (some-> (or (get attrs "href") (get attrs "xlink:href")) local-ref)
+                links (remove seen (into (if href [href] [])
+                                         (keep #(some-> (get attrs %) paint-ref)) reference-attributes))]
+            (recur (concat (filter map? children) (keep definitions links) (rest pending))
+                   (into seen links))))))))
 
 (defn ink-sample-source
-  "Return a viewport-sized SVG image for picking artwork with text-dependent clips."
+  "Return a viewport-sized SVG image for picking artwork with text-dependent clips or masks."
   [object sample-size]
   (let [{:keys [tree size]} (parse-artwork (:artwork object))]
-    (when (and (text-clipping? tree) (nil? (painted-outline object)))
+    (when (and (text-boundary? tree) (nil? (painted-outline object)))
       (let [[width height] (sample-size size)
             [_ _ svg] (render object "ink-sample-")
             source (xml/hiccup [:svg {:xmlns svg-uri :xmlns:xlink "http://www.w3.org/1999/xlink"

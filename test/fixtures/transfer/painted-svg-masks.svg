@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="102" viewBox="0 0 248 102">
+  <defs>
+    <g id="letter">
+      <text x="42" y="67" text-anchor="middle" font-family="Arial" font-size="70" font-weight="bold">O</text>
+    </g>
+    <clipPath id="trim"><rect x="8" y="21" width="68" height="53"/></clipPath>
+    <mask id="type" maskUnits="userSpaceOnUse" x="8" y="10" width="68" height="68">
+      <rect x="8" y="10" width="68" height="68" fill="white"/>
+      <g clip-path="url(#trim)"><use href="#letter" fill="black"/></g>
+      <rect x="8" y="43" width="68" height="3" fill="white"/>
+    </mask>
+    <linearGradient id="bands" gradientUnits="userSpaceOnUse" x1="92" x2="109" spreadMethod="repeat">
+      <stop offset="0" stop-color="#313c59"/>
+      <stop offset=".54" stop-color="#9d4b59"/>
+      <stop offset=".54" stop-opacity="0"/>
+      <stop offset="1" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="gradient" style="mask-type: alpha" maskUnits="userSpaceOnUse" x="90" y="10" width="68" height="68">
+      <circle cx="124" cy="44" r="30" fill="url(#bands)" transform="rotate(-20 124 44)"/>
+      <circle cx="124" cy="44" r="33" fill="none" stroke="url(#bands)" stroke-width="2"
+              stroke-dasharray="6 3" transform="rotate(-20 124 44)"/>
+    </mask>
+    <pattern id="tile" patternUnits="userSpaceOnUse" x="172" y="10" width="16" height="16">
+      <path d="M0 0H16V16H0Z M2 8 8 2 14 8 8 14Z" fill="black" fill-rule="evenodd"/>
+      <circle cx="8" cy="8" r="2" fill="black"/>
+      <circle cx="8" cy="8" r="1" fill="white"/>
+    </pattern>
+    <mask id="stencil" maskUnits="userSpaceOnUse" x="172" y="10" width="68" height="68">
+      <rect x="172" y="10" width="68" height="68" fill="white"/>
+      <rect x="174" y="12" width="64" height="64" fill="url(#tile)"/>
+    </mask>
+  </defs>
+  <rect x="8" y="10" width="68" height="68" rx="7" fill="#407D88" mask="url(#type)"/>
+  <rect x="90" y="10" width="68" height="68" fill="#B34C63" mask="url(#gradient)"/>
+  <rect x="172" y="10" width="68" height="68" rx="7" fill="#AD7C24" mask="url(#stencil)"/>
+  <g fill="#384844" font-family="Arial" font-size="10" text-anchor="middle">
+    <text x="42" y="94">Type knockout</text>
+    <text x="124" y="94">Gradient windows</text>
+    <text x="206" y="94">Repeat stencil</text>
+  </g>
+</svg>

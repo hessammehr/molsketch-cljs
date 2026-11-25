@@ -1,0 +1,40 @@
+<svg height="88.5pt" viewBox="-6 -6 198 88.5" width="198pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="102" viewBox="0 0 248 102" width="248" x="0" y="0">
+  <defs>
+    <g id="svg-artwork--1-0">
+      <text font-family="Arial" font-size="70" font-weight="bold" text-anchor="middle" x="42" y="67">O</text>
+    </g>
+    <clipPath id="svg-artwork--1-1"><rect height="53" width="68" x="8" y="21"></rect></clipPath>
+    <mask height="68" id="svg-artwork--1-2" maskUnits="userSpaceOnUse" width="68" x="8" y="10">
+      <rect fill="white" height="68" width="68" x="8" y="10"></rect>
+      <g clip-path="url(#svg-artwork--1-1)"><use fill="black" href="#svg-artwork--1-0"></use></g>
+      <rect fill="white" height="3" width="68" x="8" y="43"></rect>
+    </mask>
+    <linearGradient gradientUnits="userSpaceOnUse" id="svg-artwork--1-3" spreadMethod="repeat" x1="92" x2="109">
+      <stop offset="0" stop-color="#313c59"></stop>
+      <stop offset=".54" stop-color="#9d4b59"></stop>
+      <stop offset=".54" stop-opacity="0"></stop>
+      <stop offset="1" stop-opacity="0"></stop>
+    </linearGradient>
+    <mask height="68" id="svg-artwork--1-4" maskUnits="userSpaceOnUse" style="mask-type:alpha" width="68" x="90" y="10">
+      <circle cx="124" cy="44" fill="url(#svg-artwork--1-3)" r="30" transform="rotate(-20 124 44)"></circle>
+      <circle cx="124" cy="44" fill="none" r="33" stroke="url(#svg-artwork--1-3)" stroke-dasharray="6 3" stroke-width="2" transform="rotate(-20 124 44)"></circle>
+    </mask>
+    <pattern height="16" id="svg-artwork--1-5" patternUnits="userSpaceOnUse" width="16" x="172" y="10">
+      <path d="M0 0H16V16H0Z M2 8 8 2 14 8 8 14Z" fill="black" fill-rule="evenodd"></path>
+      <circle cx="8" cy="8" fill="black" r="2"></circle>
+      <circle cx="8" cy="8" fill="white" r="1"></circle>
+    </pattern>
+    <mask height="68" id="svg-artwork--1-6" maskUnits="userSpaceOnUse" width="68" x="172" y="10">
+      <rect fill="white" height="68" width="68" x="172" y="10"></rect>
+      <rect fill="url(#svg-artwork--1-5)" height="64" width="64" x="174" y="12"></rect>
+    </mask>
+  </defs>
+  <rect fill="#407D88" height="68" mask="url(#svg-artwork--1-2)" rx="7" width="68" x="8" y="10"></rect>
+  <rect fill="#B34C63" height="68" mask="url(#svg-artwork--1-4)" width="68" x="90" y="10"></rect>
+  <rect fill="#AD7C24" height="68" mask="url(#svg-artwork--1-6)" rx="7" width="68" x="172" y="10"></rect>
+  <g fill="#384844" font-family="Arial" font-size="10" text-anchor="middle">
+    <text x="42" y="94">Type knockout</text>
+    <text x="124" y="94">Gradient windows</text>
+    <text x="206" y="94">Repeat stencil</text>
+  </g>
+</svg></g></g></svg>

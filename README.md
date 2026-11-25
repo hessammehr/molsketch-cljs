@@ -245,6 +245,8 @@ For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in
 
 EMF exports SVG linear and radial gradients as vector colour bands in fills and strokes, including clipped dashes and fully transparent openings at hard stops. SVG preserves gradual changes in opacity and keeps the original gradient definitions with the embedded artwork.
 
+EMF keeps fully open or closed SVG mask regions as vector cutouts, including masks made from letters in supported fonts, hard gradient stops and repeated patterns. Save SVG for soft fades or unsupported fonts.
+
 EMF keeps SVG arrowheads and other vertex markers on paths, lines and polygons as vectors. It preserves solid colours borrowed from the line or fill. Save SVG to retain markers that borrow a gradient or pattern.
 
 Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.
