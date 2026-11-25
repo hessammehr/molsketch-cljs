@@ -4278,7 +4278,8 @@
       :else state)))
 
 (defn- preview-transform-draft [state {:keys [base selection fields center edited atom-id allow-overlap?] :as draft} field]
-  (let [draft (dissoc draft :preview :error :error-field :obstacles)]
+  (let [draft (dissoc draft :preview :error :error-field :obstacles :blocked? :notice :arrow-artwork
+                      :molecule-overlap :artwork-overlap)]
     (try
       (frame-transform-preview
        (assoc state :transform-edit
@@ -4286,16 +4287,19 @@
                 (preview-artwork-size draft field)
                 (let [at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
                                [:x :y] center)
-                      options {:allow-overlap? allow-overlap?}
-                      preview (if atom-id
-                                (let [delta (v/displacement center at)]
-                                  (when-not (every? js/Number.isFinite delta)
-                                    (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
-                                  (arrange/translate base selection delta options))
-                                (arrange/transform base selection
-                                                   (assoc options :at at :angle (transform-number :angle (:angle fields))
-                                                          :factor (/ (transform-number :percent (:percent fields)) 100))))]
-                  (assoc draft :preview preview)))))
+                      options {:allow-overlap? allow-overlap?}]
+                  (if atom-id
+                    (let [delta (v/displacement center at)]
+                      (when-not (every? js/Number.isFinite delta)
+                        (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
+                      (assoc draft :preview (arrange/translate base selection delta options)))
+                    (let [layout (arrange/transform-layout base selection
+                                                          (assoc options :at at :angle (transform-number :angle (:angle fields))
+                                                                 :factor (/ (transform-number :percent (:percent fields)) 100)))
+                          error (arrange/layout-error layout)]
+                      (cond-> (merge draft (select-keys layout [:molecule-overlap :artwork-overlap :arrow-artwork])
+                                     {:preview (:document layout) :notice (reaction-spacing-message layout)})
+                        error (assoc :blocked? true :error (.-message error)))))))))
       (catch :default error
         (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]
           (frame-transform-preview
@@ -5639,7 +5643,7 @@
     (cond
       (= :structure-preview key) (finish-structure-preview state (not (or error (linker-preview? draft))))
       (and (= :transform-edit key) (#{:transform :artwork-size} kind))
-      (cond-> (dissoc (apply-transform-edit state) key)
+      (cond-> (if (:blocked? draft) (cancel state) (dissoc (apply-transform-edit state) key))
         error (assoc :message (str "Edit discarded. " error)))
       (#{:stereo-edit :transform-edit} key) (dissoc state key)
       (and (= :math-edit key) pending)

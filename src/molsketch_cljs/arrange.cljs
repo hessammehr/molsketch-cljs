@@ -1163,7 +1163,7 @@
         attached (m/attached-bracket-items document (m/selection-nodes document selection))]
     (center (bounds document (into selection attached)))))
 
-(defn transform [document selection {:keys [at angle factor allow-overlap?] :or {angle 0 factor 1}}]
+(defn- transformed-selection [document selection {:keys [at angle factor allow-overlap?] :or {angle 0 factor 1}}]
   (let [selection (m/expand-selection document selection)
         pivot (placement-center document selection)
         scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot nil))
@@ -1171,10 +1171,12 @@
         delta (v/displacement (placement-center result selection) (or at pivot))]
     (when-not (every? js/Number.isFinite delta)
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
-    (let [moved (if (every? zero? delta) result (translate result selection delta {:allow-overlap? true}))
-          final (mechanism-arrows/refit-transformed-anchors document moved {:require-clearance? true})]
+    (let [motion (if (every? zero? delta) {:document result}
+                   (translation result selection delta {:allow-overlap? true}))
+          _ (when-let [error (:mechanism-error motion)] (throw error))
+          final (mechanism-arrows/refit-transformed-anchors document (:document motion) {:require-clearance? true})]
       (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document final))
-      final)))
+      (assoc motion :document final))))
 
 (defn resize-artwork [document id size & [{:keys [allow-overlap?]}]]
   (let [original (get-in document [:objects id])]
@@ -1516,22 +1518,27 @@
           @(:after a))))
 
 (defn- placement-molecules [before after]
-  (mapv (fn [atoms]
-          (let [id (apply min atoms)
-                bonds (delay (m/bonds-in-selection before (map #(vector :nodes %) atoms)))
-                offset (v/displacement (get-in before [:nodes id :pos]) (get-in after [:nodes id :pos]))]
-            {:id id :atoms atoms :offset offset :moved? (> (v/len-squared offset) 1e-12)
-             :bounds (delay (drawing/bounds-with-bond-ink after atoms [] @bonds before))
-             :before (delay (molecule-paint before nil atoms @bonds))
-             :after (delay (molecule-paint after before atoms @bonds))}))
-        (m/components before)))
+  (let [old (:nodes before) placed (:nodes after)
+        displacement (fn [id] (v/displacement (:pos (old id)) (:pos (placed id))))]
+    (mapv (fn [atoms]
+            (let [id (apply min atoms)
+                  bonds (delay (m/bonds-in-selection before (map #(vector :nodes %) atoms)))
+                  offset (displacement id)
+                  translated? (every? #(< (v/distance-squared offset (displacement %)) 1e-12) atoms)]
+              {:id id :atoms atoms :offset (when translated? offset)
+               :moved? (or (not translated?) (> (v/len-squared offset) 1e-12))
+               :bounds (delay (drawing/bounds-with-bond-ink after atoms [] @bonds before))
+               :before (delay (molecule-paint before nil atoms @bonds))
+               :after (delay (molecule-paint after before atoms @bonds))}))
+          (m/components before))))
 
 (defn- new-molecule-overlaps [molecules]
   (let [contacts (mapcat identity
                        (for [a molecules :when (:moved? a)
                              b molecules :when (if (:moved? b) (< (:id a) (:id b)) (not= (:id a) (:id b)))
-                             ;; Parts that travel together keep their existing internal contacts.
-                             :when (> (v/distance-squared (:offset a) (:offset b)) 1e-12)
+                             ;; A common translation preserves the existing contacts.
+                             :when (or (nil? (:offset a)) (nil? (:offset b))
+                                       (> (v/distance-squared (:offset a) (:offset b)) 1e-12))
                              :when (v/boxes-intersect? @(:bounds a) @(:bounds b))
                              :when (new-placement-contact? a b (constantly true))]
                          [a b]))]
@@ -1561,14 +1568,13 @@
        :objects (into #{} (map (comp :id second)) contacts)
        :moved-objects (into #{} (comp (map second) (filter :moved?) (map :id)) contacts)})))
 
-(defn- check-layout-clearance [before {:keys [document] :as layout} options molecule-message artwork-message]
-  (let [result (check-mechanism-clearance before layout options)
-        nodes-moved? (not (identical? (:nodes before) (:nodes document)))
+(defn- check-placement-clearance [before {:keys [document] :as layout} options molecule-message artwork-message]
+  (let [nodes-moved? (not (identical? (:nodes before) (:nodes document)))
         molecules (when (or nodes-moved? (not (identical? (:objects before) (:objects document))))
                     (placement-molecules before document))
         overlap (when nodes-moved? (new-molecule-overlaps molecules))
         artwork (when (seq molecules) (new-artwork-overlaps before document molecules))
-        result (cond-> result
+        result (cond-> layout
                  overlap (assoc :molecule-overlap (assoc overlap :message molecule-message))
                  artwork (assoc :artwork-overlap (assoc artwork :message artwork-message)))]
     (if-let [message (when-not (:allow-overlap? options) (layout-overlap-message result))]
@@ -1577,6 +1583,18 @@
                                :molecules (into (:molecules overlap #{}) (:molecules artwork))
                                :artwork (:objects artwork)}))
       result)))
+
+(defn- check-layout-clearance [before layout options molecule-message artwork-message]
+  (check-placement-clearance before (check-mechanism-clearance before layout options)
+                             options molecule-message artwork-message))
+
+(defn transform-layout [document selection options]
+  (check-placement-clearance document (transformed-selection document selection options) options
+                             "The transform would overlap another molecule"
+                             "The transform would put a molecule under foreground artwork"))
+
+(defn transform [document selection options]
+  (apply-layout (transform-layout document selection options)))
 
 (defn atom-alignment [document atom axis reference & [options]]
   (let [source [:nodes atom]

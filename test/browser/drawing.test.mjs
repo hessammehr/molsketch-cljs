@@ -51348,6 +51348,131 @@ test("drop a salt as one reagent set and move both ions to the next step", async
   assert.deepEqual(await identity(), second);
 });
 
+test("preview molecule and painted artwork overlaps during an exact reaction transform", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, drag, countBonds } = session;
+  const { caption, shafts } = await drawCaptionedRoute(session);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([360, 480], [650, 690]);
+  await tool("Select");
+  const frame = canvas.locator("[data-shape]");
+  await page.waitForFunction(() => Math.abs(document.querySelector("svg.canvas [data-shape]")
+    ?.getBoundingClientRect().width - 290) < 1);
+  const perimeter = await frame.getAttribute("d");
+  const [left, top, width, height] = await frame.evaluate(path => {
+    const { x, y, width, height } = path.getBBox();
+    return [x, y, width, height];
+  });
+  const middle = (await paintedRingBoxes(canvas, [[6, 12]]))[0];
+  const middleX = (middle[0] + middle[2]) / 2;
+  const bounds = () => paintedRingBoxes(canvas, [[0, 6], [6, 12], [12, 17]]);
+  const original = await bounds();
+  const firstArrow = await shafts.first().getAttribute("d");
+  const secondArrow = await shafts.nth(1).getAttribute("d");
+  const save = (format, name = "reaction-transform-clearance") => saveChainFixture(page, tools, name, format);
+  const before = await save("cdx", "before-reaction-transform-clearance");
+  const identity = (await save("smiles")).buffer;
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const x = dialog.getByRole("spinbutton", { name: "Centre X (pt)", exact: true });
+  const y = dialog.getByRole("spinbutton", { name: "Centre Y (pt)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const permit = dialog.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  const molecule = canvas.locator("[data-layout-molecule-overlap]");
+  const artwork = canvas.locator("[data-layout-artwork-overlap]");
+  const warning = dialog.getByRole("alert");
+
+  async function begin() {
+    await canvas.dblclick({ position: { x: 200, y: 300 } });
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("transform");
+    await x.waitFor();
+  }
+
+  await begin();
+  await x.fill(middleX.toFixed(5));
+  await warning.getByText("The transform would overlap another molecule", { exact: true }).waitFor();
+  await molecule.waitFor({ state: "attached" });
+  assert.equal(await molecule.locator("[data-layout-original-position] [data-bond-highlight]").count(), 6);
+  assert.deepEqual((await bounds()).slice(1), original.slice(1));
+  await screenshot(page, "exact-transform-overlapping-molecules.png");
+  assert.equal(await apply.isDisabled(), true);
+  await x.press("Enter");
+  await warning.waitFor();
+  await permit.click();
+  await warning.waitFor({ state: "detached" });
+  assert.equal(await permit.isChecked(), true);
+  assert.equal(await apply.isEnabled(), true);
+  await molecule.waitFor({ state: "attached" });
+  await permit.click();
+  await warning.waitFor();
+  await x.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await canvas.press("Escape");
+  await begin();
+  await x.fill(middleX.toFixed(5));
+  await warning.waitFor();
+  await page.mouse.click(1100, 650);
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await canvas.press("Escape");
+  await begin();
+  await y.fill((top + height / 2).toFixed(5));
+  await x.fill(left.toFixed(5));
+  await warning.getByText("The transform would put a molecule under foreground artwork", { exact: true }).waitFor();
+  await artwork.waitFor({ state: "attached" });
+  assert.equal(await frame.getAttribute("d"), perimeter);
+  assert.equal(await apply.isDisabled(), true);
+  await screenshot(page, "exact-transform-overlapping-frame.png");
+  await page.setViewportSize({ width: 320, height: 216 });
+  await dialog.and(page.locator(".docked-formatting")).waitFor();
+  await screenshot(page, "exact-transform-overlap-short-pane.png");
+  const [content, visible] = await dialog.locator(".exact-transform-tools").evaluate(node =>
+    [node.scrollHeight, node.clientHeight]);
+  assert.ok(content <= visible + 1, `Warning needs ${content} px of ${visible} px available`);
+  assert.ok((await canvas.boundingBox()).height >= 110);
+  assert.equal(await permit.isVisible(), true);
+  await x.fill((left + width / 2).toFixed(5));
+  await artwork.waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  const blockedArrow = dialog.getByText("Foreground artwork blocks the linked arrow", { exact: true });
+  await blockedArrow.waitFor();
+  assert.equal(await shafts.first().getAttribute("d"), firstArrow);
+  await y.fill((top - 16).toFixed(5));
+  await blockedArrow.waitFor({ state: "detached" });
+  await dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true }).fill("15");
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const after = await save("cdx");
+  assert.notDeepEqual(after.buffer, before.buffer);
+  near(((await bounds())[0][0] + (await bounds())[0][2]) / 2, left + width / 2, 0.001);
+  assert.notEqual(await shafts.first().getAttribute("d"), firstArrow);
+  assert.equal(await shafts.nth(1).getAttribute("d"), secondArrow);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText("Opened " + exported.name, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+  await screenshot(page, "exact-transform-clear-beside-frame.png");
+});
+
 test("open exact transforms from a selection grip in a narrow drawing", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 515 } });
   await tool("Benzene");

@@ -4959,13 +4959,16 @@
          (if placement-warning "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
-                         {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles allow-overlap? ratio]}
+                         {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles
+                                 allow-overlap? ratio blocked? molecule-overlap artwork-overlap notice]}
                          docked?]
   (let [state @app-state
         sizing? (= :artwork-size kind)
-        overlap? (or (seq obstacles) allow-overlap?)
+        layout-overlap? (or molecule-overlap artwork-overlap)
+        overlap? (or layout-overlap? (seq obstacles) allow-overlap?)
         control-height (cond sizing? (if (< (first (:size state)) 240) 70 40) atom-id 40 :else 66)
-        height (+ control-height (if error 48 0) (if overlap? 24 0))
+        issue (or error notice)
+        height (+ control-height (if issue 48 0) (if overlap? 24 0))
         width (cond sizing? 264 atom-id 244 :else 296)
         document (or preview base)
         style (when-not docked?
@@ -4983,6 +4986,8 @@
                                      :style (when-not docked? {:top (get-in state [:canvas-layout :top] 0)}))
      [:div.inline-text-tools.exact-transform-tools
       {:style style :class (when atom-id "atom-position-tools")
+       :data-full-transform (when-not (or sizing? atom-id) true)
+       :data-overlap-warning (when layout-overlap? true)
        :on-click #(focus-inline-button! app-state :transform-edit %)}
       [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label toolbar}
        [:div.exact-transform-fields
@@ -5002,14 +5007,14 @@
            (tool-icons/icon (if ratio :lock :unlock))]])
        [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
-       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (or blocked? (nil? preview))}
         (tool-icons/icon :apply)]]
-      (when error [:p.atom-error {:role "alert"} error])
+      (when issue [:p.atom-error {:role (when error "alert")} issue])
       (when overlap?
-        [:label.transform-overlap
+        [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
-         "Allow arrow overlap"])]]))
+         (if layout-overlap? "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- linker-preview-controls [{:keys [app-state] :as session}
                                 {:keys [base selection title apply-label insertion removal preview before?
@@ -5271,6 +5276,11 @@
                   posed (cond-> posed drawn-ring? (assoc-in [:style :color] (editor/drawing-colour state)))]
               [:g {:opacity 0.45 :pointer-events "none" :data-template-free-preview true}
                (drawing/structure posed nil (str id-prefix "-placement"))]))
+          (when exact-transform?
+            (let [{:keys [base arrow-artwork]} (:transform-edit state)]
+              [:<> [layout-overlap-overlay base document (:transform-edit state) zoom]
+               (when (seq arrow-artwork)
+                 [obstruction-overlay document {:objects arrow-artwork} nil :data-reaction-arrow-artwork zoom])]))
           (cond
             stereo [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
                     (for [id (sort (:ids stereo))]
@@ -5518,6 +5528,8 @@
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
              (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")
+             (when (and exact-transform? (get-in state [:transform-edit :blocked?]))
+               "Adjust the transform or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (:message state)
              (when-let [draft (:math-edit state)]

@@ -892,7 +892,7 @@
                   (editor/preview-transform-edit :percent "125"))
         invalid (editor/preview-transform-edit draft :percent "0")
         preview (editor/document draft)
-        committed (editor/apply-transform-edit draft)
+        committed (editor/apply-transform-edit (editor/allow-transform-overlap draft true))
         at [123.25 89.5]
         span (fn [document] (v/displacement (get-in document [:nodes 1 :pos]) (get-in document [:nodes 2 :pos])))]
     (is (empty? (get-in (editor/apply-transform-edit opened) [:history :past])))
@@ -906,12 +906,32 @@
     (is (= outside (get-in preview [:objects 70])))
     (is (= (get-in base [:objects 50 :style]) (get-in preview [:objects 50 :style])))
     (is (= (:groups base) (:groups preview)))
+    (is (= #{50} (get-in draft [:transform-edit :artwork-overlap :objects]))
+        "The upright caption moves across the rotated molecule's OH label")
+    (is (= draft (editor/apply-transform-edit draft)))
     (is (= [base] (get-in committed [:history :past])))
     (is (= base (editor/document (editor/undo committed))))
     (is (= preview (editor/document (editor/redo (editor/undo committed)))))
     (doseq [reopened [(cdxml/read (cdxml/write preview)) (-> preview chemdraw/write cdx/write cdx/read chemdraw/read)]]
       (is (< (v/distance at (arrange/placement-center reopened picked)) 0.01))
       (is (< (v/distance (span preview) (span reopened)) 0.001)))))
+
+(deftest exact-transform-checks-the-molecule-even-when-its-first-atom-stays-fixed
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [40 20]}
+                                      3 {:pos [20 30]} 4 {:pos [20 50]}})
+                 (m/connect 1 2)
+                 (m/connect 3 4))
+        selection (m/molecular-items base #{1 2})
+        options {:at [20 30] :angle -90}
+        {:keys [document molecule-overlap] :as layout} (arrange/transform-layout base selection options)]
+    (is (< (v/distance [20 20] (get-in document [:nodes 1 :pos])) 1e-8))
+    (is (< (v/distance [20 40] (get-in document [:nodes 2 :pos])) 1e-8))
+    (is (= #{#{1 2}} (:moved molecule-overlap)))
+    (is (= #{#{1 2} #{3 4}} (:molecules molecule-overlap)))
+    (is (= :molecule-overlap (:feature (ex-data (arrange/layout-error layout)))))
+    (is (thrown-with-msg? js/Error #"overlap another molecule" (arrange/transform base selection options)))
+    (is (= document (arrange/transform base selection (assoc options :allow-overlap? true))))
+    (is (some? (arrange/transform document selection {:at [20 29]})))))
 
 (deftest a-skewed-shape-resizes-along-its-original-axes
   (let [item [:objects 99]
