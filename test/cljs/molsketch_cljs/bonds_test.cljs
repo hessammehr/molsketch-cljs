@@ -1082,6 +1082,26 @@
     (is (= 20 (get-in (-> document chemdraw/write cdx/write cdx/read chemdraw/read) [:bonds 121 :z-order])))
     (is (>= (count (filter #(= 62 (first %)) packets)) 10) "The clipped pieces remain filled vector paths.")))
 
+(deftest a-distant-crossing-keeps-the-stereobond-seam-painted
+  (let [drawing (fn [cross-x]
+                  (assoc m/blank
+                         :nodes {1 {:pos [32 32]} 2 {:pos [50 32]}
+                                 3 {:pos [23 17]} 4 {:pos [23 47]}
+                                 5 {:pos [cross-x 26]} 6 {:pos [cross-x 38]}}
+                         :bonds {7 {:ends [1 2] :nodes #{1 2}}
+                                 8 {:ends [1 3] :nodes #{1 3}}
+                                 9 {:ends [1 4] :nodes #{1 4} :display :hash}
+                                 10 {:ends [5 6] :nodes #{5 6}}}))
+        distant (drawing 45)
+        near (drawing 32.28)
+        joins (fn [document]
+                (filter #(get-in % [1 :data-stereo-junction])
+                        (mapcat identity (drop 2 (drawing/structure document)))))]
+    (doseq [document [distant near]]
+      (is (= #{[7 10]} (into #{} (map (juxt :under :over)) (drawing/bond-crossings document)))))
+    (is (= 1 (count (joins distant))))
+    (is (empty? (joins near)))))
+
 (deftest private-reference-crossed-bond-gap
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
     (when-let [target (.-MOLSKETCH_REFERENCE_SVG js/process.env)]

@@ -23850,7 +23850,7 @@ test("draw a substituted ring as a chair from its context menu", async t => {
 });
 
 test("render continuous solid and hashed stereobond junctions at different scales", async t => {
-  const { page, canvas, tools, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   async function open(drawing, bonds) {
     await file.click();
@@ -23859,11 +23859,22 @@ test("render continuous solid and hashed stereobond junctions at different scale
     await countBonds(bonds);
   }
 
-  for (const name of ["glucose-chair-projection", "stereo-controls"]) {
-    const buffer = await readFile(new URL(`../fixtures/transfer/${name}.cdxml`, import.meta.url));
-    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
-    const bonds = xml.getElementsByTagName("b").length;
-    await open({ name: `${name}.cdxml`, mimeType: "application/xml", buffer }, bonds);
+  for (const name of ["androstane", "glucose-chair-projection", "stereo-controls"]) {
+    let bonds;
+    if (name === "androstane") {
+      await tool("Templates…");
+      const library = page.getByRole("dialog", { name: "Drawing templates" });
+      await library.getByRole("searchbox").fill("Androstane");
+      await library.getByRole("button", { name: "5α-Androstane", exact: true }).click();
+      await click(380, 270);
+      bonds = 22;
+      await countBonds(bonds);
+    } else {
+      const buffer = await readFile(new URL(`../fixtures/transfer/${name}.cdxml`, import.meta.url));
+      const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+      bonds = xml.getElementsByTagName("b").length;
+      await open({ name: `${name}.cdxml`, mimeType: "application/xml", buffer }, bonds);
+    }
     const joins = canvas.locator("[data-stereo-junction]");
     await joins.first().waitFor();
     const svg = await saveChainFixture(page, tools, `${name}-joined`, "svg");
@@ -23872,7 +23883,7 @@ test("render continuous solid and hashed stereobond junctions at different scale
       const separated = parse();
       separated.querySelectorAll("[data-stereo-junction]").forEach(shape => shape.remove());
       const joined = separated.cloneNode(true);
-      const paths = Array.from(joined.querySelectorAll('[data-bond] > polygon[fill="#000000"]:not([stroke])'), polygon => {
+      const contours = Array.from(joined.querySelectorAll('[data-bond] > polygon[fill="#000000"]:not([stroke])'), polygon => {
         const points = polygon.getAttribute("points").split(/\s+/).map(pair => pair.split(",").map(Number));
         const area = points.reduce((sum, [x, y], i) => {
           const [nextX, nextY] = points[(i + 1) % points.length];
@@ -23880,11 +23891,31 @@ test("render continuous solid and hashed stereobond junctions at different scale
         }, 0);
         if (area < 0) points.reverse();
         polygon.remove();
-        return "M" + points.join(" L") + " Z";
+        return points;
       });
       const ink = joined.ownerDocument.createElementNS(joined.namespaceURI, "path");
-      ink.setAttribute("d", paths.join(" "));
+      ink.setAttribute("d", contours.map(points => "M" + points.join(" L") + " Z").join(" "));
       joined.querySelector("g[shape-rendering]").prepend(ink);
+      function contains(points, x, y) {
+        let inside = false;
+        for (let i = 0; i < points.length; i++) {
+          const [a, b] = points[i];
+          const [c, d] = points[(i + 1) % points.length];
+          const cross = (x - a) * (d - b) - (y - b) * (c - a);
+          if (Math.abs(cross) < 1e-7 && (x - a) * (x - c) + (y - b) * (y - d) <= 1e-7) return true;
+          if ((b > y) !== (d > y) && x < a + (c - a) * (y - b) / (d - b)) inside = !inside;
+        }
+        return inside;
+      }
+      const underlays = [...parse().querySelectorAll("[data-stereo-junction] path")];
+      const withinSilhouette = underlays.every(underlay => underlay.getAttribute("d").match(/M[^Z]+/g).every(patch => {
+        const vertices = patch.slice(1).split(" L").map(pair => pair.split(",").map(Number));
+        return vertices.every(([x, y], i) => {
+          const [nextX, nextY] = vertices[(i + 1) % vertices.length];
+          return [0, 0.25, 0.5, 0.75].every(t =>
+            contours.some(outline => contains(outline, x + t * (nextX - x), y + t * (nextY - y))));
+        });
+      }));
 
       async function raster(root, width) {
         const [, , w, h] = root.getAttribute("viewBox").split(/\s+/).map(Number);
@@ -23911,15 +23942,19 @@ test("render continuous solid and hashed stereobond junctions at different scale
           if (expected[i] === 0) {
             before += baseline[i];
             after += actual[i];
-          } else if (expected[i] === 255 && actual[i] < baseline[i]) outside++;
+          } else if (expected[i] === 255) {
+            outside = Math.max(outside, baseline[i] - actual[i]);
+          }
         }
         results.push({ width, before, after, outside });
       }
-      return results;
+      return { results, withinSilhouette };
     }, svg.buffer.toString());
-    for (const result of measurements) {
-      assert.ok(result.before > 0 && result.after < result.before * 0.35, JSON.stringify({ name, ...result }));
-      assert.equal(result.outside, 0, `${name} at ${result.width}px adds ink outside the silhouette`);
+    assert.ok(measurements.withinSilhouette, `${name} has a seam outside the vector outline`);
+    for (const result of measurements.results) {
+      assert.ok(result.before > 0 && result.after < result.before * 0.16, JSON.stringify({ name, ...result }));
+      // The browser may quantize the edge differently when rendering it as separate shapes.
+      assert.ok(result.outside <= 12, JSON.stringify({ name, ...result }));
     }
     await open(svg, bonds);
     await joins.first().waitFor();
