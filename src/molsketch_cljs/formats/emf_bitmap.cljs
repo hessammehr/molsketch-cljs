@@ -2,6 +2,7 @@
   "Prepare axis-aligned device-independent bitmap pixels."
   (:require [molsketch-cljs.formats.emf-clip :as clipping]
             [molsketch-cljs.formats.emf-svg :as svg]
+            [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.raster-pixels :as raster-pixels]
             [molsketch-cljs.util :as v]))
 
@@ -81,3 +82,48 @@
                      (= bounds (:bounds window)) (nil? (:includes? window)))
               {:bounds bounds :width width :height height :pixels pixels}
               (resample pixels width height placed window warn!))))))))
+
+(defn- scanline-edges [paths]
+  (for [path (array-seq paths)
+        [[ax ay :as a] [bx by :as b]] (v/polygon-edges (mapv polygon/point (array-seq path)))
+        :when (not= ay by)
+        :let [[[x top] [_ bottom]] (if (< ay by) [a b] [b a])]]
+    [x top bottom (/ (- bx ax) (- by ay))]))
+
+(defn- span-coverage! [^js coverage left right]
+  (let [start (max 0 (js/Math.floor left))
+        end (min (.-length coverage) (js/Math.ceil right))]
+    (doseq [column (range start end)]
+      (aset coverage column (+ (aget coverage column)
+                               (- (min right (inc column)) (max left column)))))))
+
+(defn prepare-gradient [{{:keys [paths bounds]} :region :keys [sample]} warn!]
+  (let [[left top right bottom] bounds
+        wanted-width (js/Math.ceil (* 4 (- right left)))
+        wanted-height (js/Math.ceil (* 4 (- bottom top)))
+        [width height] (fit-bitmap wanted-width wanted-height)
+        x-step (/ (- right left) width)
+        y-step (/ (- bottom top) height)
+        edges (vec (scanline-edges paths))
+        coverage (js/Float32Array. width)
+        pixels (js/Uint32Array. (* width height))]
+    (when (or (< width wanted-width) (< height wanted-height))
+      (warn! "the full resolution of large SVG gradients"))
+    (dotimes [row height]
+      (.fill coverage 0)
+      ;; Fractional spans on four subrows keep clipped edges and holes antialiased.
+      (dotimes [subrow 4]
+        (let [y (+ top (* (+ row (/ (+ subrow 0.5) 4)) y-step))
+              crossings (sort (keep (fn [[x a b slope]] (when (and (<= a y) (< y b)) (+ x (* (- y a) slope))))
+                                    edges))]
+          (doseq [[a b] (partition 2 crossings)]
+            (span-coverage! coverage (/ (- a left) x-step) (/ (- b left) x-step)))))
+      (let [y (+ top (* (+ row 0.5) y-step))]
+        (dotimes [column width]
+          (when (pos? (aget coverage column))
+            (let [[[r g b] opacity] (sample (+ left (* (+ column 0.5) x-step)) y)
+                  alpha (* opacity (/ (aget coverage column) 4))]
+              (aset pixels (+ (* row width) column)
+                    (pack (js/Math.round (* b alpha)) (js/Math.round (* g alpha))
+                          (js/Math.round (* r alpha)) (js/Math.round (* 255 alpha)))))))))
+    {:bounds bounds :width width :height height :pixels pixels}))

@@ -243,9 +243,9 @@ In Word for Mac, use **Insert → Pictures → Picture from File** with the save
 
 For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 
-EMF exports SVG linear and radial gradients as vector colour bands in fills and strokes, including clipped dashes and fully transparent openings at hard stops. SVG preserves gradual changes in opacity and keeps the original gradient definitions with the embedded artwork.
+EMF exports opaque SVG gradients and hard transparency stops as vector colour bands. Gradual fades use transparent images for the affected fills or strokes. Surrounding bonds, text and opaque artwork stay vector. Save SVG to retain the original gradient definitions. [EMF alpha blending](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/34e07d4f-aee6-4b63-a4bb-96996ad47669)
 
-EMF keeps fully open or closed SVG mask regions as vector cutouts, including masks made from letters in supported fonts, hard gradient stops and repeated patterns. Save SVG for soft fades or unsupported fonts.
+EMF keeps fully open or closed SVG mask regions as vector cutouts, including masks made from letters in supported fonts, hard gradient stops and repeated patterns. Save SVG for soft masks or unsupported fonts.
 
 EMF keeps SVG arrowheads and other vertex markers on paths, lines and polygons as vectors. It preserves solid colours borrowed from the line or fill. Save SVG to retain markers that borrow a gradient or pattern.
 
@@ -271,7 +271,7 @@ Open, import or drop a PDF to place its pages side by side as SVG artwork at the
 
 Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the canvas, and enter LaTeX. The formula previews as you type. Press **Enter** to apply, or double-click a formula to edit it. Editable drawings and Molsketch SVGs retain the LaTeX source. SVG and PDF keep the typeset glyph outlines.
 
-Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. Import resolves supported presentation styles from embedded stylesheets, including element, class and ID selectors with descendant and child relationships. Conditional rules and external stylesheets are omitted and reported. SVG and PDF retain embedded images, vector paths and text. SVG downloads and clipboard artwork encode WebP as PNG for compatibility. The editable drawing keeps the original image. EMF carries vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. Partly clipped labels in supported faces use open Liberation glyph outlines, and EMF reports when an outline is unavailable. Animated images use a still frame. Use SVG for continuous gradients and transparency. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
+Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. Import resolves supported presentation styles from embedded stylesheets, including element, class and ID selectors with descendant and child relationships. Conditional rules and external stylesheets are omitted and reported. SVG and PDF retain embedded images, vector paths and text. SVG downloads and clipboard artwork encode WebP as PNG for compatibility. The editable drawing keeps the original image. EMF carries vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. Partly clipped labels in supported faces use open Liberation glyph outlines, and EMF reports when an outline is unavailable. Animated images use a still frame. Open SVG in Inkscape to preserve gradient fades. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
 
 Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
 

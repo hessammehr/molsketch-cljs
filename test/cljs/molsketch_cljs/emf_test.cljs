@@ -4,6 +4,7 @@
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.emf :as emf]
+            [molsketch-cljs.formats.emf-bitmap :as emf-bitmap]
             [molsketch-cljs.formats.emf-clip :as emf-clip]
             [molsketch-cljs.stroke :as stroke]
             [molsketch-cljs.formats.emf-svg :as emf-svg]
@@ -341,14 +342,61 @@
 
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
-                                "<defs><radialGradient id='shade'><stop stop-color='red' stop-opacity='0.5'/></radialGradient></defs>"
+                                "<defs><radialGradient id='shade'><stop stop-color='notacolour'/></radialGradient></defs>"
                                 "<path d='M5 5 H45 V35 H5 Z' fill='url(#shade)' stroke='#21773F'/>"
                                 "</svg>"))
         {:keys [bytes warnings]} (emf/export document)
         types (map first (records bytes))]
-    (is (some #(str/includes? % "transparent SVG gradient stops") warnings))
+    (is (some #(str/includes? % "unsupported SVG gradient stop colours") warnings))
     (is (some #{(emf/record-types :stroke-path)} types))
     (is (not-any? #{(emf/record-types :fill-path)} types))))
+
+(deftest alpha-gradient-fills-keep-holes-and-sample-unassociated-colour
+  (let [source [:g
+                [:defs [:linearGradient {:id "fade"}
+                        [:stop {:offset 0 :stop-color "red"}]
+                        [:stop {:offset 0.75 :stop-color "blue" :stop-opacity 0}]
+                        [:stop {:offset 1 :stop-color "blue" :stop-opacity 0}]]]
+                [:path {:d "M0 0H40V20H0Z M12 4H20V16H12Z" :fill-rule "evenodd" :fill "url(#fade)"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! emf-svg/measure-text)
+        [ink] (emf-clip/prepare scene warn! emf-svg/measure-text)
+        {:keys [pixels width height]} (emf-bitmap/prepare-gradient ink warn!)
+        at (fn [[x y]]
+             (let [packed (aget pixels (+ (* (js/Math.floor (* 4 y)) width) (js/Math.floor (* 4 x))))]
+               (mapv #(bit-and 255 (unsigned-bit-shift-right packed %)) [16 8 0 24])))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
+    (is (= [160 80] [width height]))
+    (is (= :raster-gradient (:kind ink)))
+    (is (= [63 0 64 126] (at [15 2])) "At mid-ramp both channels fade at the same rate as alpha")
+    (doseq [position [[15 10] [34 10]]]
+      (is (= [0 0 0 0] (at position)) (str position))
+      (is (not (v/inside-polygon? edges position)) (str position)))
+    (is (v/inside-polygon? edges [27 10]))))
+
+(deftest a-transformed-focal-gradient-keeps-linear-light-and-reflected-alpha
+  (let [sample (emf-svg/gradient-sample
+                {:circles [[[1 0] 1] [[3 0] 5]] :matrix [2 0 0 1 5 0]
+                 :alpha-stops [[0 [255 0 0] 1] [1 [0 0 255] 0]]
+                 :interpolation "linearRGB" :spread "reflect"})
+        [[r g b] alpha] (sample 15 0)
+        [[red _ blue] reflected] (sample 24 0)]
+    (is (= (sample 15 0) (sample 3 0)) "Both sides of the expanding circle have the same paint")
+    (is (= [188 0 188] (mapv js/Math.round [r g b])))
+    (is (= 0.5 alpha))
+    (is (= 0.25 reflected))
+    (is (= [137 225] (mapv js/Math.round [red blue])))))
+
+(deftest gradient-padding-respects-coincident-stops-at-the-start
+  (doseq [[geometry before boundary]
+          [[{:axis [[0 0] [10 0]]} [-2 1] [0 1]]
+           [{:circles [[[0 0] 2] [[0 0] 10]]} [1 0] [2 0]]]
+          :let [sample (emf-svg/gradient-sample
+                        (assoc geometry :matrix emf-svg/identity-matrix :spread "pad" :interpolation "sRGB"
+                               :alpha-stops [[0 [255 0 0] 0.2] [0 [0 0 255] 0.75] [1 [0 255 0] 0.6]]))]]
+    (is (= [[255 0 0] 0.2] (apply sample before)))
+    (is (= [[0 0 255] 0.75] (apply sample boundary)))
+    (is (= [[0 255 0] 0.6] (sample 12 0)))))
 
 (defn- shade-at [shapes point]
   (some (fn [{:keys [segments style matrix]}]

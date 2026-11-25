@@ -1259,7 +1259,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
 });
 
 async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
-  minimumColours = 0, textRuns, dropAt = [600, 320] }) {
+  minimumColours = 0, textRuns, alphaImages = 0, dropAt = [600, 320] }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   await tool("Benzene");
@@ -1283,7 +1283,10 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
     await file.click();
     await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
-    await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
+    const message = format === "emf" && alphaImages
+      ? "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients."
+      : "Drawing exported";
+    await page.getByRole("status").getByText(message, { exact: true }).waitFor();
     const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (artifacts) await download.saveAs(resolve(artifacts, `${filename}.${format}`));
     return readFile(await download.path());
@@ -1293,7 +1296,8 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   const colours = emf.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
   assert.ok(fillColours.every(colour => colours.includes(colour)), "Cropped fills remain vector brushes");
   assert.ok(new Set(colours).size >= minimumColours);
-  assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0);
+  assert.equal(emf.filter(record => record.kind === 81).length, 0);
+  assert.equal(emf.filter(record => record.kind === 114).length, alphaImages);
   if (textRuns) {
     assert.deepEqual(emf.filter(record => record.kind === 84).map(({ bytes }) => {
       const start = bytes.readUInt32LE(48);
@@ -1348,6 +1352,12 @@ test("export SVG type, hard gradient stops and repeated stencils as vector masks
   fixture: "painted-svg-masks.svg", filename: "Benzene with vector masks",
   sourceSelector: "mask use", clipCount: 4, fillColours: [0x887d40, 0x634cb3, 0x247cad],
   textRuns: ["Type knockout", "Gradient windows", "Repeat stencil"], dropAt: [770, 320],
+}));
+
+test("export SVG gradient fades with vector chemistry and live labels", t => checkVectorClipExport(t, {
+  fixture: "alpha-gradient-artwork.svg", filename: "Benzene with gradient fades",
+  sourceSelector: "linearGradient stop[stop-opacity='0']", clipCount: 2, fillColours: [0xbcd9e5],
+  alphaImages: 3, textRuns: ["Linear fade", "Focal radial fade"], dropAt: [750, 320],
 }));
 
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
@@ -1425,7 +1435,7 @@ test("pick the painted SVG arrow mark and reach chemistry through the surroundin
     .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
 });
 
-test("pick chemistry through a transparent gap in embedded SVG hatching", async t => {
+async function checkSvgPaintGap(t, source, selector) {
   const { page, canvas, tool, drag, countBonds } = await drawing(t);
   await tool("Bond");
   await drag([382, 332], [418, 332]);
@@ -1436,23 +1446,37 @@ test("pick chemistry through a transparent gap in embedded SVG hatching", async 
     const xy = line.getPointAtLength(t * line.getTotalLength()).matrixTransform(line.getScreenCTM());
     return [xy.x, xy.y];
   }, fraction);
-  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40">' +
-    '<defs><pattern id="hatch" width="32" height="40" patternUnits="userSpaceOnUse">' +
-    '<rect width="6" height="40" fill="#407d88"/></pattern></defs><rect width="64" height="40" fill="url(#hatch)"/></svg>';
   const [clientX, clientY] = await at(0.5);
   const dataTransfer = await page.evaluateHandle(source => {
     const transfer = new DataTransfer();
-    transfer.items.add(new File([source], "sparse-hatch.svg", { type: "image/svg+xml" }));
+    transfer.items.add(new File([source], "sparse-paint.svg", { type: "image/svg+xml" }));
     return transfer;
   }, source);
   await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
-  await canvas.locator("[data-svg-artwork] pattern").waitFor({ state: "attached" });
+  await dataTransfer.dispose();
+  await canvas.locator(`[data-svg-artwork] ${selector}`).waitFor({ state: "attached" });
   await page.mouse.click(...await at(0.57), { button: "right" });
   await page.getByRole("menu", { name: "Drawing object options", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.mouse.click(...await at(0.42), { button: "right" });
   await page.getByRole("menu", { name: "Bond options", exact: true })
     .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
+}
+
+test("pick chemistry through a transparent gap in embedded SVG hatching", t => {
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40">' +
+    '<defs><pattern id="hatch" width="32" height="40" patternUnits="userSpaceOnUse">' +
+    '<rect width="6" height="40" fill="#407d88"/></pattern></defs><rect width="64" height="40" fill="url(#hatch)"/></svg>';
+  return checkSvgPaintGap(t, source, "pattern");
+});
+
+test("pick chemistry through the fully clear part of an SVG gradient fade", t => {
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40">' +
+    '<defs><linearGradient id="fade"><stop stop-color="#407d88" stop-opacity="0"/>' +
+    '<stop offset=".5" stop-color="#407d88" stop-opacity="0"/>' +
+    '<stop offset=".65" stop-color="#407d88"/></linearGradient></defs>' +
+    '<rect width="64" height="40" fill="url(#fade)"/></svg>';
+  return checkSvgPaintGap(t, source, "linearGradient");
 });
 
 async function checkGlyphBoundary(t, boundary) {

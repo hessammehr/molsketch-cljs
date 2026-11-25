@@ -178,17 +178,6 @@
       [(+ start (* (- end start) (/ index bands)))
        (sample (+ start (* (- end start) (/ (+ index 0.5) bands))))])))
 
-(defn- srgb->linear [channel]
-  (let [value (/ channel 255)]
-    (if (<= value 0.04045)
-      (/ value 12.92)
-      (js/Math.pow (/ (+ value 0.055) 1.055) 2.4))))
-
-(defn- linear->srgb [value]
-  (* 255 (if (<= value 0.0031308)
-           (* 12.92 value)
-           (- (* 1.055 (js/Math.pow value (/ 1 2.4))) 0.055))))
-
 (defn- linear-rgb-bands [sample start end a b]
   ;; Equal steps in light intensity leave conspicuous bands near black.
   ;; Subdivide until each band's displayed RGB channels are close.
@@ -204,13 +193,13 @@
   (if-not a
     [[start nil]]
     (let [linear-span? (and linear? (not= a b))
-          from (if linear-span? (mapv srgb->linear a) a)
-          to (if linear-span? (mapv srgb->linear b) b)
+          from (if linear-span? (mapv svg/srgb->linear a) a)
+          to (if linear-span? (mapv svg/srgb->linear b) b)
           delta (mapv - to from)
           sample (fn [offset]
                    (let [weight (/ (- offset left) (- right left))
                          colour (mapv #(+ %1 (* weight %2)) from delta)]
-                     (if linear-span? (mapv linear->srgb colour) colour)))]
+                     (if linear-span? (mapv svg/linear->srgb colour) colour)))]
       (if linear-span?
         (linear-rgb-bands sample start end (sample start) (sample end))
         (srgb-bands sample start end (* (/ (- end start) (- right left)) (colour-distance a b)))))))
@@ -342,7 +331,15 @@
 
 (defn- gradient-ink [polygons gradient matrix]
   (let [gradient (update gradient :matrix #(svg/multiply matrix %))]
-    (if (:circles gradient) (radial-region polygons gradient) (linear-region polygons gradient))))
+    (cond
+      (:alpha-stops gradient)
+      (when (seq polygons)
+        (when-not (svg/inverse (:matrix gradient))
+          (throw (ex-info "singular SVG gradient transforms" {})))
+        (when-let [sample (svg/gradient-sample gradient)]
+          [{:kind :raster-gradient :region (region polygons) :sample sample}]))
+      (:circles gradient) (radial-region polygons gradient)
+      :else (linear-region polygons gradient))))
 
 (def ^:private pattern-tile-limit 4096)
 
@@ -403,6 +400,8 @@
       (throw (ex-info "SVG luminance masks with intermediate colours" {})))))
 
 (defn- mask-gradient [{:keys [stops] :as gradient} type]
+  (when (:alpha-stops gradient)
+    (throw (ex-info "SVG masks with gradual gradient opacity" {})))
   (if (= type :alpha)
     (assoc gradient :stops (mapv (fn [[offset colour]] [offset (when colour [255 255 255])]) stops))
     (do
@@ -634,22 +633,45 @@
 
 (declare painted-region)
 
+(defn- gradient-coverage [{:keys [stops alpha-stops] :as gradient}]
+  (let [white [255 255 255]]
+    (cond
+      (some (fn [[_ _ opacity]] (zero? opacity)) alpha-stops)
+      (let [[_ rgb start] (first alpha-stops)
+            [_ last-rgb end] (peek alpha-stops)
+            padded (into [[0 rgb start]] (conj alpha-stops [1 last-rgb end]))
+            transitions (for [[[left _ a] [right _ b]] (partition 2 1 padded) :when (< left right)]
+                          [left (when (pos? (max a b)) white)])
+            edges (reduce (fn [result [offset colour]]
+                            (let [previous (second (peek result))]
+                              (if (= previous colour) result (conj result [offset previous] [offset colour]))))
+                          [[0 (when (pos? start) white)]]
+                          (concat transitions [[1 (when (pos? end) white)]]))]
+        (assoc (dissoc gradient :alpha-stops) :stops edges))
+      (some (comp nil? second) stops)
+      (assoc gradient :stops (mapv (fn [[offset colour]] [offset (when colour white)]) stops)))))
+
 (defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
     :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths nil) nil))
     :mask (array-seq (intersection (painted-region items pattern-budget)
                                   (mask-region item {:pattern-budget pattern-budget}) nil))
-    :path (let [paint (fn [polygons pattern]
-                        (if pattern
+    :path (let [paint (fn [polygons pattern gradient]
+                        (cond
+                          pattern
                           (into [] (mapcat (fn [[local visible]]
                                            (let [tile (mapv (partial transform-item local) (:items pattern))]
                                              (array-seq (intersection (painted-region tile pattern-budget) visible nil)))))
                                 (pattern-tiles polygons pattern matrix pattern-budget))
-                          (array-seq polygons)))]
+                          gradient
+                          (mapcat (comp array-seq region-paths) (gradient-ink polygons gradient matrix))
+                          :else (array-seq polygons)))]
             (concat (when (some style [:fill :fill-gradient :fill-pattern])
-                      (paint (region-paths (assoc item :rule (:fill-rule style))) (:fill-pattern style)))
+                      (paint (region-paths (assoc item :rule (:fill-rule style))) (:fill-pattern style)
+                             (gradient-coverage (:fill-gradient style))))
                     (when (some style [:stroke :stroke-gradient :stroke-pattern])
-                      (paint (combine (.. clipper -ClipType -ctUnion) (stroke-region item) nil nil) (:stroke-pattern style)))))
+                      (paint (combine (.. clipper -ClipType -ctUnion) (stroke-region item) nil nil) (:stroke-pattern style)
+                             (gradient-coverage (:stroke-gradient style))))))
     :image (let [[width height] size]
              [(integer-path (map #(svg/project matrix %) (v/box-corners [0 0 width height])))])
     :text (when-let [[a b] ink-box]

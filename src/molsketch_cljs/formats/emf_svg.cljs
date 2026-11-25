@@ -217,22 +217,27 @@
            :attrs (merge (:attrs template) (select-keys attrs gradient-attributes))
            :stops (if (seq own-stops) (mapv #(vector % style) own-stops) (:stops template))})))))
 
-(defn- gradient-stops [stops]
+(defn- gradient-stops [stops opacity]
   (reduce (fn [result [[_ attrs] style]]
             (let [style (gradient-style style attrs)
                   source (get style :stop-color "#000000")
                   source (if (= "currentcolor" (str/lower-case source)) (:color style "#000000") source)
                   paint (colour/colord source)
-                  [previous-offset previous-colour] (peek result)
+                  [previous-offset] (peek result)
                   offset (min 1 (max (or previous-offset 0) (length-in (:offset attrs) 1)))
-                  opacity (* (.alpha paint) (min 1 (max 0 (alpha (:stop-opacity style)))))
-                  rgb (when (and (.isValid paint) (= opacity 1)) (.toRgb paint))]
-              ;; Opacity changes at coincident stops leave edges we can clip in vectors.
-              (when (or (not (.isValid paint)) (< 0 opacity 1)
-                        (and previous-offset (< previous-offset offset) (not= (some? previous-colour) (some? rgb))))
-                (throw (ex-info "transparent SVG gradient stops or unsupported stop colours" {})))
-              (conj result [offset (when rgb [(aget rgb "r") (aget rgb "g") (aget rgb "b")])])))
+                  alpha (* opacity (.alpha paint) (min 1 (max 0 (alpha (:stop-opacity style)))))
+                  rgb (.toRgb paint)]
+              (when-not (.isValid paint)
+                (throw (ex-info "unsupported SVG gradient stop colours" {})))
+              (conj result [offset [(aget rgb "r") (aget rgb "g") (aget rgb "b")] alpha])))
           [] stops))
+
+(defn- gradient-paint-stops [stops]
+  ;; Coincident stops can switch opacity while leaving a vector edge.
+  (if (or (some (fn [[_ _ opacity]] (< 0 opacity 1)) stops)
+          (some (fn [[[a _ x] [b _ y]]] (and (< a b) (not= x y))) (partition 2 1 stops)))
+    {:alpha-stops stops}
+    {:stops (mapv (fn [[offset rgb opacity]] [offset (when (= opacity 1) rgb)]) stops)}))
 
 (defn- radial-circles [attrs [width height]]
   (let [diagonal (/ (v/len [width height]) (js/Math.sqrt 2))
@@ -247,7 +252,7 @@
       (throw (ex-info "SVG radial gradients with focal circles outside the outer circle" {})))
     [[from start] [to end]]))
 
-(defn- gradient-paint [{:keys [ids viewport paint-box]} id]
+(defn- gradient-paint [{:keys [ids viewport paint-box]} id opacity]
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
         spread (:spreadMethod attrs "pad")]
     (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "linearRGB" "auto"} interpolation))
@@ -266,8 +271,89 @@
                     gradient-transform)]
       (when context
         (if (inverse context)
-          (assoc geometry :matrix context :spread spread :interpolation interpolation :stops (gradient-stops stops))
+          (merge geometry {:matrix context :spread spread :interpolation interpolation}
+                 (gradient-paint-stops (gradient-stops stops (min 1 opacity))))
           (throw (ex-info "singular SVG gradient transforms" {})))))))
+
+(defn srgb->linear [channel]
+  (let [value (/ channel 255)]
+    (if (<= value 0.04045)
+      (/ value 12.92)
+      (js/Math.pow (/ (+ value 0.055) 1.055) 2.4))))
+
+(defn linear->srgb [value]
+  (* 255 (if (<= value 0.0031308)
+           (* 12.92 value)
+           (- (* 1.055 (js/Math.pow value (/ 1 2.4))) 0.055))))
+
+(defn- gradient-parameter [{:keys [matrix axis circles spread]}]
+  (let [[a b c d e f] (inverse matrix)]
+    (if axis
+      (let [[[x y :as start] end] axis
+            direction (v/displacement start end)
+            length (v/len-squared direction)]
+        (if (zero? length) :last
+          (let [[dx dy] (v/scale direction (/ 1 length))
+                tx (+ (* a dx) (* b dy))
+                ty (+ (* c dx) (* d dy))
+                origin (+ (* (- e x) dx) (* (- f y) dy))]
+            (fn [x y] (+ (* tx x) (* ty y) origin)))))
+      (let [[[[sx sy :as start] r0] [end r1]] circles
+            [dx dy :as direction] (v/displacement start end)
+            growth (- r1 r0)
+            quadratic (- (* growth growth) (v/len-squared direction))]
+        (cond
+          (zero? r1) :last
+          (= (first circles) (peek circles)) nil
+          (and (not= spread "pad") (not (pos? quadratic)))
+          (throw (ex-info "SVG repeating radial gradients with tangent focal circles" {}))
+          :else
+          (fn [x y]
+            (let [px (- (+ (* a x) (* c y) e) sx)
+                  py (- (+ (* b x) (* d y) f) sy)
+                  linear (+ (* px dx) (* py dy) (* r0 growth))
+                  constant (- (+ (* px px) (* py py)) (* r0 r0))]
+              ;; Solve for the expanding circle that passes through the sample.
+              (cond
+                (and (= spread "pad") (neg? constant)) js/-Infinity
+                (zero? constant) 0
+                (pos? quadratic) (let [root (js/Math.sqrt (max 0 (+ (* linear linear) (* quadratic constant))))]
+                                   (if (pos? linear) (/ constant (+ root linear)) (/ (- root linear) quadratic)))
+                (pos? linear) (/ constant (* 2 linear))
+                :else js/Infinity))))))))
+
+(defn- upper-stop [stops offset]
+  (loop [left 0 right (count stops)]
+    (if (= left right) left
+      (let [middle (quot (+ left right) 2)]
+        (if (<= (first (stops middle)) offset)
+          (recur (inc middle) right)
+          (recur left middle))))))
+
+(defn gradient-sample
+  "Return a page-space sampler whose result is an RGB triplet and separate opacity."
+  [{:keys [alpha-stops interpolation spread] :as gradient}]
+  (when-let [parameter (gradient-parameter gradient)]
+    (if (or (= :last parameter) (= 1 (count alpha-stops))) (constantly (subvec (peek alpha-stops) 1))
+      (let [linear? (= "linearRGB" interpolation)
+            stops (if linear?
+                    (mapv (fn [[offset rgb opacity]] [offset (mapv srgb->linear rgb) opacity]) alpha-stops)
+                    alpha-stops)
+            wrap (case spread
+                   "repeat" #(mod % 1)
+                   "reflect" #(- 1 (abs (- 1 (mod % 2))))
+                   identity)]
+        (fn [x y]
+          (let [offset (wrap (parameter x y))
+                index (upper-stop stops offset)
+                last-index (dec (count stops))
+                [u from opacity-from] (stops (max 0 (dec index)))
+                [v to opacity-to] (stops (min index last-index))
+                fraction (if (= u v) 0 (/ (- offset u) (- v u)))
+                interpolate #(+ %1 (* fraction (- %2 %1)))
+                rgb (mapv interpolate from to)]
+            ;; Interpolate unassociated colours and premultiply only for the EMF bitmap.
+            [(if linear? (mapv linear->srgb rgb) rgb) (interpolate opacity-from opacity-to)]))))))
 
 (declare child-items with-clip)
 
@@ -337,9 +423,7 @@
         (let [pattern? (= :pattern (first (get-in owner [:ids id :node])))
               paint (if pattern?
                       (pattern-paint owner id opacity)
-                      (do (when (< opacity 1)
-                            (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
-                          (gradient-paint owner id)))]
+                      (gradient-paint owner id opacity))]
           (when-let [local (paint-in-frame owner context paint)]
             {(keyword (str (name key) (if pattern? "-pattern" "-gradient"))) local}))
         (catch cljs.core.ExceptionInfo error

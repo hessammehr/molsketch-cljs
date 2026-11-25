@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="228" height="106" viewBox="0 0 228 106">
+  <defs>
+    <clipPath id="card"><rect x="8" y="12" width="96" height="69" rx="10"/></clipPath>
+    <linearGradient id="fade">
+      <stop offset="0" stop-color="#aa4a63" stop-opacity=".92"/>
+      <stop offset=".65" stop-color="#407d88" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#407d88" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="spot" gradientUnits="userSpaceOnUse" cx="174" cy="46" r="33" fx="161" fy="39" fr="3"
+                    color-interpolation="linearRGB">
+      <stop offset="0" stop-color="#dbac53" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#407d88" stop-opacity=".06"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect x="8" y="49" width="96" height="32" fill="#e5d9bc"/>
+    <path d="M8 37H104" fill="none" stroke="#484f55" stroke-width="1.6"/>
+    <path d="M8 12H104V81H8Z M34 32H58V56H34Z" fill="url(#fade)" fill-rule="evenodd"/>
+  </g>
+  <path d="M126 64H215" fill="none" stroke="#484f55" stroke-width="1.6"/>
+  <circle cx="174" cy="46" r="33" fill="url(#spot)" fill-opacity=".88"/>
+  <path d="M132 72C151 89 186 85 212 66" fill="none" stroke="url(#spot)" stroke-width="3"
+        stroke-opacity=".68" stroke-dasharray="5 3" stroke-linecap="round"/>
+  <g fill="#384844" font-family="Arial" font-size="10" text-anchor="middle">
+    <text x="56" y="99">Linear fade</text>
+    <text x="174" y="99">Focal radial fade</text>
+  </g>
+</svg>
