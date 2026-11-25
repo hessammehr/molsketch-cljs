@@ -2112,7 +2112,8 @@
   ;; ChemDraw can re-interpret the written label on open. Its spelling must
   ;; agree with the element-list property, including the inclusion/exclusion flag.
   (let [document (-> document drawing/with-literal-query-labels m/retain-tetrahedral-orders)
-        single-source? (empty? (:cdx-imports document))
+        ;; The merged baseline includes copies at their new positions.
+        circle-baseline (get-in document [:cdx-source :baseline])
         document (cond-> document
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
         document (cond-> (imported-sources document) binary? project-binary-captions)
@@ -2127,7 +2128,15 @@
         tree (:tree resources)
         baseline (or baseline m/blank)
         cut-ids (cut-fragment-ids tree document baseline)
-        tree (patch-geometry-style tree (:style baseline) (:style document))
+        tree (cond-> (patch-geometry-style tree (:style baseline) (:style document))
+               (not= (get-in baseline [:style :color]) (get-in document [:style :color]))
+               (update :properties
+                       (fn [properties]
+                         (let [colour (get-in document [:style :color] (:color m/reference-style))
+                               index (cdx/bytes (color-id resources colour) 2)]
+                           (cond-> (assoc properties 0x301 index)
+                             (= 8 (count (get properties 0x80a)))
+                             (update 0x80a #(into (subvec % 0 6) index)))))))
         page (or (page-path tree) [:children 0])
         [tree fragment-path] (allocate-fragments tree page document baseline)
         tree (reduce
@@ -2174,7 +2183,7 @@
         tree (if (seq joined) (coalesce-joined-fragments tree document baseline joined) tree)]
     (-> (reactions/write-schemes (alternatives/write-definitions tree document) document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
-        (circular/write-circles document #(color-id resources %) aromatic-graphics (when single-source? baseline))
+        (circular/write-circles document #(color-id resources %) aromatic-graphics circle-baseline)
         (stereo/write-memberships document)
         (write-stereo-labels document annotations resources)
         (write-cip-labels document baseline descriptors resources)

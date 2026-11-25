@@ -7,6 +7,7 @@
             [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-aromatic :as circular]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -189,6 +190,65 @@
       (-> (chemistry/write-smiles safe)
           (.then (fn [smiles] (is (= "Cc1ccccc1.c1ccccc1.c1ccncc1" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-circle-geometry-survives-ink-edits
+  (let [original (cdxml/read (fs/readFileSync "test/fixtures/native/aromatic-ring-controls.cdxml" "utf8"))
+        ids (-> original m/current-aromatic first :atoms)
+        benzene (m/selected-document original (m/expand-selection original #{[:groups 25]}))
+        before (first (native-circles (chemdraw/write benzene)))
+        geometry #(select-keys (:properties %) [0x204 0x20d 0x20e 0x20f])
+        ink (update benzene :style merge {:line-width 1.25 :color "#E54438"})
+        bond (first (sort (keys (:bonds ink))))
+        local-ink (m/style-items benzene #{[:bonds bond]} {:line-width 1.25 :color "#21773F"})
+        resized (circle-style/change-circle ink ids {:radius 6.7})
+        shifted (m/transform-selection benzene #{} #(v/translate [25 13] %))
+        imported (first (m/append-document ink benzene [68 27]))]
+    (is (seq (geometry before)))
+    (doseq [[document expected] [[ink "#E54438"] [local-ink "#000000"]]
+            reopened [(cdxml/read (cdxml/write document))
+                      (chemdraw/read (cdx/read (cdx/write (chemdraw/write document))))]]
+      (let [tree (get-in reopened [:cdx-source :tree])
+            [circle :as circles] (vec (native-circles tree))
+            [_ attrs] (printed-mark reopened)]
+        (is (= 1 (count circles)))
+        (is (= (geometry before) (geometry circle)))
+        (is (= expected (str/upper-case (:stroke attrs ""))))
+        (is (= 1.25 (:stroke-width attrs)))
+        (is (= expected (str/upper-case (get-in reopened [:style :color]))))
+        (is (= (get-in document [:bonds bond :style :color])
+               (some-> (get-in reopened [:bonds bond :style :color]) str/upper-case)))
+        (is (= 6 (count (filter #(and (= 0x8005 (:tag %))
+                                      (= 128 (chemdraw/number-prop % 0x600 1)))
+                                (source/objects tree)))))))
+    (doseq [edited [resized shifted]]
+      (is (empty? (native-circles (chemdraw/write edited))))
+      (is (= (set (keys (:bonds benzene)))
+             (set (keys (circular/marked-bond-styles (cdxml/read (cdxml/write edited))))))))
+    (let [retained (native-circles (chemdraw/write imported))]
+      (is (= 1 (count retained)))
+      (is (= (geometry before) (geometry (first retained)))))))
+
+(deftest native-resaves-retain-the-ink-and-orders-of-edited-circles
+  (let [base "test/fixtures/native/native-aromatic-ink"
+        xml (cdxml/read (fs/readFileSync (str base ".cdxml") "utf8"))
+        binary (chemdraw/read (cdx/read (fs/readFileSync (str base ".cdx"))))
+        marks (fn [document]
+                (->> (m/current-aromatic document)
+                     (mapcat :systems)
+                     (keep #(second (drawing/delocalized-shape document %)))
+                     (sort-by (juxt :cx :cy))))]
+    (doseq [document [xml binary]]
+      (let [circles (marks document)
+            tree (get-in document [:cdx-source :tree])]
+        (is (= 3 (count (native-circles tree))))
+        (is (= 18 (count (filter #(and (= 0x8005 (:tag %))
+                                       (= 128 (chemdraw/number-prop % 0x600 1)))
+                                 (source/objects tree)))))
+        (is (= 19 (count (:bonds document))))
+        (is (= [[113 89] [401 89] [401 174]] (mapv (juxt :cx :cy) circles)))
+        (is (every? #(< (abs (- 6.86 (:r %))) 0.001) circles))
+        (is (= ["#e54438" "#e54438" "#e54438"] (mapv :stroke circles)))
+        (is (= [125 91 91] (mapv #(js/Math.round (* 100 (:stroke-width %))) circles)))))))
 
 (deftest native-curve-controls-separate-visible-circles-from-chemical-orders
   (let [load-source (fn [directory]

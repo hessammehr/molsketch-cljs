@@ -26514,6 +26514,90 @@ test("adjust one aromatic circle with a floating toolbar", async t => {
   }
 });
 
+test("retain native aromatic circles when recolouring and thickening imported rings", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const circles = canvas.locator("circle[data-delocalized]");
+  const bytes = await readFile(new URL("../fixtures/native/aromatic-ring-controls.cdxml", import.meta.url));
+  const parse = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const source = parse(bytes);
+  for (const group of [...source.getElementsByTagName("group")]) {
+    if (!["25", "75", "150"].includes(group.getAttribute("id"))) group.parentNode.removeChild(group);
+  }
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(19);
+    await circles.nth(2).waitFor();
+  };
+  await open({ name: "native-aromatic-controls.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(source)) });
+  await tool("Select");
+  const appearance = () => circles.evaluateAll(marks => marks.map(mark => ({
+    centre: [mark.cx.baseVal.value, mark.cy.baseVal.value],
+    radius: mark.r.baseVal.value,
+    colour: mark.getAttribute("stroke").toUpperCase(),
+    width: Number(mark.getAttribute("stroke-width")),
+  })).sort((a, b) => a.centre[0] - b.centre[0] || a.centre[1] - b.centre[1]));
+  const original = await appearance();
+  const bond = canvas.locator('[data-bond="34"] line').first();
+  await page.mouse.move(...await bond.evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await openBondSettings(edit);
+  await edit.getByText("Dimensions", { exact: true }).click();
+  const width = edit.getByRole("textbox", { name: "Line width (pt)", exact: true });
+  await width.fill("1.25");
+  await bond.and(canvas.locator('[stroke-width="1.25"]')).waitFor();
+  await width.press("Enter");
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await appearance(), [{ ...original[0], width: 1.25 }, original[1], original[2]]);
+
+  await canvas.press("ControlOrMeta+a");
+  await (await openColours(tools, "Selection colour")).getByRole("button", { name: "#E54438", exact: true }).click();
+  await canvas.locator('circle[data-delocalized][stroke="#E54438" i]').nth(2).waitFor();
+  const styled = await appearance();
+  assert.deepEqual(styled.map(mark => mark.colour), ["#E54438", "#E54438", "#E54438"]);
+  await canvas.press("ControlOrMeta+z");
+  await canvas.locator('circle[data-delocalized][stroke="#000000" i]').nth(2).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.locator('circle[data-delocalized][stroke="#E54438" i]').nth(2).waitFor();
+  await page.mouse.click(24, 190);
+  await screenshot(page, "native-aromatic-ink.png");
+
+  const save = format => saveChainFixture(page, tools, "native-aromatic-ink", format);
+  const identity = "Cc1ccccc1.c1ccccc1.c1ccncc1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const exports = [await save("svg"), await save("cdxml"), await save("cdx")];
+  for (const output of exports) {
+    if (output.name.endsWith(".cdxml")) {
+      const xml = parse(output.buffer);
+      const ovals = [...xml.getElementsByTagName("graphic")].filter(o => o.getAttribute("OvalType") === "Circle");
+      const sourceOvals = [...source.getElementsByTagName("graphic")].filter(o => o.getAttribute("OvalType") === "Circle");
+      const geometry = o => ["BoundingBox", "Center3D", "MajorAxisEnd3D", "MinorAxisEnd3D"]
+        .map(key => o.getAttribute(key).split(/\s+/).map(Number));
+      assert.deepEqual(ovals.map(geometry), sourceOvals.map(geometry));
+      assert.equal([...xml.getElementsByTagName("b")].filter(b => b.getAttribute("Order") === "1.5").length, 18);
+    }
+    await open(output);
+    const restored = await appearance();
+    restored.forEach((mark, index) => {
+      assert.deepEqual(mark.centre, styled[index].centre);
+      assert.equal(mark.colour, styled[index].colour);
+      near(mark.radius, styled[index].radius, 0.001);
+      near(mark.width, styled[index].width, 0.001);
+    });
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("switch aromatic depiction directly on one connected system", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");

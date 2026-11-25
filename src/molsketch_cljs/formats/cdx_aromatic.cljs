@@ -178,23 +178,23 @@
            (< 6.95 r 7.05)
            (> (apply min clearances) (* 0.995 (apply max clearances)))))))
 
-(defn exportable? [document baseline {:keys [boundary shape] :as system} original]
-  (and shape (supported-ring? document system)
-       (or (verified-pyrrole? document system)
-           ;; A native save can reinterpret otherwise identical circles after translation or rotation.
-           (and original baseline
-                (= (positions baseline boundary) (positions document boundary))
-                (= shape (second (drawing/delocalized-shape baseline system)))
-                (when-let [radius (match-circle {:points (positions document boundary)} original)]
-                  (< (abs (- radius (:r shape))) 0.01))))))
+(defn- source-geometry? [document baseline {:keys [boundary shape]} original]
+  ;; ChemDraw can reinterpret these bonds after even a small geometry change.
+  (and original baseline
+       (= (m/aromatic-signature baseline boundary) (m/aromatic-signature document boundary))
+       (let [points (positions document boundary)]
+         (when (= points (positions baseline boundary))
+           (when-let [radius (match-circle {:points points} original)]
+             (and (< (abs (- radius (:r shape))) 0.01)
+                  (< (v/distance (native-point3 original 0x20d) [(:cx shape) (:cy shape)]) 0.01)))))))
 
-(defn circle-object [id attrs color-id original]
+(defn- circle-object [id attrs color-id original retain-geometry?]
   (let [{:keys [cx cy r stroke stroke-width]} attrs
         origin [cx cy] major [(- cx r) cy] minor [cx (- cy r)]
-        properties {0x204 (into (cdx/point major) (cdx/point origin))
-                    0xa00 [4 0] 0xa04 [1 0] 0x301 (cdx/bytes (color-id stroke) 2)
-                    0x807 (cdx/coordinate stroke-width)
-                    0x20d (point3 origin) 0x20e (point3 major) 0x20f (point3 minor)}]
+        properties (cond-> {0x301 (cdx/bytes (color-id stroke) 2) 0x807 (cdx/coordinate stroke-width)}
+                     (not retain-geometry?)
+                     (assoc 0xa00 [4 0] 0xa04 [1 0] 0x204 (into (cdx/point major) (cdx/point origin))
+                            0x20d (point3 origin) 0x20e (point3 major) 0x20f (point3 minor)))]
     (-> (or original {:tag 0x8007 :id id :children []})
         (update :properties merge properties)
         (dissoc :xml-index))))
@@ -274,10 +274,13 @@
                     [(:id fragment) (set (keep #(when (= 0x8005 (:tag %)) (:id %)) (:children fragment)))])
         old-ids (set (vals old-graphics))
         source-graphics (into {} (keep #(when (old-ids (:id %)) [(:id %) %])) (source/objects tree))
-        placements (for [{:keys [bonds] :as system} systems
-                         :when (exportable? document baseline system (source-graphics (get old-graphics bonds)))
+        placements (for [{:keys [bonds shape] :as system} systems
+                         :when (and shape (supported-ring? document system))
+                         :let [original (source-graphics (get old-graphics bonds))
+                               retain-geometry? (source-geometry? document baseline system original)]
+                         :when (or retain-geometry? (verified-pyrrole? document system))
                          :let [parent (some (fn [[id ids]] (when (set/subset? bonds ids) id)) fragments)] :when parent]
-                     (assoc system :parent parent))
+                     (assoc system :parent parent :original original :retain-geometry? retain-geometry?))
         drawn (set (map :bonds placements))
         fallback (into {} (mapcat (fn [{:keys [bonds circle-style]}]
                                    (let [tag (style-tag tag-prefix circle-style)]
@@ -291,9 +294,9 @@
     (letfn [(visit [object]
               (let [id (:id object)
                     children (into (into [] (comp (remove #(or (old-ids (:id %)) (depiction-tag? %))) (map visit)) (:children object))
-                                   (map (fn [{:keys [bonds shape]}]
-                                          (let [old-id (get old-graphics bonds)]
-                                            (circle-object (or old-id (swap! next-id inc)) shape color-id (source-graphics old-id)))))
+                                   (map (fn [{:keys [shape original retain-geometry?]}]
+                                          (circle-object (or (:id original) (swap! next-id inc))
+                                                         shape color-id original retain-geometry?)))
                                    (circles id))]
                 (cond-> (assoc object :children children)
                   (and (= 0x8005 (:tag object)) (fallback id)) (update :children into (cons (fallback id) (faces id)))
