@@ -30,6 +30,19 @@
     (is (= (:selection initial) (:selection done)))
     (is (nil? (:touch done)))))
 
+(deftest a-touch-box-can-finish-with-only-press-and-release-samples
+  (let [initial (assoc (e/create ethanol) :selection #{[:nodes 3]} :view {:x 0 :y 0 :zoom 1})
+        start [-18 -20] end [17 12]
+        pressed (touch/press initial 1 start {:shift true})
+        fast (touch/release pressed 1 end {:shift true})
+        ordinary (-> pressed (touch/move 1 end {:shift true}) (touch/release 1 end {:shift true}))
+        tap (touch/release pressed 1 (v/translate start [2 1]) {:shift true})]
+    (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (:selection fast) (:selection ordinary)))
+    (is (= (:selection initial) (:selection tap)))
+    (is (identical? (:history initial) (:history fast)))
+    (is (nil? (:touch fast)))
+    (is (nil? (:gesture fast)))))
+
 (deftest preview-element-replacement-retains-only-compatible-atom-maps
   (let [document (assoc m/blank
                         :nodes {1 {:pos [20 80] :elem :O :isotope 18}

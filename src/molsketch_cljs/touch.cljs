@@ -84,11 +84,11 @@
         :drawing (cond-> (dissoc state :touch)
                    (:gesture state) (editor/pointer-up (editor/view-point (:view state) point) modifiers))
         :pending (let [state (dissoc state :touch)
-                       edited (when (<= (v/distance start point) drag-distance) (begin-edit state touch))]
-                   (cond
-                     (:gesture edited) (editor/pointer-up edited (editor/view-point (:view state) start) modifiers)
-                     edited edited
-                     :else state))
+                       edited (begin-edit state touch)
+                       end (if (> (v/distance start point) drag-distance) point start)]
+                   (if (:gesture edited)
+                     (editor/pointer-up edited (editor/view-point (:view state) end) modifiers)
+                     (or edited state)))
         (dissoc state :touch)))))
 
 (defn cancel [state id]

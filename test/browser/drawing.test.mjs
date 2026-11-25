@@ -18426,6 +18426,39 @@ test("lasso and box a two-step drawing near the edge without moving the canvas",
   await screenshot(page, "edge-selected-fused-route.png");
 });
 
+test("keep a fast box selection when the browser counts the release as a double-click", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 850, height: 560 } });
+  const frame = canvas.locator("[data-transform-frame]");
+  await tool("Benzene");
+  await click(250, 180);
+  await click(435, 180);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([189, 125]);
+  const end = await point([452, 149]);
+  const geometry = await lineGeometry(canvas);
+
+  async function selectBox(clickCount) {
+    await page.mouse.click(...start);
+    await page.mouse.down({ clickCount });
+    await page.mouse.move(...end);
+    await page.mouse.up({ clickCount });
+    await frame.waitFor();
+    return frame.boundingBox();
+  }
+  const expected = await selectBox(1);
+  assert.ok(expected.x < 220 && expected.width > 200, "the box spans both rings");
+  assert.deepEqual(await selectBox(2), expected);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await page.mouse.dblclick(...end);
+  await page.waitForFunction(() => {
+    const frame = document.querySelector("[data-transform-frame]")?.getBoundingClientRect();
+    return frame && frame.x > 380 && frame.width < 110;
+  });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
 test("keep the lasso preview and its selection in sync when a trace doubles back", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

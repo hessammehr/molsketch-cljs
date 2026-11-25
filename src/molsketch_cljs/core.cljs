@@ -4556,6 +4556,10 @@
                            (cond-> next
                              (:gesture next) (update :gesture assoc :pointer-id id :footer-height footer-height))))))))))
 
+(defn- area-drag? [{:keys [mode area-dragged? modifiers]} client]
+  (and (#{:box :lasso} mode)
+       (or area-dragged? (> (v/distance-squared (:client modifiers) client) 9))))
+
 (defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
   (let [id (.-pointerId event)
         canvas (.-currentTarget event)]
@@ -4570,10 +4574,17 @@
           (if (= :cancel phase)
             (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
             (when-let [position (canvas-point state canvas event)]
-              (case phase
-                :move (do (swap! app-state editor/pointer-move position (modifiers session event))
-                          (when owner? (track-edge-pan! session canvas id)))
-                :up (when owner? (swap! app-state editor/pointer-up position (modifiers session event)))))))))))
+              (let [{:keys [client] :as mods} (modifiers session event)
+                    dragged? (area-drag? gesture client)]
+                (case phase
+                  :move (do (swap! app-state #(cond-> (editor/pointer-move % position mods)
+                                               dragged? (assoc-in [:gesture :area-dragged?] true)))
+                            (when owner? (track-edge-pan! session canvas id)))
+                  :up (when owner?
+                        (swap! app-state #(cond-> (editor/pointer-up % position mods)
+                                           (= 0 (.-button event))
+                                           (update :recent-area-drags
+                                                   (fn [[_ previous]] [previous dragged?]))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
@@ -4591,7 +4602,9 @@
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]
+    ;; The browser can count a captured drag as one of the two clicks.
     (when (and (#{:select :lasso} (:tool state))
+               (not-any? true? (:recent-area-drags state))
                (not-any? state [:touch :reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (when-let [at (point session event)]
         (if-let [field (editor/transform-field-at state at)]
