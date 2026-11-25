@@ -22,7 +22,7 @@ npm run build
 
 The production build is a static site in resources/public. No server, installed helper, or native wrapper is required for editing or export.
 
-After a build, run the standalone drawing walkthroughs with `npm run test:browser`. Install the test browser once with `npx playwright install chromium`. To use an already running standalone build, set `MOLSKETCH_BROWSER_URL` to its URL.
+After a build, run the standalone drawing walkthroughs with `npm run test:browser`. Install the default browser once with `npx playwright install chromium`. To run a walkthrough in WebKit, install it with `npx playwright install webkit` and set `MOLSKETCH_BROWSER_ENGINE=webkit`. Set `MOLSKETCH_BROWSER_URL` to test an already running standalone build.
 
 ## React embedding
 
@@ -76,6 +76,7 @@ Open **Number atoms** from the chemical symbols drawer and click atoms in order.
 - **Match bond stroke…** in the bond menu samples colour, stroke widths, label clearance, and hash spacing from another bond. When both bonds have multiple strokes, it matches their spacing in points. Point to preview, then click or press **Enter** to apply. **Esc** cancels.
 - Right-click selected artwork and choose **Space selection…** to preview equal gaps. Choose the axis and use the anchor control to keep an outer edge or the centre fixed. Enter **Gap (pt)** for exact spacing or leave it blank for automatic spacing. **Enter** applies and **Esc** or clicking away cancels.
 - **Shift-D** or **Edit → Arrange selection → Transform…** lets you place the selection's centre by its drawing coordinates in points, rotate it counterclockwise in degrees, and scale its geometry by a percentage. Preview all four values and apply them as one edit.
+- Right-click an atom and choose **Position atom…** to enter its exact X and Y in points. The canvas previews the move. **Enter** applies it and **Esc** cancels.
 - With the canvas focused, use the **arrow keys** to move selected artwork by **1 pt**, or **Shift-arrow** for **10 pt**. Holding a key produces one undo step on release. Press **Escape** during the hold to cancel.
 - Hold **⌘/Ctrl** while dragging complete molecules, groups, or drawing objects to align their edges or centres, or to match visible gaps in a row or column. Dashed guides show alignment. Lines with ticks show equal gaps. Add **Shift** to limit the drag and snapping to one axis.
 - Select a molecule, group, or several objects to show the transform frame. Drag the round grip to rotate in 15° steps. **Alt** frees the angle and **Shift** snaps to 45°. Drag a corner to resize uniformly from the opposite corner. **Alt** resizes from the centre and **Shift** snaps to 10% steps. Release to commit or press **Esc** to cancel.

@@ -4110,19 +4110,24 @@
                          :preview (arrange/resize-artwork base id next-size {:allow-overlap? allow-overlap?}))
       ratio (assoc-in [:fields sibling] (display-size (nth next-size (if (= :width sibling) 0 1)))))))
 
-(defn- preview-transform-draft [state {:keys [base selection fields center edited allow-overlap?] :as draft} field]
+(defn- preview-transform-draft [state {:keys [base selection fields center edited atom-id allow-overlap?] :as draft} field]
   (let [draft (dissoc draft :preview :error :error-field :obstacles)]
     (try
       (assoc state :transform-edit
              (if (= :artwork-size (:kind draft))
                (preview-artwork-size draft field)
-               (let [{:keys [angle percent]} fields
-                     at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
+               (let [at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
                               [:x :y] center)
-                     angle (transform-number :angle angle)
-                     factor (/ (transform-number :percent percent) 100)]
-                 (assoc draft :preview (arrange/transform base selection {:at at :angle angle :factor factor
-                                                                         :allow-overlap? allow-overlap?})))))
+                     options {:allow-overlap? allow-overlap?}
+                     preview (if atom-id
+                               (let [delta (v/displacement center at)]
+                                 (when-not (every? js/Number.isFinite delta)
+                                   (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
+                                 (arrange/translate base selection delta options))
+                               (arrange/transform base selection
+                                                  (assoc options :at at :angle (transform-number :angle (:angle fields))
+                                                         :factor (/ (transform-number :percent (:percent fields)) 100))))]
+                 (assoc draft :preview preview))))
       (catch :default error
         (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]
           (assoc state :transform-edit (assoc draft :error (.-message error)
@@ -4161,14 +4166,20 @@
           (fn [{:keys [ratio size] :as draft}]
             (assoc draft :ratio (when-not ratio (apply / size))))))
 
-(defn begin-transform-edit [state & [focus-field]]
+(defn positionable-atom [document selection]
+  (let [[[kind id] & more] (m/expand-selection document selection)]
+    (when (and (= :nodes kind) (empty? more) (get-in document [:nodes id :pos])) id)))
+
+(defn begin-transform-edit [state & [focus-field atom-position?]]
   (let [state (cancel state)
         base (document state)
         selection (:selection state)]
     (if (empty? selection) (assoc state :message "Select artwork to transform")
-      (let [[x y :as center] (arrange/placement-center base selection)
+      (let [atom-id (when atom-position? (positionable-atom base selection))
+            [x y :as center] (if atom-id (get-in base [:nodes atom-id :pos])
+                                (arrange/placement-center base selection))
             display #(str (js/Number (.toFixed % 3)))]
-        (assoc state :transform-edit {:kind :transform :base base :selection selection :preview base
+        (assoc state :transform-edit {:kind :transform :base base :selection selection :preview base :atom-id atom-id
                                      :focus-field (or focus-field :x) :center center :edited #{}
                                      :fields {:x (display x) :y (display y) :angle "0" :percent "100"}}
                :tool :select :hover nil)))))
@@ -4197,7 +4208,7 @@
         (preview-spacing-edit ""))))
 
 (defn apply-transform-edit [state]
-  (let [{:keys [base preview selection expanded-selection kind notice]} (:transform-edit state)
+  (let [{:keys [base preview selection expanded-selection kind atom-id notice]} (:transform-edit state)
         selection (or expanded-selection (when (and preview (= :artwork-size kind))
                                            (m/expand-selection preview selection)))]
     (cond
@@ -4206,7 +4217,7 @@
                                                                :spacing "Selection spaced"
                                                                :reflect "Selection reflected"
                                                                :artwork-size "Artwork resized"
-                                                               "Selection transformed"))
+                                                               (if atom-id "Atom positioned" "Selection transformed")))
                 selection (assoc :selection selection)
                 notice (assoc :reaction-spacing-message notice))
       :else state)))

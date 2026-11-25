@@ -6,7 +6,7 @@ import { extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 
 const publicRoot = resolve(import.meta.dirname, "../../resources/public");
 const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -14,6 +14,8 @@ const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/jav
 let server, browser, url;
 
 before(async () => {
+  const engine = process.env.MOLSKETCH_BROWSER_ENGINE ?? "chromium";
+  assert.ok(["chromium", "webkit"].includes(engine), `Unsupported browser engine: ${engine}`);
   url = process.env.MOLSKETCH_BROWSER_URL;
   if (!url) {
     server = createServer((request, response) => {
@@ -33,7 +35,7 @@ before(async () => {
     await new Promise(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
     url = `http://127.0.0.1:${server.address().port}/`;
   }
-  browser = await chromium.launch();
+  browser = await (engine === "webkit" ? webkit : chromium).launch();
 });
 
 after(async () => {
@@ -29055,10 +29057,14 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     [89.97,34.36], [107.04,45.45], [117.22,55.63], [110.77,31.54], [124.68,27.81], [128.40,13.91],
     [132.13,0], [118.22,3.72], [142.31,10.18], [76.32,52.27],
   ];
-  const placed = ([x, y]) => [225 + 2.5 * x, 195 + 2.5 * y];
+  const pixelsPerPoint = 2.5;
+  const placed = ([x, y]) => [225 + pixelsPerPoint * x, 195 + pixelsPerPoint * y];
   const atom = id => placed(coordinates[id - 1]);
   const mid = (a, b) => a.map((value, axis) => (value + b[axis]) / 2);
   const onBond = (a, b) => mid(atom(a), atom(b));
+  const ringCentre = [24.94, 95.38];
+  const branches = [[2,1], [8,9], [10,11], [6,14], [18,19], [22,23], [23,24], [23,25],
+    [23,26], [26,27], [26,28], [28,29], [29,30], [30,31], [30,32], [30,33], [17,34]];
   const key = async (at, shortcut) => {
     await page.mouse.move(...await point(at));
     await canvas.press(shortcut);
@@ -29081,7 +29087,23 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
 
   // Fuse three six-membered rings and one five-membered ring.
   await tool("Ring");
-  await drag(placed([24.94, 95.38]), placed([35.33, 89.38]));
+  const pointer = await canvas.evaluateHandle((svg, count) => {
+    const observed = { ringCentre: null, branches: [] };
+    const at = event => {
+      const matrix = svg.querySelector("[data-canvas-layer]").getScreenCTM();
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      return [point.x, point.y];
+    };
+    svg.addEventListener("pointerdown", event => observed.ringCentre = at(event), { once: true });
+    function branchEnd(event) {
+      if (!event.altKey) return;
+      observed.branches.push(at(event));
+      if (observed.branches.length === count) svg.removeEventListener("pointerup", branchEnd);
+    }
+    svg.addEventListener("pointerup", branchEnd);
+    return observed;
+  }, branches.length);
+  await drag(placed(ringCentre), placed([35.33, 89.38]));
   await countBonds(6);
   await drag(onBond(6, 13), placed([48, 95.38]));
   await countBonds(11);
@@ -29093,14 +29115,15 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
 
   // Use free endpoints for the small deviations from standard angles in the reference.
   await tool("Bond");
-  const branches = [[2,1], [8,9], [10,11], [6,14], [18,19], [22,23], [23,24], [23,25],
-    [23,26], [26,27], [26,28], [28,29], [29,30], [30,31], [30,32], [30,33], [17,34]];
   await page.keyboard.down("Alt");
   for (const [index, [first, last]] of branches.entries()) {
     await drag(atom(first), atom(last));
     await countBonds(21 + index);
   }
   await page.keyboard.up("Alt");
+  const delivered = await pointer.jsonValue();
+  await pointer.dispose();
+  assert.equal(delivered.branches.length, branches.length);
   await tool("Select");
   await key(onBond(2, 1), "2");
   await key(onBond(3, 4), "2");
@@ -29278,12 +29301,19 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   assert.deepEqual(atomsAt(uncertain), atomsAt(xml));
   const uncertainStyles = bondStyles(uncertain);
   assert.deepEqual(uncertainStyles.filter((style, index) => style !== flippedStyles[index]).sort(), ["Solid", "Wavy"]);
-  const saved = Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p").split(" ").map(Number));
+  const atomPositions = doc => atomsAt(doc).map(point => point.split(" ").map(Number));
+  const saved = atomPositions(xml);
   assert.equal(saved.length, coordinates.length);
-  const origin = [0, 1].map(axis => Math.min(...saved.map(pos => pos[axis])));
-  for (const [x, y] of coordinates) {
-    const target = [origin[0] + x, origin[1] + y];
-    assert.ok(saved.some(pos => distance(pos, target) < 0.015), `expected an atom at ${x}, ${y}`);
+  // WebKit may deliver whole CSS pixels. Check the regular ring geometry about
+  // its actual centre and each freely drawn end at its delivered release point.
+  const branchPositions = new Map(branches.map(([, id], i) => [id, delivered.branches[i]]));
+  for (const [index, position] of coordinates.entries()) {
+    const ideal = position.map((value, axis) => delivered.ringCentre[axis] + value - ringCentre[axis]);
+    const target = branchPositions.get(index + 1) ?? ideal;
+    assert.ok(distance(target, ideal) < Math.SQRT2 / pixelsPerPoint + 0.015,
+      `pointer release for atom ${index + 1} exceeded the reference's pixel tolerance`);
+    assert.ok(saved.some(pos => distance(pos, target) < 0.015),
+      `expected atom ${index + 1} at ${target.join(", ")}`);
   }
   for (const format of ["cdx", "cdxml"]) {
     const name = `ecdysteroid-epimer.${format}`;
@@ -29306,6 +29336,8 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   }
 
   const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const nativePositions = atomPositions(parse(epimerFiles.at(-1)));
+  const origin = [0, 1].map(axis => Math.min(...nativePositions.map(pos => pos[axis])));
   const expectedCentre = coordinates[22].map((value, index) => value + origin[index]);
   async function editCentre(op) {
     await canvas.press("Control+Shift+k");
@@ -29328,6 +29360,94 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await assertIdentity(unknown);
   await canvas.press("Control+z");
   await assertIdentity(epimer);
+});
+
+test("position one labelled atom to exact coordinates from its floating controls", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 580, height: 460 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Position atom", exact: true });
+  const x = dialog.getByRole("spinbutton", { name: "X (pt)", exact: true });
+  const y = dialog.getByRole("spinbutton", { name: "Y (pt)", exact: true });
+  const label = canvas.getByText("OH", { exact: true });
+  const positionAtom = page.getByRole("menu", { name: "Atom options", exact: true })
+    .getByRole("menuitem", { name: "Position atom…", exact: true });
+  const save = (format, name = "positioned-phenol") => saveChainFixture(page, tools, name, format);
+  const atoms = output => {
+    const xml = new DOMParser().parseFromString(output.buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("n"), atom => ({
+      id: atom.getAttribute("id"),
+      element: atom.getAttribute("Element"),
+      pos: atom.getAttribute("p").split(" ").map(Number),
+    }));
+  };
+
+  await tool("Benzene");
+  await click(220, 180);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([256, 180], [292, 180]);
+  await countBonds(7);
+  await tool("Oxygen (O)");
+  await click(292, 180);
+  await label.waitFor();
+  await tool("Select");
+  await click(432, 240);
+  const initial = await save("cdxml", "positioned-phenol-before");
+  const original = atoms(initial);
+  const oxygen = original.find(atom => atom.element === "8");
+  assert.ok(oxygen);
+  const exact = [oxygen.pos[0] + 3.1234, oxygen.pos[1] - 1.1875];
+
+  const originalStrokes = await lineGeometry(canvas);
+  const hit = await svgGlyphPoint(label);
+  await page.mouse.click(...hit, { button: "right" });
+  await positionAtom.click();
+  await x.waitFor();
+  near(Number(await x.inputValue()), oxygen.pos[0], 0.00051);
+  near(Number(await y.inputValue()), oxygen.pos[1], 0.00051);
+  await x.fill("");
+  await dialog.getByRole("alert").getByText("Enter a finite number.", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true);
+  await x.fill(String(exact[0]));
+  await y.fill(String(exact[1]));
+  await page.waitForFunction(old => {
+    const line = Array.from(document.querySelectorAll("svg.canvas [data-bond] line")).at(-1);
+    return line && ["x1", "y1", "x2", "y2"].some((key, i) => line[key].baseVal.value !== old[i]);
+  }, originalStrokes.at(-1));
+  await screenshot(page, "exact-atom-position.png");
+  await y.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), originalStrokes);
+
+  await page.mouse.move(...hit);
+  await canvas.press("Shift+F10");
+  await positionAtom.press("Enter");
+  await x.fill(String(exact[0]));
+  await y.fill(String(exact[1]));
+  await y.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await status.getByText("Atom positioned", { exact: true }).waitFor();
+  const authored = await save("cdxml");
+  const moved = atoms(authored);
+  assert.deepEqual(moved.filter(atom => atom.id !== oxygen.id), original.filter(atom => atom.id !== oxygen.id));
+  moved.find(atom => atom.id === oxygen.id).pos.forEach((value, axis) => near(value, exact[axis], 0.00002));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), originalStrokes);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(atoms(await save("cdxml", "positioned-phenol-redone")), moved);
+
+  for (const input of [authored, await save("cdx"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    await label.waitFor();
+    assert.deepEqual(atoms(await save("cdxml", `positioned-phenol-from-${input.name.split(".").at(-1)}`)), moved);
+    assert.equal((await save("smiles", "positioned-phenol-reopened")).buffer.toString().trim(), "Oc1ccccc1");
+  }
 });
 
 test("draw and edit free lines alongside a linked reaction", async t => {

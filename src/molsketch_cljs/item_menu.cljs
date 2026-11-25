@@ -351,6 +351,10 @@
      (when (and (not atom?) (chairs/site document (second target)))
        [:button {:type "button" :role "menuitem" :on-click #(choose! session nil (fn [] (chair! (second target))) false)}
         "Draw as chair…"])
+     (when (and atom? (editor/positionable-atom document #{target}))
+       [:button {:type "button" :role "menuitem" :title "Enter the atom’s exact X and Y coordinates"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-transform-edit :x true)) true)}
+        "Position atom…"])
      (when atom?
        [:button {:type "button" :role "menuitem"
                  :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))

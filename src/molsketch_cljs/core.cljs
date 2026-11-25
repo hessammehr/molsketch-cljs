@@ -4735,21 +4735,26 @@
       (when issue [:p.atom-error {:role "alert"} issue])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
-                         {:keys [kind base selection fields focus-field preview error error-field obstacles allow-overlap? ratio]}]
+                         {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles allow-overlap? ratio]}]
   (let [state @app-state
         sizing? (= :artwork-size kind)
         overlap? (or (seq obstacles) allow-overlap?)
-        control-height (if sizing? (if (< (first (:size state)) 240) 70 40) 66)
+        control-height (cond sizing? (if (< (first (:size state)) 240) 70 40) atom-id 40 :else 66)
         height (+ control-height (if error 48 0) (if overlap? 24 0))
-        style (artwork-formatting-style state base selection (if sizing? 264 296) height control-height)
-        controls (if sizing? [[:width "Width (pt)" "W"] [:height "Height (pt)" "H"]]
-                     [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
-                      [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]])
+        width (cond sizing? 264 atom-id 244 :else 296)
+        style (artwork-formatting-style state base selection width height control-height)
+        [label toolbar controls]
+        (cond
+          sizing? ["Size artwork" "Artwork dimensions" [[:width "Width (pt)" "W"] [:height "Height (pt)" "H"]]]
+          atom-id ["Position atom" "Atom position" [[:x "X (pt)" "X"] [:y "Y (pt)" "Y"]]]
+          :else ["Transform selection" "Exact transform" [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
+                                                          [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]]])
         finish! (partial finish-transform! session)]
-    [:form.inline-text-editor (floating-edit-form (if sizing? "Size artwork" "Transform selection") finish!)
+    [:form.inline-text-editor (floating-edit-form label finish!)
      [:div.inline-text-tools.exact-transform-tools
-      {:style style :on-click #(focus-inline-button! app-state :transform-edit %)}
-      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label (if sizing? "Artwork dimensions" "Exact transform")}
+      {:style style :class (when atom-id "atom-position-tools")
+       :on-click #(focus-inline-button! app-state :transform-edit %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label toolbar}
        [:div.exact-transform-fields
         (for [[field label symbol] controls]
           ^{:key field}
