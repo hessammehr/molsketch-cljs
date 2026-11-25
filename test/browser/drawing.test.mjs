@@ -40239,6 +40239,126 @@ test("draw, group and separate reaction participants on the canvas", async t => 
   assert.equal(updated.getAttribute("ReactionStepPlusses").split(/\s+/).length, 2);
 });
 
+test("follow a grouped intermediate through both reaction steps", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shafts = layer.locator('path[fill="none"][stroke-width]');
+  const sodium = layer.locator("text").filter({ hasText: /^Na/ });
+  const condition = layer.getByText("DMF", { exact: true });
+  const plus = layer.locator("text").filter({ hasText: /^\+$/ });
+  const waitForArrows = (paths, changed = false) => page.waitForFunction(({ paths, changed }) => {
+    const arrows = [...document.querySelectorAll('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]')];
+    return arrows.length === paths.length &&
+      (changed ? arrows.some((arrow, i) => arrow.getAttribute("d") !== paths[i]) :
+        arrows.every((arrow, i) => arrow.getAttribute("d") === paths[i]));
+  }, { paths, changed });
+  const geometry = async () => ({
+    arrows: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    angles: await shafts.evaluateAll(paths => paths.map(path => {
+      const from = path.getPointAtLength(0), to = path.getPointAtLength(path.getTotalLength());
+      return Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+    })),
+    bonds: await lineGeometry(canvas),
+    salt: await sodium.evaluate(node => ["x", "y"].map(axis => +node.getAttribute(axis))),
+    caption: await condition.evaluate(node => ["x", "y"].map(axis => +node.getAttribute(axis))),
+    plus: await plus.evaluate(node => ["x", "y"].map(axis => +node.getAttribute(axis))),
+  });
+  const save = format => saveChainFixture(page, tools, "grouped-intermediate-moved", format);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+    await shafts.nth(1).waitFor({ state: "attached" });
+  };
+  await open({
+    name: "grouped-intermediate-start.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/grouped-intermediate-start.cdxml", import.meta.url)),
+  });
+  await tool("Select");
+  const original = await geometry();
+  const chemistry = [
+    "CC(=O)O>>CC(=O)[O-].[Na+] |f:1.2|",
+    "CC(=O)[O-].CI.[Na+]>>COC(C)=O |f:0.2|",
+  ].join("\n");
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), chemistry);
+  async function dragCounterion() {
+    const start = await svgGlyphPoint(sodium);
+    const shift = await layer.evaluate(node => {
+      const matrix = node.getScreenCTM();
+      const from = new DOMPoint(0, 0).matrixTransform(matrix);
+      const to = new DOMPoint(4, -20).matrixTransform(matrix);
+      return [to.x - from.x, to.y - from.y];
+    });
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...start.map((value, i) => value + shift[i]), { steps: 8 });
+  }
+  await dragCounterion();
+  await waitForArrows(original.arrows, true);
+  const moved = await geometry();
+  assert.ok(moved.arrows.every((path, i) => path !== original.arrows[i]), "Both arrows follow the grouped salt");
+  assert.notDeepEqual(moved.plus, original.plus, "The plus follows the gap between the salt and methyl iodide");
+  assert.notDeepEqual(moved.caption, original.caption);
+  moved.angles.forEach(angle => near(angle / 15, Math.round(angle / 15), 0.0002));
+  const delta = moved.salt.map((value, i) => value - original.salt[i]);
+  assert.ok(delta[1] < -19);
+  const shiftedBonds = moved.bonds.flatMap((line, i) => line.some((value, j) => value !== original.bonds[i][j]) ? [i] : []);
+  assert.equal(shiftedBonds.length, 4, "Only the four stroke segments of acetate move");
+  for (const i of shiftedBonds) moved.bonds[i].forEach((value, j) =>
+    near(value - original.bonds[i][j], delta[j % 2], 0.00005));
+  await page.keyboard.down("Control");
+  await waitForArrows(moved.arrows, true);
+  const free = await geometry();
+  assert.ok(free.angles.some(angle => Math.abs(angle / 15 - Math.round(angle / 15)) > 0.01));
+  await page.keyboard.up("Control");
+  await waitForArrows(moved.arrows);
+  assert.deepEqual(await geometry(), moved);
+  await screenshot(page, "grouped-intermediate-move.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForArrows(original.arrows);
+  assert.deepEqual(await geometry(), original);
+  await dragCounterion();
+  await page.mouse.up();
+  await waitForArrows(moved.arrows);
+  assert.deepEqual(await geometry(), moved);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await waitForArrows(original.arrows);
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await waitForArrows(moved.arrows);
+  assert.deepEqual(await geometry(), moved);
+  assert.equal(await identity(), chemistry);
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const reopened = await save(format);
+    await open(reopened);
+    assert.equal(await identity(), chemistry);
+    const visible = await geometry();
+    moved.angles.forEach((angle, i) => near(visible.angles[i], angle, 0.03));
+  }
+  await open({
+    name: "grouped-intermediate-resaved.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/grouped-intermediate-resaved.cdx", import.meta.url)),
+  });
+  assert.equal(await identity(), chemistry);
+  const reopened = await geometry();
+  moved.angles.forEach((angle, i) => near(reopened.angles[i], angle, 0.03));
+  await dragCounterion();
+  await waitForArrows(reopened.arrows, true);
+  assert.ok((await geometry()).arrows.every((path, i) => path !== reopened.arrows[i]));
+  assert.notDeepEqual((await geometry()).plus, reopened.plus);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForArrows(reopened.arrows);
+  assert.deepEqual(await geometry(), reopened);
+});
+
 test("move a grouped salt by its counterion and reopen the reaction", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
@@ -53517,10 +53637,12 @@ test("grow a reaction intermediate through the space used by its conditions", as
   await tool("Bond");
   const start = await point([438, 269]);
   const end = await point([438, 232]);
-  const old = await caption.boundingBox();
-  const controlBox = await control.boundingBox();
+  const measure = label => label.evaluate(node => node.getBoundingClientRect().toJSON());
+  const old = await measure(caption);
+  const controlBox = await measure(control);
   const waitForCaptionY = y => page.waitForFunction(({ title, y }) => {
-    const caption = [...document.querySelectorAll("svg.canvas text")].find(node => node.textContent === title);
+    const caption = [...document.querySelectorAll("svg.canvas text")]
+      .find(node => node.textContent.replace(/\s+/g, " ").trim() === title);
     return caption && Math.abs(caption.getBoundingClientRect().y - y) < 0.1;
   }, { title, y });
   await page.mouse.move(...start);
@@ -53528,10 +53650,10 @@ test("grow a reaction intermediate through the space used by its conditions", as
   await page.mouse.move(...end, { steps: 4 });
   await countBonds(22);
   await screenshot(page, "growing-intermediate-condition-preview.png");
-  const preview = await caption.boundingBox();
+  const preview = await measure(caption);
   assert.ok(preview.y + preview.height < end[1] - 5, "new bond reaches through the condition");
   near(preview.x, old.x, 0.1);
-  assert.deepEqual(await control.boundingBox(), controlBox);
+  assert.deepEqual(await measure(control), controlBox);
   await canvas.press("Escape");
   await page.mouse.up();
   await countBonds(21);
@@ -53561,7 +53683,7 @@ test("grow a reaction intermediate through the space used by its conditions", as
     const ring = edges.slice(6, 12).map(edge => edge.getBoundingClientRect());
     return { left: Math.min(...ring.map(box => box.left)), top: Math.min(...ring.map(box => box.top)) };
   });
-  const moved = await caption.boundingBox();
+  const moved = await measure(caption);
   assert.ok(intermediate.top < start[1] - 30, "the intermediate moved as one molecule");
   assert.ok(moved.y + moved.height < intermediate.top || moved.x + moved.width < intermediate.left,
     "a moved intermediate reaches through the condition");

@@ -473,6 +473,46 @@
     (is (= [99 70] (get-in inner [:objects 11 :from])))
     (is (= [130 70] (get-in inner [:objects 11 :to])))))
 
+(deftest edits-and-unlinking-use-the-whole-grouped-participant
+  (let [base (-> m/blank
+                 (assoc :nodes {1 {:pos [15 70]} 2 {:pos [32 70]} 3 {:pos [73 70]}
+                                4 {:pos [95 70] :elem :Na :charge 1} 5 {:pos [162 70]}}
+                        :objects {10 (m/plus-mark m/blank [51 70])
+                                  11 {:kind :arrow :from [109 70] :to [149 70]}})
+                 (connected 7 [[1 2]]))
+        [document scheme] (reactions/save-scheme base nil [{:reactants [[1 2] [3 4]] :products [[5]]
+                                                            :arrows [11] :pluses [10] :follow-participants? true}])
+        step #(get-in % [:schemes scheme 0])
+        arrow #(get-in % [:objects 11])
+        changed (->> (assoc-in document [:nodes 4 :label] "Ammonium")
+                     (geometry/follow-edited-participants document))
+        target (geometry/reaction-end document 11 :from)
+        {unlinked :document detached :detached-boxes} (geometry/unlink-participant document target #{4})]
+    (is (< (first (:from (arrow document))) (first (:from (arrow changed)))))
+    (is (= (:to (arrow document)) (:to (arrow changed))))
+    (is (= (step document) (step changed)))
+    (is (= [[1 2]] (:reactants (step unlinked))))
+    (is (empty? (:pluses (step unlinked))))
+    (is (= #{10} (set (keys detached))))
+    (is (= (:nodes document) (:nodes unlinked)))
+    (is (= (get-in document [:objects 10]) (get-in unlinked [:objects 10])))))
+
+(deftest a-following-shaft-can-pass-between-disconnected-fragments
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [20 65] :elem :N}
+                                2 {:pos [76 38] :elem :Na :charge 1}
+                                3 {:pos [76 92] :elem :Cl :charge -1}
+                                4 {:pos [155 65] :elem :O}}
+                        :objects {8 {:kind :arrow :from [38 65] :to [134 65]}})
+        step {:reactants [[1] [2 3]] :products [[4]] :arrows [8] :follow-participants? true}
+        [document] (reactions/save-scheme document nil [step])
+        selected #{[:nodes 4]}
+        shifted (m/transform-selection document selected #(v/translate % [12 0]))
+        result (geometry/reflow-participants document shifted selected)]
+    (is (not (:blocked? result)))
+    (is (< (first (get-in document [:objects 8 :to])) (first (get-in result [:document :objects 8 :to]))))
+    (is (= (get-in document [:nodes 3]) (get-in result [:document :nodes 3])))))
+
 (deftest a-separator-uses-the-painted-gap-even-when-its-neighbours-bounds-overlap
   (let [sign (m/plus-mark m/blank [88 80])
         arrow {:kind :arrow :from [134 80] :to [205 80]}

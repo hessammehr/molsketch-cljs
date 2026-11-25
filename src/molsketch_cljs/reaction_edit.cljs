@@ -170,8 +170,9 @@
   (let [{:keys [order pairs] :or {order (:pluses before)}} (::detached-pluses (meta before))]
     (if (seq order)
       (let [arrow (when (seq (:pluses before)) (reactions/participant-arrow document before))
-            linked (when arrow (geometry/step-separators document (geometry/participant-boxes document)
-                                                        before (get-in document [:objects arrow])))
+            linked (when arrow
+                     (let [boxes (geometry/step-participant-boxes document before (geometry/participant-boxes document))]
+                       (geometry/step-separators document boxes before (get-in document [:objects arrow]))))
             neighbours (into (or pairs {}) (map (fn [[id {:keys [pair]}]] [id pair])) linked)
             lanes (mapv #(reactions/molecule-sets after %) m/reaction-molecule-roles)
             together? (fn [[_ pair]] (some #(every? % pair) lanes))]
@@ -266,15 +267,11 @@
             {:entry (molecule-entry role atoms) :error "This participant already consists of one connected fragment"}))
         :else {:entry (molecule-entry role atoms) :error "Choose a grouped participant in this role"}))))
 
-(defn- role-boxes [document step]
-  (into {} (for [entry (mapcat step m/reaction-molecule-roles)
-                 :let [atoms (set entry)]]
-             [atoms (drawing/bounds document atoms [])])))
-
 (defn- internal-separators [document step atoms]
   (when-let [id (reactions/participant-arrow document step)]
-    (into #{} (keep (fn [[id {:keys [pair]}]] (when (every? #(set/subset? % atoms) pair) id)))
-          (geometry/step-separators document (role-boxes document step) step (get-in document [:objects id])))))
+    (let [boxes (geometry/step-participant-boxes document step (geometry/participant-boxes document))]
+      (into #{} (keep (fn [[id {:keys [pair]}]] (when (every? #(set/subset? % atoms) pair) id)))
+            (geometry/step-separators document boxes step (get-in document [:objects id]))))))
 
 (defn- discard-merged-separators [{:keys [base steps scheme active] :as draft} before atoms]
   (if-let [ids (not-empty (internal-separators (preview-artwork draft) before atoms))]
@@ -305,7 +302,7 @@
     (if-let [shaft (when (#{:reactants :products} role)
                      (when-let [id (reactions/participant-arrow document step)] (get-in document [:objects id])))]
       (let [axis (v/displacement (:from shaft) (:to shaft))
-            boxes (role-boxes document step)
+            boxes (geometry/step-participant-boxes document step (geometry/participant-boxes document))
             along #(v/inner-product axis (v/box-center (boxes %)))
             lane (sort-by along (reactions/molecule-sets step role))
             split (set (map set parts))

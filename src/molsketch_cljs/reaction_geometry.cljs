@@ -32,6 +32,16 @@
         (.set participant-box-cache document {:toolkit toolkit :boxes boxes})
         boxes))))
 
+(defn step-participant-boxes [document step boxes]
+  ;; Group bounds describe the reaction lane. Contact tests still use the
+  ;; individual components so the space between disconnected fragments is open.
+  (reduce (fn [boxes atoms]
+            (let [ids (set atoms)]
+              (if (or (empty? ids) (contains? boxes ids) (not-every? (:nodes document) ids))
+                boxes
+                (assoc boxes ids (drawing/bounds document ids [])))))
+          boxes (mapcat step m/reaction-molecule-roles)))
+
 (defn- padded-box [[l t r b] margin]
   (v/segment-box [[l t] [r b]] margin))
 
@@ -51,9 +61,12 @@
                      (visible? atoms (curves/interpolate endpoint probe contact)))))
       atoms)))
 
+(defn- endpoint-component? [source product atoms]
+  (or (set/subset? atoms source) (set/subset? atoms product)))
+
 (defn- obstructed? [boxes source product from to margin]
   (some (fn [[atoms box]]
-          (and (not (#{source product} atoms))
+          (and (not (endpoint-component? source product atoms))
                (v/segment-intersects-box? from to (padded-box box margin))))
         boxes))
 
@@ -97,17 +110,18 @@
             segments (into [] (mapcat #(partition 2 1 (curves/samples %)))
                            (arrows/painted-paths arrow style))]
         (some (fn [[atoms box]]
-                (let [box (padded-box box (if (#{source product} atoms) 0 margin))]
+                (let [box (padded-box box (if (endpoint-component? source product atoms) 0 margin))]
                   (some (fn [[a b]] (v/segment-intersects-box? a b box)) segments)))
               boxes))
       (obstructed? boxes source product from to margin))))
 
 (defn- check-arrow-fit [document boxes source product arrow
-                        {:keys [carried-objects stationary-arrows molecule-obstructed?]}]
+                        {:keys [carried-objects stationary-arrows molecule-obstructed? obstacle-boxes]}]
   (cond
     (nil? arrow) {:arrow nil :error (if (and source product) "Leave more space between the molecules"
                                        "Leave more space between the molecule and the free arrow tip")}
-    (if molecule-obstructed? (molecule-obstructed? arrow) (arrow-obstructed? document boxes source product arrow))
+    (if molecule-obstructed? (molecule-obstructed? arrow)
+      (arrow-obstructed? document (or obstacle-boxes boxes) source product arrow))
     {:arrow nil :error (if (curved-path? arrow) "The curved arrow would cross a molecule"
                            "Another molecule is between the arrow ends")}
     :else
@@ -1169,13 +1183,13 @@
                       :when (some (fn [part] (some #(drawing/ink-contact? part %) @paint)) ink)]
                   other)))))
 
-(defn- ink-separator-shift [before document id old-boxes boxes pair pair-boxes]
+(defn- ink-separator-shift [before document id pair pair-boxes]
   (let [object (get-in document [:objects id])
         box (drawing/bounds document [] [id])
         style (drawing/style document object)
         paint (vec (separator-paint-regions document object box))
-        collisions (molecular-contacts document boxes style)
-        existing ((molecular-contacts before old-boxes (drawing/style before object))
+        collisions (molecular-contacts document (participant-boxes document) style)
+        existing ((molecular-contacts before (participant-boxes before) (drawing/style before object))
                   (vec (separator-paint-regions before object (drawing/bounds before [] [id]))))]
     (if (every? existing (collisions paint))
       {:object object}
@@ -1196,8 +1210,9 @@
                          (fn [_ ink] (seq (collisions @ink)))
                          (separator-mark-contacts document id))))))
 
-(defn- moved-separator-shifts [document boxes changes]
-  (let [obstructed? (fn [placed _] (some #(v/boxes-intersect? placed %) (vals boxes)))
+(defn- moved-separator-shifts [document changes]
+  (let [boxes (vals (participant-boxes document))
+        obstructed? (fn [placed _] (some #(v/boxes-intersect? placed %) boxes))
         shift (fn [drawing [id {:keys [object box deltas reordered?]}]]
                 [id (separator-shift drawing object box deltas obstructed?
                                      (when reordered? (separator-mark-contacts drawing id)))])]
@@ -1254,8 +1269,8 @@
                   [id {:object object :box box :deltas deltas :pair pair :reordered? (some? reordered)}])
         shifts (if ink-edit?
                  (map (fn [[id {:keys [pair]}]]
-                        [id (ink-separator-shift before document id old-boxes boxes pair pair-boxes)]) changes)
-                 (moved-separator-shifts document boxes changes))]
+                        [id (ink-separator-shift before document id pair pair-boxes)]) changes)
+                 (moved-separator-shifts document changes))]
     (reduce (fn [result [id {:keys [object artwork]}]]
               (if object
                 (assoc-in result [:document :objects id] object)
@@ -1279,7 +1294,7 @@
             arrow (get-in document [:objects id])]
         (when (and (= id (reactions/participant-arrow document step))
                    (seq (get step (get (reactions/endpoint-roles arrow) index))))
-          (let [layout (delay (let [boxes (participant-boxes document)]
+          (let [layout (delay (let [boxes (step-participant-boxes document step (participant-boxes document))]
                                 {:boxes boxes :ends (end-molecules boxes step arrow)}))]
             {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
              :layout layout
@@ -1294,7 +1309,8 @@
           rows (condition-rows document #{id} #{})
           {:keys [arrow error] :as fit} (arrow-between document boxes source product arrow
                                                        (participant-endpoints boxes arrow ends)
-                                                       {:carried-objects (condition-object-ids rows)})]
+                                                       {:carried-objects (condition-object-ids rows)
+                                                        :obstacle-boxes (participant-boxes document)})]
       (cond
         error (select-keys fit [:error :artwork])
         (not= ends (end-molecules boxes step arrow)) {:error "Leave more space from the other molecules in the step"}
@@ -1324,10 +1340,15 @@
                  atoms molecules]
              [(set atoms) role])))
 
-(defn unlink-participant [document {:keys [arrow step path layout] :as target} molecule]
+(defn unlink-participant [document {:keys [arrow step path layout] :as target} picked]
   (let [{:keys [boxes ends]} @layout
+        participants (removable-participants step)
+        molecule (or (when (participants picked) picked)
+                     (when (seq picked)
+                       (let [[owner other] (filter #(set/subset? picked %) (keys participants))]
+                         (when-not other owner))))
         box (boxes molecule)
-        role ((removable-participants step) molecule)]
+        role (participants molecule)]
     (if-not (and box role)
       {:molecule-box box :error "Choose a side with another reactant or product to keep"}
       (let [detached (into {} (keep (fn [[id {:keys [pair box]}]] (when (some #{molecule} pair) [id box])))
@@ -1697,24 +1718,26 @@
                                 :when (or independent?
                                           (and (some selected-atoms atoms) (every? (:nodes document) atoms)
                                                (some #(not= [0 0] (moved %)) atoms)))]
-                            (assoc entry :arrow arrow :independent? independent?)))
-            plans (vec (for [{:keys [id arrow step independent?] :as entry} affected
+                            (assoc entry :arrow arrow :independent? independent?
+                                   :before-boxes (step-participant-boxes before step @before-boxes)
+                                   :boxes (step-participant-boxes document step @boxes))))
+            plans (vec (for [{:keys [id arrow step independent? before-boxes boxes] :as entry} affected
                              :when (and (not independent?) (not (selected [:objects id])))
                              :let [{:keys [ends retargeted? reordered-pairs]}
-                                   (moved-step-layout @before-boxes @boxes step arrow)
+                                   (moved-step-layout before-boxes boxes step arrow)
                                    [source product] ends]
                              :when (or source product)
                              :let [rows (existing-condition-rows document (condition-rows before #{id} selected))]]
                          (assoc entry :source source :product product :offsets (mapv moved (set/union source product))
                                 :retargeted? retargeted? :reordered-pairs reordered-pairs
-                                :moving-separators (reordered-separators before document step arrow @before-boxes selected reordered-pairs)
+                                :moving-separators (reordered-separators before document step arrow before-boxes selected reordered-pairs)
                                 :rows rows :carried (condition-object-ids rows)
                                 :captions (carried-captions before document rows))))
             gaps (into {} (map (juxt :id :reordered-pairs)) plans)
             moving (into #{} (mapcat :moving-separators) plans)
-            follow (fn [result {:keys [id path step arrow independent?]}]
+            follow (fn [result {:keys [id path step arrow independent? before-boxes boxes]}]
                      (cond independent? (update-in result (into [:document] path) dissoc :follow-participants?)
-                           (seq (:pluses step)) (follow-separators before result step arrow @before-boxes @boxes
+                           (seq (:pluses step)) (follow-separators before result step arrow before-boxes boxes
                                                                   (fn [atoms _] atoms) selected {:reordered-pairs (gaps id)})
                            :else result))]
         (loop [parked #{}]
@@ -1729,8 +1752,10 @@
                 fits (when (seq pending)
                        (following-arrow-fits before document pending
                          (fn [plan clearance]
-                           (arrow-for-moved-participants document @boxes plan snap-angle?
-                                                         (update clearance :stationary-arrows into parked-ink)))))
+                           (arrow-for-moved-participants
+                            document (:boxes plan) plan snap-angle?
+                            (-> clearance (assoc :obstacle-boxes @boxes)
+                                (update :stationary-arrows into parked-ink))))))
                 placed (reduce follow (place-following-arrows before document pending fits) affected)
                 blocked (set/intersection moving (:blocked-separators placed))]
             ;; Imported plus signs can be captions. Include any that could not move in the shaft's clearance.
@@ -1834,12 +1859,13 @@
         original (fit arrow)]
     (if (:arrow original) original
       (let [blocking (into #{} (map first) (new-contacts arrow))
+            blocked? (fn [participant] (some #(set/subset? % participant) blocking))
             balances (cond
-                       (and (blocking source) (blocking product)) [[0.5 0.5] [1 0] [0 1]]
-                       (blocking source) [[1 0]]
-                       (blocking product) [[0 1]])
+                       (and (blocked? source) (blocked? product)) [[0.5 0.5] [1 0] [0 1]]
+                       (blocked? source) [[1 0]]
+                       (blocked? product) [[0 1]])
             fitted (or (inset-arrow document arrow balances fit)
-                       (resized-arrow before document boxes plan clearance))]
+                       (resized-arrow before document (:boxes plan) plan clearance))]
         (if (:arrow fitted) fitted original)))))
 
 (defn- reconnected-atoms [before after]
@@ -1862,15 +1888,16 @@
           same-bonds? (identical? (:bonds before) (:bonds document))
           bond-only? (and (not same-bonds?) (not restyled?) (identical? (:nodes before) (:nodes document)))
           reconnected (delay (reconnected-atoms (:bonds before) (:bonds document)))
+          transferred (or transferred-atoms #{})
+          ;; A construction preview can still hold its old role vectors.
+          ;; Read the provisional participants after the same reconciliation
+          ;; used when committing the bond edit.
+          schemes (:schemes (if (or (seq @reconnected) (not= (count (:nodes before)) (count (:nodes document))))
+                              (m/reconcile-schemes document before)
+                              document))
           stationary-geometry? #(and (every? stationary? %)
                                      (not-any? (fn [atom] (contains? @reconnected atom)) %))
-          membership (delay (into {} (for [molecule (keys @boxes) atom molecule] [atom molecule])))
-          pieces (fn [atoms] (into #{} (keep @membership) atoms))
-          old-pieces (if (seq transferred-atoms)
-                       #(pieces (remove transferred-atoms %))
-                       pieces)
-          components-in (fn [parts lane] (into #{} (mapcat parts) lane))
-          plans (for [[scheme steps] (:schemes document)
+          plans (for [[scheme steps] schemes
                         step steps :when (:follow-participants? step)
                         :let [id (reactions/participant-arrow document step)
                               old (some #(when (= (:id step) (:id %)) %) (get-in before [:schemes scheme]))
@@ -1885,17 +1912,22 @@
                               stationary-ink? (and (or same-bonds? bond-only?) (or restyled? (some @edited old-atoms))
                                                    (stationary-geometry? old-atoms))
                               separator-ink? (and stationary-ink? (seq (:pluses old)))
-                              lanes (mapv (partial components-in pieces) (lane-molecules step arrow))
-                              current (fn [atoms point] (nearest-molecule @boxes (old-pieces atoms) point))
-                              [old-source old-product] (end-molecules @previous-boxes old arrow
+                              lanes (mapv set (lane-molecules step arrow))
+                              membership (into {} (for [lane lanes, participant lane, atom participant] [atom participant]))
+                              old-pieces (fn [atoms]
+                                           (into #{} (comp (remove transferred) (keep membership)) atoms))
+                              prior-boxes (step-participant-boxes before old @previous-boxes)
+                              trial-boxes (step-participant-boxes document step @boxes)
+                              current (fn [atoms point] (nearest-molecule trial-boxes (old-pieces atoms) point))
+                              [old-source old-product] (end-molecules prior-boxes old arrow
                                                                     (when stationary-ink? before))
                               source (or (current old-source (:from arrow))
-                                         (nearest-molecule @boxes (first lanes) (:from arrow)))
+                                         (nearest-molecule trial-boxes (first lanes) (:from arrow)))
                               product (or (current old-product (:to arrow))
-                                          (nearest-molecule @boxes (second lanes) (:to arrow)))
-                              a (@boxes source)
-                              b (@boxes product)
-                              old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]
+                                          (nearest-molecule trial-boxes (second lanes) (:to arrow)))
+                              a (trial-boxes source)
+                              b (trial-boxes product)
+                              old-boxes [(prior-boxes old-source) (prior-boxes old-product)]
                               same-boxes? (= [a b] old-boxes)
                               stroke-only? (and bond-only? same-boxes?)
                               ink-only? (and (or (and a b) (curved-path? arrow))
@@ -1907,15 +1939,16 @@
                                                  (or restyled? (some @edited (concat source product)))))]
                         :when (and (or a b) (not= source product)
                                    (= (mapv some? [old-source old-product]) (mapv some? [a b]))
-                                   (= lanes (mapv (partial components-in old-pieces) old-lanes))
+                                   (= lanes (mapv #(into #{} (mapcat old-pieces) %) old-lanes))
                                    (or resizing? separator-ink?
                                        (some (fn [molecule]
                                                (let [parts (old-pieces molecule)]
                                                  (or (not= 1 (count parts))
-                                                     (not= (@previous-boxes molecule) (@boxes (first parts))))))
+                                                     (not= (prior-boxes molecule) (trial-boxes (first parts))))))
                                              old-molecules)))
                         :let [rows (existing-condition-rows document (condition-rows before #{id} #{}))]]
                     {:id id :step old :arrow arrow :current current :rows rows
+                     :boxes trial-boxes :before-boxes prior-boxes
                      :source source :product product :old-source old-source :old-product old-product
                      :old-boxes old-boxes :resizing? resizing? :ink-only? ink-only?
                      :stroke-only? stroke-only? :separator-ink? separator-ink?
@@ -1923,10 +1956,11 @@
           fits (when (seq plans)
                  (following-arrow-fits before document plans
                    (fn [{:keys [source product resizing? ink-only? stroke-only? separator-ink? arrow] :as plan} clearance]
-                     (let [fit (cond
+                     (let [clearance (assoc clearance :obstacle-boxes @boxes)
+                           fit (cond
                                  (and resizing? ink-only? (or stroke-only? (curved-path? arrow)))
                                  (refit-stationary-arrow before document @previous-boxes @boxes plan clearance)
-                                 resizing? (resized-arrow before document @boxes plan clearance)
+                                 resizing? (resized-arrow before document (:boxes plan) plan clearance)
                                  (or (not (arrow-obstructed? document @boxes source product arrow))
                                      (and separator-ink?
                                           (not (arrow-gained-contact? before document @previous-boxes @boxes arrow))))
@@ -1939,9 +1973,9 @@
                                         resized [:from :to]))
                          fit)))))
           placed (place-following-arrows before document plans fits)]
-      (reduce (fn [result {:keys [step arrow current separator-ink?]}]
+      (reduce (fn [result {:keys [step arrow current separator-ink? before-boxes boxes]}]
                 (if (seq (:pluses step))
-                  (follow-separators before result step arrow @previous-boxes @boxes current #{} {:ink-edit? separator-ink?})
+                  (follow-separators before result step arrow before-boxes boxes current #{} {:ink-edit? separator-ink?})
                   result))
               placed plans))
     {:document document}))
