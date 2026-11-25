@@ -19778,6 +19778,139 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
   }
 });
 
+test("keep a mechanism arrow crossing in preview during molecule or atom alignment", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = session;
+  const { shafts, caption } = await drawCaptionedRoute(session);
+  const { acceptor } = await addRouteMechanism(session);
+  const reference = [980, 560];
+  await tool("Ring");
+  await click(...reference);
+  await countBonds(23);
+  await tool("Select");
+  const referenceAtom = await lowestBondEndpoint(canvas, 17);
+  const referenceAnchor = await lineEnd(canvas, 17, 1);
+  const curve = shafts.nth(2);
+  const initial = await curve.getAttribute("d");
+  const pointerControls = page.getByRole("toolbar", { name: "Align to artwork", exact: true });
+  const atomControls = page.getByRole("toolbar", { name: "Align by atom", exact: true });
+  const selectionControls = page.getByRole("toolbar", { name: "Align selection", exact: true });
+  const guide = canvas.locator("[data-alignment-guide]");
+  const obstruction = canvas.locator("[data-arrow-artwork]");
+  const permit = page.getByRole("checkbox", { name: "Allow arrow overlap" });
+  const warning = page.getByRole("alert").getByText("The mechanism arrow would cross foreground artwork");
+  const status = page.getByRole("status");
+  async function arrange(value) {
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection", { exact: true }).selectOption(value);
+  }
+  async function beginPointer() {
+    await page.mouse.dblclick(...acceptor);
+    await arrange("align-to");
+    await pointerControls.getByRole("button", { name: "Vertical centres", exact: true }).click();
+    await page.mouse.move(...await point(reference));
+    await guide.waitFor({ state: "attached" });
+  }
+  async function cancel(controls) {
+    await canvas.press("Escape");
+    await controls.waitFor({ state: "detached" });
+    assert.equal(await curve.getAttribute("d"), initial);
+  }
+  async function blocked(controls) {
+    await warning.waitFor();
+    await obstruction.waitFor();
+    assert.equal(await controls.getByRole("button", { name: "Apply", exact: true }).isEnabled(), false);
+    assert.notEqual(await curve.getAttribute("d"), initial);
+  }
+
+  await beginPointer();
+  const [x, y] = await curve.evaluate(path => {
+    const p = path.getPointAtLength(0.88 * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  assert.ok(y > acceptor[1] + 120 && y < 770, "the stationary frame clears the original curve");
+  await cancel(pointerControls);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await page.mouse.move(x - 10, y - 12);
+  await page.mouse.down();
+  await page.mouse.move(x + 10, y + 12, { steps: 4 });
+  await page.mouse.up();
+  await tool("Select");
+  const frame = canvas.locator("[data-shape]");
+  const framePath = await frame.getAttribute("d");
+  const save = (format, name = "aligned-mechanism-overlap") => saveChainFixture(page, tools, name, format);
+  const before = await save("cdx", "before-alignment-overlap");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "before-alignment-overlap");
+  const identity = (await save("smiles")).buffer;
+
+  await beginPointer();
+  await blocked(pointerControls);
+  await screenshot(page, "alignment-mechanism-blocked.png");
+  await page.mouse.click(...await point(reference));
+  await blocked(pointerControls);
+  await canvas.press("Enter");
+  await blocked(pointerControls);
+  await page.mouse.move(...await point([920, 300]));
+  await obstruction.waitFor({ state: "detached" });
+  assert.equal(await pointerControls.getByRole("button", { name: "Apply", exact: true }).isEnabled(), true);
+  await page.mouse.move(...await point(reference));
+  await blocked(pointerControls);
+  await permit.check();
+  await obstruction.waitFor({ state: "detached" });
+  await permit.uncheck();
+  await blocked(pointerControls);
+  await cancel(pointerControls);
+
+  await page.mouse.click(...acceptor, { button: "right" });
+  await page.getByRole("menuitem", { name: "Align by this atom…", exact: true }).click();
+  await page.mouse.move(...referenceAtom);
+  await blocked(atomControls);
+  await cancel(atomControls);
+
+  await page.mouse.dblclick(...acceptor);
+  await page.keyboard.down("Shift");
+  await page.mouse.dblclick(...referenceAtom);
+  await page.keyboard.up("Shift");
+  await arrange("bottom");
+  await blocked(selectionControls);
+  await selectionControls.getByRole("button", { name: "Top edges", exact: true }).click();
+  await obstruction.waitFor({ state: "detached" });
+  assert.equal(await selectionControls.getByRole("button", { name: "Apply", exact: true }).isEnabled(), true);
+  await selectionControls.getByRole("button", { name: "Bottom edges", exact: true }).click();
+  await blocked(selectionControls);
+  await permit.check();
+  await selectionControls.getByRole("button", { name: "Apply", exact: true }).click();
+  await selectionControls.waitFor({ state: "detached" });
+  const aligned = await curve.getAttribute("d");
+  assert.notEqual(aligned, initial);
+  assert.equal(await frame.getAttribute("d"), framePath);
+  assert.deepEqual(await lineEnd(canvas, 17, 1), referenceAnchor);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await curve.getAttribute("d"), aligned);
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const mechanism = [...xml.getElementsByTagName("arrow")].find(arrow => arrow.hasAttribute("AngularSize"));
+    const tags = [...mechanism.getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    for (const end of ["from", "to"])
+      assert.ok(tags.includes(`/molsketch/arrow-anchor/${end}/${mechanism.getAttribute("id")}`));
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+});
+
 test("space a selected reaction without detaching its mechanism or counting its arrows as molecules", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 360, height: 660 } });
   const file = tools.getByLabel("File", { exact: true });
@@ -19869,23 +20002,7 @@ test("show a new mechanism arrow crossing before applying reaction spacing", asy
   const { page, canvas, tools, tool, countBonds } = session;
   const { shafts, midpoint, caption } = await drawCaptionedRoute(session);
   const status = page.getByRole("status");
-  const bottomAtom = from => canvas.locator("[data-bond]").evaluateAll((bonds, from) => {
-    const points = bonds.slice(from, from + 6).flatMap(bond => {
-      const line = bond.querySelector("line");
-      return [0, line.getTotalLength()].map(length => line.getPointAtLength(length).matrixTransform(line.getScreenCTM()));
-    });
-    const bottom = points.reduce((a, b) => b.y > a.y ? b : a);
-    return [bottom.x, bottom.y];
-  }, from);
-  const [donor, acceptor] = await Promise.all([bottomAtom(0), bottomAtom(6)]);
-  await arrowStyle(tools, "Curved arrow");
-  await page.getByRole("slider", { name: "New arrow bend" }).fill("30");
-  await page.mouse.move(...donor);
-  await page.mouse.down();
-  await page.mouse.move(...acceptor, { steps: 6 });
-  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
-  await page.mouse.up();
-  await tool("Select");
+  const { acceptor } = await addRouteMechanism(session);
   const curve = shafts.nth(2);
   const initial = await curve.getAttribute("d");
   const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
@@ -42519,6 +42636,31 @@ test("drag directly between molecules to create one linked route", async t => {
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
   }
 });
+
+function lowestBondEndpoint(canvas, from) {
+  return canvas.locator("[data-bond]").evaluateAll((bonds, from) => {
+    const points = bonds.slice(from, from + 6).flatMap(bond => {
+      const line = bond.querySelector("line");
+      return [0, line.getTotalLength()].map(length => line.getPointAtLength(length).matrixTransform(line.getScreenCTM()));
+    });
+    const bottom = points.reduce((a, b) => b.y > a.y ? b : a);
+    return [bottom.x, bottom.y];
+  }, from);
+}
+
+async function addRouteMechanism({ page, canvas, tools, tool }) {
+  const [donor, acceptor] = await Promise.all([lowestBondEndpoint(canvas, 0), lowestBondEndpoint(canvas, 6)]);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("30");
+  await page.mouse.move(...donor);
+  await page.mouse.down();
+  await page.mouse.move(...acceptor, { steps: 6 });
+  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
+  await page.mouse.up();
+  await canvas.locator("[data-curve-contact]").first().waitFor({ state: "detached" });
+  await tool("Select");
+  return { acceptor };
+}
 
 async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds }) {
   for (const [name, x] of [["Benzene", 200], ["Ring", 560], ["5-ring", 920]]) {

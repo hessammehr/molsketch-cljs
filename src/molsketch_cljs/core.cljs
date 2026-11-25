@@ -770,7 +770,7 @@
 
 (defn finish-alignment! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-alignment editor/cancel))
-  (some-> @svg-element .focus))
+  (when-not (:alignment @app-state) (some-> @svg-element .focus)))
 
 (defn finish-alternative-group! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-alternative-group editor/cancel))
@@ -3923,7 +3923,8 @@
    [:top :align-left "Top edges"] [:middle :align-center "Vertical centres"] [:bottom :align-right "Bottom edges"]])
 
 (defn- alignment-controls [{:keys [app-state] :as session}
-                           {:keys [base mode bond atom selection text-items preview includes-labels?]}]
+                           {:keys [base mode bond atom selection text-items preview includes-labels?
+                                   align-selection? allow-overlap?]}]
   (let [size-match? (= mode :text-size)
         bond-match? (editor/bond-match-modes mode)
         modes (cond
@@ -3937,12 +3938,16 @@
                     (= mode :length) "Match bond length"
                     bond "Orient by bond"
                     atom "Align by atom"
+                    align-selection? "Align selection"
                     :else "Align to artwork")
         targets (cond bond [[:bonds bond]] atom [[:nodes atom]] size-match? text-items :else selection)
         document (if (#{:horizontal :vertical} mode) (or (:document preview) base) base)
         width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes))))
         state @app-state
-        height (if (< (first (:size state)) (+ width 12)) 70 38)
+        blocked (:mechanism-error preview)
+        overlap? (or blocked allow-overlap?)
+        height (+ (if (< (first (:size state)) (+ width 12)) 70 38)
+                  (if blocked 40 0) (if overlap? 24 0))
         style (artwork-formatting-style state document targets width height 38
                                        {:ink (delay (formatting-ink document)) :top-positioned? true})
         finish! (partial finish-alignment! session)
@@ -3953,7 +3958,7 @@
                       (.preventDefault %) (.stopPropagation %) (finish! (= "Enter" (.-key %))))}
      [:div.inline-text-tools.alignment-tools {:style style
                                               :on-pointer-enter resume! :on-focus resume!
-                                              :on-click #(focus-inline-button! app-state :alignment %)}
+                                              :on-mouse-down focus-pressed-button!}
       [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label label}
        (for [[axis icon title key] modes]
          ^{:key axis}
@@ -3971,8 +3976,14 @@
          [:output.alignment-measure (str (.toFixed before 2) " → " (.toFixed after 2) " pt")])
        [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
-       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (nil? preview)}
-        (tool-icons/icon :apply)]]]]))
+       [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (or (nil? preview) (some? blocked))}
+        (tool-icons/icon :apply)]]
+      (when blocked [:p.atom-error {:role "alert"} (.-message blocked)])
+      (when overlap?
+        [:label.transform-overlap
+         [:input {:type "checkbox" :checked (boolean allow-overlap?)
+                  :on-change #(swap! app-state editor/allow-alignment-overlap (.. % -target -checked))}]
+         "Allow arrow overlap"])]]))
 
 (defn- aiming-area [{:keys [view size]} from [dx dy]]
   (let [[width height] size
@@ -5167,6 +5178,9 @@
                         :let [[x y] (get-in document [:nodes id :pos])]]
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
              (when aligned [alignment-overlay aligned zoom])
+             (when-let [obstacles (:obstacles (ex-data (:mechanism-error aligned)))]
+               [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
+                (arrow-obstruction-overlay (:document aligned) obstacles zoom)])
              (when-let [atom (:atom alignment)]
                [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)}
                 [:g {:data-atom-alignment-source atom}
@@ -5331,6 +5345,8 @@
              (:error alignment)
              (when alignment
                (cond
+                 (:mechanism-error aligned) "Choose another alignment or allow the overlap · Esc cancels"
+                 (:align-selection? alignment) "Enter applies · Esc cancels"
                  (= :stroke-style (:mode alignment))
                  (if aligned "Click or press Enter to match strokes · Esc cancels"
                      "Point at another bond to preview its stroke settings")

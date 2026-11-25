@@ -1469,7 +1469,20 @@
         fitted (abbreviations/follow-linker-attachments document placed (m/selection-nodes document moving))]
     (mechanism-arrows/refit-translated-anchors document (restore fitted))))
 
-(defn atom-alignment [document atom axis reference]
+(defn- check-layout-clearance [before {:keys [document] :as layout} {:keys [allow-overlap?]}]
+  (try
+    (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance before document))
+    layout
+    (catch :default error
+      ;; Retain the fitted layout so the obstruction can be shown in place.
+      (if (= :mechanism-clearance (:feature (ex-data error)))
+        (assoc layout :mechanism-error error)
+        (throw error)))))
+
+(defn- apply-layout [{:keys [document mechanism-error]}]
+  (if mechanism-error (throw mechanism-error) document))
+
+(defn atom-alignment [document atom axis reference & [options]]
   (let [source [:nodes atom]
         anchor [:nodes reference]
         from (get-in document (conj source :pos))
@@ -1486,10 +1499,15 @@
           aligned (reaction-geometry/follow-participants document moved (into moving stationary))]
       (when (some #(not= (get-in document %) (get-in aligned %)) stationary)
         (throw (ex-info "Choose an atom in artwork that stays fixed during alignment" {})))
-      {:document aligned :selection moving :reference-atom reference
-       :guide {:ends [(assoc from index coordinate) to]}})))
+      (check-layout-clearance document
+        {:document aligned :selection moving :reference-atom reference
+         :guide {:ends [(assoc from index coordinate) to]}}
+        options))))
 
-(defn alignment [document selection mode reference]
+(defn align-atom [document atom axis reference & [options]]
+  (apply-layout (atom-alignment document atom axis reference options)))
+
+(defn alignment [document selection mode reference & [options]]
   (let [anchor (first (units document reference))
         {:keys [parts followers]} (layout-parts document (include-linked-conditions document (units document selection) anchor))
         moving (into #{} cat parts)
@@ -1507,11 +1525,13 @@
         result (reaction-geometry/follow-participants document (translate-parts document placements) (into moving anchor))]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
-    (cond-> {:document result :selection (into moving followers)}
-      anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame)))))
+    (check-layout-clearance document
+      (cond-> {:document result :selection (into moving followers)}
+        anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame)))
+      options)))
 
-(defn align [document selection mode & [reference]]
-  (:document (alignment document selection mode reference)))
+(defn align [document selection mode & [reference options]]
+  (apply-layout (alignment document selection mode reference options)))
 
 (defn- spacing-parts [document selection]
   (layout-parts document (include-linked-conditions document (units document selection))))
@@ -1521,7 +1541,7 @@
 (defn spacing-available? [document selection]
   (boolean (next (:parts (spacing-parts document selection)))))
 
-(defn distribution [document selection axis gap & [anchor {:keys [allow-overlap?]}]]
+(defn distribution [document selection axis gap & [anchor options]]
   (when-not (or (nil? gap) (and (js/Number.isFinite gap) (not (neg? gap))))
     (throw (ex-info "Enter a nonnegative gap in points" {})))
   (when-not (or (nil? anchor) (spacing-anchors anchor))
@@ -1554,16 +1574,9 @@
         arranged (:document result)
         boxes (mapv #(arrangement-bounds arranged (first %) document) parts)
         guides (gap-guides boxes index (* 0.5 (get-in document [:style :bond-length])))]
-    (let [result (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)]
-      (try
-        (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document arranged))
-        result
-        (catch :default error
-          ;; The fitted layout is still useful for previewing the obstruction.
-          (if (= :mechanism-clearance (:feature (ex-data error)))
-            (assoc result :mechanism-error error)
-            (throw error)))))))
+    (check-layout-clearance document
+      (assoc result :selection (into selected followers) :gap gap :axis axis :guides guides)
+      options)))
 
 (defn distribute [document selection axis & [gap anchor options]]
-  (let [{:keys [document mechanism-error]} (distribution document selection axis gap anchor options)]
-    (if mechanism-error (throw mechanism-error) document)))
+  (apply-layout (distribution document selection axis gap anchor options)))

@@ -416,14 +416,18 @@
    "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width :color] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
-   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to]
+   "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to :allow-overlap]
    "distribute" [:items :axis :gap :anchor :allow-overlap]
    "layer-artwork" [:items :direction]
    "orient-bond" [:bond :mode :to]
-   "align-by-atom" [:atom :axis :to]
+   "align-by-atom" [:atom :axis :to :allow-overlap]
    "match-bond-length" [:bond :to] "match-bond-style" [:bond :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps]
    "clean" [:items] "clean-branch" [:bond :fixed] "set-sdf-data" [:atom :title :fields]})
+
+(defn- layout-options [{:keys [allow-overlap] :or {allow-overlap false}}]
+  (require! (boolean? allow-overlap) "allow-overlap must be true or false")
+  {:allow-overlap? allow-overlap})
 
 (defn execute [context {:keys [op id properties] :as command}]
   (let [document (:document context)]
@@ -1114,7 +1118,8 @@
                               (choice (:direction command) #{:front :back} "artwork layer"))
       "align" (update context :document arrange/align (targets context command)
                       (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
-                      (when (contains? command :to) (items context [(:to command)])))
+                      (when (contains? command :to) (items context [(:to command)]))
+                      (layout-options command))
       "orient-bond" (let [mode (choice (:mode command) #{:horizontal :vertical :parallel} "orientation")
                           bond (reference context :bonds (:bond command))
                           target (when (contains? command :to) (reference context :bonds (:to command)))]
@@ -1123,19 +1128,17 @@
       "align-by-atom" (let [atom (reference context :nodes (:atom command))
                             target (reference context :nodes (:to command))
                             axis (choice (:axis command) #{:x :y} "alignment axis")]
-                        (assoc context :document (:document (arrange/atom-alignment document atom axis target))))
+                        (update context :document arrange/align-atom atom axis target (layout-options command)))
       "match-bond-length" (let [bond (reference context :bonds (:bond command))
                                 target (reference context :bonds (:to command))]
                             (assoc context :document (:document (arrange/bond-alignment document bond :length target))))
       "match-bond-style" (update context :document m/match-bond-style (reference context :bonds (:bond command))
                                  (reference context :bonds (:to command)))
-      "distribute" (let [allow-overlap? (:allow-overlap command false)]
-                     (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
-                     (update context :document arrange/distribute (targets context command)
-                             (choice (:axis command) #{:x :y} "distribution axis")
-                             (when (contains? command :gap) (finite-number (:gap command) "Gap"))
-                             (when (contains? command :anchor) (choice (:anchor command) arrange/spacing-anchors "spacing anchor"))
-                             {:allow-overlap? allow-overlap?}))
+      "distribute" (update context :document arrange/distribute (targets context command)
+                           (choice (:axis command) #{:x :y} "distribution axis")
+                           (when (contains? command :gap) (finite-number (:gap command) "Gap"))
+                           (when (contains? command :anchor) (choice (:anchor command) arrange/spacing-anchors "spacing anchor"))
+                           (layout-options command))
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command))
                   (update-in context [:document :style]

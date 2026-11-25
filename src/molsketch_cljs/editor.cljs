@@ -1390,9 +1390,10 @@
      :stroke-style? true}))
 
 (defn- alignment-target [state point]
-  (let [{:keys [base mode bond atom text-items]} (:alignment state)
+  (let [{:keys [base mode bond atom text-items align-selection?]} (:alignment state)
         radius (pointer-radius (:view state))]
     (cond
+      align-selection? :selection
       (and bond (#{:horizontal :vertical} mode)) :axis
       (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
       (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
@@ -1401,7 +1402,7 @@
              state point (hit base point radius (complement selection/painted-artwork-outline))))))
 
 (defn- preview-alignment-target [state pointed]
-  (let [{:keys [base selection mode target bond atom text-items] :as draft} (:alignment state)]
+  (let [{:keys [base selection mode target bond atom text-items allow-overlap?] :as draft} (:alignment state)]
     (if (= pointed target)
       state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
@@ -1409,12 +1410,13 @@
                (if-not pointed
                  draft
                  (try
-                   (let [preview (cond
+                   (let [options {:allow-overlap? allow-overlap?}
+                         preview (cond
                                    (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
                                    text-items (preview-text-size base selection text-items pointed)
                                    bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
-                                   atom (arrange/atom-alignment base atom mode (second pointed))
-                                   :else (arrange/alignment base selection mode #{pointed}))]
+                                   atom (arrange/atom-alignment base atom mode (second pointed) options)
+                                   :else (arrange/alignment base selection mode (when (vector? pointed) #{pointed}) options))]
                      (cond-> (assoc draft :preview preview)
                        (vector? pointed) (assoc :last-reference pointed)))
                    (catch :default error (assoc (dissoc draft :last-reference) :error (.-message error))))))))))
@@ -1453,11 +1455,17 @@
       (preview-alignment-target changed target)
       (preview-alignment changed (pointer-position state)))))
 
+(defn allow-alignment-overlap [state allow?]
+  (let [target (get-in state [:alignment :target])
+        changed (update state :alignment #(assoc (dissoc % :target) :allow-overlap? allow?))]
+    (preview-alignment-target changed target)))
+
 (defn place-alignment [state]
   (let [{:keys [base preview bond atom mode includes-labels?]} (:alignment state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the edit again.")
+      (:mechanism-error preview) state
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
                      :message (cond (= :stroke-style mode) "Bond stroke settings matched"
                                     (= :text-size mode) (if includes-labels? "Text size matched" "Caption size matched")
@@ -1466,6 +1474,15 @@
                                     atom "Molecule aligned by atom"
                                     :else "Selection aligned"))
       :else state)))
+
+(defn- align-selection [state mode]
+  (let [prepared (update (begin-alignment state) :alignment assoc :align-selection? true :mode mode)
+        previewed (preview-alignment prepared nil)
+        {:keys [preview error]} (:alignment previewed)]
+    (cond
+      (:mechanism-error preview) previewed
+      preview (place-alignment previewed)
+      :else (assoc (cancel previewed) :message error))))
 
 (defn begin-branch-edit [state id]
   (let [state (cancel state)
@@ -2616,7 +2633,7 @@
     (:alignment state)
     (let [state (preview-alignment (track-pointer state point modifiers) point)]
       (if-let [target (get-in state [:alignment :target])]
-        (if (= target :axis) (cancel state) (place-alignment state))
+        (if (#{:axis :selection} target) (cancel state) (place-alignment state))
         (cancel state)))
     (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
     (:reaction-extension state) (place-extension (preview-extension state point modifiers))
@@ -3805,7 +3822,7 @@
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (get-in state [:reaction-edit :destination-choice :hovered])
       (update-in [:reaction-edit :destination-choice] dissoc :hovered)
-      (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
+      (and (:alignment state) (not (#{:axis :selection} (get-in state [:alignment :target]))))
       (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
       (update :bridge dissoc :point :result)
@@ -4272,6 +4289,7 @@
     (= :transform operation) (begin-transform-edit state)
     (= :distribute operation) (begin-spacing-edit state argument)
     (= :align-to operation) (begin-alignment state)
+    (= :align operation) (align-selection state argument)
     :else
     (try
       (let [doc (document state) selection (:selection state)
@@ -4281,8 +4299,6 @@
                                 :ungroup (m/ungroup-items doc selection)
                                 :layer [(arrange/layer-artwork doc selection argument) selection]
                                 :reflect [(arrange/reflect doc selection argument) selection]
-                                :align (let [{:keys [document selection]} (arrange/alignment doc selection argument nil)]
-                                         [document selection])
                                 :rotate [(arrange/rotate doc selection argument nil) selection]
                                 :scale [(arrange/scale doc selection argument nil) selection])]
         (-> state (commit result) (assoc :selection selected :hover nil
