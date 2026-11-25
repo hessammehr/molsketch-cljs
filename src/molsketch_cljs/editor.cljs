@@ -1471,7 +1471,7 @@
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the edit again.")
-      (:mechanism-error preview) state
+      (arrange/layout-error preview) state
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
                      :message (cond (= :stroke-style mode) "Bond stroke settings matched"
                                     (= :text-size mode) (if includes-labels? "Text size matched" "Caption size matched")
@@ -1486,7 +1486,7 @@
         previewed (preview-alignment prepared nil)
         {:keys [preview error]} (:alignment previewed)]
     (cond
-      (:mechanism-error preview) previewed
+      (arrange/layout-error preview) previewed
       preview (place-alignment previewed)
       :else (assoc (cancel previewed) :message error))))
 

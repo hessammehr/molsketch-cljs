@@ -1310,6 +1310,22 @@
             :fill colour :fill-opacity 0.08 :stroke-opacity 0.7
             (if marker? :data-stereo-highlight :data-text-highlight) id}]))
 
+(defn- alignment-overlap-overlay [base proposal {:keys [moved molecules]} zoom]
+  (let [source (into #{} (mapcat #(m/molecular-items base %)) moved)
+        boxes (distinct (map #(drawing/bounds proposal % []) molecules))]
+    [:g {:pointer-events "none" :aria-hidden true :data-alignment-molecule-overlap true}
+     (for [box boxes]
+       ^{:key box}
+       [:g {:stroke "#A86B00" :stroke-width (/ 1.5 zoom)}
+        (text-highlight box zoom nil "#A86B00")])
+     [:g {:opacity 0.5 :data-alignment-original-position true}
+      (for [[kind id :as item] (sort source)
+            :let [shape (case kind
+                          :bonds (bond-highlight base id "#367d80" true)
+                          :nodes (drawing/atom-label base id))]
+            :when shape]
+        (with-meta shape {:key item}))]]))
+
 (defn- atom-label-obstruction-overlay [document labels attr zoom]
   (let [colour "#A86B00"]
     (for [id labels
@@ -3992,10 +4008,12 @@
         document (if (#{:horizontal :vertical} mode) (or (:document preview) base) base)
         width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes))))
         state @app-state
-        blocked (:mechanism-error preview)
+        blocked (arrange/layout-error preview)
+        issue (or (some-> blocked .-message)
+                  (when (:molecule-overlap preview) "The alignment would overlap another molecule"))
         overlap? (or blocked allow-overlap?)
         height (+ (if (< (first (:size state)) (+ width 12)) 70 38)
-                  (if blocked 40 0) (if overlap? 24 0))
+                  (if issue 40 0) (if overlap? 24 0))
         style (when-not docked?
                 (artwork-formatting-style state document targets width height 38
                                            {:ink (delay (formatting-ink document)) :top-positioned? true}))
@@ -4030,12 +4048,12 @@
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (or (nil? preview) (some? blocked))}
         (tool-icons/icon :apply)]]
-      (when blocked [:p.atom-error {:role "alert"} (.-message blocked)])
+      (when issue [:p.atom-error {:role (when blocked "alert")} issue])
       (when overlap?
         [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/allow-alignment-overlap (.. % -target -checked))}]
-         "Allow arrow overlap"])]]))
+         (if (:molecule-overlap preview) "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- aiming-area [{:keys [view size]} from [dx dy]]
   (let [[width height] size
@@ -5253,6 +5271,8 @@
                         :let [[x y] (get-in document [:nodes id :pos])]]
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
              (when aligned [alignment-overlay aligned zoom])
+             (when-let [overlap (:molecule-overlap aligned)]
+               [alignment-overlap-overlay (:base alignment) (:document aligned) overlap zoom])
              (when-let [obstacles (:obstacles (ex-data (:mechanism-error aligned)))]
                [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
                 (arrow-obstruction-overlay (:document aligned) obstacles zoom)])
@@ -5418,7 +5438,7 @@
              (:error alignment)
              (when alignment
                (cond
-                 (:mechanism-error aligned) "Choose another alignment or allow the overlap · Esc cancels"
+                 (arrange/layout-error aligned) "Choose another alignment or allow the overlap · Esc cancels"
                  (:align-selection? alignment) "Enter applies · Esc cancels"
                  (= :stroke-style (:mode alignment))
                  (if aligned "Click or press Enter to match strokes · Esc cancels"

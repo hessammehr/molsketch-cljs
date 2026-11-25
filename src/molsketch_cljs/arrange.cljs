@@ -1481,8 +1481,66 @@
         (assoc layout :mechanism-error error)
         (throw error)))))
 
-(defn- apply-layout [{:keys [document mechanism-error]}]
-  (if mechanism-error (throw mechanism-error) document))
+(defn layout-error [layout]
+  (or (:overlap-error layout) (:mechanism-error layout)))
+
+(defn- apply-layout [{:keys [document] :as layout}]
+  (if-let [error (layout-error layout)] (throw error) document))
+
+(defn- molecule-paint [document base atoms bonds]
+  (into {}
+        (keep (fn [[item regions]]
+                (when-let [paint (drawing/painted-obstacle regions)]
+                  [item paint])))
+        (concat
+         (for [id bonds] [[:bonds id] (drawing/bond-paint-regions document id base)])
+         (for [id atoms]
+           [[:nodes id] (for [{:keys [pos scale box]} (drawing/label-glyphs document id nil)]
+                          {:box (into [] cat (map #(v/translate pos (v/scale % scale)) box))})]))))
+
+(defn- new-molecule-contact? [a b]
+  (let [before-a (:before a) before-b (:before b)]
+    (some (fn [[item-a {:keys [ink]}]]
+            (some (fn [item-b]
+                    (let [original-a (get @before-a item-a)
+                          original-b (get @before-b item-b)]
+                      (or (nil? original-a) (nil? original-b)
+                          (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b})))))
+                  (drawing/paint-contacts ink @(:after b))))
+          @(:after a))))
+
+(defn- aligned-molecule-overlaps [before after]
+  (when-not (identical? (:nodes before) (:nodes after))
+    (let [molecules
+          (mapv (fn [atoms]
+                  (let [id (apply min atoms)
+                        bonds (delay (m/bonds-in-selection before (map #(vector :nodes %) atoms)))
+                        offset (v/displacement (get-in before [:nodes id :pos]) (get-in after [:nodes id :pos]))]
+                    {:id id :atoms atoms :offset offset :moved? (> (v/len-squared offset) 1e-12)
+                     :bounds (delay (drawing/bounds-with-bond-ink after atoms [] @bonds before))
+                     :before (delay (molecule-paint before nil atoms @bonds))
+                     :after (delay (molecule-paint after before atoms @bonds))}))
+                (m/components before))
+          contacts (mapcat identity
+                           (for [a molecules :when (:moved? a)
+                                 b molecules :when (if (:moved? b) (< (:id a) (:id b)) (not= (:id a) (:id b)))
+                                 ;; Artwork that travels together keeps its existing internal contacts.
+                                 :when (> (v/distance-squared (:offset a) (:offset b)) 1e-12)
+                                 :when (v/boxes-intersect? @(:bounds a) @(:bounds b))
+                                 :when (new-molecule-contact? a b)]
+                             [a b]))]
+      (when (seq contacts)
+        {:moved (into #{} (comp (filter :moved?) (map :atoms)) contacts)
+         :molecules (into #{} (map :atoms) contacts)}))))
+
+(defn- check-alignment-clearance [before {:keys [document] :as layout} options]
+  (let [result (check-layout-clearance before layout options)]
+    (if-let [overlap (aligned-molecule-overlaps before document)]
+      (cond-> (assoc result :molecule-overlap overlap)
+        (not (:allow-overlap? options))
+        (assoc :overlap-error (ex-info "The alignment would overlap another molecule"
+                                      {:feature :molecule-overlap :molecules (:molecules overlap)})))
+      result)))
 
 (defn atom-alignment [document atom axis reference & [options]]
   (let [source [:nodes atom]
@@ -1501,7 +1559,7 @@
           aligned (reaction-geometry/follow-participants document moved (into moving stationary))]
       (when (some #(not= (get-in document %) (get-in aligned %)) stationary)
         (throw (ex-info "Choose an atom in artwork that stays fixed during alignment" {})))
-      (check-layout-clearance document
+      (check-alignment-clearance document
         {:document aligned :selection moving :reference-atom reference
          :guide {:ends [(assoc from index coordinate) to]}}
         options))))
@@ -1527,7 +1585,7 @@
         result (reaction-geometry/follow-participants document (translate-parts document placements) (into moving anchor))]
     (when (some #(not= (get-in document %) (get-in result %)) anchor)
       (throw (ex-info "Choose artwork that stays fixed while the selection moves" {})))
-    (check-layout-clearance document
+    (check-alignment-clearance document
       (cond-> {:document result :selection (into moving followers)}
         anchor (assoc :reference-box frame :guide (alignment-guide axis target (arrangement-bounds result moving document) frame)))
       options)))

@@ -20342,12 +20342,114 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
   }
 });
 
+test("show both molecules before applying an overlapping alignment", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, click, drag, point, countBonds } = session;
+  const { shafts, caption } = await drawCaptionedRoute(session);
+  await drag([920, 300], [920, 455]);
+  await countBonds(17);
+  const original = await lineGeometry(canvas);
+  const boxes = () => paintedRingBoxes(canvas, [[0, 6], [6, 12], [12, 17]]);
+  const centreY = ([, top, , bottom]) => (top + bottom) / 2;
+  const originalBoxes = await boxes();
+  const save = format => saveChainFixture(page, tools, "molecule-alignment-overlap", format);
+  const identity = (await save("smiles")).buffer;
+  const before = await save("cdx");
+  const status = page.getByRole("status");
+  const bar = page.getByRole("toolbar", { name: "Align to artwork", exact: true });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const permit = page.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  const warning = page.getByRole("alert").getByText("The alignment would overlap another molecule", { exact: true });
+  const overlay = canvas.locator("[data-alignment-molecule-overlap]");
+  const source = overlay.locator("[data-alignment-original-position] [data-bond-highlight]");
+  const intermediate = await point([560, 300]);
+  const product = await point([920, 455]);
+  const downstream = await shafts.nth(1).getAttribute("d");
+
+  async function begin() {
+    await click(200, 300);
+    await page.mouse.click(...await point([200, 300]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Align to artwork…", exact: true }).click();
+    await page.mouse.move(...intermediate);
+    await warning.waitFor();
+    await overlay.waitFor({ state: "attached" });
+    assert.equal(await source.count(), 6, "The original outline identifies the molecule that would move");
+    assert.equal(await apply.isDisabled(), true);
+  }
+
+  await begin();
+  assert.notDeepEqual((await boxes())[0], originalBoxes[0]);
+  assert.deepEqual((await boxes()).slice(1), originalBoxes.slice(1));
+  await screenshot(page, "molecule-alignment-blocked.png");
+  await page.mouse.click(...intermediate);
+  await warning.waitFor();
+  await canvas.press("Enter");
+  await warning.waitFor();
+  await canvas.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin();
+  await permit.click();
+  await warning.waitFor({ state: "detached" });
+  await overlay.waitFor({ state: "attached" });
+  assert.equal(await permit.isChecked(), true);
+  assert.equal(await apply.isEnabled(), true);
+  await permit.click();
+  await warning.waitFor();
+  assert.equal(await permit.isChecked(), false);
+  assert.equal(await apply.isDisabled(), true);
+  await permit.click();
+  await warning.waitFor({ state: "detached" });
+  await apply.click();
+  await bar.waitFor({ state: "detached" });
+  await overlay.waitFor({ state: "detached" });
+  assert.notDeepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual((await save("smiles")).buffer, identity);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin();
+  await bar.getByRole("button", { name: "Vertical centres", exact: true }).click();
+  await page.mouse.move(...product);
+  await overlay.waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  near(centreY((await boxes())[0]), centreY(originalBoxes[2]), 0.001);
+  await page.mouse.click(...product);
+  await bar.waitFor({ state: "detached" });
+  const finished = await lineGeometry(canvas);
+  assert.notDeepEqual(finished, original);
+  assert.equal(await shafts.nth(1).getAttribute("d"), downstream);
+  assert.deepEqual((await boxes()).slice(1), originalBoxes.slice(1));
+  await screenshot(page, "molecule-alignment-clear.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), finished);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+    const [a, , c] = await boxes();
+    near(centreY(a), centreY(c), 0.004);
+  }
+});
+
 test("keep a mechanism arrow crossing in preview during molecule or atom alignment", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = session;
   const { shafts, caption } = await drawCaptionedRoute(session);
   const { acceptor } = await addRouteMechanism(session);
-  const reference = [980, 560];
+  const reference = [1045, 560];
   await tool("Ring");
   await click(...reference);
   await countBonds(23);

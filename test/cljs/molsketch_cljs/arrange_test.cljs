@@ -1335,6 +1335,30 @@
     (is (thrown-with-msg? js/Error #"stays fixed"
           (arrange/align document (m/all-items ethanol) :left #{[:objects 9]})))))
 
+(deftest alignment-checks-new-molecular-ink-contacts
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [10 20]} 2 {:pos [25 20]}
+                                       3 {:pos [58 20]} 4 {:pos [73 20]}})
+                 (m/connect 1 2) (m/connect 3 4))
+        moving #{[:nodes 1]} fixed #{[:nodes 3]}
+        preview (arrange/alignment base moving :center fixed)
+        collision {:moved #{#{1 2}} :molecules #{#{1 2} #{3 4}}}
+        placed (:document preview)
+        pre-overlap (assoc-in placed [:objects 9] {:kind :text :text "X" :pos [68 70] :text-anchor "middle"})
+        label-only (assoc m/blank :nodes {1 {:pos [10 20] :elem :O} 2 {:pos [58 20] :elem :N}})
+        offset (-> base (update-in [:nodes 3 :pos 1] + 8) (update-in [:nodes 4 :pos 1] + 8))]
+    (is (= collision (:molecule-overlap preview)))
+    (is (= :molecule-overlap (:feature (ex-data (arrange/layout-error preview)))))
+    (is (= #{#{1 2} #{3 4}} (:molecules (:molecule-overlap (arrange/alignment base (m/all-items base) :center nil)))))
+    (is (= (:bonds base) (:bonds placed)))
+    (is (= (get-in placed [:nodes 1 :pos]) (get-in placed [:nodes 3 :pos])))
+    (is (thrown-with-msg? js/Error #"overlap another molecule" (arrange/align base moving :center fixed)))
+    (is (thrown-with-msg? js/Error #"overlap another molecule" (arrange/align-atom base 1 :x 3)))
+    (is (= placed (arrange/align base moving :center fixed {:allow-overlap? true})))
+    (is (nil? (:molecule-overlap (arrange/alignment pre-overlap moving :center #{[:objects 9]}))))
+    (is (nil? (:molecule-overlap (arrange/alignment offset moving :center fixed))))
+    (is (nil? (:molecule-overlap (arrange/alignment (assoc-in base [:bonds 6 :hidden?] true) moving :center fixed))))
+    (is (thrown-with-msg? js/Error #"overlap another molecule" (arrange/align-atom label-only 1 :x 2)))))
+
 (deftest distribution-spaces-visible-ink-with-fixed-outer-items
   (let [document (assoc m/blank :objects {1 {:kind :text :text "I" :pos [0 20]}
                                          2 {:kind :text :text "Middle" :pos [40 30]}
