@@ -22112,6 +22112,98 @@ test("paste and place a copied ring onto a drawn seam", async t => {
   }
 });
 
+test("place readable clipboard artwork when another representation cannot be read", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const route = await readFile(new URL("../fixtures/native/clipboard-route.cdxml", import.meta.url), "utf8");
+  const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
+  const status = page.getByRole("status");
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const previewImage = canvas.locator("[data-raster-artwork]");
+  const save = format => saveChainFixture(page, tools, "clipboard-partial-read", format);
+  const file = tools.getByLabel("File", { exact: true });
+
+  async function clipboard(formats) {
+    await page.evaluate(formats => {
+      navigator.clipboard.read = async () => [{
+        types: Object.keys(formats),
+        async getType(type) {
+          const value = formats[type];
+          if (value === null) throw new DOMException("Representation unavailable", "NotReadableError");
+          if (value === false) return { text: () => Promise.reject(new DOMException("Read interrupted", "AbortError")) };
+          return new Blob([Array.isArray(value) ? new Uint8Array(value) : value], { type });
+        },
+      }];
+    }, formats);
+  }
+  async function request() {
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tool("Paste and place…");
+  }
+  await tool("Benzene");
+  await click(170, 300);
+  await countBonds(6);
+  await tool("Select");
+  const stationary = await lineGeometry(canvas);
+  await page.mouse.move(...await point([875, 310]));
+  await clipboard({ "image/png": null, "text/html": false, "text/plain": route });
+  await request();
+  await ghost.getByText("Ring reduction", { exact: true }).waitFor();
+  assert.equal(await ghost.locator("[data-bond]").count(), 33);
+  assert.equal(await previewImage.count(), 0);
+  await canvas.press("Enter");
+  await ghost.waitFor({ state: "detached" });
+  await countBonds(39);
+  const chemistry = (await save("smiles")).buffer.toString().trim().split("\n");
+  assert.equal(chemistry.length, 6);
+  assert.ok(chemistry.includes("C1=[CH:1]CCCC1>>Br[CH:1]1CCCCC1"));
+  assert.ok(chemistry.includes("c1ccccc1"));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), stationary);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(39);
+
+  async function checkedRoundTrip() {
+    const drawing = await save("svg");
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(39);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split("\n"), chemistry);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("scheme")].flatMap(scheme => [...scheme.getElementsByTagName("step")]);
+    assert.equal(steps.length, 5);
+    assert.equal(steps.filter(step => step.hasAttribute("ReactionStepAtomMap")).length, 1);
+  }
+  await checkedRoundTrip();
+
+  await clipboard({ "image/svg+xml": null, "image/png": png });
+  await request();
+  await ghost.locator("[data-raster-artwork]").waitFor();
+  await status.getByText(/Could not read the clipboard’s SVG/).waitFor();
+  await canvas.press("Enter");
+  await ghost.waitFor({ state: "detached" });
+  await previewImage.waitFor();
+  await status.getByText(/Could not read the clipboard’s SVG/).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await previewImage.waitFor({ state: "detached" });
+  await countBonds(39);
+
+  await clipboard({ "text/plain": null, "image/svg+xml": null });
+  await request();
+  await status.getByText("Press ⌘/Ctrl-V to preview placement · Esc cancels").waitFor();
+  await canvas.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "CCO");
+    element.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+  });
+  await ghost.locator("[data-bond]").first().waitFor();
+  assert.equal(await ghost.locator("[data-bond]").count(), 2);
+  await canvas.press("Escape");
+  await ghost.waitFor({ state: "detached" });
+  await countBonds(39);
+});
+
 test("paste placement falls back to a normal clipboard event when direct reading is denied", async t => {
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t,
     { permissions: ["clipboard-read", "clipboard-write"] });

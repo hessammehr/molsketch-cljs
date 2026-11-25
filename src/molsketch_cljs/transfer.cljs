@@ -246,20 +246,40 @@
 (def ^:private clipboard-text-types #{"text/plain" "text/html" "image/svg+xml"})
 
 (defn- read-clipboard-entry [item type]
-  (-> (.getType item type)
+  (-> (js/Promise.resolve nil)
+      (.then #(.getType item type))
       (.then (fn [blob]
                (if (clipboard-text-types type)
                  (.then (.text blob) #(vector type %))
-                 [type blob])))))
+                 [type blob])))
+      (.catch (constantly [type nil]))))
 
 (defn- clipboard-transfer [entries]
   (let [data (js/DataTransfer.)]
-    (doseq [[type value] (array-seq entries)]
+    (doseq [[type value] entries]
       (if (clipboard-text-types type)
         (when (str/blank? (.getData data type))
           (.setData data type value))
         (.add (.-items data) (js/File. #js [value] "clipboard-image" #js {:type type}))))
     data))
+
+(defn- read-clipboard-entries [entries style]
+  (let [entries (array-seq entries)
+        available (filter second entries)
+        unreadable (map first (remove second entries))]
+    (if-let [read (read-data (clipboard-transfer available) style true)]
+      (let [formats (distinct (keep {"image/svg+xml" "SVG" "application/pdf" "PDF"}
+                                    (remove (into #{} (map first) available) unreadable)))]
+        (cond-> read
+          (seq formats)
+          (.then (fn [fragment]
+                   (m/with-import-notice fragment
+                     (str (when-let [notice (m/import-notice fragment)] (str notice " · "))
+                          "Could not read the clipboard’s " (str/join " and " formats)
+                          ". Using another clipboard format."))))))
+      ;; A paste event may still expose the data if direct access to the bytes failed.
+      (when-not (seq unreadable)
+        (throw (ex-info "No supported drawing on the clipboard." {}))))))
 
 (defn read-clipboard [style]
   (let [clipboard (.-clipboard js/navigator)]
@@ -273,8 +293,7 @@
                                          :when (or (clipboard-text-types type) (raster-artwork/mime? type) (pdf/mime? type))]
                                      (read-clipboard-entry item type))]
                        (-> (js/Promise.all (into-array entries))
-                           (.then #(or (read-data (clipboard-transfer %) style true)
-                                       (throw (ex-info "No supported drawing on the clipboard." {}))))))))))
+                           (.then #(read-clipboard-entries % style))))))))
       ;; A normal Paste event can still provide access when Clipboard.read is unavailable.
       (js/Promise.resolve nil))))
 
