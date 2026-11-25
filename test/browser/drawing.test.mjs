@@ -7518,7 +7518,7 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
     return [p.x, p.y];
   });
   await tool("Select");
-  await page.mouse.click(...await atEdge());
+  await click(30, 32);
   const edit = async () => {
     await page.mouse.move(...await atEdge());
     await canvas.press("Enter");
@@ -7647,11 +7647,12 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   near(Number(restored), 2.6, 0.001);
 });
 
-test("keep the floating bond toolbar usable in a shallow pane", async t => {
+test("keep the floating bond toolbar usable in a 280 by 184 pane", async t => {
   const { page, canvas, tool, click, countBonds } = await drawing(t, { viewport: { width: 280, height: 410 } });
   const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
   const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
   const compact = page.locator("[data-compact-inline-edit]");
+  const panel = dialog.locator(".bond-tools");
   const status = page.getByRole("status");
   await tool("Ring");
   await click(140, 12);
@@ -7665,7 +7666,8 @@ test("keep the floating bond toolbar usable in a shallow pane", async t => {
       (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
     return [p.x, p.y];
   };
-  await page.setViewportSize({ width: 280, height: 232 });
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientHeight === 93);
   const original = await line.evaluate(midpoint);
   await page.mouse.click(...original);
   const waitForPosition = () => page.waitForFunction(({ part, original }) => {
@@ -7685,10 +7687,28 @@ test("keep the floating bond toolbar usable in a shallow pane", async t => {
     await compact.waitFor();
     await waitForPosition();
   }
+  async function checkDrawer() {
+    const [{ x, y, width, height }, ink, apply] = await Promise.all([
+      panel.boundingBox(), bond.locator("line, polygon").first().boundingBox(),
+      bar.getByRole("button", { name: "Apply", exact: true }).boundingBox(),
+    ]);
+    assert.ok(x >= 0 && y >= 0 && x + width <= 280 && y + height <= 184);
+    assert.ok(ink.x + ink.width <= x || x + width <= ink.x || ink.y + ink.height <= y || y + height <= ink.y,
+      `the drawer at ${x},${y} (${width}×${height}) should leave the stroke at ${ink.x},${ink.y} (${ink.width}×${ink.height}) visible`);
+    assert.ok(apply.y >= y && apply.y + apply.height <= y + height, "Apply remains in the visible toolbar");
+  }
   await edit();
   await bar.getByRole("button", { name: "Stroke styles", exact: true }).click();
   const strokes = dialog.getByRole("group", { name: "Stroke styles", exact: true });
+  await strokes.waitFor();
+  await checkDrawer();
+  const tray = await panel.boundingBox();
+  await page.mouse.move(tray.x + tray.width - 20, tray.y + tray.height - 12);
+  await page.mouse.wheel(0, 80);
+  await page.waitForFunction(() => document.querySelector(".bond-tools")?.scrollTop > 0);
   await strokes.getByRole("button", { name: "Hollow wedge from 2", exact: true }).click();
+  await bond.locator('polygon[fill="none"]').waitFor();
+  await checkDrawer();
   await screenshot(page, "floating-bond-toolbar-shallow.png");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
@@ -7700,6 +7720,7 @@ test("keep the floating bond toolbar usable in a shallow pane", async t => {
   await dialog.getByText("Dimensions", { exact: true }).click();
   await dialog.getByRole("textbox", { name: "Line width (pt)", exact: true }).fill("1.4");
   await bond.locator('line[stroke-width="1.4"]').waitFor();
+  await checkDrawer();
   await bar.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await waitForPosition();
@@ -14450,9 +14471,9 @@ test("reach reaction drawing tools and selection exports inside a short embedded
       const root = menu.closest(".molsketch-editor");
       if (!root) return false;
       const pane = root.getBoundingClientRect();
-      const view = root.querySelector(".canvas-wrap").getBoundingClientRect();
+      const bottom = menu.classList.contains("shortcuts-list") ? pane.bottom : root.querySelector(".canvas-wrap").getBoundingClientRect().bottom;
       const box = menu.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.left >= pane.left && box.right <= pane.right && box.bottom <= view.bottom;
+      return box.width > 0 && box.height > 0 && box.left >= pane.left && box.right <= pane.right && box.bottom <= bottom;
     }, await popup.elementHandle());
   };
   const file = tools.getByLabel("File", { exact: true });
@@ -14546,6 +14567,97 @@ test("reach reaction drawing tools and selection exports inside a short embedded
   await inside(guide);
   assert.equal(await search.inputValue(), "");
   await page.keyboard.press("Escape");
+});
+
+test("read and use shortcuts in a 280 by 184 editor pane", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 360, height: 460 } });
+  const guide = tools.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  const search = guide.getByRole("searchbox", { name: "Find a shortcut" });
+  const results = guide.getByRole("region", { name: "Matching shortcuts" });
+  const close = guide.getByRole("button", { name: "Close shortcuts", exact: true });
+  const focused = locator => locator.evaluate(element => element === document.activeElement);
+  const save = format => saveChainFixture(page, tools, "short-pane-shortcut-branch", format);
+
+  await tool("Bond");
+  await drag([90, 46], [126, 46]);
+  await countBonds(1);
+  const starting = await lineGeometry(canvas);
+  await tool("Select");
+  const trigger = tools.getByLabel("Shortcuts", { exact: true });
+  await trigger.click();
+  await search.fill("sprout");
+  const label = guide.getByText("Sprout two bonds to make a branch", { exact: true });
+  await label.waitFor();
+  const beforeResize = await guide.elementHandle();
+  await page.setViewportSize({ width: 280, height: 184 });
+  await guide.and(page.locator(".shortcuts-overlay")).waitFor();
+  await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientHeight === 93);
+  assert.equal(await guide.evaluate((now, before) => now === before, beforeResize), true);
+  assert.equal(await search.inputValue(), "sprout");
+  assert.equal(await focused(search), true);
+  const art = await canvasMatrix(canvas);
+  const drawingArea = await canvas.boundingBox();
+  assert.equal(drawingArea.height, 93);
+  const [panel, clip, row] = await Promise.all([guide.boundingBox(), results.boundingBox(), label.boundingBox()]);
+  assert.ok(panel.x >= 0 && panel.x + panel.width <= 280 && panel.y >= 0 && panel.y + panel.height <= 184);
+  assert.ok(row.y >= clip.y && row.y + row.height <= clip.y + clip.height, "a complete shortcut must be visible");
+  assert.deepEqual(await lineGeometry(canvas), starting);
+  await screenshot(page, "short-pane-shortcut-search.png");
+
+  await close.click();
+  await guide.waitFor({ state: "hidden" });
+  assert.equal(await focused(canvas), true, "use the canvas when the original trigger is hidden by resizing");
+  assert.deepEqual(await canvasMatrix(canvas), art);
+
+  const more = tools.getByLabel("Tools", { exact: true });
+  await more.click();
+  await tools.getByRole("button", { name: "Keyboard shortcuts…", exact: true }).click();
+  await search.waitFor();
+  assert.equal(await search.inputValue(), "");
+  await results.getByRole("heading", { name: "Draw", exact: true }).waitFor();
+  const visibleHeight = (await results.boundingBox()).height;
+  assert.ok(visibleHeight >= 100, `unfiltered results have ${visibleHeight}px of room to scroll`);
+  await search.press("ArrowDown");
+  assert.equal(await focused(results), true);
+  await page.keyboard.press("PageDown");
+  await page.waitForFunction(() => document.querySelector(".shortcuts-results").scrollTop > 0);
+  await page.keyboard.press("9");
+  assert.deepEqual(await lineGeometry(canvas), starting);
+  await page.keyboard.press("End");
+  assert.equal(await results.evaluate(el => el.scrollTop + el.clientHeight), await results.evaluate(el => el.scrollHeight));
+  await page.keyboard.press("Home");
+  await page.waitForFunction(() => document.querySelector(".shortcuts-results").scrollTop === 0);
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focused(search), true);
+  await search.fill("9");
+  await label.waitFor();
+  await guide.getByText("Fuse a six-membered ring to a bond", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await guide.waitFor({ state: "hidden" });
+  assert.equal(await focused(more), true);
+  assert.deepEqual(await canvasMatrix(canvas), art);
+
+  await canvas.press("?");
+  await search.waitFor();
+  assert.equal(await search.inputValue(), "");
+  await search.press("Escape");
+  await guide.waitFor({ state: "hidden" });
+  assert.equal(await focused(canvas), true);
+  await page.mouse.move(...await lineEnd(canvas, 0, 2));
+  await page.keyboard.press("9");
+  await countBonds(3);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 1), starting);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(3);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC(C)C");
+  const cdxml = await save("cdxml");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(cdxml);
+  await page.getByRole("status").getByText(`Opened ${cdxml.name}`, { exact: false }).waitFor();
+  await countBonds(3);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC(C)C");
 });
 
 test("open, draw and map a reaction in a 280 by 184 editor pane", async t => {

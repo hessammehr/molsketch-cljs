@@ -2546,18 +2546,27 @@
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2] :style {:color "currentColor"})})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [size] :as state} {:keys [id ids anchor base preview panel error]} button-count]
-  (let [targets (map #(vector :bonds %) (if-let [bond (or id anchor)] [bond] ids))
+(defn- bond-toolbar-style [{:keys [size view] :as state} {:keys [id ids anchor base preview panel error]} button-count]
+  (let [document (or preview base)
+        bond (or id anchor)
+        targets (map #(vector :bonds %) (if bond [bond] ids))
+        shallow? (< (second size) 200)
         ;; Match the caption buttons: 27 px, with a 2 px gap and 8 px of outer padding and border.
         button-pitch 29
         toolbar-width (if (= panel :settings) 318 (+ 6 (* button-pitch button-count)))
         available-width (min toolbar-width (- (first size) 12))
         buttons-per-row (max 1 (quot (- available-width 6) button-pitch))
         toolbar-height (+ 8 (* button-pitch (js/Math.ceil (/ button-count buttons-per-row))))
-        panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))]
-    (artwork-formatting-style state (or preview base) targets toolbar-width panel-height
-                              (case panel :settings 126 :strokes (+ toolbar-height 40)
-                                    :positions (+ toolbar-height 40) toolbar-height))))
+        panel-height (+ toolbar-height (case panel :settings 250 :strokes 78 :positions 40 0) (if error 52 0))
+        minimum-height (case panel :settings 126 :strokes (+ toolbar-height 40)
+                             :positions (+ toolbar-height 40) toolbar-height)
+        ;; Leave room for the sticky action row and the start of the options.
+        minimum-height (if (and shallow? panel) (+ toolbar-height 22) minimum-height)]
+    (artwork-formatting-style state document targets toolbar-width panel-height minimum-height
+                              (when shallow?
+                                {:avoid (when bond (some->> (drawing/bond document bond) drawing/bond-ink-box
+                                                            (screen-ink-box view)))
+                                 :ink (delay (formatting-ink document))}))))
 
 (defn- toggle-format-drawer! [app-state edit-key drawer & [focus?]]
   (swap! app-state update edit-key
@@ -3649,14 +3658,28 @@
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
      {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")}]))
 
-(defn shortcuts-menu []
+(defn shortcuts-menu [{:keys [svg-element]} overlay-height]
   (r/with-let [query (r/atom "") origin (volatile! nil)]
-    (let [groups (shortcuts/matching-groups @query)]
+    (let [groups (shortcuts/matching-groups @query)
+          close! (fn [menu]
+                   (set! (.-open menu) false)
+                   (let [trigger @origin
+                         target (if (and (some-> trigger .-isConnected)
+                                         (pos? (.. trigger getClientRects -length)))
+                                  trigger @svg-element)]
+                     (some-> target (.focus #js {:preventScroll true}))))]
       [toolbox-menu [tool-icons/icon :keyboard] "shortcuts-menu"
        [:div.toolbox-popover.shortcuts-list
-        [:input.shortcuts-filter {:type "search" :aria-label "Find a shortcut" :placeholder "Find a shortcut"
-                                 :on-change #(reset! query (.. % -target -value))}]
-        [:div.shortcuts-results {:key @query}
+        {:role "dialog" :aria-label "Keyboard shortcuts"
+         :class (when overlay-height "shortcuts-overlay")
+         :style (when overlay-height {"--shortcut-guide-height" (str overlay-height "px")})}
+        [:div.shortcuts-header
+         [:input.shortcuts-filter {:type "search" :aria-label "Find a shortcut" :placeholder "Find a shortcut"
+                                  :on-change #(reset! query (.. % -target -value))}]
+         [:button.shortcuts-close {:type "button" :aria-label "Close shortcuts" :title "Close shortcuts (Esc)"
+                                   :on-click #(close! (.closest (.-currentTarget %) "details"))}
+          (tool-icons/icon :cancel)]]
+        [:div.shortcuts-results {:key @query :role "region" :aria-label "Matching shortcuts" :tab-index 0}
          (if (seq groups)
            (for [[heading rows] groups]
              ^{:key heading}
@@ -3678,17 +3701,33 @@
                      (let [menu (.-currentTarget event)]
                        (when (.-open menu)
                          (dismiss-menus! (.closest menu ".molsketch-editor") menu)
-                         (.focus (.querySelector menu "input")))))
+                         (.focus (.querySelector menu "input") #js {:preventScroll true}))))
         :on-key-down (fn [event]
-                       (let [menu (.-currentTarget event)]
-                         (case (.-key event)
-                           "Escape" (do (.preventDefault event) (.stopPropagation event)
-                                        (set! (.-open menu) false)
-                                        (.focus (if (some-> @origin .-isConnected) @origin (.querySelector menu "summary"))))
-                           "Enter" (when (editing-text? event) (.preventDefault event))
-                           nil)))}])))
+                       (let [menu (.-currentTarget event)
+                             target (.-target event)
+                             key (.-key event)
+                             results? (.matches target ".shortcuts-results")]
+                         (when (.-open menu)
+                           (.stopPropagation event)
+                           (cond
+                             (= key "Escape") (do (.preventDefault event) (close! menu))
+                             (and (= key "Enter") (editing-text? event)) (.preventDefault event)
+                             (and (= key "ArrowDown") (.matches target ".shortcuts-filter"))
+                             (do (.preventDefault event)
+                                 (.focus (.querySelector menu ".shortcuts-results") #js {:preventScroll true}))
+                             (and results? (= key "ArrowUp") (zero? (.-scrollTop target)))
+                             (do (.preventDefault event)
+                                 (.focus (.querySelector menu ".shortcuts-filter") #js {:preventScroll true}))
+                             (and results? (#{"Home" "End" "PageUp" "PageDown"} key))
+                             (do (.preventDefault event)
+                                 (set! (.-scrollTop target)
+                                       (case key
+                                         "Home" 0
+                                         "End" (.-scrollHeight target)
+                                         "PageUp" (- (.-scrollTop target) (.-clientHeight target))
+                                         "PageDown" (+ (.-scrollTop target) (.-clientHeight target)))))))))}])))
 
-(defn toolbox [{:keys [app-state] :as session} {:keys [size selection] :as state} document inert? narrow-toolbar?]
+(defn toolbox [{:keys [app-state] :as session} {:keys [size pane-height selection] :as state} document inert? narrow-toolbar?]
   [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")
                  ;; Use the measured canvas instead of the surrounding web page.
                  :style {"--toolbox-room" (str (max 0 (- (second size) 10)) "px")}
@@ -3734,7 +3773,8 @@
        (when-not compact? ^{:key "edit"} [edit-menu session state document])
        ^{:key "colour"} [selection-colour-menu session state document]
        ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
-       ^{:key "shortcuts"} [shortcuts-menu]])]])
+       ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
+                                                   (max 0 (- pane-height 8)))]])]])
 
 (defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
   [:section.reaction-panel.reaction-row {:aria-label "Define R-group"}
