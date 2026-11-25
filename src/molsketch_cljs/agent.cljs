@@ -94,8 +94,8 @@
          :aromatic (mapv (fn [{:keys [boundary fused?] :as system}]
                            {:boundary boundary :fused? fused?
                             :circles (mapv (fn [{:keys [face shape]}]
-                                             (let [{:keys [cx cy r stroke-width]} (second shape)]
-                                               {:face face :centre [cx cy] :radius r :line-width stroke-width}))
+                                             (let [{:keys [cx cy r stroke stroke-width]} (second shape)]
+                                               {:face face :centre [cx cy] :radius r :line-width stroke-width :color stroke}))
                                            (drawing/aromatic-circles document system))})
                          (mapcat :systems (m/current-aromatic document)))
          :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
@@ -413,7 +413,7 @@
    "insert-intermediate" [:id :arrow :atom]
    "unlink-reaction-participant" [:arrow :atom]
    "repeat-unit" [:items :shape :label :connectivity]
-   "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width] "restore-aromatic-orders" [:items]
+   "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width :color] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
    "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to] "distribute" [:items :axis :gap :anchor]
@@ -1086,9 +1086,9 @@
                     (update context :document ring-fills/set-fill face colour))
       "style-aromatic-circle"
       (let [face (ring-fills/at document (point (:at command)))
-            dimensions (select-keys command [:radius :line-width])]
-        (require! (seq dimensions) "Supply a radius or stroke width")
-        (update context :document circle-style/change-circle face dimensions))
+            properties (select-keys command [:radius :line-width :color])]
+        (require! (seq properties) "Supply a radius, stroke width or colour")
+        (update context :document circle-style/change-circle face properties))
       "aromatic" (let [mode (choice (:mode command) #{:circle :bonds} "aromatic depiction")]
                    (-> (chemistry/aromatic-depiction document (items context (:items command)) mode)
                        (.then (fn [{:keys [document systems unverified]}]

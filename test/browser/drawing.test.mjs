@@ -26421,6 +26421,8 @@ test("adjust one aromatic circle with a floating toolbar", async t => {
   const apply = preview.getByRole("button", { name: "Apply", exact: true });
   const original = bar.getByRole("button", { name: "Show original circle", exact: true });
   const begin = async () => {
+    await preview.waitFor({ state: "detached" });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.mouse.click(...await point(centre), { button: "right" });
     await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
     await radius.waitFor();
@@ -26512,6 +26514,156 @@ test("adjust one aromatic circle with a floating toolbar", async t => {
     }
     assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
   }
+});
+
+test("colour each fused aromatic circle without recolouring its bonds", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 320, height: 420 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const circles = canvas.locator("[data-delocalized] circle");
+  const dialog = page.getByRole("dialog", { name: "Edit delocalisation circle" });
+  const bar = dialog.getByRole("toolbar", { name: "Delocalisation circle formatting" });
+  const toggle = bar.getByRole("button", { name: "Circle stroke colour", exact: true });
+  const drawer = dialog.getByRole("group", { name: "Circle stroke colours" });
+  const inherit = drawer.getByRole("button", { name: "Follow ring colour", exact: true });
+  const custom = dialog.getByRole("textbox", { name: "Hex circle colour" });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const red = "#E54438", blue = "#435F8D", black = "#000000";
+  const ink = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.innerHTML));
+  const marks = () => circles.evaluateAll(nodes => nodes.map(circle => ({
+    x: circle.cx.baseVal.value, y: circle.cy.baseVal.value, radius: circle.r.baseVal.value,
+    width: Number(circle.getAttribute("stroke-width")), colour: circle.getAttribute("stroke").toUpperCase(),
+  })).sort((a, b) => a.x - b.x));
+  const waitColours = (left, right) => page.waitForFunction(expected => {
+    const circles = [...document.querySelectorAll("svg.canvas [data-delocalized] circle")]
+      .sort((a, b) => a.cx.baseVal.value - b.cx.baseVal.value);
+    return circles.length === 2 && circles.every((circle, i) => circle.getAttribute("stroke").toUpperCase() === expected[i]);
+  }, [left, right]);
+  const open = async exported => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(11);
+  };
+  const save = format => saveChainFixture(page, tools, "independent-circle-colours", format);
+  const begin = async index => {
+    const { x, y } = (await marks())[index];
+    await page.mouse.move(...await canvas.evaluate((svg, [x, y]) => {
+      const point = new DOMPoint(x, y).matrixTransform(svg.querySelector("[data-canvas-layer]").getScreenCTM());
+      return [point.x, point.y];
+    }, [x, y]));
+    await canvas.press("Shift+Enter");
+    await bar.waitFor();
+  };
+  await tool("Benzene");
+  await click(139, 184);
+  await countBonds(6);
+  await click(166, 200);
+  await countBonds(11);
+  await tool("Select");
+  await page.mouse.move(...await point([139, 184]));
+  await canvas.press("m");
+  await waitColours(black, black);
+  const original = await marks(), bondsBefore = await ink();
+  await saveChainFixture(page, tools, "independent-circle-colours-base", "svg");
+  await begin(0);
+  const beforeDrawer = await bar.boundingBox();
+  assert.ok(beforeDrawer.height <= 34, "colour fits on the dimension toolbar's single row");
+  await toggle.focus();
+  await page.keyboard.press("ArrowDown");
+  await drawer.waitFor();
+  assert.ok(await inherit.evaluate(el => el === document.activeElement));
+  const afterDrawer = await bar.boundingBox();
+  near(afterDrawer.x, beforeDrawer.x, 0.5);
+  near(afterDrawer.y, beforeDrawer.y, 0.5);
+  await drawer.getByRole("button", { name: red, exact: true }).click();
+  await waitColours(red, black);
+  const compare = bar.getByRole("button", { name: "Show original circle", exact: true });
+  await compare.click();
+  await waitColours(black, black);
+  await compare.click();
+  await waitColours(red, black);
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+
+  await begin(1);
+  await toggle.click();
+  await custom.fill("435F");
+  await dialog.getByRole("alert").getByText("Use a six-digit hex colour").waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await custom.fill("435f8d");
+  await waitColours(red, blue);
+  assert.ok(await custom.evaluate(el => el === document.activeElement));
+  await screenshot(page, "independent-circle-colours.png");
+  await custom.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await waitColours(red, black);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitColours(red, blue);
+
+  await begin(0);
+  await toggle.click();
+  await inherit.click();
+  await waitColours(black, blue);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await waitColours(red, blue);
+  assert.deepEqual(await marks(), [{ ...original[0], colour: red }, { ...original[1], colour: blue }]);
+  assert.deepEqual(await ink(), bondsBefore);
+
+  const geometry = await lineGeometry(canvas);
+  const exports = [await save("svg"), await save("cdxml"), await save("cdx")];
+  await canvas.press("ControlOrMeta+z");
+  await waitColours(red, black);
+  await canvas.press("ControlOrMeta+z");
+  await waitColours(black, black);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const before = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const commands = original.map(({ x, y }, i) => ({
+    op: "style-aromatic-circle", at: [x, y], color: [red, blue][i],
+  }));
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({ version: 1, base: before.revision, commands }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const proposed = JSON.parse(await panel.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
+  assert.deepEqual(proposed.bonds, before.bonds);
+  assert.deepEqual(proposed.aromatic[0].circles.map(circle => circle.color).sort(), [blue, red]);
+  await waitColours(black, black);
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await waitColours(red, blue);
+  assert.deepEqual((await saveChainFixture(page, tools, "independent-circle-colours-commands", "cdx")).buffer,
+    exports.at(-1).buffer);
+  await canvas.press("ControlOrMeta+z");
+  await waitColours(black, black);
+
+  for (const exported of exports) {
+    await open(exported);
+    await waitColours(red, blue);
+    const reopened = await lineGeometry(canvas);
+    const offset = geometry[0].slice(0, 2).map((value, i) => reopened[0][i] - value);
+    reopened.forEach((line, i) => line.forEach((value, axis) => near(value - offset[axis % 2], geometry[i][axis], 0.0001)));
+    assert.deepEqual(await canvas.locator("[data-bond] line").evaluateAll(lines =>
+      [...new Set(lines.map(line => line.getAttribute("stroke")))]), [black]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
+  }
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientHeight === 93);
+  await canvas.press("f");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await begin(1);
+  await page.locator("[data-compact-inline-edit]").waitFor();
+  assert.ok((await bar.boundingBox()).height <= 34);
+  await toggle.click();
+  await drawer.getByRole("button", { name: red, exact: true }).click();
+  await waitColours(red, red);
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  await page.locator("[data-compact-inline-edit]").waitFor({ state: "detached" });
+  await waitColours(red, red);
 });
 
 test("retain native aromatic circles when recolouring and thickening imported rings", async t => {

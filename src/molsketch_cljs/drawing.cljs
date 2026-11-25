@@ -1231,6 +1231,7 @@
                     (into #{} (mapcat :face) faces))
         styles (map #(style document (get-in document [:bonds %])) (sort bonds))
         ring-width (apply max (map :line-width styles))
+        ring-colour (m/aromatic-colour document system)
         s (style document {})
         circles (mapv (fn [index {:keys [face] face-bonds :bonds}]
                         (let [circle-style (merge circle-style (get face-styles face-bonds))
@@ -1253,7 +1254,7 @@
                           (when-let [{[x y] :center radius :radius} (aromatic/circle points bond-gap label-gap boxes preferred proportions)]
                             {:face face :bonds face-bonds :edge-length edge-length :ring-width ring-width
                              :shape (with-meta
-                                      [:circle {:stroke (m/aromatic-colour document system) :stroke-width width
+                                      [:circle {:stroke (:color circle-style ring-colour) :stroke-width width
                                                 :fill "none" :stroke-linecap "round" :cx x :cy y :r radius}]
                                       {:key index})})))
                       (range) faces)]

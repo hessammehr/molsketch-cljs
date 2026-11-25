@@ -555,12 +555,16 @@
   (let [bonds (into #{} (keep (fn [[kind id]] (when (= kind :bonds) id))) selected)
         paint (fn [system]
                 (let [ring (:bonds system)]
-                  (if (some bonds ring)
-                    (with-aromatic-colour document system
-                      (if (every? bonds ring)
-                        (or colour (drawing-colour document))
-                        (aromatic-colour before system)))
-                    system)))]
+                  (cond
+                    (every? bonds ring)
+                    (let [faces (into {} (keep (fn [[face style]]
+                                                 (when-let [remaining (not-empty (dissoc style :color))]
+                                                   [face remaining]))) (:face-styles system))]
+                      (cond-> (with-aromatic-colour document (dissoc system :face-styles)
+                                                   (or colour (drawing-colour document)))
+                        (seq faces) (assoc :face-styles faces)))
+                    (some bonds ring) (with-aromatic-colour document system (aromatic-colour before system))
+                    :else system)))]
     (cond-> document
       (seq bonds) (update :aromatic #(mapv (fn [entry] (update entry :systems (partial mapv paint))) %)))))
 

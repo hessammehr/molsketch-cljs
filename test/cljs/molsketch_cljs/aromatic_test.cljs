@@ -561,16 +561,23 @@
           ink (fn [document]
                 (sort (map #(let [{:keys [r stroke-width]} (second (:shape %))]
                               [(.toFixed r 3) stroke-width]) (circles document))))
+          colours (fn [document]
+                    (sort (map #(str/upper-case (get-in % [:shape 1 :stroke])) (circles document))))
           expected [["5.700" 1.25] ["6.100" 0.8]]]
       (-> (chemistry/read-smiles "c1ccc2ccccc2c1")
           (.then #(chemistry/aromatic-depiction % #{} :circle))
           (.then (fn [{:keys [document]}]
                    (let [[a b] (map :face (circles document))
                          revised (-> document
-                                     (circle-style/change-circle a {:radius 5.7 :line-width 1.25})
-                                     (circle-style/change-circle b {:radius 6.1 :line-width 0.8}))
-                         copied (first (m/append-document revised revised [65 0]))]
+                                     (circle-style/change-circle a {:radius 5.7 :line-width 1.25 :color "#E54438"})
+                                     (circle-style/change-circle b {:radius 6.1 :line-width 0.8 :color "#435F8D"}))
+                         copied (first (m/append-document revised revised [65 0]))
+                         dyed (m/style-items revised (m/all-items revised) {:color "#21773F"})]
                      (is (= expected (ink revised)))
+                     (is (= ["#435F8D" "#E54438"] (colours revised)))
+                     (is (= ["#000000" "#435F8D"] (colours (circle-style/change-circle revised a {:color nil}))))
+                     (is (= ["#21773F" "#21773F"] (colours dyed)))
+                     (is (= expected (ink dyed)))
                      (is (= (sort (concat expected expected)) (ink copied)))
                      (is (= (:nodes document) (:nodes revised)))
                      (is (= (:bonds document) (:bonds revised)))
@@ -582,9 +589,24 @@
                            (transfer/read-text (fs/readFileSync "test/fixtures/native/adjust-fused-circle.cdxml" "utf8"))]))))
           (.then (fn [[xml binary copied resaved]]
                    (is (= expected (ink xml) (ink binary)))
+                   (is (= ["#435F8D" "#E54438"] (colours xml) (colours binary)))
+                   (is (= ["#435F8D" "#435F8D" "#E54438" "#E54438"] (colours copied)))
                    (is (= (sort (concat expected expected)) (ink copied)))
                    (is (some #{["5.700" 1.25]} (ink resaved)))
                    (is (= 2 (count (circles resaved))))
                    (is (= 11 (count (:bonds resaved))))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest a-circle-only-colour-is-written-to-the-native-palette
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/native-aromatic-ink.cdxml" "utf8"))
+        face (-> source m/current-aromatic first :systems first :boundary)
+        revised (circle-style/change-circle source face {:color "#435F8D"})
+        tree (chemdraw/write revised)
+        colour #(str/upper-case (get-in (circle-style/site % face) [:shape 1 :stroke]))]
+    (is (= "#E54438" (colour source)))
+    (is (= "#435F8D" (colour revised)))
+    (is (= (:bonds source) (:bonds revised)))
+    (is (= 3 (count (native-circles tree))))
+    (is (= "#435F8D" (colour (cdxml/read (cdxml/write revised)))
+                     (colour (chemdraw/read (cdx/read (cdx/write tree))))))))

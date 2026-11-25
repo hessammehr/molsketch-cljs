@@ -268,9 +268,9 @@
 (defn begin-circle-edit [state face]
   (let [base (document state)]
     (if-let [entry (circle-style/site base face)]
-      (let [{:keys [r stroke-width]} (second (:shape entry))
+      (let [{:keys [r stroke-width stroke]} (second (:shape entry))
             display #(.toFixed % 3)
-            fields {:radius (display r) :line-width (display stroke-width)}]
+            fields {:radius (display r) :line-width (display stroke-width) :color (str/upper-case stroke)}]
         (assoc (cancel state) :hover nil :message nil
                :structure-preview {:base base :selection (:selection state) :floating? true
                                    :circle-edit {:face face :fields fields}}))
@@ -281,11 +281,15 @@
         state (-> state
                   (update-in [:structure-preview :circle-edit]
                              #(-> % (update :fields merge fields) (update :edited merge fields)))
-                  (update :structure-preview dissoc :before? :error :preview :summary))
+                  (update :structure-preview dissoc :before? :error :preview :summary :focus-drawer?))
         edits (get-in state [:structure-preview :circle-edit :edited])]
     (try
-      (let [dimensions (update-vals edits #(when-not (str/blank? %) (js/Number %)))
-            revised (circle-style/change-circle base (:face circle-edit) dimensions)]
+      (let [properties (update-vals (dissoc edits :color) #(when-not (str/blank? %) (js/Number %)))
+            colour (when-some [value (:color edits)]
+                     (or (ring-fills/hex-colour value)
+                         (throw (ex-info "Use a six-digit hex colour" {}))))
+            properties (cond-> properties (contains? edits :color) (assoc :color colour))
+            revised (circle-style/change-circle base (:face circle-edit) properties)]
         (if (= revised base) state
           (preview-structure state revised "Delocalisation circle updated")))
       (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))

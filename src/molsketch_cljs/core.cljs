@@ -14,6 +14,7 @@
             [molsketch-cljs.caption-input :as caption-input]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
+            [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.agent-panel :as agent-panel]
@@ -3079,7 +3080,7 @@
 (defn colour-chip [colour class]
   [:span.colour-chip {:aria-hidden true :class class :style {:background-color colour}}])
 
-(defn- floating-edit-form [label finish!]
+(defn- floating-edit-form [label finish! & [open-drawer!]]
   {:role "dialog" :aria-label label :no-validate true
    :on-submit #(do (.preventDefault %) (finish! true))
    :on-mouse-down focus-pressed-button!
@@ -3088,7 +3089,8 @@
                   (case (.-key event)
                     "Enter" (do (.preventDefault event) (finish! true))
                     "Escape" (do (.preventDefault event) (finish! false))
-                    (inline-toolbar-navigation! event)))})
+                    (or (when open-drawer! (inline-drawer-navigation! event open-drawer!))
+                        (inline-toolbar-navigation! event))))})
 
 (defn- ring-fill-editor [{:keys [app-state] :as session}
                          {:keys [base preview error] {:keys [face colour hex custom?]} :ring-fill-edit}]
@@ -4617,17 +4619,51 @@
      (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))
      (when error [:div.preview-error {:role "alert"} error])]))
 
+(defn- circle-colour-chip [colour]
+  [:span.circle-colour-chip {:aria-hidden true :style {:color colour}}])
+
+(defn- circle-colours [colour override? hex change! focus? error]
+  (let [swatches (distinct (conj (mapv second m/drawing-colours) colour))]
+    [:div.circle-colour-drawer {:data-format-options "colours"}
+     [:div.caption-controls.format-drawer-options {:role "group" :aria-label "Circle stroke colours"}
+      [:button {:type "button" :aria-label "Follow ring colour" :title "Follow ring colour"
+                :aria-pressed (not override?) :auto-focus (and focus? (not override?))
+                :on-click #(change! nil)}
+       (tool-icons/icon :reset)]
+      (for [swatch swatches]
+        ^{:key swatch}
+        [:button {:type "button" :aria-label swatch :title swatch
+                  :aria-pressed (and override? (= colour swatch))
+                  :auto-focus (and focus? override? (= colour swatch)) :on-click #(change! swatch)}
+         [colour-chip swatch nil]])]
+     [:div.custom-colour.ring-fill-custom
+      [:input {:type "color" :aria-label "Custom circle colour" :title "Custom circle colour"
+               :value colour :on-input #(change! (.. % -target -value))}]
+      [:input {:type "text" :aria-label "Hex circle colour" :placeholder "#RRGGBB"
+               :value (or hex colour) :spell-check false :auto-complete "off" :auto-capitalize "none"
+               :aria-invalid (boolean error) :on-change #(change! (.. % -target -value))}]]]))
+
 (defn- circle-editor [{:keys [app-state] :as session}
                       {:keys [base preview before? error] {:keys [face fields]} :circle-edit}]
   (let [state @app-state
-        height (+ (if (< (first (:size state)) 314) 70 38) (if error 42 0))
-        style (artwork-formatting-style state base (map #(vector :nodes %) face) 304 height 38)
-        finish! (partial finish-structure-preview! session)]
-    [:form.inline-text-editor (floating-edit-form "Edit delocalisation circle" finish!)
+        {:keys [panel focus-drawer?]} (:structure-preview state)
+        colours? (= panel :colours)
+        {:keys [shape overrides]} (circle-style/site (or preview base) face)
+        colour (str/upper-case (get-in shape [1 :stroke] "#000000"))
+        colour-error? (and (some? (:color fields)) (nil? (ring-fills/hex-colour (:color fields))))
+        width 308
+        height (if (< (first (:size state)) 320) 142 106)
+        style (artwork-formatting-style state base (map #(vector :nodes %) face) width height 38)
+        finish! (partial finish-structure-preview! session)
+        toggle! (partial toggle-format-drawer! app-state :structure-preview)
+        change! #(swap! app-state editor/change-circle-edit %)]
+    [:form.inline-text-editor (floating-edit-form "Edit delocalisation circle" finish! toggle!)
      [:div.inline-text-tools.circle-edit-tools
-      {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
+      {:style style :data-drawer-above (when (number? (:bottom style)) true)
+       :on-click #(focus-inline-button! app-state :structure-preview %)}
       [:div.caption-controls.floating-formatting-toolbar.circle-formatting
-       {:role "toolbar" :aria-label "Delocalisation circle formatting"}
+       {:role "toolbar" :aria-label "Delocalisation circle formatting"
+        :data-narrow (when (< (first (:size state)) 300) true)}
        (for [[key label icon step] [[:radius "Radius (pt)" :circle-radius 0.1]
                                    [:line-width "Stroke width (pt)" :stroke-width 0.05]]]
          ^{:key key}
@@ -4635,19 +4671,25 @@
           (tool-icons/icon icon)
           [:input {:type "number" :step step :input-mode "decimal" :aria-label label
                    :value (fields key) :auto-focus (= key :radius) :placeholder "Auto"
-                   :on-change #(swap! app-state editor/change-circle-edit {key (.. % -target -value)})}]])
+                   :on-change #(change! {key (.. % -target -value)})}]])
+       [:button {:type "button" :aria-label "Circle stroke colour" :title "Circle stroke colour"
+                 :data-format-drawer "colours" :aria-expanded colours? :on-click #(toggle! :colours)}
+        [circle-colour-chip colour]]
        [:button {:type "button" :aria-label "Show original circle" :title "Compare with the original circle"
                  :aria-pressed (boolean before?) :disabled (nil? preview)
                  :on-click #(swap! app-state update-in [:structure-preview :before?] not)}
         (tool-icons/icon :compare)]
        [:button {:type "button" :aria-label "Reset" :title "Restore automatic radius and stroke width"
-                 :on-click #(swap! app-state editor/change-circle-edit {:radius "" :line-width ""})}
+                 :on-click #(change! {:radius "" :line-width ""})}
         (tool-icons/icon :reset)]
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
                  :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}
         (tool-icons/icon :apply)]]
+      (when colours?
+        [circle-colours colour (some? (:color overrides)) (:color fields) #(change! {:color %})
+         focus-drawer? colour-error?])
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (def repeat-connectivities
@@ -4899,7 +4941,7 @@
         transform-kind (get-in state [:transform-edit :kind])
         narrow-toolbar? (< (first (:size state)) 320)
         short-pane? (and (:pane-height state) (< (:pane-height state) (if narrow-toolbar? 300 208)))
-        compact-inline? (and (or (= :artwork-size transform-kind)
+        compact-inline? (and (or (= :artwork-size transform-kind) circle-edit
                                  (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
                              (:pane-height state)
                              (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
