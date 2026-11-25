@@ -212,9 +212,13 @@
 (defn- face-bytes? [data] (starts-with-bytes? data face-prefix-bytes))
 (defn tag-bytes? [data] (or (= order-review-bytes data) (bond-prefix data) (face-bytes? data)))
 
-(defn- depiction-tag? [object]
+(defn depiction-tag? [object]
   (let [bytes (get-in object [:properties 0x8])]
     (and (= 0x8011 (:tag object)) (or (bond-prefix bytes) (face-bytes? bytes)))))
+
+(defn fallback-bond? [bond]
+  (some #(and (= 0x8011 (:tag %)) (= (first bond-prefixes) (bond-prefix (get-in % [:properties 0x8]))))
+        (:children bond)))
 
 (defn- style-tag [prefix style]
   (let [{:keys [radius-ratio line-width color]} style]

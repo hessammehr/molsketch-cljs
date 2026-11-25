@@ -293,6 +293,8 @@ MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy
 
 In File, enable **Add stereobonds for ChemDraw** to make these assignments editable in CDX and CDXML. The option draws wedges or hashes on the exported copy. The canvas and SVG keep their original appearance.
 
+Use **Tools → Keep circles in ChemDraw saves** to carry circular aromatic artwork into CDX and CDXML. The save groups the circles and replacement strokes with their molecule and retains the underlying bond orders. Molsketch restores its editable circles when the group stays intact. Ordinary saves and **Copy → ChemDraw** use directly editable bond lines for newly drawn rings. The agent CLI accepts `--chemdraw-circles` on CDX and CDXML writes.
+
 SDF export keeps the ions or fragments of each imported record together with its title and data fields. Joining two records by a bond combines their fields. The first record supplies the title and any conflicting values, and the export reports the merge.
 
 When an export combines V2000 records into one table, molsketch can promote their assigned centres to V3000 stereo groups. Absolute centres stay absolute, and each legacy mixture keeps its own correlated group. Separate SDF records keep their individual chiral flags. [RDKit chiral flag conversion](https://rdkit.org/docs/cppapi/MolFileStereochem_8h_source.html)

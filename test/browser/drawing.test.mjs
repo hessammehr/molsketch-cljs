@@ -29576,6 +29576,33 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
     assert.equal(reopened.length, 6);
     reopened.forEach((circle, i) => circle.forEach((value, j) => near(value, original[i][j], 0.02)));
   }
+  await tools.getByLabel("Tools", { exact: true }).click();
+  const circular = tools.getByRole("checkbox", { name: "Keep circles in ChemDraw saves", exact: true });
+  assert.equal(await circular.isChecked(), false);
+  await circular.click();
+  await tools.locator('input[type="checkbox"]:checked').waitFor();
+  await click(1080, 690);
+  const artwork = [];
+  for (const format of ["cdx", "cdxml"]) {
+    artwork.push(await saveChainFixture(page, tools, "aromatic-circle-artwork", format));
+    await page.getByRole("status").getByText(/Circular artwork uses grouped curves/).waitFor();
+  }
+  const projected = new DOMParser().parseFromString(artwork[1].buffer.toString(), "application/xml");
+  const hidden = [...projected.getElementsByTagName("b")].filter(bond => bond.getAttribute("Visible") === "no");
+  assert.equal(hidden.length, 12);
+  assert.ok(hidden.every(bond => bond.getAttribute("Order") === "2"));
+  assert.equal(projected.getElementsByTagName("group").length, 3);
+  assert.equal(projected.getElementsByTagName("curve").length, 17);
+  for (const file of artwork) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await countBonds(32);
+    await marks.nth(5).waitFor();
+    assert.equal(await canvas.locator("[data-group-id]").count(), 0);
+    const restored = await geometry();
+    assert.equal(restored.length, 6);
+    restored.forEach((circle, i) => circle.forEach((value, j) => near(value, original[i][j], 0.02)));
+  }
   await canvas.press("Control+a");
   await canvas.press("m");
   await marks.first().waitFor({ state: "detached" });

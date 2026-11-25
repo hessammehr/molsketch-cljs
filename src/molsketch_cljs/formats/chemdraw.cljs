@@ -14,6 +14,7 @@
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-aromatic :as circular]
+            [molsketch-cljs.formats.cdx-aromatic-artwork :as circular-artwork]
             [molsketch-cljs.formats.cdx-bold-stroke :as bold-stroke]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
@@ -681,7 +682,9 @@
       :message (str "The source contains " description ". CDX/CDXML retain it; MOL/SMILES conversion is not yet supported.")})))
 
 (defn read [tree]
-  (let [{:keys [tree aliases]} (chords/restore tree)
+  (let [tree (circular-artwork/restore tree (color-table tree)
+                                      (coord-prop tree 0x807 (:line-width m/reference-style)))
+        {:keys [tree aliases]} (chords/restore tree)
         tree (bold-stroke/recognize (stereo/normalize-tree (reactions/redirect-arrows tree aliases)))
         fonts (font-table tree) colors (color-table tree)
         source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
@@ -714,6 +717,10 @@
         absolute? (some #(pos? (number-prop % 0x501 0)) (stereo/fragments tree))
         result (atom (cond-> (assoc m/blank :style style)
                        (seq warnings) (assoc :warnings warnings)
+                       (:edited-aromatic-artwork? tree)
+                       (update :warnings (fnil conj [])
+                               {:kind :edited-aromatic-artwork
+                                :message "A modified aromatic circle group is retained as individual curves and bonds."})
                        absolute? (assoc :mol-chiral 1)))]
     (letfn [(visit [object path inherited-caption-spacing]
               (let [caption-spacing (or (caption-line-spacing object) inherited-caption-spacing)
@@ -1502,6 +1509,8 @@
        (conj "ChemDraw 18 uses the drawing's label margin. Molsketch retains the individual margins on reopen. Use SVG for the exact artwork.")
        (:aromatic-omissions tree)
        (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
+       (:aromatic-curve-groups? tree)
+       (conj "Circular artwork uses grouped curves over hidden double bonds. For individual bond editing in ChemDraw, use the ordinary bond-line export.")
        (:cross-fragment-edits tree)
        (conj "A joined structure spans native fragments with independent metadata. Verify editing after reopening in ChemDraw.")
        (:unsplit-fragments tree)
@@ -1588,13 +1597,13 @@
   (when (some #(= :hatched (:fill-effect %)) (vals (:objects document)))
     ["ChemDraw 18 can save hatched curves as outlines. Use SVG to retain the hatch appearance."]))
 
-(defn export-warnings [document]
+(defn export-warnings [document & [circles?]]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (seq (spacing/point-bonds document)) (seq (near-chemistry-ovals document))
                       (label-margins/custom? document)
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
-               (write-for-transfer document))]
+               (write-for-transfer document nil circles?))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
@@ -2300,7 +2309,7 @@
 
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
-  [document & [binary?]]
+  [document & [binary? circles?]]
   (let [document (-> document drawing/with-literal-query-labels decorations/project-electrons)
         curves (transferable-arrow-curves document)
         tree (-> (write document (set (keys curves)) binary?)
@@ -2314,6 +2323,7 @@
         tree (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree])))
                tree
                (reactions/write-route-witnesses tree document))
+        tree (if circles? (circular-artwork/project tree document (color-table tree)) tree)
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]
@@ -2412,8 +2422,8 @@
                   (seq (:children object)) (update :children #(mapv visit %))))]
         (visit tree)))))
 
-(defn write-binary [document]
+(defn write-binary [document & [circles?]]
   (let [copied? (boolean (seq (:cdx-imports document)))
         document (place-on-page (cond-> document (not copied?) project-binary-captions))]
     ;; Copied source records become addressable only after the trees are merged.
-    (-> document (write-for-transfer copied?) (binary-closed-shapes document) cdx/write)))
+    (-> document (write-for-transfer copied? circles?) (binary-closed-shapes document) cdx/write)))

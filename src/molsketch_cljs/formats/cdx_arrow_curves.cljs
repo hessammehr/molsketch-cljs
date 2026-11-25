@@ -119,14 +119,14 @@
       (throw (ex-info "This arrow extends beyond ChemDraw's coordinate range. Save an editable drawing or SVG." {})))
     (into (cdx/bytes (count points) 2) (mapcat cdx/point) points)))
 
-(defn- unpacked-path [curve]
+(defn unpacked-path [curve]
   (let [bytes (get-in curve [:properties 0xa23])
         points (mapv #(cdx/read-point (vec %)) (partition 8 (drop 2 bytes)))
         n (count points)
         padded? (and (>= n 6) (zero? (mod n 3)))]
     (mapv vec (partition 4 3 (if padded? (subvec points 1 (dec n)) points)))))
 
-(defn- native-curve [id {:keys [path color width flags]} color-id]
+(defn native-curve [id {:keys [path color width flags]} color-id]
   (let [color (cdx/bytes (color-id color) 2)]
     {:tag 0x8008 :id id :children []
      :properties (cond-> {0x301 color 0x807 (cdx/coordinate width)

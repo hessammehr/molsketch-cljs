@@ -8,6 +8,7 @@
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
             [molsketch-cljs.formats.cdx-aromatic :as aromatic]
+            [molsketch-cljs.formats.cdx-aromatic-artwork :as aromatic-artwork]
             [molsketch-cljs.formats.cdx-bold-stroke :as bold-stroke]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
@@ -125,6 +126,7 @@
                                                                       (arrow-curves/tag-name? value)
                                                                       (artwork-layers/tag-name? value)
                                                                       (aromatic/tag-name? value)
+                                                                      (aromatic-artwork/tag-name? value)
                                                                       (bold-stroke/tag-name? value)
                                                                       (bond-display/tag-name? value)
                                                                       (double-position/tag-name? value)
@@ -252,6 +254,7 @@
                                                          (arrow-curves/tag-bytes? data)
                                                          (artwork-layers/tag-bytes? data)
                                                          (aromatic/tag-bytes? data)
+                                                         (aromatic-artwork/tag-bytes? data)
                                                          (bold-stroke/tag-bytes? data)
                                                          (bond-display/tag-bytes? data)
                                                          (double-position/tag-bytes? data)
@@ -313,14 +316,14 @@
                             (not (m/alternative-definition document [:objects id])))))
           (:objects document))))
 
-(defn- transfer-tree [document converted]
+(defn- transfer-tree [document converted circles?]
   (-> document
       (update :objects merge (update-vals converted chemdraw/binary-caption))
       chemdraw/place-on-page
-      chemdraw/write-for-transfer))
+      (chemdraw/write-for-transfer nil circles?)))
 
-(defn write-for-transfer [document]
-  (serialize document (transfer-tree document (transfer-captions document))))
+(defn write-for-transfer [document & [circles?]]
+  (serialize document (transfer-tree document (transfer-captions document) circles?)))
 
 (def special-properties #{0xe 0x100 0x300 0x700 0x80a 0x80b})
 
@@ -333,9 +336,9 @@
                  (or (some :name (:children run))
                      (and regrouped? (seq (remove (get special-attributes "s") (keys (:attrs run))))))) runs))))
 
-(defn export-warnings [document]
+(defn export-warnings [document & [circles?]]
   (let [converted (transfer-captions document)
-        tree (transfer-tree document converted)
+        tree (transfer-tree document converted circles?)
         objects (tree-seq #(seq (:children %)) :children tree)
         unknown-objects (filter #(nil? (or (tag-name %) (get-in % [:xml :name]))) objects)
         unknown (for [object objects

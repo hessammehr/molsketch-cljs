@@ -19,7 +19,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.chemistry :as chemistry]))
 
-(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--properties], [--chemdraw-stereobonds], [--write FILE]…\nOutputs: .molsketch .svg .emf .drawio .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot. --properties includes the formula, masses in Da and charge.")
+(def usage "molsketch agent — --input FILE | --new, [--link-steps], [--plan JSON_FILE | -], [--inspect JSON_FILE], [--properties], [--chemdraw-stereobonds], [--chemdraw-circles], [--write FILE]…\nOutputs: .molsketch .svg .emf .drawio .cdx .cdxml .mol .sdf .rxn .smi. Without --inspect, prints the drawing snapshot. --properties includes the formula, masses in Da and charge.")
 
 (defn options [args]
   (loop [args args result {:write []}]
@@ -29,6 +29,7 @@
         (= flag "--link-steps") (recur (rest args) (assoc result :link-steps? true))
         (= flag "--properties") (recur (rest args) (assoc result :properties? true))
         (= flag "--chemdraw-stereobonds") (recur (rest args) (assoc result :chemdraw-stereobonds? true))
+        (= flag "--chemdraw-circles") (recur (rest args) (assoc result :chemdraw-circles? true))
         (= flag "--help") (assoc result :help true)
         (#{"--input" "--plan" "--inspect" "--write"} flag)
         (do (agent/require! (and (second args) (not (str/starts-with? (second args) "--"))) (str "Missing value for " flag))
@@ -45,18 +46,18 @@
       (raster-artwork/filename? filename) (transfer/read-raster (fs/readFileSync filename))
       :else (transfer/read-text (fs/readFileSync filename "utf8") filename nil {:link-steps? link-steps?}))))
 
-(defn encode [document filename]
+(defn encode [document filename & [circles?]]
   (case (str/lower-case (path/extname filename))
     (".molsketch" ".edn") (native/write document)
     ".svg" (svg/write document)
-    ".cdx" (js/Buffer.from (chemdraw/write-binary document))
-    ".cdxml" (cdxml/write-for-transfer document)
+    ".cdx" (js/Buffer.from (chemdraw/write-binary document circles?))
+    ".cdxml" (cdxml/write-for-transfer document circles?)
     (".smi" ".smiles") (-> (reaction-smiles/write document) (.then #(str % "\n")))
     (throw (ex-info (str "Unsupported output extension: " filename) {}))))
 
-(defn export-warnings [document filename]
+(defn export-warnings [document filename & [circles?]]
   (let [extension (str/lower-case (path/extname filename))]
-    (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document) ".cdxml" (cdxml/export-warnings document)
+    (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document circles?) ".cdxml" (cdxml/export-warnings document circles?)
                       (".svg" ".emf" ".drawio") (drawing/artwork-warnings document)
                       (".mol" ".sdf" ".rxn") (concat (chemdraw/radical-warnings document)
                                                     (drawing/embedded-artwork-omission document))
@@ -65,9 +66,9 @@
       (and (#{".mol" ".sdf"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
 
-(defn encode-file [document filename]
+(defn encode-file [document filename & [circles?]]
   (let [extension (str/lower-case (path/extname filename))
-        warnings (export-warnings document filename)]
+        warnings (export-warnings document filename circles?)]
     (cond
       (#{".svg" ".drawio"} extension)
       (-> (if (= ".svg" extension) (svg/export-drawing document) (drawio/export-drawing document))
@@ -82,10 +83,10 @@
               (chemistry/export-ctfile document (if (= ".mol" extension) :mol :sdf)))
           (.then (fn [{:keys [text] :as result}]
                    {:path filename :content text :warnings (into warnings (:warnings result))})))
-      :else (-> (js/Promise.resolve (encode document filename))
+      :else (-> (js/Promise.resolve (encode document filename circles?))
           (.then (fn [content] {:path filename :content content :warnings warnings}))))))
 
-(defn run [{:keys [input new plan inspect write link-steps? chemdraw-stereobonds? properties?]}]
+(defn run [{:keys [input new plan inspect write link-steps? chemdraw-stereobonds? chemdraw-circles? properties?]}]
   (agent/require! (not= (boolean input) (boolean new)) "Choose --input FILE or --new")
   (let [outputs (cond-> write inspect (conj inspect))
         resolved (mapv #(path/resolve %) outputs)
@@ -112,8 +113,8 @@
                         encode-output (fn [filename]
                                         (if (and chemdraw-stereobonds?
                                                  (#{".cdx" ".cdxml"} (str/lower-case (path/extname filename))))
-                                          (.then @native-copy #(encode-file % filename))
-                                          (encode-file document filename)))]
+                                          (.then @native-copy #(encode-file % filename chemdraw-circles?))
+                                          (encode-file document filename chemdraw-circles?)))]
                    (-> (js/Promise.all (into-array (map encode-output write)))
                        (.then (fn [contents]
                                 (let [files (array-seq contents)

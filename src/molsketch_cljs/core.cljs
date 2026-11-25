@@ -542,7 +542,7 @@
           (.then #(chemistry/edit-stereo base ids (editor/stereo-changes draft)))
           (.then #(finish % nil) #(finish nil (.-message %)))))))
 
-(defn- download-drawing! [document format]
+(defn- download-drawing! [document format circles?]
   (case format
     :svg (-> (svg/export-drawing document)
              (.then (fn [{:keys [source warnings]}]
@@ -556,8 +556,8 @@
                 (.then (fn [{:keys [source warnings]}]
                          (transfer/download source "application/vnd.jgraph.mxfile" "drawing.drawio")
                          warnings)))
-    :cdx (transfer/download (chemdraw/write-binary document) "chemical/x-cdx" "structure.cdx")
-    :cdxml (transfer/download (cdxml/write-for-transfer document) "chemical/x-cdxml" "structure.cdxml")
+    :cdx (transfer/download (chemdraw/write-binary document circles?) "chemical/x-cdx" "structure.cdx")
+    :cdxml (transfer/download (cdxml/write-for-transfer document circles?) "chemical/x-cdxml" "structure.cdxml")
     (:mol :sdf)
     (-> (chemistry/export-ctfile document format)
         (.then (fn [{:keys [text warnings]}]
@@ -573,11 +573,11 @@
                       warnings)))
     :native (transfer/download (native/write document) "application/edn" "drawing.molsketch")))
 
-(defn- export-message [document format format-warnings]
+(defn- export-message [document format format-warnings circles?]
   (let [warnings (seq (case format
                         (:svg :emf :drawio) (concat (drawing/artwork-warnings document) format-warnings)
-                        :cdx (chemdraw/export-warnings document)
-                        :cdxml (cdxml/export-warnings document)
+                        :cdx (chemdraw/export-warnings document circles?)
+                        :cdxml (cdxml/export-warnings document circles?)
                         (:mol :sdf :rxn) (concat format-warnings (drawing/embedded-artwork-omission document))
                         :smiles (concat (reaction-smiles/warnings document) (drawing/embedded-artwork-omission document))
                         nil))]
@@ -587,19 +587,20 @@
       "Chemical structure exported. Captions and arrows remain in the drawing."
       :else "Drawing exported")))
 
-(defn save! [session format & [selection? chemdraw-stereobonds?]]
+(defn save! [{:keys [app-state] :as session} format & [selection? chemdraw-stereobonds?]]
   (let [document (cond
                    (not selection?) (current session)
                    (#{:smiles :rxn} format) (exported-reaction session)
-                   :else (exported session))]
+                   :else (exported session))
+        circles? (:chemdraw-circles? @app-state)]
     (-> (js/Promise.resolve document)
         (.then (fn [document]
                  (if (and chemdraw-stereobonds? (#{:cdx :cdxml} format))
                    (chemistry/prepare-chemdraw-stereo document)
                    document)))
         (.then (fn [document]
-                 (-> (js/Promise.resolve (download-drawing! document format))
-                     (.then #(message! session (export-message document format %))))))
+                 (-> (js/Promise.resolve (download-drawing! document format circles?))
+                     (.then #(message! session (export-message document format % circles?))))))
         (.catch #(message! session (str "Export failed: " (.-message %)))))))
 
 (defn print! [session & [selection?]]
@@ -3753,6 +3754,11 @@
           [:input {:type "checkbox" :checked (boolean (:chemdraw-stereobonds? state))
                    :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
           "Add stereobonds for ChemDraw"])
+       (when (some (complement :hidden?) (mapcat :systems (m/current-aromatic document)))
+         [:label.toolbox-check {:title "Save CDX and CDXML with grouped aromatic circle artwork"}
+          [:input {:type "checkbox" :checked (boolean (:chemdraw-circles? state))
+                   :on-change #(swap! app-state assoc :chemdraw-circles? (.. % -target -checked))}]
+          "Keep circles in ChemDraw saves"])
        [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
         #(when (seq %) (depict-aromatic! session (keyword %)))]
        (when (seq (m/native-aromatic-warnings (editor/document state)))

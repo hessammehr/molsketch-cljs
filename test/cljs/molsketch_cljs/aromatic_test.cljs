@@ -28,6 +28,38 @@
 (defn printed-mark [document]
   (drawing/delocalized-shape document (-> document m/current-aromatic first :systems first)))
 
+(deftest chem-draw-circle-artwork-restores-only-intact-projections
+  (let [document (native/read (fs/readFileSync "test/fixtures/transfer/aromatic-roundtrip.molsketch" "utf8"))
+        tree (cdx/read (chemdraw/write-binary document true))
+        groups (filter #(= 0x8002 (:tag %)) (source/objects tree))
+        group (apply min-key #(count (:children %)) groups)
+        fragment (first (filter #(= 0x8003 (:tag %)) (:children group)))
+        atom (first (filter #(= 0x8004 (:tag %)) (:children fragment)))
+        curve (first (filter #(= 0x8008 (:tag %)) (:children group)))
+        edit (fn [id f]
+               (letfn [(visit [object]
+                         (if (= id (:id object)) (f object)
+                           (update object :children #(mapv visit %))))]
+                 (visit tree)))
+        hidden (fn [drawing] (filter :hidden? (vals (:bonds drawing))))
+        diagnostic? (fn [drawing] (some #(= :edited-aromatic-artwork (:kind %)) (:warnings drawing)))
+        restored (chemdraw/read tree)]
+    (is (= 3 (count groups)))
+    (is (= 32 (count (:bonds restored))))
+    (is (empty? (hidden restored)))
+    (is (empty? (:objects restored)))
+    (is (not (diagnostic? restored)))
+    (doseq [[expected object-count]
+            [[(edit (:id curve) #(assoc-in % [:properties 0x807] (cdx/coordinate 1.5))) 4]
+             [(edit (:id group) #(update % :children (fn [children] (filterv (partial not= curve) children)))) 3]
+             [(edit (:id atom) #(assoc-in % [:properties 0x402] (cdx/bytes 7 2))) 4]]]
+      (let [reopened (chemdraw/read expected)]
+        (is (= (frequencies (map :order (vals (:bonds restored))))
+               (frequencies (map :order (vals (:bonds reopened))))))
+        (is (= 3 (count (hidden reopened))))
+        (is (= object-count (count (:objects reopened))))
+        (is (diagnostic? reopened))))))
+
 (deftest circle-placement-finds-clear-space-in-an-uneven-face
   (let [regular (mapv #(v/rotate-degrees [14.4 0] %) (range 0 360 60))
         squeezed (assoc regular 3 [-3.6 0])
