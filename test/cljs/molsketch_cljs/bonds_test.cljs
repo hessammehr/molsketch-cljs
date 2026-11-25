@@ -17,6 +17,7 @@
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -1125,6 +1126,45 @@
     (is (= [2] (counts near)) "Keep the near crossing open")
     (let [joint (first (joins near))]
       (is (not= (:d (first (joins distant))) (:d joint))))))
+
+(defn- junction-paths [document]
+  (for [[tag attrs] (filter vector? (tree-seq coll? seq (drawing/structure document)))
+        :when (and (= :path tag) (:data-stereo-junction attrs))]
+    attrs))
+
+(deftest acute-stereobond-junctions-have-a-finite-continuous-outline
+  (doseq [display [:wedge :wedge-end :hash :hash-end]
+          rotation [0 47 173]
+          :let [centre [32 32]
+                point (fn [length angle] (v/translate centre (v/rotate-degrees [length 0] (+ rotation angle))))
+                hashed? (#{:hash :hash-end} display)
+                document (-> (assoc m/blank :nodes {1 {:pos centre} 2 {:pos (point 8 0)}
+                                                    3 {:pos (point 9 (if (= display :wedge) 9 22))}
+                                                    4 {:pos (point 12 (if hashed? 180 205))}})
+                             (m/connect 1 2)
+                             (m/connect 1 3 (if hashed? {} {:display display}))
+                             (m/connect 1 4 (if hashed? {:display display} {})))
+                [path :as paths] (junction-paths document)
+                outline (mapv vec (partition 2 (path-numbers (:d path ""))))]]
+    (is (= 1 (count paths)) (str display " at " rotation "°"))
+    (is (= 1 (count (re-seq #"M" (:d path "")))) (str display " at " rotation "° " (:d path)))
+    (when (seq outline)
+      (is (v/inside-polygon? (v/polygon-edges outline) centre))
+      (is (< (apply max (map #(v/distance centre %) outline)) 13)))))
+
+(deftest distant-depth-ordered-artwork-keeps-stereobond-junctions-merged
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [32 32]} 2 {:pos [50 32]}
+                                           3 {:pos [23 17]} 4 {:pos [23 47]}})
+                     (m/connect 1 2)
+                     (m/connect 1 3)
+                     (m/connect 1 4 {:display :hash}))
+        frame (shapes/from-corners :rectangle [70 70] [90 90])
+        with-frame #(assoc-in document [:objects 8] (assoc frame :z-order %))]
+    (is (= (junction-paths document) (junction-paths (with-frame 15))))
+    (is (= (junction-paths document) (junction-paths (with-frame 0))))
+    (is (empty? (junction-paths (with-frame 5))) "Respect intervening artwork in the native paint order")
+    (is (= (junction-paths document)
+           (junction-paths (assoc-in (with-frame 5) [:objects 8 :layer] -1))))))
 
 (deftest private-reference-crossed-bond-gap
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]

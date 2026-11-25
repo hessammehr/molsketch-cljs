@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BoldWidth="2" BondLength="14.3984375" HashSpacing="1.92755126953125" LineWidth="0.907073974609375">
+  <page id="1">
+    <fragment id="10">
+      <n id="11" p="45 55"/><n id="12" p="53 55"/>
+      <n id="13" p="53.889195 56.407910"/><n id="14" p="34.124307 49.928581"/>
+      <b id="15" B="11" E="12"/><b id="16" B="11" E="13" Display="WedgeBegin"/>
+      <b id="17" B="11" E="14"/>
+    </fragment>
+    <fragment id="20">
+      <n id="21" p="95 55"/><n id="22" p="103 55"/>
+      <n id="23" p="103.344655 58.371459"/><n id="24" p="84.124307 49.928581"/>
+      <b id="25" B="21" E="22"/><b id="26" B="21" E="23" Display="WedgeEnd"/>
+      <b id="27" B="21" E="24"/>
+    </fragment>
+    <fragment id="30">
+      <n id="31" p="45 90"/><n id="32" p="53 90"/>
+      <n id="33" p="53.344655 93.371459"/><n id="34" p="33 90"/>
+      <b id="35" B="31" E="32"/><b id="36" B="31" E="33"/>
+      <b id="37" B="31" E="34" Display="WedgedHashBegin"/>
+    </fragment>
+    <fragment id="40">
+      <n id="41" p="95 90"/><n id="42" p="103 90"/>
+      <n id="43" p="103.344655 93.371459"/><n id="44" p="83 90"/>
+      <b id="45" B="41" E="42"/><b id="46" B="41" E="43"/>
+      <b id="47" B="41" E="44" Display="WedgedHashEnd"/>
+    </fragment>
+    <graphic id="50" GraphicType="Rectangle" RectangleType="Plain" BoundingBox="23 42 115 103" Z="50"/>
+  </page>
+</CDXML>

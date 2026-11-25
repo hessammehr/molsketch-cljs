@@ -24675,7 +24675,7 @@ test("render continuous solid and hashed stereobond junctions at different scale
     await countBonds(bonds);
   }
 
-  for (const name of ["androstane", "glucose-chair-projection", "stereo-controls"]) {
+  for (const name of ["androstane", "glucose-chair-projection", "stereo-controls", "acute-stereobond-joins"]) {
     let bonds;
     if (name === "androstane") {
       await tool("Templates…");
@@ -24702,10 +24702,22 @@ test("render continuous solid and hashed stereobond junctions at different scale
     // The fused ring retains its hole. The other joined strokes each have one perimeter.
     assert.deepEqual(outlines, {
       androstane: [2], "glucose-chair-projection": [1], "stereo-controls": Array(8).fill(1),
+      "acute-stereobond-joins": [1, 1, 1, 1],
     }[name], name);
 
-    if (name === "stereo-controls") {
-      const probes = [[75, 90], [309.3984375, 170], [295, 250], [296.3, 250], [75, 330], [76.3, 330]];
+    const probeBatches = {
+      "stereo-controls": {
+        ink: [[75, 90], [309.3984375, 170], [295, 250], [75, 330]],
+        gaps: [[296.3, 250], [76.3, 330]],
+      },
+      "acute-stereobond-joins": {
+        ink: [[45, 55], [95, 55], [45.18, 90], [95.18, 90], [42.6, 90], [92.6, 90]],
+        gaps: [[44, 90], [94, 90]],
+      },
+    };
+    if (name in probeBatches) {
+      const { ink, gaps } = probeBatches[name];
+      const probes = [...ink, ...gaps];
       const results = await page.evaluate(async ({ source, probes }) => {
         const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
         const [left, top, width, height] = root.getAttribute("viewBox").split(/\s+/).map(Number);
@@ -24730,14 +24742,21 @@ test("render continuous solid and hashed stereobond junctions at different scale
         }
         return results;
       }, { source, probes });
-      for (const [tip, shoulder, narrowHash, narrowGap, wideHash, wideGap] of results) {
-        assert.ok(Math.max(tip, shoulder, narrowHash, wideHash) < 50, JSON.stringify(results));
-        assert.ok(Math.min(narrowGap, wideGap) > 248, JSON.stringify(results));
+      for (const pixels of results) {
+        assert.ok(Math.max(...pixels.slice(0, ink.length)) < 50, `${name} ink: ${JSON.stringify(results)}`);
+        assert.ok(Math.min(...pixels.slice(ink.length)) > 248, `${name} gaps: ${JSON.stringify(results)}`);
       }
     }
     await open(svg, bonds);
     await joins.first().waitFor();
     await screenshot(page, `${name}-joined.png`);
+    if (name === "acute-stereobond-joins") {
+      for (const format of ["cdx", "cdxml"]) {
+        await open(await saveChainFixture(page, tools, `${name}-joined`, format), bonds);
+        assert.equal(await canvas.locator("path[data-stereo-junction]").count(), 4);
+        await canvas.locator("[data-shape]").waitFor();
+      }
+    }
   }
 });
 

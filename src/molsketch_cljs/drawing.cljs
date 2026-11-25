@@ -849,6 +849,18 @@
           (v/translate a (v/scale d t))))
       (when (< (v/len delta) 1e-8) a))))
 
+(defn- junction-seam [origin left right]
+  (if-let [intersection (junction-corner left right)]
+    (let [corner (v/translate origin intersection)]
+      {:left [corner] :right [corner] :corner corner})
+    (let [a (v/translate origin (first (junction-edge left 1)))
+          b (v/translate origin (first (junction-edge right -1)))
+          ;; An exterior bevel spans the two shoulders. In an acute interior
+          ;; sector the shoulders already overlap, so keep their own edges.
+          mid (when-not (pos? (crossings/cross (:axis left) (:axis right)))
+                (curves/interpolate a b 0.5))]
+      {:left (cond-> [a] mid (conj mid)) :right (cond-> [b] mid (conj mid))})))
+
 (defonce ^:private stereo-junction-cache (js/WeakMap.))
 
 (defn- opaque-bond-colour? [colour]
@@ -877,11 +889,11 @@
         patches (keep-indexed
                  (fn [i left]
                    (let [right (spokes (mod (inc i) n))
-                         color (:color left)]
-                     (when (and (= color (:color right)) (opaque-bond-colour? color)
+                         color (:color left)
+                         a (corners i)]
+                     (when (and a (= color (:color right)) (opaque-bond-colour? color)
                                 (or through-atom? (zero? i)))
-                       (let [a (corners i)
-                             b (if through-atom? origin (corners 1))
+                       (let [b (if through-atom? origin (corners 1))
                              left-edge (seam-shoulders origin a b left 1 through-atom?)
                              right-edge (seam-shoulders origin a b right -1 through-atom?)
                              outline (into [(seam-edge a b)] (concat left-edge [b] (rseq right-edge)))]
@@ -909,19 +921,18 @@
                            vec)
                n (count spokes)]
            (when (> n 1)
-             (let [seams (mapv junction-corner spokes (concat (rest spokes) [(first spokes)]))
-                   through-atom? (or (> n 2) (some :narrow? spokes))]
-               ;; Both sides of each seam use the same point. Keep the
-               ;; original caps when a very acute join exceeds a bond's reach.
-               (when (every? some? seams)
-                 (let [corners (mapv (partial v/translate origin) seams)
-                       caps (into {} (map-indexed
-                                      (fn [i {:keys [opposite]}]
-                                        [opposite (cond-> [(corners (mod (dec i) n))]
-                                                    through-atom? (conj origin)
-                                                    true (conj (corners i)))])
-                                      spokes))]
-                   {:caps caps :underlay (seam-underlay origin spokes corners through-atom?)})))))))))
+             (let [seams (mapv (partial junction-seam origin) spokes (concat (rest spokes) [(first spokes)]))
+                   corners (mapv :corner seams)
+                   bevel? (some nil? corners)
+                   through-atom? (or bevel? (> n 2) (some :narrow? spokes))
+                   caps (into {} (map-indexed
+                                  (fn [i {:keys [opposite]}]
+                                    (let [before (:right (seams (mod (dec i) n)))
+                                          after (:left (seams i))]
+                                      [opposite (into (cond-> before through-atom? (conj origin)) (rseq after))]))
+                                  spokes))]
+               {:caps caps
+                :underlay (seam-underlay origin spokes corners through-atom?)})))))))
 
 (defn- shared-bond-cap [document id normal]
   (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
@@ -1465,7 +1476,27 @@
 (defn- uses-z-order? [document]
   (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
 
-(defn- merge-junction-ink [document bonds parents preview]
+(defn- z-order [document [_ id :as item]]
+  [(get-in document (conj item :z-order) id) id])
+
+(defn- junction-owners [document bonds atoms]
+  (let [parents (groups/parent-index (:groups document))]
+    (if (uses-z-order? document)
+      ;; Merge strokes only within the same part of the paint stack.
+      ;; A separately painted graphic or atom label can sit between them.
+      (let [layers (m/artwork-layers document)
+            strokes (map #(vector :bonds %) (keys bonds))
+            objects (for [id (keys (:objects document)) :when (zero? (layers id 0))] [:objects id])
+            labels (for [[id [_ & marks]] atoms :when (some some? marks)] [:nodes id])
+            order (sort-by (partial z-order document) (concat strokes objects labels))]
+        (second (reduce (fn [[run owners] [kind :as item]]
+                          (if (= kind :bonds)
+                            [run (assoc owners item [(parents item) run])]
+                            [(inc run) owners]))
+                        [0 {}] order)))
+      parents)))
+
+(defn- merge-junction-ink [document bonds owners preview]
   ;; Remove interior edges from the painted outline. Use the individual
   ;; strokes for picking and join them only after cutting crossing gaps.
   (let [pieces (for [[id shape] bonds
@@ -1473,7 +1504,7 @@
                      :let [ends (::junction-ends (meta primitive))]
                      :when (and (seq ends) (opaque-bond-colour? fill))]
                  {:bond id :index index :fill fill :points points :ends ends
-                  :owner (if (= id preview) :preview (parents [:bonds id]))})
+                  :owner (if (= id preview) :preview (owners [:bonds id]))})
         at-end (group-by first (for [piece pieces, end (:ends piece)] [[end (:fill piece)] piece]))
         joined (into #{} (keep (fn [[end members]]
                                  (let [strokes (map second members)]
@@ -1560,10 +1591,10 @@
             gaps (bond-intersections drawn shapes)
             bands (crossing-bands drawn shapes gaps)
             bonds (paint-bonds shapes bands)
-            junction-parents (when-not (uses-z-order? document) (groups/parent-index (:groups document)))
-            layout {:aromatic aromatic :shapes shapes :atoms atoms :gaps gaps :junction-parents junction-parents
+            owners (junction-owners drawn bonds atoms)
+            layout {:aromatic aromatic :shapes shapes :atoms atoms :gaps gaps :junction-owners owners
                     :bands-by-end (bands-by-end drawn bands) :bonds bonds
-                    :junction-ink (when junction-parents (merge-junction-ink drawn bonds junction-parents nil))}]
+                    :junction-ink (merge-junction-ink drawn bonds owners nil)}]
         (.set bond-layouts document layout)
         layout)))
 
@@ -1729,14 +1760,11 @@
 (defn atom-number-layouts [document] (:number (atom-note-layouts document)))
 (defn atom-query-layouts [document] (:query (atom-note-layouts document)))
 
-(defn- z-order [document [_ id :as item]]
-  [(get-in document (conj item :z-order) id) id])
-
 (defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
-        {:keys [aromatic atoms bonds bands-by-end junction-ink junction-parents]} (bond-layout document base)
-        {joined :joined painted-bonds :bonds} (if (and preview-bond junction-parents)
-                                               (merge-junction-ink document bonds junction-parents preview-bond)
+        {:keys [aromatic atoms bonds bands-by-end junction-ink junction-owners]} (bond-layout document base)
+        {joined :joined painted-bonds :bonds} (if preview-bond
+                                               (merge-junction-ink document bonds junction-owners preview-bond)
                                                junction-ink)
         preview-ends (get-in document [:bonds preview-bond :nodes] #{})
         {:keys [number query]} (atom-note-layouts document)
