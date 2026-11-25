@@ -13645,6 +13645,112 @@ test("fuse a ring and a template onto a reaction product below the canvas edge",
   }
 });
 
+test("reveal a ring or template fused at the canvas edge while holding its drag", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 740, height: 500 },
+  });
+  const centres = [[115, 208], [358, 208], [678, 208]];
+  await tool("Ring");
+  for (const centre of centres) await click(...centre);
+  await countBonds(18);
+  await tool("Arrow");
+  await drag(centres[0], centres[1]);
+  await drag(centres[1], centres[2]);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const originalArrows = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const save = format => saveChainFixture(page, tools, "anchored-edge-fusion", format);
+  const original = await save("cdx");
+  const originalBonds = await lineGeometry(canvas);
+  const originalView = await canvasMatrix(canvas);
+  const bounds = await canvas.boundingBox();
+  const edge = bounds.x + bounds.width;
+
+  const readRight = limit => {
+    const lines = [...document.querySelectorAll("svg.canvas [data-bond] line")];
+    const right = Math.max(...lines.flatMap(line => [1, 2].map(end => new DOMPoint(
+      line["x" + end].baseVal.value, line["y" + end].baseVal.value,
+    ).matrixTransform(line.getScreenCTM()).x)));
+    return limit == null ? right : right < limit;
+  };
+  const panning = status.getByText("Panning at canvas edge", { exact: true });
+  async function reveal(count) {
+    const seams = await Promise.all(Array.from({ length: 6 }, async (_, k) => {
+      const a = await lineEnd(canvas, 12 + k, 1);
+      const b = await lineEnd(canvas, 12 + k, 2);
+      return a.map((value, i) => (value + b[i]) / 2);
+    }));
+    const seam = seams.sort(([x, y], [x2, y2]) => Math.abs(x2 - x) > 0.01 ? x2 - x : y - y2)[0];
+    await page.mouse.move(...seam);
+    await page.mouse.down();
+    await page.mouse.move(edge - 28, seam[1] - 10);
+    await countBonds(count);
+    assert.ok(await page.evaluate(readRight) > edge + 10, "The held preview is clipped before reaching the edge");
+    const dragBounds = await canvas.boundingBox();
+    const preview = await lineGeometry(canvas);
+    await page.mouse.move(edge - 2, seam[1] - 10);
+    await panning.waitFor();
+    await page.waitForFunction(readRight, edge - 11);
+    await panning.waitFor({ state: "detached" });
+    assert.ok(await page.evaluate(readRight) > edge - 13, "Panning stops once the preview has 12 px of clearance");
+    assert.deepEqual(await canvas.boundingBox(), dragBounds);
+    assert.deepEqual(await lineGeometry(canvas), preview);
+    assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), originalArrows);
+    return preview;
+  }
+
+  await tool("Ring");
+  await reveal(23);
+  await screenshot(page, "anchored-ring-preview-revealed.png");
+  await canvas.press("]");
+  await countBonds(24);
+  await page.waitForFunction(readRight, edge - 11);
+  await panning.waitFor({ state: "detached" });
+  await screenshot(page, "anchored-ring-resized-at-edge.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(18);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  const panned = await canvasMatrix(canvas);
+  near(panned[0], originalView[0], 0.00001);
+  const from = [bounds.x + bounds.width / 2, bounds.y + 36];
+  await page.mouse.move(...from);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(from[0] + originalView[4] - panned[4], from[1], { steps: 4 });
+  await page.mouse.up({ button: "middle" });
+  near((await canvasMatrix(canvas))[4], originalView[4], 1.1);
+
+  await tool("Templates…");
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  await library.getByRole("searchbox").fill("Decalin");
+  await library.getByRole("button", { name: "Decalin", exact: true }).click();
+  await library.waitFor({ state: "hidden" });
+  const preview = await reveal(28);
+  await screenshot(page, "anchored-template-preview-revealed.png");
+  await page.mouse.up();
+  await status.getByText("Fused Decalin", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const edited = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(28);
+  assert.deepEqual((await save("cdx")).buffer, edited.buffer);
+
+  const identity = "C1CCCCC1>>C1CCCCC1\nC1CCCCC1>>C1CCC2CC3CCCCC3CC2C1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText("Opened " + source.name, { exact: false }).waitFor();
+    await countBonds(28);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("scale a selected reaction past the canvas edge with a stationary molecule beside it", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
     viewport: { width: 780, height: 570 },

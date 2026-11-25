@@ -726,9 +726,17 @@
 
 (def modifier-keys #{"Alt" "Shift" "Meta" "Control"})
 
-(defn update-gesture-modifiers! [{:keys [app-state]} event]
+(declare track-edge-pan!)
+
+(defn- track-held-preview-pan! [{:keys [app-state svg-element] :as session}]
+  (let [{:keys [pointer-id preview-bounds]} (:gesture @app-state)]
+    (when (and pointer-id preview-bounds @svg-element (.hasPointerCapture @svg-element pointer-id))
+      (track-edge-pan! session @svg-element pointer-id))))
+
+(defn update-gesture-modifiers! [{:keys [app-state] :as session} event]
   (when (modifier-keys (.-key event))
-    (swap! app-state editor/refresh-modifiers (drawing-modifiers event))))
+    (swap! app-state editor/refresh-modifiers (drawing-modifiers event))
+    (track-held-preview-pan! session)))
 
 (def nudge-directions {"ArrowLeft" [-1 0] "ArrowRight" [1 0] "ArrowUp" [0 -1] "ArrowDown" [0 1]})
 
@@ -1185,6 +1193,7 @@
               (swap! app-state editor/set-element element (insert-position session)) true)
             :else false)]
       (when handled?
+        (track-held-preview-pan! session)
         (.preventDefault event)
         (.stopPropagation event)))))
 

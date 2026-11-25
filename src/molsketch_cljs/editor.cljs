@@ -3563,15 +3563,22 @@
         (catch :default error (assoc state :message (:error (construction-error error))))))
     (arm-ring state size alternating?)))
 
+(defn- anchored-ring-or-template? [{:keys [mode target template-aim]}]
+  (and (#{:nodes :bonds} (first target))
+       (or (= :ring mode) (and (= :template mode) (= target (:target template-aim))))))
+
 (defn preview-construction [state build]
   (try
     (let [{:keys [document selection attachment fusion shared-atom side connect-to bond-target check-bonds
                   replaced-hydrogens condition-drop removed-maps?]} (build)
-          {:keys [mode base error]} (:gesture state)
+          {:keys [mode base error] :as gesture} (:gesture state)
           document (if (#{:bond :chain :ring} mode) (colour-new-items state base document) document)
           document (cond-> document connect-to (ring-fills/reconcile base))
-          {:keys [document] :as reflow} (construction-layout base document check-bonds)]
+          {:keys [document] :as reflow} (construction-layout base document check-bonds)
+          bounds (when (and (seq selection) (anchored-ring-or-template? gesture))
+                   (delay (arrange/bounds document selection)))]
       (cond-> (update state :gesture #(-> % (assoc :preview document :bond-target bond-target
+                                                  :preview-bounds bounds
                                                   :reaction-arrow-obstacles (:arrow-artwork reflow)
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :side
@@ -3589,7 +3596,7 @@
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
-            (update :gesture #(merge (dissoc % :preview :bond-target :bond-collision :chain-collision :ring-collision
+            (update :gesture #(merge (dissoc % :preview :preview-bounds :bond-target :bond-collision :chain-collision :ring-collision
                                               :attachment :fusion :shared-atom :side :connect-to
                                               :reaction-spacing-message :reaction-arrow-obstacles
                                               :replaced-hydrogens :condition-drop :removed-maps?) failure))
@@ -3763,10 +3770,14 @@
     (assoc state :view (-> view (update :x - dx) (update :y - dy)))))
 
 (defn pointer-move [state point modifiers]
-  (if-let [{:keys [mode start last base view drag-pan] :as gesture} (:gesture state)]
+  (if-let [{:keys [mode start last base view drag-pan edge-aim] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
-          state (cond-> (track-pointer state point modifiers)
-                  (not drag-pan) (assoc-in [:gesture :last] point))]
+          state (track-pointer state point modifiers)
+          same-aim? (and edge-aim (< (v/distance-squared (:offset edge-aim) (:pointer-offset state)) 1e-6))
+          aim (if same-aim? (:point edge-aim) point)
+          state (cond-> state
+                  (not drag-pan) (assoc-in [:gesture :last] point)
+                  (and edge-aim (not same-aim?)) (update :gesture dissoc :edge-aim))]
       (case (if drag-pan :drag-pan mode)
         :drag-pan (pan-during-drag state drag-pan)
         :reaction-map (preview-map-drag state gesture point)
@@ -3782,7 +3793,7 @@
         :arrow-handle (preview-arrow-handle state gesture point delta modifiers)
         :bond (preview-bond-drag state gesture point modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
-        :ring (preview-ring-drag state gesture point modifiers)
+        :ring (preview-ring-drag state gesture aim modifiers)
         :shape (preview-shape state gesture point modifiers)
         :symbol-move (preview-mark-move state
                        #(when (> (* (get-in state [:view :zoom]) (v/distance start point)) 3)
@@ -3799,7 +3810,7 @@
                        (not= from point) (paint-elements (swept-atoms base from point (pointer-radius (:view state))))))
                    state)
         :bridge (drag-bridge state gesture point modifiers)
-        :template (preview-template-drag state gesture point modifiers)
+        :template (preview-template-drag state gesture aim modifiers)
         :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
@@ -3882,7 +3893,18 @@
                 (and (neg? dy) (< y top)) (and (pos? dy) (> y bottom))))
           (vals (:nodes document)))))
 
-(defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch]}]
+(defn- pan-to-preview [{:keys [gesture view size]} delta]
+  (when-let [bounds (:preview-bounds gesture)]
+    (let [[left top right bottom] @bounds
+          {:keys [x y zoom]} view
+          screen #(v/scale (v/displacement [x y] %) zoom)
+          inset 12
+          limit (fn [d near far extent]
+                  (if (neg? d) (max d (min 0 (- near inset)))
+                    (min d (max 0 (- (+ far inset) extent)))))]
+      (mapv limit delta (screen [left top]) (screen [right bottom]) size))))
+
+(defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch] :as state}]
   (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan]} gesture
         attachment-drag? (#{:ring :template} mode)]
     (when (and pointer-id (not (or touch drag-pan))
@@ -3897,19 +3919,26 @@
                        (map vector pointer-offset size)))
       ;; Leave room to trace the visible canvas without moving the artwork under a selection.
       (let [margin (if (#{:box :lasso} mode) 6 edge-pan-band)
-            direction (mapv #(edge-pressure %1 %2 margin) pointer-offset size)]
-        (when (and (not= [0 0] direction)
-                   ;; Drags from an existing anchor set its angle or side. In blank
-                   ;; space, pan only to reach artwork that starts beyond the edge.
-                   (or (not attachment-drag?)
-                       (and (nil? target) (not (:alt pointer-modifiers))
-                            (or (:active? edge-pan) (attachment-beyond-edge? base view size direction)))))
-          direction)))))
+            pressure (mapv #(edge-pressure %1 %2 margin) pointer-offset size)]
+        (when (not= [0 0] pressure)
+          (let [direction (cond
+                            (anchored-ring-or-template? gesture) (pan-to-preview state pressure)
+                            (not attachment-drag?) pressure
+                            (and (nil? target) (not (:alt pointer-modifiers))
+                                 (or (:active? edge-pan) (attachment-beyond-edge? base view size pressure)))
+                            pressure)]
+            (when (some #(> (abs %) 1e-6) direction) direction)))))))
 
-(defn pan-drag-at-edge [{:keys [pointer-offset pointer-modifiers view] :as state} [dx dy]]
-  (let [zoom (:zoom view)
-        view (-> view (update :x + (/ dx zoom)) (update :y + (/ dy zoom)))]
-    (pointer-move (assoc state :view view) (view-point view pointer-offset) pointer-modifiers)))
+(defn pan-drag-at-edge [{:keys [gesture pointer-offset pointer-modifiers view] :as state} delta]
+  (let [anchored? (anchored-ring-or-template? gesture)
+        [dx dy] (if anchored? (pan-to-preview state delta) delta)
+        zoom (:zoom view)
+        view (-> view (update :x + (/ dx zoom)) (update :y + (/ dy zoom)))
+        state (cond-> (assoc state :view view)
+                ;; The viewport can move while the pointer still aims the same ring.
+                (and anchored? (nil? (:edge-aim gesture)))
+                (assoc-in [:gesture :edge-aim] {:offset pointer-offset :point (:last gesture)}))]
+    (pointer-move state (view-point view pointer-offset) pointer-modifiers)))
 
 (defn repoint [state]
   ;; Controls can wrap or change the footer height while a reference is held.

@@ -1262,6 +1262,26 @@
     (is (nil? (get-in resumed [:gesture :drag-pan])))
     (is (nil? (:gesture placed)))))
 
+(deftest panning-to-reveal-an-anchored-ring-keeps-its-free-angle
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [95 50]} 2 {:pos [81 50]}})
+                 (m/connect 1 2))
+        state (-> (e/create base) (assoc :view {:x 0 :y 0 :zoom 1} :size [100 100])
+                  (e/arm-ring 6 false))
+        free {:alt true}
+        aimed (-> state (e/pointer-down [95 50] free)
+                  (assoc-in [:gesture :pointer-id] 1)
+                  (e/pointer-move [98 40] free))
+        panned (e/pan-drag-at-edge aimed [30 0])
+        pointer (e/pointer-position panned)
+        accepted (e/pointer-up panned pointer free)
+        moved (e/pointer-move panned (v/translate pointer [-4 10]) free)]
+    (is (pos? (first (e/drag-edge-direction aimed))))
+    (is (> (first pointer) 98))
+    (is (= [98 40] (:pointer-offset panned)))
+    (is (= (e/document aimed) (e/document panned) (e/document accepted)))
+    (is (not= (e/document panned) (e/document moved)))
+    (is (= base (e/document (e/undo accepted))))))
+
 (deftest fitted-view-centres-the-drawing-in-the-real-viewport
   (let [{:keys [x y zoom]} (e/fitted-view [10 20 610 1020] [900 740])]
     (is (= 0.66 zoom))
