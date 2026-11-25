@@ -42,6 +42,11 @@
 (defn- row-items [row]
   (into #{} (mapcat :items) (:elements row)))
 
+(defn- row-box [document row]
+  (if-let [point (:reference-point row)]
+    (into point point)
+    (arrange/bounds document (row-items row))))
+
 (defn move-items [document items delta]
   (if (every? #(< (abs %) 1e-8) delta)
     document
@@ -227,37 +232,61 @@
           (recur (reduce disj remaining component) (conj components component)))
         components))))
 
+(defn- unassigned-end [index side]
+  ;; Like molecule block keys, these sort as vectors of ids. Atom ids are positive.
+  [(- (+ 1 (* 2 index) side))])
+
+(defn- open-end-rows [document edges]
+  (into {}
+        (for [{:keys [step from to reactants products]} edges
+              :let [arrow (get-in document [:objects (first (:arrows step))])
+                    [left right] (if (points-backward? step arrow)
+                                   ((juxt :to :from) arrow)
+                                   ((juxt :from :to) arrow))]
+              [id molecules point] [[from reactants left] [to products right]]
+              :when (empty? molecules)]
+          [id {:elements [] :width 0 :height 0 :gap 0 :reference-point point}])))
+
 (defn route-geometry [document steps unit]
   (let [sides (mapv (fn [step] (mapv (fn [role] (into #{} (map #(vec (sort %))) (role step)))
                                     m/reaction-molecule-roles)) steps)
-        _ (when (some empty? (mapcat identity sides))
-            (throw (ex-info "Choose molecules on both sides of each arrow to arrange this route" {})))
-        blocks (into {} (map (fn [members] [(first (sort members)) members])) (participant-blocks (mapcat identity sides)))
+        blocks (into {} (map (fn [members] [(first (sort members)) members]))
+                     (participant-blocks (filter seq (mapcat identity sides))))
         owner (into {} (for [[id members] blocks member members] [member id]))
         appearances (into {} (for [member (keys owner)] [member (appearance document (atom-items document member))]))
         gap (* 0.6 unit)
-        edges (mapv (fn [step [left right]]
-                      {:step step :from (owner (first left)) :to (owner (first right))
-                       :reactants left :products right :conditions (step-conditions document step gap)}) steps sides)
+        edges (mapv (fn [index step [left right]]
+                      {:step step
+                       :from (or (owner (first left)) (unassigned-end index 0))
+                       :to (or (owner (first right)) (unassigned-end index 1))
+                       :reactants left :products right :conditions (step-conditions document step gap)})
+                    (range) steps sides)
         separators (reduce (fn [result {:keys [step from to reactants products]}]
                              (let [lanes (plus-lanes document [step])]
                                (reduce (fn [result [block ids side]]
+                                        (when (and (seq ids) (empty? side))
+                                          (throw (ex-info "Put linked plus signs between the molecules on the same side of their arrow" {})))
                                          (reduce #(update-in %1 [block %2] (fnil conj []) side) result ids))
                                        result [[from (lanes 0) reactants] [to (lanes 1) products]]))) {} edges)
-        rows (into {} (for [[id members] blocks
-                            :let [order (ordered-members members edges id appearances)]]
-                        [id (row document (block-items document order appearances (separators id)) gap)]))
+        rows (into (open-end-rows document edges)
+                   (for [[id members] blocks
+                         :let [order (ordered-members members edges id appearances)]]
+                     [id (row document (block-items document order appearances (separators id)) gap)]))
         caps (mapcat (comp vals :conditions) edges)
         _ (distinct-artwork! (concat (vals rows) caps) (mapcat :arrows steps))]
     {:rows rows :edges edges :caption-height (reduce max 0 (map :height caps))}))
 
 (defn- column-layout [document {:keys [rows edges] :as geometry}]
-  (let [box (fn [id] (arrange/bounds document (row-items (rows id))))
+  (let [box #(row-box document (rows %))
         needs (reduce (fn [result {:keys [from to]}] (update result to conj from))
                       (zipmap (keys rows) (repeat #{})) edges)
         columns (rank-layers needs "Arrange the steps around a shared intermediate separately")
         columns (mapv #(vec (sort-by (fn [id] [(second (arrange/center (box id))) id]) %)) columns)
-        origin (arrange/bounds document (into #{} (mapcat (comp row-items rows)) (first columns)))]
+        first-rows (map rows (first columns))
+        items (into #{} (mapcat row-items) first-rows)
+        origin (if (seq items)
+                 (arrange/bounds document items)
+                 (v/points-box (map :reference-point first-rows)))]
     (assoc geometry :columns columns :origin origin)))
 
 (defn- column-height [rows ids gap]
@@ -503,8 +532,11 @@
   (v/translate port (v/scale axis (+ (* 0.85 unit) (row-radius row axis)
                                      (v/inner-product axis (v/displacement port centre))))))
 
-(defn- place-external-steps [document rows edges unit]
-  (let [centres (update-vals rows #(arrange/center (arrange/bounds document (row-items %))))
+(defn- place-external-steps [document rows edges {:keys [lefts heights]} unit]
+  (let [centres (into {} (for [[id row] rows]
+                          [id (if (:reference-point row)
+                                [(lefts id) (heights id)]
+                                (arrange/center (row-box document row)))]))
         heights (update-vals centres second)
         from-y (arrow-ports edges rows heights :from :to unit)
         to-y (arrow-ports edges rows heights :to :from unit)]
@@ -534,8 +566,9 @@
                                 (rows (first members)))]))
         edges (mapv #(-> % (update :from owners) (update :to owners)) external)
         columns (column-layout local {:rows blocks :edges edges :caption-height caption-height})
-        placed (place-column-rows local blocks (column-positions columns unit spacing))]
-    (place-external-steps placed rows external unit)))
+        positions (column-positions columns unit spacing)
+        placed (place-column-rows local blocks positions)]
+    (place-external-steps placed rows external positions unit)))
 
 (defn arrange-route [document steps unit]
   (let [{:keys [rows edges] :as geometry} (route-geometry document steps unit)

@@ -2211,6 +2211,58 @@
     (doseq [[id node] (:nodes drawing)]
       (is (< (v/distance (:pos node) (get-in again [:nodes id :pos])) 1e-8)))))
 
+(deftest a-cycle-keeps-open-incoming-and-outgoing-branches-in-the-layout
+  (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]] :above [{:object 13}]}
+               {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]}
+               {:id 20 :arrows [19] :reactants [[4 5]] :below [{:object 14}]}
+               {:id 22 :arrows [21] :products [[1 2]]}]
+        original (-> layout-document
+                     (update :objects merge {19 {:kind :arrow :from [162 63] :to [227 97] :head-type :open}
+                                             21 {:kind :arrow :from [-54 20] :to [3 27]}})
+                     (assoc-in [:schemes 16] steps))
+        arranged (layout/arrange-reaction original steps)
+        rightmost (nth (arrange/bounds arranged #{[:nodes 4] [:nodes 5]}) 2)
+        leftmost (first (arrange/bounds arranged #{[:nodes 1] [:nodes 2]}))
+        {:keys [from to head-type]} (get-in arranged [:objects 19])
+        {start :from finish :to} (get-in arranged [:objects 21])]
+    (is (< rightmost (first from) (first to)))
+    (is (< (first start) (first finish) leftmost))
+    (is (= :open head-type))
+    (is (= steps (get-in arranged [:schemes 16])))
+    (is (= (:bonds original) (:bonds arranged)))
+    (is (= (set (keys (:nodes original))) (set (keys (:nodes arranged)))))
+    (is (= (get-in original [:objects 15]) (get-in arranged [:objects 15])))
+    (is (= (get-in original [:nodes 6]) (get-in arranged [:nodes 6])))
+    (is (not= (get-in original [:objects 14 :pos]) (get-in arranged [:objects 14 :pos])))))
+
+(deftest an-arranged-open-branch-survives-chemdraw-resaves
+  (let [read-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))
+        original (read-xml "transfer/open-reaction-branch-before-layout")
+        name "arranged-open-reaction-branch"
+        arranged (read-xml (str "transfer/" name))
+        layout (layout/arrange-reaction original (first (vals (:schemes original))))
+        binary (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)
+        native-xml (read-xml (str "native/" name))
+        steps #(first (vals (:schemes %)))
+        arrows (fn [doc] (map #((:objects doc) %) (mapcat :arrows (steps doc))))
+        caption (fn [doc] (get-in doc [:objects (get-in (second (steps doc)) [:above 0 :object])]))
+        roles (fn [doc] (mapv #(select-keys % [:reactants :products :above :below :follow-participants?]) (steps doc)))
+        vertices (fn [doc] (concat (map (comp :pos val) (sort-by key (:nodes doc)))
+                                   (mapcat (juxt :from :to) (arrows doc))
+                                   [(:pos (caption doc))]))
+        graph #(into #{} (map (juxt :nodes :order)) (vals (:bonds %)))]
+    (is (= 2 (count (steps arranged))))
+    (is (= [1 0] (mapv (comp count :products) (steps arranged))))
+    (doseq [[doc tolerance] [[layout 0.001] [binary 0.001] [native-xml 0.008]]
+            :let [expected (vertices arranged)
+                  observed (vertices doc)
+                  offset (v/displacement (first expected) (first observed))]]
+      (is (= (graph arranged) (graph doc)))
+      (is (= (roles arranged) (roles doc)))
+      (is (= "H2O" (:text (caption doc))))
+      (is (= (count expected) (count observed)))
+      (is (every? #(< % tolerance) (map v/distance (map #(v/translate % offset) expected) observed))))))
+
 (deftest interlocking-loops-can-still-be-edited-manually
   (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]]}
                {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]}

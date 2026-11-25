@@ -49492,6 +49492,121 @@ test("arrange a direct reaction step past its alternate route through an interme
   }
 });
 
+test("arrange an open reaction branch and finish it after reopening", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[179, 300], [570, 182], [697, 455]];
+  for (const [i, name] of ["Benzene", "5-ring", "Ring"].entries()) {
+    await tool(name);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[0], sites[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor();
+  const middle = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const artwork = async () => ({
+    bonds: await lineGeometry(canvas), arrows: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+  });
+  await tool("Text");
+  await page.mouse.click(...await middle(1));
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+  await tool("Select");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const open = async () => {
+    await page.mouse.click(...await middle(1));
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await scheme.waitFor();
+  };
+  const apply = scheme.getByRole("button", { name: "Apply scheme", exact: true });
+  await open();
+  assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).locator("option").count(), 2);
+  await scheme.getByRole("button", { name: "Products", exact: true }).click();
+  await click(...sites[2]);
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+  const before = await artwork();
+  const save = (format, name = "arranged-open-reaction-branch") => saveChainFixture(page, tools, name, format);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "open-reaction-branch-before-layout");
+  const arr = scheme.getByRole("button", { name: "Arrange reaction", exact: true });
+  const arrange = async () => {
+    await open();
+    await arr.click();
+    await page.waitForFunction(before => {
+      const paths = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
+      return paths.length === before.length && Array.from(paths).some((path, i) => path.getAttribute("d") !== before[i]);
+    }, before.arrows);
+  };
+  await arrange();
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await artwork(), before);
+  await arrange();
+  await apply.click();
+  await scheme.waitFor({ state: "detached" });
+  const after = await artwork();
+  assert.notDeepEqual(after.arrows, before.arrows);
+  assert.deepEqual(after.bonds.slice(-6), before.bonds.slice(-6), "The still-unassigned ring stays in place");
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await artwork(), after);
+  await screenshot(page, "arranged-open-reaction-branch.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  for (const payload of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await canvas.getByText("H2O", { exact: true }).waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml", `reopened-${payload.name}`)).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].getAttribute("ReactionStepReactants"), steps[1].getAttribute("ReactionStepReactants"));
+    const openSteps = steps.filter(step => !step.getAttribute("ReactionStepProducts"));
+    assert.equal(openSteps.length, 1);
+    const condition = openSteps[0].getAttribute("ReactionStepObjectsAboveArrow");
+    assert.ok(condition);
+    assert.equal(xml.getElementById(condition).textContent, "H2O");
+  }
+  const layer = canvas.locator("[data-canvas-layer]");
+  const centre = after.bonds.slice(-6).flatMap(([x1, y1, x2, y2]) => [[x1, y1], [x2, y2]])
+    .reduce(([x, y], [xx, yy]) => [x + xx / 12, y + yy / 12], [0, 0]);
+  const product = await layer.evaluate((group, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(group.getScreenCTM());
+    return [p.x, p.y];
+  }, centre);
+  await page.mouse.click(...await middle(1));
+  const tip = canvas.locator('[data-arrow-handle=":to"]');
+  const start = await tip.evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...product, { steps: 6 });
+  await canvas.locator('[data-arrow-participant="product"]').waitFor();
+  await page.mouse.up();
+  await status.getByText(/Reaction step linked|Reaction step added to scheme/).waitFor();
+  const completed = new DOMParser().parseFromString((await save("cdxml", "completed-open-reaction-branch")).buffer.toString(), "application/xml");
+  const completedSteps = [...completed.getElementsByTagName("step")];
+  assert.equal(completedSteps.length, 2);
+  assert.ok(completedSteps.every(step => step.getAttribute("ReactionStepProducts")));
+});
+
 test("arrange crossed parallel branches into a readable fork and join", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[145, 335], [405, 185], [405, 485], [715, 485], [715, 185], [1040, 335]];
