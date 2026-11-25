@@ -295,16 +295,17 @@
                                          (cdxml/export-warnings document)))))))))
 
 (defn copy-smiles [document]
-  (-> (reaction-smiles/write document)
-      (.then (fn [text]
-               (if (.-clipboard js/navigator)
-                 (-> (.writeText (.-clipboard js/navigator) text)
-                     (.then (fn [] (str (cond (seq (:schemes document)) "Reaction SMILES copied"
-                                              (str/includes? text " |") "CXSMILES copied"
-                                              :else "SMILES copied")
-                                        (when-let [warnings (seq (reaction-smiles/warnings document))]
-                                                        (str " · " (str/join " " warnings)))))))
-                 (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead.")))))))
+  (if-let [clipboard (.-clipboard js/navigator)]
+    (let [text (reaction-smiles/write document)
+          write (write-deferred-text clipboard text)]
+      (-> (js/Promise.all #js [text write])
+          (.then (fn [[text]]
+                   (str (cond (seq (:schemes document)) "Reaction SMILES copied"
+                              (str/includes? text " |") "CXSMILES copied"
+                              :else "SMILES copied")
+                        (when-let [warnings (seq (reaction-smiles/warnings document))]
+                          (str " · " (str/join " · " warnings))))))))
+    (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead."))))
 
 (defn copy-drawio [document]
   (cond

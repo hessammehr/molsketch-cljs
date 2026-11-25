@@ -308,6 +308,62 @@ const bondLength = ([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1);
 const near = (actual, expected, tolerance = 1e-5) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${actual} within ${tolerance} of ${expected}`);
 
+test("copy SMILES on the first click while the chemistry toolkit loads", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const { promise: toolkitReady, resolve: releaseToolkit } = Promise.withResolvers();
+  t.after(releaseToolkit);
+  if (browser.browserType().name() === "chromium") {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
+  await page.route("**/RDKit_minimal.wasm", async route => {
+    await toolkitReady;
+    await route.continue();
+  });
+  await page.evaluate(() => {
+    const clipboard = navigator.clipboard;
+    window.activationAtClipboardWrite = [];
+    for (const method of ["write", "writeText"]) {
+      const write = clipboard[method].bind(clipboard);
+      clipboard[method] = (...args) => {
+        window.activationAtClipboardWrite.push(navigator.userActivation.isActive);
+        return write(...args);
+      };
+    }
+  });
+  await tool("Bond");
+  await drag([280, 250], [316, 250]);
+  await drag([316, 250], [347.18, 232]);
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point([347.18, 232]));
+  await canvas.press("o");
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await canvas.click({ position: { x: 530, y: 330 } });
+  await file.click();
+  const requested = page.waitForRequest("**/RDKit_minimal.wasm");
+  await tool("SMILES");
+  await requested;
+  assert.deepEqual(await page.evaluate(() => window.activationAtClipboardWrite), [true]);
+  await page.waitForFunction(() => !navigator.userActivation.isActive, null, { timeout: 10000 });
+  releaseToolkit();
+  await status.getByText(/^(SMILES copied|Could not copy SMILES)/).waitFor();
+  assert.equal(await status.innerText(), "SMILES copied");
+  assert.deepEqual(await page.evaluate(() => window.activationAtClipboardWrite), [true]);
+  await page.context().grantPermissions(["clipboard-read"]);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "CCO");
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await page.mouse.move(...await point([450, 265]));
+  await canvas.press("ControlOrMeta+v");
+  await countBonds(2);
+  await canvas.locator("[data-canvas-layer] text").filter({ hasText: /^(OH|HO)$/ }).waitFor();
+  assert.equal((await saveChainFixture(page, tools, "pasted-ethanol", "smiles")).buffer.toString().trim(), "CCO");
+});
+
 test("hold a touch on an atom or bond to edit a fused ring in place", async t => {
   const { page, canvas, tools, point, countBonds } = await drawing(t, {
     hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 },
@@ -39518,12 +39574,15 @@ test("erase an exposed bond through the dash gap of a foreground frame", async t
 
   const crossing = (fraction, painted) => shape.evaluate((path, [fraction, painted]) => {
     const { x, y, width } = path.getBBox();
-    for (let offset = 0; offset < 12; offset += 0.1) {
-      const at = x + fraction * width + offset;
+    const matrix = path.getScreenCTM();
+    const inverse = matrix.inverse();
+    const start = new DOMPoint(x + fraction * width, y).matrixTransform(matrix);
+    // WebKit can deliver an integral mouse coordinate. Test clearance at the pixel we will use.
+    for (let screenX = Math.ceil(start.x); screenX < start.x + 24; screenX++) {
+      const { x: at } = new DOMPoint(screenX, start.y).matrixTransform(inverse);
       if ([-0.65, 0, 0.65].every(delta =>
         path.isPointInStroke(new DOMPoint(at + delta, y)) === painted)) {
-        const screen = new DOMPoint(at, y).matrixTransform(path.getScreenCTM());
-        return [screen.x, screen.y];
+        return [screenX, start.y];
       }
     }
     throw new Error("No crossing with the requested paint coverage");
@@ -49882,7 +49941,8 @@ test("split a linked intermediate with the eraser and move each new participant"
   assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
   const binary = await saveChainFixture(page, tools, "split-imported-intermediate", "cdx");
   await tool("Select");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const permissions = browser.browserType().name() === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(permissions);
   await canvas.press("ControlOrMeta+a");
   const file = tools.getByLabel("File", { exact: true });
   await file.click();
