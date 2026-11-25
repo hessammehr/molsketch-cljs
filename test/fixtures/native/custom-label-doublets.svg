@@ -1,0 +1,22 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="143px" height="48px" viewBox="0 0 143 48" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 14.0215 9.58643)" style="font:normal normal normal 200px 'Helvetica'" >
+R*</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 1112.33,1270.93 L 1112.33,1289.07 L 912.031,1289.07 L 912.031,1270.93 L 1112.33,1270.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 1295.5,1226.34 A 16.1865,16.1865 0 1 0 1327.87,1226.34A 16.1865,16.1865 0 1 0 1295.5,1226.34Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 99.6978 9.58643)" style="font:normal normal normal 200px 'Helvetica'" >
+Ligand·B</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 2826.59,1270.93 L 2826.59,1289.07 L 2612.03,1289.07 L 2612.03,1270.93 L 2826.59,1270.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 3629.17,1226.34 A 16.1865,16.1865 0 1 0 3661.54,1226.34A 16.1865,16.1865 0 1 0 3629.17,1226.34Z " />
+<text x="0" y="0" stroke="transparent" fill="#376d70" transform="matrix(0.05 0 0 0.05 14.0483 45.5986)" style="font:normal normal bold 200px 'Helvetica'" >
+Site·A</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 1109.57,1990.93 L 1109.57,2009.07 L 912.031,2009.07 L 912.031,1990.93 L 1109.57,1990.93 Z " />
+<path stroke="transparent" fill="#376d70" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 1707.42,1946.34 A 16.1865,16.1865 0 1 0 1739.79,1946.34A 16.1865,16.1865 0 1 0 1707.42,1946.34Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 99.1338 45.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+Site </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 119.144 45.5864)" style="font:normal normal normal 200px 'Helvetica'" >
+C</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 2810.64,1990.93 L 2810.64,2009.07 L 2612.03,2009.07 L 2612.03,1990.93 L 2810.64,1990.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -43 -58)" d="M 3046.39,1800 A 13.6061,13.6061 0 1 0 3073.61,1800A 13.6061,13.6061 0 1 0 3046.39,1800Z " />
+</svg>

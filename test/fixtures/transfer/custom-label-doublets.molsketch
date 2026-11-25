@@ -1,0 +1,18 @@
+{:nodes {1 {:pos [60 64], :elem :C, :label "R*", :radical 2, :hydrogen-count 2}
+         2 {:pos [45.6015625 64], :elem :C}
+         3 {:pos [145 64], :elem :C, :label "Ligand·B", :radical 2, :hydrogen-count 2
+            :label-pos [141.45 67.6], :label-anchor :start}
+         4 {:pos [130.6015625 64], :elem :C}
+         5 {:pos [60 100], :elem :C, :label "Site·A•", :radical 2, :hydrogen-count 2
+            :label-pos [56.5 103.6], :label-anchor :start
+            :label-runs [{:text "Site·A", :formula? true, :face 1, :color "#376d70"}
+                         {:text "•", :formula? true, :face 65, :color "#376d70"}]}
+         6 {:pos [45.6015625 100], :elem :C}
+         7 {:pos [145 100], :elem :C, :label "Site C", :radical 2, :hydrogen-count 2
+            :label-pos [141.4 103.6], :label-anchor :start
+            :chemical-symbols [{:symbol :electron, :electron-id 1, :offset [8 -10], :span [1.1 1.1]}]}
+         8 {:pos [130.6015625 100], :elem :C}}
+ :bonds {9 {:nodes #{1 2}, :ends [2 1], :order 1}
+         10 {:nodes #{3 4}, :ends [4 3], :order 1}
+         11 {:nodes #{5 6}, :ends [6 5], :order 1}
+         12 {:nodes #{7 8}, :ends [8 7], :order 1}}}

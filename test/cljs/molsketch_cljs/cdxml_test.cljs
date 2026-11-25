@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source-tree]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.model-test :refer [ethanol]]
@@ -421,7 +422,7 @@
     (is (= 2 (get-in binary [:nodes 1 :radical])))
     (is (= [:electron] (mapv :symbol (drawing/atom-symbols binary 1))))
     (is (empty? (chemdraw/export-warnings doublet)))
-    (is (some #(str/includes? % "binary CDX") (chemdraw/export-warnings custom)))
+    (is (some #(str/includes? % "Editable SVG retains the original atom properties") (chemdraw/export-warnings custom)))
     ;; The separate native triplet conversion is still reported.
     (is (some #(str/includes? % "triplet") (cdxml/export-warnings supplied)))))
 
@@ -520,6 +521,72 @@
       (is (= [:electron] (mapv :symbol (drawing/atom-symbols document (radical document)))))
       (is (= 2 (count (:nodes document))))
       (is (= 1 (count (:bonds document)))))))
+
+(deftest custom-doublets-keep-their-label-ink-and-gain-a-native-electron
+  (let [original (native/read (fs/readFileSync "test/fixtures/transfer/custom-label-doublets.molsketch" "utf8"))
+        editable (-> original svg/write svg/read)
+        sources [(-> original cdxml/write-for-transfer cdxml/read)
+                 (-> original chemdraw/write-binary cdx/read chemdraw/read)]
+        labels {1 "R*", 3 "Ligand·B", 5 "Site·A", 7 "Site C"}
+        first-glyph (fn [document id] (:pos (first (drawing/label-glyphs document id #(not (symbols/electron-glyph? %))))))
+        electron (fn [document id] (first (drawing/atom-symbols document id)))
+        original-dot (fn [id]
+                       (or (electron original id)
+                           (drawing/glyph-electron (get-in original [:nodes id])
+                                                   (last (drawing/label-glyphs original id symbols/electron-glyph?)))))]
+    (is (= (:nodes original) (:nodes editable)))
+    (doseq [document sources
+            [id label] labels
+            :let [node (get-in document [:nodes id])
+                  mark (electron document id)
+                  expected (original-dot id)]]
+      (is (= [label 2 2] ((juxt :label :radical :hydrogen-count) node)))
+      (is (= [:electron] (mapv :symbol (drawing/atom-symbols document id))))
+      (is (< (v/distance (:pos mark) (:pos expected)) 0.001))
+      (is (< (v/distance (:span mark) (:span expected)) 0.001))
+      (is (< (v/distance (first-glyph document id) (first-glyph original id)) 0.001)))
+    (doseq [document sources]
+      (is (= [["Site·A" "#376d70"]]
+             (mapv (juxt :text :color) (get-in document [:nodes 5 :label-runs]))))
+      (is (= "#376d70" (get-in (electron document 5) [:style :color])))
+      (is (= (update-vals (:bonds original) #(select-keys % [:ends :order]))
+             (update-vals (:bonds document) #(select-keys % [:ends :order]))))
+      (doseq [id (keys (:bonds original))]
+        (is (every? #(< % 0.001)
+                    (map (fn [a b] (abs (- a b)))
+                         (drawing/bond-ink-box (drawing/bond original id))
+                         (drawing/bond-ink-box (drawing/bond document id)))))))))
+
+(deftest native-resaves-keep-custom-doublets-editable-and-visible
+  (let [fixture #(str "test/fixtures/native/custom-label-doublets." %)
+        exported (cdxml/read (fs/readFileSync "test/fixtures/transfer/custom-label-doublets.cdxml" "utf8"))
+        xml-source (fs/readFileSync (fixture "cdxml") "utf8")
+        native-xml (cdxml/read xml-source)
+        native-cdx (-> (fs/readFileSync (fixture "cdx")) cdx/read chemdraw/read)
+        native-svg (parsed (fs/readFileSync (fixture "svg") "utf8"))
+        ids [1 3 5 7]
+        marks (fn [document] (mapv #(first (drawing/atom-symbols document %)) ids))
+        native-dots (for [path (:children native-svg)
+                           :when (= "path" (:name path))
+                           :let [attrs (:attrs path)
+                                 [_ x y radius] (re-find #"M ([0-9.]+),([0-9.]+) A ([0-9.]+)," (get attrs "d" ""))
+                                 [_ scale] (re-find #"matrix\(([0-9.]+) " (get attrs "transform" ""))]
+                           :when (and radius scale)]
+                       (let [[x y radius scale] (map js/Number [x y radius scale])]
+                         {:pos [(* (+ x radius) scale) (* y scale)] :radius (* radius scale)}))
+        properties #(mapv (fn [id] (select-keys (get-in % [:nodes id]) [:label :radical :pos])) ids)]
+    (is (= 4 (count native-dots)))
+    (doseq [[{:keys [pos radius]} mark] (map vector native-dots (marks exported))]
+      (is (< (abs (- radius (symbols/electron-radius (drawing/style exported mark)))) 0.002))
+      (is (< (v/distance pos (:pos mark)) 0.002)))
+    (doseq [document [native-cdx native-xml]]
+      (is (= (properties exported) (properties document)))
+      (is (= 4 (count (:bonds document))))
+      (is (= [:electron :electron :electron :electron] (mapv :symbol (marks document))))
+      (is (= "#376d70" (get-in (nth (marks document) 2) [:style :color])))
+      (doseq [[expected actual] (map vector (marks exported) (marks document))]
+        (is (< (v/distance (:pos expected) (:pos actual)) 0.007))))
+    (is (some #(str/includes? % "hydrogen count") (cdxml/export-warnings exported)))))
 
 (deftest native-condensed-electrons-survive-a-rotation-and-expansion
   (async done

@@ -1455,8 +1455,12 @@
       (conj "Arrows outside ChemDraw’s arc range open as editable curve groups. Molsketch restores the original bend."))))
 
 (defn radical-warnings [document]
-  (when (some #(= 3 (:radical %)) (abbreviations/chemical-nodes document))
-    ["ChemDraw 18 can reinterpret triplets as singlets or doublets. Molsketch restores supported triplets on reopen when both saved dots and the atom chemistry still match."]))
+  (let [nodes (abbreviations/chemical-nodes document)]
+    (cond-> []
+      (some #(= 3 (:radical %)) nodes)
+      (conj "ChemDraw 18 can reinterpret triplets as singlets or doublets. Molsketch restores supported triplets on reopen when both saved dots and the atom chemistry still match.")
+      (some decorations/custom-doublet? nodes)
+      (conj "ChemDraw may save an atom with a custom label as unspecified and drop properties such as the hydrogen count. Editable SVG retains the original atom properties."))))
 
 (defn reaction-warnings [document]
   (let [steps (mapcat val (:schemes document))]
@@ -1513,7 +1517,7 @@
   (cond-> (vec (radical-warnings document))
     (some #(and (= 2 (:radical %)) (not (symbols/electron? %)) (not (atoms/simple-label? %)))
           (abbreviations/chemical-nodes (decorations/project-electrons document)))
-    (conj "A doublet in a custom label may be reinterpreted on binary CDX import. Use CDXML or MOL to transfer the doublet chemistry.")))
+    (conj "ChemDraw may reinterpret a doublet without an attached electron in binary CDX. Editable SVG retains the original atom properties.")))
 
 (defn binary-caption [object]
   (if (= :text (:kind object))

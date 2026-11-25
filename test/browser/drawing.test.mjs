@@ -31143,6 +31143,10 @@ test("draw distinct singlet and triplet carbene labels and reopen their spin sta
   const triplet = label("13C");
   const singlet = label("C:");
   const dots = canvas.locator('[data-chemical-symbol="electron"] circle');
+  async function hoverCarbon(label) {
+    const { x, y, width, height } = await label.locator("tspan").filter({ hasText: /^C$/ }).boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+  }
 
   for (const [x, formula, shown] of [[340, "C:", singlet], [600, "13C••", triplet]]) {
     await tool("Bond");
@@ -31158,7 +31162,7 @@ test("draw distinct singlet and triplet carbene labels and reopen their spin sta
   await countBonds(4);
   assert.equal(await dots.count(), 2);
   await tool("Select");
-  await triplet.hover();
+  await hoverCarbon(triplet);
   await canvas.press("t");
   await settings.click();
   assert.equal(await spin.inputValue(), "3");
@@ -31226,7 +31230,7 @@ test("draw distinct singlet and triplet carbene labels and reopen their spin sta
         near(y, after[index][1], 0.008);
       }
     }
-    await (saved.name.endsWith(".sdf") ? label("13C••") : triplet).hover();
+    await hoverCarbon(saved.name.endsWith(".sdf") ? label("13C••") : triplet);
     await canvas.press("t");
     await settings.click();
     assert.equal(await spin.inputValue(), "3");
@@ -31958,6 +31962,79 @@ test("drag imported inline doublet dots without moving the formula or bonds", as
   assert.deepEqual(await labelPositions(), sdfLabel);
   assert.deepEqual(await lineGeometry(canvas), originalSdfBonds);
   assert.equal((await save("smiles")).toString().trim(), "C[18O].C[NH]");
+});
+
+test("transfer custom atom labels with editable doublet dots", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 640, height: 420 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const dots = canvas.locator('[data-chemical-symbol="electron"] circle');
+  const inline = canvas.locator("text tspan").filter({ hasText: /^•$/ });
+  const names = () => canvas.locator("text tspan").filter({ hasNotText: /^•$/ }).evaluateAll(runs =>
+    runs.map(run => [run.textContent, Number(run.getAttribute("x")), Number(run.getAttribute("y"))]));
+  const centre = dot => dot.evaluate(circle => [circle.cx.baseVal.value, circle.cy.baseVal.value]);
+  async function open(input) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    const name = typeof input === "string" ? input.split(sep).at(-1) : input.name;
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(4);
+  }
+  const input = resolve(import.meta.dirname, "../fixtures/transfer/custom-label-doublets.molsketch");
+  await open(input);
+  await inline.nth(2).waitFor();
+  const text = await names();
+  assert.deepEqual(text.map(([label]) => label), ["R*", "Ligand·B", "Site·A", "Site C"]);
+  const downloads = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    downloads.push(await saveChainFixture(page, tools, "custom-label-doublets", format));
+  }
+  for (const { name, mimeType, buffer } of downloads) {
+    await open({ name: "reopen-" + name, mimeType, buffer });
+    const editable = name.endsWith(".svg");
+    if (editable) await inline.nth(2).waitFor();
+    else await inline.first().waitFor({ state: "detached" });
+    await dots.nth(editable ? 0 : 3).waitFor();
+    assert.equal(await dots.count(), editable ? 1 : 4);
+    const actual = await names();
+    assert.equal(actual.length, text.length);
+    actual.forEach(([label, x, y], i) => {
+      assert.equal(label, text[i][0]);
+      near(x, text[i][1], 0.001);
+      near(y, text[i][2], 0.001);
+    });
+  }
+  for (const format of ["cdx", "cdxml"]) {
+    await open(resolve(import.meta.dirname, `../fixtures/native/custom-label-doublets.${format}`));
+    assert.equal(await dots.count(), 4);
+    assert.deepEqual((await names()).map(([label]) => label), text.map(([label]) => label));
+  }
+
+  await tool("Select");
+  const dot = dots.first();
+  const before = await centre(dot);
+  const bonds = await lineGeometry(canvas);
+  const labels = await names();
+  const start = await dot.evaluate(circle => {
+    const point = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...start);
+  await canvas.locator("[data-symbol-hover]").waitFor();
+  await page.mouse.down();
+  await page.mouse.move(start[0] + 12, start[1] - 22, { steps: 5 });
+  await page.waitForFunction(([x, y]) => {
+    const mark = document.querySelector('svg.canvas [data-chemical-symbol="electron"] circle');
+    return mark && (mark.cx.baseVal.value !== x || mark.cy.baseVal.value !== y);
+  }, before);
+  await page.mouse.up();
+  assert.notDeepEqual(await centre(dot), before);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.deepEqual(await names(), labels);
+  await screenshot(page, "custom-label-doublets.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await centre(dot), before);
 });
 
 test("drag fixed inline charges without shifting the labelled ions", async t => {
@@ -34101,8 +34178,12 @@ test("attach a fishhook directly to an imported inline doublet", async t => {
 
   async function moveDot() {
     await tool("Select");
-    const point = await screen(await dotPoint());
+    const point = await dot.evaluate(circle => {
+      const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+      return [p.x, p.y];
+    });
     await page.mouse.move(...point);
+    await canvas.locator("[data-symbol-hover]").waitFor();
     await page.mouse.down();
     await page.mouse.move(point[0] - 9, point[1] - 12, { steps: 5 });
     await page.mouse.up();
@@ -34138,7 +34219,7 @@ test("attach a fishhook directly to an imported inline doublet", async t => {
     await flip.waitFor({ state: "detached" });
     const prior = await shaft.getAttribute("d");
     await moveDot();
-    assert.notEqual(await shaft.getAttribute("d"), prior);
+    assert.notEqual(await shaft.getAttribute("d"), prior, `${saved.name} should follow the dragged dot`);
     (await lineGeometry(canvas))[0].forEach((value, i) => near(value, bonds[0][i], 0.005));
     await undo();
   }

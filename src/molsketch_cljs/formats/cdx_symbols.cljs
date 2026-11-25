@@ -6,6 +6,7 @@
             [molsketch-cljs.formats.cdx-anchors :as anchors]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
+            [molsketch-cljs.label-annotations :as label-annotations]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]))
@@ -45,6 +46,8 @@
 
 (def ^:private circle-diameter-ratio (/ 8 9))
 (def ^:private circle-border-ratio 0.8)
+;; ChemDraw draws an Electron graphic with radius one ninth of its diagonal handle.
+(def ^:private electron-handle-ratio 9)
 
 (defn- explicit-radical [node]
   (if (and (pos? (symbols/unpaired-count node)) (not (:abbreviation node)) (atoms/simple-label? node))
@@ -54,8 +57,38 @@
       node)
     node))
 
+(defn custom-doublet? [node]
+  (and (= 2 (:radical node)) (seq (:label node)) (not (atoms/simple-label? node))
+       (not-any? node [:abbreviation :mol-alias :element-list :generic-nickname :attachment-point])))
+
+(defn- explicit-custom-doublet [document id {:keys [label-runs pos] :as node}]
+  (let [last-run (last label-runs)
+        ;; Earlier exports marked the generated dot as a chemical superscript.
+        ;; Literal punctuation elsewhere in the label stays in its text run.
+        saved-dot? (and (< 1 (count label-runs)) (:formula? last-run)
+                        (= 64 (bit-and (:face last-run 0) 96))
+                        (= 2 (symbols/radical-literal (:text last-run))))
+        run (cond saved-dot? last-run
+                  (empty? label-runs) (last (drawing/atom-runs document id)))
+        glyph (when run (last (filter #(= run (:run %)) (drawing/label-glyphs document id symbols/electron-glyph?))))
+        mark (when glyph (drawing/glyph-electron node glyph))
+        layout (when (and mark (nil? (:label-pos node))) (drawing/label-layout document id))
+        updated (cond-> node
+                  saved-dot? (assoc :label-runs (vec (butlast label-runs)) :label (apply str (map :text (butlast label-runs))))
+                  layout (assoc :label-pos (:pos layout) :label-anchor (keyword (:anchor layout)) :label-alignment (:alignment layout))
+                  mark (update :chemical-symbols (fnil conj [])
+                               (assoc (select-keys mark [:symbol :span :style]) :offset (v/displacement pos (:pos mark))))
+                  (or saved-dot? mark) (dissoc :label-box))
+        updated (-> updated symbols/with-electron symbols/identify-electrons)]
+    (if mark (label-annotations/keep-label-position document id updated symbols/electron-glyph?) updated)))
+
 (defn project-electrons [document]
-  (update document :nodes update-vals explicit-radical))
+  (reduce-kv (fn [converted id node]
+               (let [projected (if (and (custom-doublet? node) (not (symbols/electron? node)))
+                                 (explicit-custom-doublet document id node)
+                                 (explicit-radical node))]
+                 (cond-> converted (not (identical? projected node)) (assoc-in [:nodes id] projected))))
+             document (:nodes document)))
 
 (def ^:private triplet-prefix "/molsketch/triplet-radical/")
 (def ^:private triplet-prefix-bytes (text/utf8 triplet-prefix))
@@ -148,20 +181,24 @@
 
 (defn- symbol-position [object symbol a b line-width]
   (let [axis (v/displacement a b)
-        midpoint (v/scale (v/translate a b) 0.5)]
+        midpoint (v/scale (v/translate a b) 0.5)
+        extent (v/len axis)
+        ratios (when (and (pos? extent) (or (= :electron symbol) (symbols/circled-charges symbol)))
+                 (circle-ratios object))]
     (if (symbols/circled-charges symbol)
-      (let [extent (v/len axis)]
-        (if-let [ratios (when (pos? extent) (circle-ratios object))]
-          [a (v/scale ratios extent)]
-          (if (or (zero? extent) (some zero? axis))
-            ;; The first point is the centre. A zero-length handle uses
-            ;; ChemDraw's default size.
-            (let [diameter (+ (* circle-border-ratio line-width)
-                              (if (zero? extent) 6.7 (/ (js/Math.round (* 10 circle-diameter-ratio extent)) 10)))]
-              [a [diameter diameter]])
-            ;; Historical Molsketch exports stored an ordinary rectangle.
-            [midpoint (mapv abs axis)])))
-      [midpoint (if (= :lone-pair symbol) axis (mapv abs axis))])))
+      (cond
+        ratios [a (v/scale ratios extent)]
+        ;; The first point is the centre. A zero-length handle uses ChemDraw's default size.
+        (or (zero? extent) (some zero? axis))
+        (let [diameter (+ (* circle-border-ratio line-width)
+                          (if (zero? extent) 6.7 (/ (js/Math.round (* 10 circle-diameter-ratio extent)) 10)))]
+          [a [diameter diameter]])
+        ;; Historical Molsketch exports stored an ordinary rectangle.
+        :else [midpoint (mapv abs axis)])
+      (cond
+        ratios [a (v/scale ratios extent)]
+        (= :lone-pair symbol) [midpoint axis]
+        :else [midpoint (mapv abs axis)]))))
 
 (defn attachments [tree]
   (let [owners (anchors/electron-owners tree)
@@ -211,11 +248,15 @@
 
 (defn graphic [document colour-id id atom {:keys [symbol pair-id electron-id pos span] :as mark}]
   (let [style (drawing/style document mark)
+        node (get-in document [:nodes atom])
         property (if (#{:lone-pair :electron} symbol) 0x422 0x421)
-        extent (when (symbols/circled-charges symbol)
-                 (max 0.1 (/ (- (apply min span) (* circle-border-ratio (:line-width style))) circle-diameter-ratio)))
-        ;; The native circle diameter is derived from the length of this
-        ;; handle. Keep its ratio to the authored spans through native edits.
+        circled? (symbols/circled-charges symbol)
+        custom-electron? (and (= :electron symbol) (custom-doublet? node))
+        extent (cond
+                 circled? (max 0.1 (/ (- (apply min span) (* circle-border-ratio (:line-width style))) circle-diameter-ratio))
+                 custom-electron? (* electron-handle-ratio (symbols/electron-radius style)))
+        ;; ChemDraw centres a sized mark at the first handle point and uses
+        ;; the handle length for its size. The tag retains the authored span.
         points (cond
                  extent (let [diagonal (/ extent (js/Math.sqrt 2))]
                           [pos (v/translate pos [diagonal diagonal])])
