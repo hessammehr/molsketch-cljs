@@ -2,6 +2,8 @@
 
 Run `npm ci` and `npm run build:react` in the molsketch repository. Install the resulting package in a React 18 or 19 app.
 
+Run `npm run test:react` after building to check that a saved drawing fits when the packaged editor mounts in a short pane.
+
 ```sh
 npm install /absolute/path/to/molsketch-cljs/target/react
 ```

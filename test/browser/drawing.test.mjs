@@ -6961,20 +6961,24 @@ test("rotate a branch using the floating icons in a narrow canvas", async t => {
 test("keep a tightly fitted ecdysteroid visible while rotating its tail", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });
   const file = tools.getByLabel("File", { exact: true });
+  const buffer = await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url));
   await file.click();
   await tools.locator("input[type=file]").setInputFiles({
-    name: "ecdysteroid.cdxml", mimeType: "application/xml",
-    buffer: await readFile(new URL("../fixtures/transfer/standalone-ecdysteroid.cdxml", import.meta.url)),
+    name: "ecdysteroid.cdxml", mimeType: "application/xml", buffer,
   });
   await countBonds(37);
   await canvas.press("f");
   const save = format => saveChainFixture(page, tools, "ecdysteroid-branch-toolbar", format);
   const original = (await save("smiles")).buffer.toString();
-  const placement = canvas.locator('[data-bond="59"] line').first();
-  await page.mouse.click(...await placement.evaluate(line => {
-    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+  const source = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const branch = source.getElementById("59");
+  const [a, b] = ["B", "E"].map(end => source.getElementById(branch.getAttribute(end)).getAttribute("p").split(" ").map(Number));
+  const midpoint = a.map((value, i) => (value + b[i]) / 2);
+  const placement = await canvas.locator("[data-canvas-layer]").evaluate((layer, point) => {
+    const p = new DOMPoint(...point).matrixTransform(layer.getScreenCTM());
     return [p.x, p.y];
-  }), { button: "right" });
+  }, midpoint);
+  await page.mouse.click(...placement, { button: "right" });
   await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
   const toolbar = page.getByRole("toolbar", { name: "Rotate branch", exact: true });
   const apply = toolbar.getByRole("button", { name: "Apply", exact: true });
@@ -6985,8 +6989,18 @@ test("keep a tightly fitted ecdysteroid visible while rotating its tail", async 
   await toolbar.getByRole("button", { name: "Rotate clockwise", exact: true }).click();
   await page.getByRole("button", { name: "Apply", exact: true, disabled: false }).waitFor();
   const controls = await toolbar.locator("..").boundingBox();
-  const painted = await canvas.locator("[data-bond], text").evaluateAll(nodes =>
-    nodes.map(node => node.getBoundingClientRect().toJSON()));
+  const painted = await canvas.locator("[data-bond] :is(line, polygon, path), text").evaluateAll(nodes =>
+    nodes.flatMap(node => {
+      if (!node.matches("path[data-stereo-junction]")) return [node.getBoundingClientRect().toJSON()];
+      // One filled path can contain several bonds. Measure each contour at its location.
+      const matrix = node.getScreenCTM();
+      return [...node.getAttribute("d").matchAll(/M([^Z]+)Z/g)].map(([, contour]) => {
+        const points = contour.trim().split(" L").map(pair =>
+          new DOMPoint(...pair.split(",").map(Number)).matrixTransform(matrix));
+        return { left: Math.min(...points.map(p => p.x)), top: Math.min(...points.map(p => p.y)),
+          right: Math.max(...points.map(p => p.x)), bottom: Math.max(...points.map(p => p.y)) };
+      });
+    }));
   assert.ok(painted.every(box => box.bottom <= controls.y || box.top >= controls.y + controls.height ||
     box.right <= controls.x || box.left >= controls.x + controls.width), "the toolbar clears bonds and labels");
   await screenshot(page, "ecdysteroid-branch-toolbar.png");
@@ -13082,6 +13096,83 @@ test("resizing the drawing area keeps the artwork and pointer at the same scale"
   await canvas.press("f");
   await page.waitForFunction(scale => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a > scale,
     matrix.before[0]);
+});
+
+test("fit a fused reaction product as the host shrinks before resize delivery", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 740, height: 460 },
+  });
+  await deferCanvasResizes(page, canvas);
+  const rings = [[138, 172], [350, 172], [570, 172]];
+  await tool("Ring");
+  for (const centre of rings) await click(...centre);
+  await click(570, 141);
+  await countBonds(23);
+  await tool("Arrow");
+  await drag(rings[0], rings[1]);
+  await drag(rings[1], rings[2]);
+  await tool("Select");
+  await drag([524, 69], [617, 216]);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const saved = () => saveChainFixture(page, tools, "fit-fused-product", "cdx");
+  const before = (await saved()).buffer;
+  const fitKey = "Shift+f";
+  const shrink = async () => {
+    await page.evaluate(() => { window.editorResize.held = true; });
+    await page.setViewportSize({ width: 280, height: 184 });
+    await page.waitForFunction(() => window.editorResize.waiting());
+  };
+  const resumeObserver = () => page.evaluate(() => window.editorResize.release());
+  const narrow = () => page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight >= 90);
+  const expand = async () => {
+    await page.setViewportSize({ width: 740, height: 460 });
+    await tools.getByRole("button", { name: "Build bridge", exact: true }).waitFor();
+  };
+  const fitsMatch = (actual, expected) => actual.forEach((value, i) => near(value, expected[i], 0.001));
+
+  await shrink();
+  await canvas.press(fitKey);
+  await narrow();
+  const immediate = await canvasMatrix(canvas);
+  const product = await canvas.locator("[data-bond] line").evaluateAll(lines =>
+    lines.slice(12).flatMap(line => [1, 2].map(end => {
+      const point = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [point.x, point.y];
+    })));
+  const area = await canvas.boundingBox();
+  assert.ok(product.every(([x, y]) => x > area.x && x < area.x + area.width && y > area.y && y < area.y + area.height));
+  assert.ok(Math.max(...product.map(([, y]) => y)) - Math.min(...product.map(([, y]) => y)) > 48);
+  assert.ok((await tools.boundingBox()).height <= 73);
+  await resumeObserver();
+  fitsMatch(await canvasMatrix(canvas), immediate);
+  await canvas.press(fitKey);
+  fitsMatch(await canvasMatrix(canvas), immediate);
+  await screenshot(page, "fit-fused-product-during-resize.png");
+
+  await expand();
+  await shrink();
+  await page.evaluate(() => {
+    window.editorResize.release();
+    document.querySelector("svg.canvas").dispatchEvent(new KeyboardEvent("keydown", {
+      key: "F", code: "KeyF", shiftKey: true, bubbles: true,
+    }));
+  });
+  await narrow();
+  fitsMatch(await canvasMatrix(canvas), immediate);
+
+  await expand();
+  await tools.getByLabel("Tools", { exact: true }).click();
+  const fitDrawing = tools.getByRole("button", { name: "Fit drawing", exact: true });
+  await shrink();
+  await fitDrawing.evaluate(button => button.click());
+  await narrow();
+  const wholeDrawing = await canvasMatrix(canvas);
+  assert.ok(wholeDrawing[0] < immediate[0]);
+  await resumeObserver();
+  await canvas.press("f");
+  fitsMatch(await canvasMatrix(canvas), wholeDrawing);
+  assert.deepEqual((await saved()).buffer, before);
 });
 
 test("pan with Space during a drag and place a linked intermediate beyond the original viewport", async t => {

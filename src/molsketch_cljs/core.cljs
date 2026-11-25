@@ -127,7 +127,7 @@
    (let [canvas (some-> svg .-parentElement)
          pane (some-> canvas .-parentElement)
          measured-size (when canvas [(.-clientWidth canvas) (.-clientHeight canvas)])
-         state (cond-> state pane (assoc :pane-height (.-clientHeight pane)))
+         state (cond-> state pane (assoc :pane-size [(.-clientWidth pane) (.-clientHeight pane)]))
          fit (fn [state size] (update-viewport state svg (editor/fitted-view fit-bounds size) size))]
      (if (and pane (every? pos? measured-size))
        (let [top (.-offsetTop canvas)
@@ -160,8 +160,15 @@
   (swap! app-state #(step (measure-viewport % @svg-element))))
 
 (defn- fit-items! [{:keys [app-state svg-element]} state items]
-  (let [bounds (arrange/bounds (editor/document state) items)]
-    (swap! app-state measure-viewport @svg-element bounds)))
+  (let [bounds (arrange/bounds (editor/document state) items)
+        measure! (fn [fit-bounds]
+                   (flushSync (fn []
+                                (swap! app-state measure-viewport @svg-element fit-bounds)
+                                (r/flush))))]
+    ;; Commit the current pane's toolbar and footer layout before reading the
+    ;; drawing area. The previous chrome may still wrap during a host resize.
+    (measure! nil)
+    (measure! bounds)))
 
 (defn fit! [{:keys [app-state] :as session} & [selection?]]
   (let [state @app-state
@@ -3836,7 +3843,7 @@
                                          "PageUp" (- (.-scrollTop target) (.-clientHeight target))
                                          "PageDown" (+ (.-scrollTop target) (.-clientHeight target)))))))))}])))
 
-(defn toolbox [{:keys [app-state] :as session} {:keys [size pane-height selection] :as state} document inert? narrow-toolbar?]
+(defn toolbox [{:keys [app-state] :as session} {:keys [size pane-size selection] :as state} document inert? narrow-toolbar?]
   [:nav.toolbox {:aria-label "Drawing tools"
                  ;; React 18 and 19 treat the inert attribute differently.
                  :ref #(when % (set! (.-inert %) (boolean inert?)))
@@ -3879,7 +3886,8 @@
      [arrow-tool session state]
      [shape-tool session state]
      [text-tool session state]]
-    (let [compact? (<= (first size) 400)]
+    (let [compact? (<= (first (or pane-size size)) 400)
+          pane-height (second pane-size)]
       [:div.toolbox-group.toolbox-more
        (when-not compact? ^{:key "edit"} [edit-menu session state document])
        ^{:key "colour"} [selection-colour-menu session state document]
@@ -5045,14 +5053,16 @@
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
         transform-kind (get-in state [:transform-edit :kind])
-        narrow-toolbar? (< (first (:size state)) 320)
-        short-pane? (and (:pane-height state) (< (:pane-height state) (if narrow-toolbar? 300 208)))
+        [pane-width pane-height] (:pane-size state)
+        pane-width (or pane-width (first (:size state)))
+        narrow-toolbar? (< pane-width 320)
+        short-pane? (and pane-height (< pane-height (if narrow-toolbar? 300 208)))
         bridge? (= :bridge (:tool state))
         docked-bridge? (and bridge? short-pane?)
         compact-inline? (and (or (= :artwork-size transform-kind) circle-edit
                                  (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
-                             (:pane-height state)
-                             (< (:pane-height state) (if (< (first (:size state)) 300) 305 240)))
+                             pane-height
+                             (< pane-height (if (< pane-width 300) 305 240)))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
         fill-target (when-not floating? (editor/ring-fill-target state))
@@ -5076,6 +5086,7 @@
         {:keys [x y zoom]} (:view state)
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
+                           :data-pane-size (when-let [size (:pane-size state)] (pr-str size))
                            :data-short-pane (when short-pane? true)
                            :data-reaction-edit (when (and reaction (not destination-choice)) true)
                            :data-structure-search (when (:structure-search state) true)

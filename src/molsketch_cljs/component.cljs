@@ -3,7 +3,6 @@
             [reagent.core :as r]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.core :as core]
-            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.native :as native]
@@ -26,9 +25,28 @@
   (let [document (native/read source)]
     (if (seq (m/all-items document)) (svg/write document) "")))
 
+(defn- fit-on-mount! [{:keys [app-state svg-element] :as session} element pane fit? {:keys [view history]}]
+  (letfn [(fit-when-rendered [_]
+            (when (identical? element @svg-element)
+              (let [state @app-state]
+                (cond
+                  (or (not= view (:view state)) (not (identical? history (:history state))))
+                  (reset! fit? false)
+
+                  (or (zero? (.-clientWidth pane)) (zero? (.-clientHeight pane)))
+                  (reset! fit? true)
+
+                  (not= (pr-str (:pane-size state)) (.getAttribute pane "data-pane-size"))
+                  (js/requestAnimationFrame fit-when-rendered)
+
+                  (zero? (.-clientHeight element)) (reset! fit? true)
+
+                  :else (do (reset! fit? false) (core/fit! session))))))]
+    (js/requestAnimationFrame fit-when-rendered)))
+
 (defn canvas-ref [{:keys [svg-element app-state] :as session} fit-initial?]
   (let [observer (atom nil)
-        fit? (atom fit-initial?)
+        fit? (atom (boolean fit-initial?))
         wheel! #(core/canvas-wheel! session %)]
     (fn [element]
       (when-let [previous @svg-element]
@@ -36,17 +54,18 @@
       (some-> @observer .disconnect)
       (reset! observer nil)
       (reset! svg-element element)
+      (when (= :waiting @fit?) (reset! fit? true))
       (when-let [parent (some-> element .-parentElement)]
         ;; Consume canvas navigation before the page can scroll or zoom.
         (.addEventListener element "wheel" wheel! #js {:passive false})
         (let [pane (.-parentElement parent)
               measure! (fn []
-                         (let [before @app-state
-                               fit-initial? (and @fit? (pos? (.-clientWidth parent)) (pos? (.-clientHeight parent)))
-                               bounds (when fit-initial? (drawing/bounds (editor/document before)))]
-                           (when fit-initial? (reset! fit? false))
-                           (let [after (swap! app-state core/measure-viewport element bounds)]
-                             (when (and (not fit-initial?) (not= (:view before) (:view after))) (r/flush)))))]
+                         (let [before (:view @app-state)
+                               measured (swap! app-state core/measure-viewport element)]
+                           (when (not= before (:view measured)) (r/flush))
+                           (when (and (every? pos? (:pane-size measured)) (compare-and-set! fit? true :waiting))
+                             ;; The pane's browser dimensions precede its responsive React layout.
+                             (fit-on-mount! session element pane fit? measured))))]
           (swap! app-state dissoc :canvas-layout)
           (measure!)
           (when (exists? js/ResizeObserver)
