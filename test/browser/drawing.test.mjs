@@ -24863,6 +24863,65 @@ test("render continuous solid and hashed stereobond junctions at different scale
   }
 });
 
+test("keep two-colour stereobond junctions free of pale seams", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(30);
+  }
+  await open({
+    name: "two-colour-stereobond-junctions.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/two-colour-stereobond-junctions.cdxml", import.meta.url)),
+  });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await saveChainFixture(page, tools, "two-colour-junctions", format);
+    await open(exported);
+    const grey = canvas.locator('[data-bond] polygon[fill="#1f1f1f"]');
+    assert.equal(await grey.count(), 5);
+    if (format !== "svg") continue;
+
+    const samples = await page.evaluate(async source => {
+      const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+      const size = 26;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const context = canvas.getContext("2d");
+      root.setAttribute("width", size);
+      root.setAttribute("height", size);
+      async function raster(x, y, scale, shift) {
+        const radius = (size / 2 + shift) / scale;
+        root.setAttribute("viewBox", [x - radius, y - radius, size / scale, size / scale].join(" "));
+        const image = new Image();
+        image.src = "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+        await image.decode();
+        context.fillStyle = "white";
+        context.fillRect(0, 0, size, size);
+        context.drawImage(image, 0, 0);
+        return context.getImageData(10, 10, 6, 6).data.filter((_, i) => i % 4 === 0);
+      }
+      const results = [];
+      for (const [i, x] of [40, 85, 130, 175, 220].entries()) {
+        for (const [scale, shift] of [[2, 0.2], [3, 0], [4, 0.5], [6, 0.8], [12, 0]]) {
+          const sameColour = await raster(x, 50, scale, shift);
+          const mixed = await raster(x, 100, scale, shift);
+          // Sample the interior ink, and preserve the white margins and the hash gap.
+          results.push({ i, scale, shift,
+            ink: Math.max(...mixed.filter((_, p) => sameColour[p] < 15)),
+            clear: Math.min(...mixed.filter((_, p) => sameColour[p] === 255)),
+          });
+        }
+      }
+      return results;
+    }, exported.buffer.toString());
+    assert.deepEqual(samples.filter(probe => probe.ink > 55), [], "Pale interior seam");
+    assert.deepEqual(samples.filter(probe => probe.clear < 245), [], "Ink outside the outline");
+    await screenshot(page, "two-colour-stereobond-junctions.png");
+  }
+});
+
 test("choose a clear chair projection beside artwork in a drawn reaction", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, drag, point, countBonds } = context;

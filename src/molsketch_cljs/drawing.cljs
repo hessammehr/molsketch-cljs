@@ -876,37 +876,41 @@
   ;; Stay just inside the silhouette so the underlay does not darken its edge.
   (curves/interpolate outline inner 0.04))
 
-(defn- seam-shoulders [origin corner inner {:keys [axis length width] :as profile} side through-atom?]
+(defn- seam-shoulders [origin [corner bevel] inner {:keys [axis length width] :as profile} side through-atom?]
   (let [farther (max (crossings/projection origin axis corner) (crossings/projection origin axis inner))
         reach (min (- (* 0.5 length) farther) (* 2.5 width))
         outline (second (junction-edge profile side))
         inside (if through-atom? axis (second (junction-edge profile (- side))))
         end (v/translate inner (v/scale inside reach))]
-    [(seam-edge (v/translate corner (v/scale outline reach)) end) end]))
+    (conj (if bevel [(seam-edge corner inner)] [])
+          (seam-edge (v/translate corner (v/scale outline reach)) end) end)))
 
-(defn- seam-underlay [origin spokes corners through-atom?]
+(defn- seam-underlay [origin spokes seams through-atom?]
   (let [n (count spokes)
         patches (keep-indexed
                  (fn [i left]
                    (let [right (spokes (mod (inc i) n))
                          color (:color left)
-                         a (corners i)]
-                     (when (and a (= color (:color right)) (opaque-bond-colour? color)
+                         adjacent (:color right)
+                         seam (seams i)
+                         a (or (:corner seam) (second (:left seam)))]
+                     (when (and a (opaque-bond-colour? color) (opaque-bond-colour? adjacent)
                                 (or through-atom? (zero? i)))
-                       (let [b (if through-atom? origin (corners 1))
-                             left-edge (seam-shoulders origin a b left 1 through-atom?)
-                             right-edge (seam-shoulders origin a b right -1 through-atom?)
+                       (let [b (if through-atom? origin (:corner (seams 1)))
+                             left-edge (seam-shoulders origin (:left seam) b left 1 through-atom?)
+                             right-edge (seam-shoulders origin (:right seam) b right -1 through-atom?)
                              outline (into [(seam-edge a b)] (concat left-edge [b] (rseq right-edge)))]
-                         ;; Follow both stroke outlines to the shared corner.
-                         ;; A point-only underlay leaves the end of the seam visible.
-                         [color outline]))))
+                         ;; A shared edge between distinct colours still needs an underlay
+                         ;; when another pair of strokes at this atom has merged.
+                         [[color (= color adjacent)] outline]))))
                  spokes)]
     (when (seq patches)
       (with-meta
         [:g {:data-stereo-junction true}
-         (for [[color seams] (sort-by key (group-by first patches))]
+         (for [[[color same-colour? :as key] seams] (sort-by key (group-by first patches))]
            (let [paths (map (comp outline-path positive-outline second) seams)]
-             ^{:key color} [:path {:fill color :d (str/join " " paths)}]))]
+             (with-meta [:path {:fill color :d (str/join " " paths)}]
+               {:key (str key) ::merge-fill (when same-colour? color)})))]
         {::seam-points (into [] (mapcat second) patches)}))))
 
 (defn- stereo-junction [document atom]
@@ -922,8 +926,7 @@
                n (count spokes)]
            (when (> n 1)
              (let [seams (mapv (partial junction-seam origin) spokes (concat (rest spokes) [(first spokes)]))
-                   corners (mapv :corner seams)
-                   bevel? (some nil? corners)
+                   bevel? (some (comp nil? :corner) seams)
                    through-atom? (or bevel? (> n 2) (some :narrow? spokes))
                    caps (into {} (map-indexed
                                   (fn [i {:keys [opposite]}]
@@ -932,7 +935,7 @@
                                       [opposite (into (cond-> before through-atom? (conj origin)) (rseq after))]))
                                   spokes))]
                {:caps caps
-                :underlay (seam-underlay origin spokes corners through-atom?)})))))))
+                :underlay (seam-underlay origin spokes seams through-atom?)})))))))
 
 (defn- shared-bond-cap [document id normal]
   (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
@@ -1802,7 +1805,10 @@
                       ;; A crossing on the far end of a bond needn't interrupt this join.
                       :when (and join (or (nil? seam) (and (not (preview-ends id))
                                                           (not (seam-crossed? seam (bands-by-end id))))))
-                      :let [join (if seam (update join 2 #(remove (fn [[_ {:keys [fill]}]] (contains? joined [id fill])) %)) join)]
+                      :let [join (if seam (update join 2 #(remove (fn [path]
+                                                                  (contains? joined [id (::merge-fill (meta path))]))
+                                                                %))
+                                   join)]
                       :when (or (nil? seam) (seq (nth join 2)))]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
                 (for [[id shape] (or painted-bonds bonds)
