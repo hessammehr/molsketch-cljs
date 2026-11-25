@@ -56,6 +56,8 @@ The ranked R-group fixture pairs a two-bond query with two detached alternatives
 
 The terminal functional group fixtures pair the condensed and expanded drawings from the standalone label walkthrough. They check left-facing nitro subscripts, clearance around a linear azide, and chemical identity after replacing a nitrile and expanding the three editable formats.
 
+The branched formula fixtures pair the standalone aryl-label drawing with ChemDraw 18 SVGs in both orientations. Compare the text order, 7.5 pt subscripts, and their offsets on the alkyl, acetal and phosphoryl labels. The browser walkthrough expands all three labels after SVG, CDX and CDXML reopens.
+
 The centred linker fixtures are ChemDraw 18 re-saves of a reflected counted formula and a lettered chiral linker. ChemDraw stacks or offsets the text. The expected Molsketch renders restore the authored centring, with two scripts in the formula and the original attachment order in each structure.
 
 The linked SMILES route fixture comes from a multiline paste. The two records share one ethanol and have independent reagents over their arrows. The expected render captures the gap on either side of the co-reactant separator. The walkthrough checks drag following, atom pairs and three editable file reopens.

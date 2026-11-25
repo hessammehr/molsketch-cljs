@@ -18,14 +18,14 @@
 
 (defn- append-fragment
   "Join two standard fragments along a unit vector from a named parent atom."
-  [parent atom direction child & [angle]]
+  [parent atom direction child & [angle order]]
   (let [offset (count (:nodes parent))
         root (get-in parent [:nodes atom :pos])
         angle (or angle (v/angle direction))
         place #(v/translate (v/translate root direction) (v/rotate-degrees % angle))
         nodes (into (:nodes parent)
                     (map (fn [[id node]] [(+ offset id) (m/transform-node node place)])) (:nodes child))
-        bonds (into [[atom (+ offset (:attachment child)) 1]]
+        bonds (into [[atom (+ offset (:attachment child)) (or order 1)]]
                     (map (fn [[_ bond]] (conj (mapv #(+ offset %) (m/ends bond)) (:order bond))))
                     (sort-by key (:bonds child)))
         start (count (:bonds parent))]
@@ -198,11 +198,15 @@
         (str (mirror-end tail) (get reverse-unit prefix prefix)))
       text))
 
-(defn- terminal-fragment [text]
-  (if-let [element (chain-ends text)]
-    (fragment [[element 0 0]] [])
-    (let [known (standard text)]
-      (when (and known (not (:isolated? known))) known))))
+(declare branch-formula)
+
+(defn- terminal-formula [text]
+  (let [known (if-let [element (chain-ends text)]
+                (fragment [[element 0 0]] [])
+                (standard text))]
+    (if (and known (not (:isolated? known)))
+      {:fragment known :mirrored (mirror-end text)}
+      (branch-formula text 1))))
 
 (def ^:private chain-piece
   #"^(CH2|H2C|NH|HN|O|S)|^(?:\(((?:CH2|H2C|NH|HN|O|S)+)\)|\[((?:CH2|H2C|NH|HN|O|S)+)\])([1-9][0-9]?)")
@@ -212,9 +216,9 @@
     (let [atoms (if linker? (assoc chain-atoms "H2C" :C "HN" :N) chain-atoms)
           reverse-unit (if linker? (assoc reverse-unit "H2C" "CH2" "HN" "NH") reverse-unit)]
       (loop [remaining label, elements [], mirrored ()]
-        (let [tail (when (and (not linker?) (seq elements)) (terminal-fragment remaining))]
+        (let [tail (when (and (not linker?) (seq elements)) (terminal-formula remaining))]
           (cond
-            tail {:elements elements :tail tail :mirrored (apply str (mirror-end remaining) mirrored)}
+            tail {:elements elements :tail (:fragment tail) :mirrored (apply str (:mirrored tail) mirrored)}
             (empty? remaining) (when linker? {:elements elements :mirrored (apply str mirrored)})
             :else (when-let [[token unit round square repeat-count] (re-find chain-piece remaining)]
                     (let [parts (if unit [unit] (re-seq #"CH2|H2C|NH|HN|O|S" (or round square)))
@@ -226,6 +230,86 @@
                         (recur (subs remaining (count token))
                                (into elements (comp cat (map atoms)) (repeat copies parts))
                                (conj mirrored backwards)))))))))))
+
+(defn- chain-formula [text]
+  (when-let [{:keys [elements tail mirrored]} (read-chain text)]
+    (let [length (count elements)
+          directions (take length (cycle [[0.5 (/ (js/Math.sqrt 3) 2)] [1 0]]))
+          positions (reductions v/translate [0 0] directions)
+          atoms (map #(into [%1] %2) elements positions)
+          bonds (map vector (range 1 length) (range 2 (inc length)))]
+      {:fragment (append-fragment (fragment atoms bonds) length (last directions) tail)
+       :mirrored mirrored})))
+
+(def ^:private formula-atom #"^(Si|Cl|Br|C|N|O|S|P|F|I)(H([0-4]?))?")
+
+(defn- saturated-atom [element h digit order]
+  (let [node {:elem (keyword element)}
+        hydrogens (if h (js/Number (or (not-empty digit) "1")) 0)
+        valences (m/allowed-valences node)
+        valence (+ order hydrogens)]
+    (when (some #{valence} valences)
+      (cond-> node
+        (not= valence (first (filter #(>= % order) valences))) (assoc :hydrogen-count hydrogens)))))
+
+(defn- formula-ligand [label order]
+  (or (if (= 1 order)
+        (or (terminal-formula label) (chain-formula label))
+        (branch-formula label order))
+      (when-let [[token element h digit] (re-find formula-atom label)]
+        (when (= token label)
+          (when-let [node (saturated-atom element h digit order)]
+            {:fragment (fragment [[node 0 0]] []) :mirrored (str h element)})))))
+
+(defn- parenthesis-end [text]
+  (loop [index 1 depth 1]
+    (when-let [character (get text index)]
+      (let [remaining (case character \( (inc depth) \) (dec depth) depth)]
+        (if (zero? remaining) index (recur (inc index) remaining))))))
+
+(defn- branch-ligands [text]
+  (loop [text text branches []]
+    (if (str/starts-with? text "(")
+      (when-let [end (parenthesis-end text)]
+        (let [body (subs text 1 end)
+              suffix (subs text (inc end))
+              digit (re-find #"^[1-9][0-9]?" suffix)
+              copies (if digit (js/Number digit) 1)
+              order (case (first body) \= 2 \# 3 1)
+              bond (when (not= 1 order) (first body))
+              label (if bond (subs body 1) body)]
+          (when (<= copies 4)
+            (when-let [ligand (formula-ligand label order)]
+              (recur (subs suffix (count digit))
+                     (conj branches (assoc ligand :copies copies :order order
+                                                 :mirrored-branch (str "(" (:mirrored ligand) bond ")" digit))))))))
+      (if (empty? text)
+        {:branches branches}
+        (when-let [tail (formula-ligand text 1)]
+          {:branches branches :tail (assoc tail :copies 1 :order 1)})))))
+
+(defn- append-ligand [parent [angle {:keys [fragment order]}]]
+  (let [outward (if (neg? angle)
+                  (update fragment :nodes update-vals #(m/transform-node % (fn [[x y]] [x (- y)])))
+                  fragment)]
+    (append-fragment parent 1 (v/rotate-degrees [1 0] angle) outward angle order)))
+
+(defn- branch-formula [label incoming]
+  (when (and (string? label) (<= (count label) 80))
+    (when-let [[token element h digit] (re-find formula-atom label)]
+      (let [suffix (subs label (count token))]
+        (when (str/starts-with? suffix "(")
+          (when-let [{:keys [branches tail]} (branch-ligands suffix)]
+            (let [ligands (cond-> branches tail (conj tail))
+                  children (into [] (mapcat #(repeat (:copies %) %)) ligands)
+                  total-atoms (reduce + 1 (map #(count (get-in % [:fragment :nodes])) children))
+                  order (reduce + incoming (map :order children))
+                  angles (case (count children) 1 [-60] 2 [-60 60] 3 [-60 0 60] 4 [-72 -24 24 72] nil)]
+              (when (and angles (<= total-atoms 64))
+                (when-let [node (saturated-atom element h digit order)]
+                  {:mirrored (str (:mirrored tail) (apply str (map :mirrored-branch (reverse branches))) h element)
+                   :fragment (reduce append-ligand (fragment [[node 0 0]] [])
+                                     (map vector angles children))})))))))))
 
 (defn linker-formula [label]
   (when (and (string? label) (re-find #"[\])][1-9]" label))
@@ -262,17 +346,12 @@
         (= (reverse elements) path) {:label mirrored :elements path}))))
 
 (defn known-label? [label]
-  (or (contains? standard label) (some? (read-chain label))))
+  (or (contains? standard label) (some? (branch-formula label 1)) (some? (read-chain label))))
 
 (defn group [label]
   (or (standard label)
-      (when-let [{:keys [elements tail]} (read-chain label)]
-        (let [length (count elements)
-              directions (take length (cycle [[0.5 (/ (js/Math.sqrt 3) 2)] [1 0]]))
-              positions (reductions v/translate [0 0] directions)
-              atoms (map #(into [%1] %2) elements positions)
-              bonds (map vector (range 1 length) (range 2 (inc length)))]
-          (append-fragment (fragment atoms bonds) length (last directions) tail)))))
+      (:fragment (branch-formula label 1))
+      (:fragment (chain-formula label))))
 
 (defn outward-label [label abbreviation]
   (when abbreviation
@@ -281,7 +360,7 @@
         (cond
           (and (= :Si attachment-element) (#{"TMS" "TBS" "TBDMS" "TIPS"} label)) label
           (and attachment-element (= (first (name attachment-element)) (first label))) (reversed-label label)))
-      (:mirrored (read-chain label)))))
+      (or (:mirrored (branch-formula label 1)) (:mirrored (read-chain label))))))
 
 (defn condense-label [label]
   (let [label (some-> label str/trim)]

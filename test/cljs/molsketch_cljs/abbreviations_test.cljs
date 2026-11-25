@@ -13,6 +13,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
+            [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.formula-text :as formula-text]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
@@ -243,6 +244,59 @@
     (is (= input (:label (atoms/parse-label input))))
     (is (nil? (:abbreviation (atoms/update-node {} (atoms/parse-label input)))) input)
     (is (nil? (formula-text/interpreted-label input)) input)))
+
+(deftest branched-formulas-expand-and-face-the-attachment
+  (doseq [[input forward backwards elements orders]
+          [["CH(CH₃)₂" "CH(CH3)2" "(H3C)2HC" [:C :C :C] [1 1]]
+           ["C(CH3)3" "C(CH3)3" "(H3C)3C" [:C :C :C :C] [1 1 1]]
+           ["N(Me)2" "N(Me)2" "(Me)2N" [:N :C :C] [1 1]]
+           ["CH(OMe)2" "CH(OMe)2" "(MeO)2HC" [:C :O :C :O :C] [1 1 1 1]]
+           ["CH(CH3)CH2OH" "CH(CH3)CH2OH" "HOH2C(H3C)HC" [:C :C :C :O] [1 1 1]]
+           ["CH2C(=O)OEt" "CH2C(=O)OEt" "EtO(O=)CH2C" [:C :C :O :O :C :C] [1 2 1 1 1]]
+           ["P(=O)(OEt)2" "P(=O)(OEt)2" "(EtO)2(O=)P" [:P :O :O :C :C :O :C :C] [2 1 1 1 1 1 1]]
+           ["CH(CH(CH3)2)OH" "CH(CH(CH3)2)OH" "HO((H3C)2HC)HC" [:C :C :C :C :O] [1 1 1 1]]]]
+    (let [node (atoms/update-node {:pos [50 50]} (atoms/parse-label input))
+          {:keys [nodes bonds]} (:abbreviation node)
+          graph (fn [x] (m/connect (assoc m/blank :nodes {1 {:pos [x 50]} 2 node}) 1 2))
+          visible (fn [doc] (str/join (map :text (:runs (drawing/label-layout doc 2)))))
+          native (cdxml/read (cdxml/write (graph 65)))
+          expanded (abbreviations/expand native 2)]
+      (is (= forward (:label node) (visible (graph 35))) input)
+      (is (= backwards (visible (graph 65)) (visible native)) input)
+      (is (= elements (mapv (comp :elem val) (sort-by key nodes))) input)
+      (is (= orders (mapv (comp :order val) (sort-by key bonds))) input)
+      (is (= (inc (count elements)) (count (:nodes expanded))) input)
+      (is (= (:abbreviation node) (:abbreviation (formula-text/interpreted-label input))) input)))
+  (doseq [input ["CH(CH3)3" "C(CH3)2" "CH(CH3)0" "CH(CH3)20" "CH(CH3)" "CH(CH3)("
+                 "CH(CH3]2" "P(=O)(OEt)3" "C(=OH)Me" "CH(BF4-)2"]]
+    (is (nil? (abbreviations/group input)) input)
+    (is (nil? (formula-text/interpreted-label input)) input)))
+
+(deftest native-branched-formula-renders-match-both-directions
+  (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/branched-formulas.cdxml" "utf8"))
+        reflected (arrange/reflect source (m/all-items source) :x)
+        tags (fn [node tag]
+               (let [matches (.getElementsByTagName node tag)]
+                 (map #(.item matches %) (range (.-length matches)))))
+        run (fn [glyph]
+              [(.-textContent glyph) (js/Number (.getAttribute glyph "font-size"))
+               (js/Number (.getAttribute glyph "y"))])
+        native-run (fn [glyph]
+                     (let [[a _ _ _ _ y] (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute glyph "transform"))
+                           [_ size] (re-find #"([\d.]+)px" (.getAttribute glyph "style"))]
+                       [(str/trim (.-textContent glyph)) (* (js/Number a) (js/Number size)) (js/Number y)]))]
+    (doseq [[document name] [[source "branched-formulas"] [reflected "branched-formulas-reflected"]]]
+      (let [art (tags (xml/parse (svg/write document)) "text")
+            reference (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+            native (->> (tags reference "text") (map native-run)
+                        ;; The three labels are 82 pt apart, with a 2.3 pt script offset.
+                        (partition-by #(js/Math.floor (/ (nth % 2) 40))))]
+        (is (= 3 (count art) (count native)))
+        (doseq [[label expected] (map vector art native)
+                :let [actual (mapv run (tags label "tspan"))
+                      offsets (fn [runs] (map #(- (nth % 2) (nth (first runs) 2)) runs))]]
+          (is (= (mapv #(subvec % 0 2) expected) (mapv #(subvec % 0 2) actual)))
+          (is (every? #(< (abs %) 0.001) (map - (offsets expected) (offsets actual)))))))))
 
 (deftest native-expansion-keeps-the-authored-protecting-groups-in-place
   (let [read-fixture #(cdxml/read (fs/readFileSync (str "test/fixtures/" %) "utf8"))

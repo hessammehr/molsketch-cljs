@@ -119,6 +119,12 @@
   {:role "menu" :aria-label label :style style
    :on-key-down #(key-down! session %)
    :on-key-up #(allow-overlap! app-state %)
+   :on-mouse-down (fn [event]
+                    (when (= 0 (.-button event))
+                      (when-let [button (.closest (.-target event) "button")]
+                        ;; WebKit can blur the menu at mouse-down without focusing the button.
+                        (.preventDefault event)
+                        (.focus button #js {:preventScroll true}))))
    :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                             (.contains (.-currentTarget %) (.-relatedTarget %)))
                (swap! app-state dissoc :item-menu))})

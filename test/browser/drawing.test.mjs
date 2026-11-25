@@ -227,6 +227,14 @@ function svgScreenBox(locator) {
   });
 }
 
+function svgGlyphPoint(locator, last = false) {
+  return locator.evaluate((text, last) => {
+    const { x, y, width, height } = text.getExtentOfChar(last ? text.getNumberOfChars() - 1 : 0);
+    const point = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM());
+    return [point.x, point.y];
+  }, last);
+}
+
 async function paintedRingBoxes(canvas, ranges, screen = false) {
   return canvas.locator("[data-bond]").evaluateAll((bonds, { ranges, screen }) => ranges.map(([start, end]) => {
     const group = bonds.slice(start, end);
@@ -28039,7 +28047,7 @@ test("type and expand condensed chains on either side of hand-drawn rings", asyn
     await label(site.display).waitFor();
     await input.press("Enter");
     await input.waitFor({ state: "detached" });
-    await label(site.display).click({ button: "right" });
+    await page.mouse.click(...await svgGlyphPoint(label(site.display), !site.right), { button: "right" });
     await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
     await page.keyboard.press("Escape");
   }
@@ -28084,17 +28092,114 @@ test("type and expand condensed chains on either side of hand-drawn rings", asyn
   }
 });
 
+test("type and expand branched formulas from either side of a bond", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "branched-formulas") => saveChainFixture(page, tools, name, format);
+  const identity = () => save("smiles").then(file => file.buffer.toString().trim());
+  const label = text => canvas.getByText(text, { exact: true });
+  const bonds = canvas.locator("[data-bond]");
+  const end = (index, n) => bonds.nth(index).locator("line").first().evaluate((line, n) => {
+    const p = new DOMPoint(line[`x${n}`].baseVal.value, line[`y${n}`].baseVal.value)
+      .matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }, n);
+  const groups = [
+    { center: [250, 205], right: true, input: "CH(CH₃)₂", visible: "CH(CH3)2", scripts: ["3", "2"] },
+    { center: [825, 410], right: false, input: "CH(OMe)₂", visible: "(MeO)2HC", scripts: ["2"] },
+    { center: [350, 615], right: true, input: "P(=O)(OEt)₂", visible: "P(=O)(OEt)2", scripts: ["2"] },
+  ];
+  for (const [i, group] of groups.entries()) {
+    const base = 7 * i;
+    await tool("Benzene");
+    await click(...group.center);
+    await countBonds(base + 6);
+    const vertices = (await Promise.all(Array.from({ length: 6 }, (_, j) => end(base + j, 1))))
+      .sort(([x], [y]) => x - y);
+    await tool("Bond");
+    await page.mouse.click(...(group.right ? vertices.at(-1) : vertices[0]));
+    await countBonds(base + 7);
+    const tip = await end(base + 6, 2);
+    if (i === 0) {
+      const original = await lineGeometry(canvas);
+      await page.mouse.move(...tip);
+      await canvas.press("t");
+      await input.fill(group.input);
+      await label(group.visible).waitFor();
+      await input.press("Escape");
+      await input.waitFor({ state: "detached" });
+      await label(group.visible).waitFor({ state: "detached" });
+      assert.deepEqual(await lineGeometry(canvas), original);
+    }
+    await page.mouse.move(...tip);
+    await canvas.press("t");
+    await input.fill(group.input);
+    await label(group.visible).waitFor();
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+    await page.mouse.click(...await svgGlyphPoint(label(group.visible), !group.right), { button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+  }
+  await tool("Select");
+  await click(1180, 690);
+  const expected = "CC(C)c1ccccc1.CCOP(=O)(OCC)c1ccccc1.COC(OC)c1ccccc1";
+  assert.equal(await identity(), expected);
+  const checkLabels = async () => {
+    for (const [i, group] of groups.entries()) {
+      const scripts = await label(group.visible).locator("tspan").evaluateAll(runs => runs
+        .filter(run => /^\d+$/.test(run.textContent) && Number(run.getAttribute("font-size")) < 10)
+        .map(run => run.textContent));
+      assert.deepEqual(scripts, group.scripts);
+      const [a, b] = await Promise.all([end(7 * i + 6, 1), end(7 * i + 6, 2)]);
+      assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) > 5, "the attachment remains visible");
+    }
+  };
+  await checkLabels();
+  await screenshot(page, "branched-formulas.png");
+  const payloads = [];
+  for (const format of ["svg", "cdx", "cdxml"]) payloads.push(await save(format));
+  for (const payload of payloads) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    await checkLabels();
+    assert.equal(await identity(), expected);
+    await canvas.press("ControlOrMeta+a");
+    await canvas.press("e");
+    await countBonds(34);
+    assert.equal(await identity(), expected);
+    if (payload.name.endsWith(".cdxml")) {
+      await canvas.press("Escape");
+      await screenshot(page, "branched-formulas-expanded.png");
+      await save("cdxml", "branched-formulas-expanded");
+    }
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(21);
+    await checkLabels();
+  }
+});
+
 test("type and expand an asymmetric counted linker between two existing bonds", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const middle = [486, 360];
   const ends = [[337, 328], [640, 328]];
+  const tip = [674, 310];
   await tool("Bond");
   await page.keyboard.down("Alt");
   await drag(ends[0], middle);
   await drag(middle, ends[1]);
-  await drag(ends[1], [674, 310]);
+  await drag(ends[1], tip);
   await page.keyboard.up("Alt");
   await countBonds(3);
+  await page.waitForFunction(([x, y]) => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[2];
+    const p = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+    return Math.hypot(p.x - x, p.y - y) < 0.5;
+  }, await point(tip));
   const original = await lineGeometry(canvas);
   const file = tools.getByLabel("File", { exact: true });
   const label = canvas.locator("text").filter({ hasText: /^O\[CH2\]2NH$/ });
@@ -28147,8 +28252,10 @@ test("type and expand an asymmetric counted linker between two existing bonds", 
     await countBonds(3);
     await checkLabel();
     assert.equal(await identity(), expected);
-    await label.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await page.mouse.click(...await svgGlyphPoint(label), { button: "right" });
+    const options = page.getByRole("menu", { name: "Atom options", exact: true });
+    await options.getByRole("menuitem", { name: "Edit counted linker…", exact: true }).focus();
+    await options.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
     await countBonds(6);
     await click(915, 520);
     assert.equal(await identity(), expected);
