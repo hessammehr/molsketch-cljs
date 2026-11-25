@@ -9935,6 +9935,10 @@ test("keep caption controls steady while typing and clear the whole field withou
   await caption.press("Shift+Enter");
   await caption.press("O");
   assert.equal(await value(), "AgWfy\n\nO", "intentional blank lines remain in the draft");
+  await caption.press("Backspace");
+  await page.waitForFunction(() =>
+    document.querySelector(".caption-input")?.textContent.replaceAll("\u200b", "") === "AgWfy\n\n");
+  await caption.press("O");
   await caption.press("ControlOrMeta+a");
   await caption.press("Backspace");
   await page.waitForFunction(height => {

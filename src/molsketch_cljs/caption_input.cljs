@@ -10,11 +10,12 @@
 
 (defn- without-empty-line [text] (str/replace text empty-line ""))
 
-(defn- field-text [input]
-  (let [value (.-innerText input)]
-    ;; Deleting the caption can leave a browser-inserted <br> for its caret.
-    (if (and (= value "\n") (empty? (.-textContent input))) ""
-      (without-empty-line value))))
+(defn- field-text [input & [deleting?]]
+  (let [value (.-innerText input)
+        literal (.-textContent input)]
+    ;; The browser may add a caret-only break after deleting a line's last glyph.
+    (without-empty-line (if (and (or deleting? (empty? literal)) (= value (str literal "\n")))
+                          literal value))))
 
 (defn- offset [input node index]
   (let [range (.createRange (.-ownerDocument input))]
@@ -137,13 +138,15 @@
         composing (react/useRef false)
         dragged (react/useRef nil)
         ref! (react/useCallback #(reset! element %) #js [element])
-        read-input! (fn [input]
-                      (let [previous (.-current before)
+        read-input! (fn [^js event]
+                      (let [input (.-currentTarget event)
+                            deleting? (some-> (.. event -nativeEvent -inputType) (.startsWith "delete"))
+                            previous (.-current before)
                             next (selection input)]
                         (set! (.-current before) nil)
                         (set! (.-current painted) nil)
                         (set! (.-current pending) next)
-                        (on-change (field-text input) {:before previous :after next})))
+                        (on-change (field-text input deleting?) {:before previous :after next})))
         copy! (fn [event cut?]
                 (let [input (.-currentTarget event)]
                   (when-let [range (selection input)]
@@ -186,7 +189,8 @@
          (let [signature [runs style zoom protect-temperatures?]
                restore (when-not (identical? restore-range (.-current restored)) (:range restore-range))]
            (when (and (not (.-current composing)) (or restore (not= signature (.-current painted))))
-             (let [range (or restore (.-current pending) (selection input))]
+             ;; Selection can change after input and before Reagent paints the runs.
+             (let [range (or restore (selection input) (.-current pending))]
                (set! (.-current pending) nil)
                (set! (.-current restored) restore-range)
                (set! (.-current painted) signature)
@@ -203,8 +207,8 @@
                                 ;; The IME updates its own range as it replaces provisional text.
                                 (set! (.-current before) (selection (.-currentTarget event)))
                                 (set! (.-current composing) true))
-          :onCompositionEnd #(do (set! (.-current composing) false) (read-input! (.-currentTarget %)))
-          :onInput #(when-not (.-current composing) (read-input! (.-currentTarget %)))
+          :onCompositionEnd #(do (set! (.-current composing) false) (read-input! %))
+          :onInput #(when-not (.-current composing) (read-input! %))
           :onDragStart (fn [event]
                          (let [input (.-currentTarget event)
                                data (.-dataTransfer event)]
