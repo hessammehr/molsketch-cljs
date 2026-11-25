@@ -1796,7 +1796,7 @@
         contacts ((arrow-molecule-contacts document boxes arrow) arrow)]
     (some (complement existing) contacts)))
 
-(defn- inset-curve [document arrow balances fit]
+(defn- inset-arrow [document arrow balances fit]
   (let [{:keys [from to]} arrow
         chord (v/displacement from to)
         length (v/len chord)
@@ -1824,7 +1824,7 @@
                   (recur low middle closer)
                   (recur middle high fitted))))))))))
 
-(defn- refit-stationary-curve [before document previous-boxes boxes {:keys [arrow source product] :as plan} clearance]
+(defn- refit-stationary-arrow [before document previous-boxes boxes {:keys [arrow source product] :as plan} clearance]
   (let [existing ((arrow-molecule-contacts before previous-boxes arrow) arrow)
         contacts (arrow-molecule-contacts document boxes arrow)
         new-contacts #(set/difference (contacts %) existing)
@@ -1837,9 +1837,18 @@
                        (and (blocking source) (blocking product)) [[0.5 0.5] [1 0] [0 1]]
                        (blocking source) [[1 0]]
                        (blocking product) [[0 1]])
-            fitted (or (inset-curve document arrow balances fit)
+            fitted (or (inset-arrow document arrow balances fit)
                        (resized-arrow before document boxes plan clearance))]
         (if (:arrow fitted) fitted original)))))
+
+(defn- reconnected-atoms [before after]
+  (when-not (identical? before after)
+    (into #{}
+          (mapcat (fn [id]
+                    (let [old (:nodes (before id))
+                          new (:nodes (after id))]
+                      (when (not= old new) (concat old new)))))
+          (into (set (keys before)) (keys after)))))
 
 (defn reflow-edited-participants [before document & [transferred-atoms]]
   (if (and (seq (:schemes before))
@@ -1850,6 +1859,10 @@
           restyled? (not= (:style before) (:style document))
           stationary? #(= (get-in before [:nodes % :pos]) (get-in document [:nodes % :pos]))
           same-bonds? (identical? (:bonds before) (:bonds document))
+          bond-only? (and (not same-bonds?) (not restyled?) (identical? (:nodes before) (:nodes document)))
+          reconnected (delay (reconnected-atoms (:bonds before) (:bonds document)))
+          stationary-geometry? #(and (every? stationary? %)
+                                     (not-any? (fn [atom] (contains? @reconnected atom)) %))
           membership (delay (into {} (for [molecule (keys @boxes) atom molecule] [atom molecule])))
           pieces (fn [atoms] (into #{} (keep @membership) atoms))
           old-pieces (if (seq transferred-atoms)
@@ -1867,8 +1880,9 @@
                         :let [old-lanes (lane-molecules old arrow)
                               old-molecules (mapcat identity old-lanes)
                               old-atoms (mapcat identity old-molecules)
-                              stationary-ink? (and same-bonds? (or restyled? (some @edited old-atoms))
-                                                   (every? stationary? old-atoms))
+                              ;; Bond order, placement and width change ink without moving a participant.
+                              stationary-ink? (and (or same-bonds? bond-only?) (or restyled? (some @edited old-atoms))
+                                                   (stationary-geometry? old-atoms))
                               separator-ink? (and stationary-ink? (seq (:pluses old)))
                               lanes (mapv (partial components-in pieces) (lane-molecules step arrow))
                               current (fn [atoms point] (nearest-molecule @boxes (old-pieces atoms) point))
@@ -1881,10 +1895,13 @@
                               a (@boxes source)
                               b (@boxes product)
                               old-boxes [(@previous-boxes old-source) (@previous-boxes old-product)]
-                              ink-only? (and (or (and a b) (curved-path? arrow)) same-bonds?
+                              same-boxes? (= [a b] old-boxes)
+                              stroke-only? (and bond-only? same-boxes?)
+                              ink-only? (and (or (and a b) (curved-path? arrow))
+                                             (or same-bonds? stroke-only?)
                                              (= [source product] [old-source old-product])
-                                             (every? stationary? (concat source product)))
-                              resizing? (or (not= [a b] old-boxes)
+                                             (stationary-geometry? (concat source product)))
+                              resizing? (or (not same-boxes?)
                                             (and ink-only?
                                                  (or restyled? (some @edited (concat source product)))))]
                         :when (and (or a b) (not= source product)
@@ -1899,14 +1916,15 @@
                         :let [rows (existing-condition-rows document (condition-rows before #{id} #{}))]]
                     {:id id :step old :arrow arrow :current current :rows rows
                      :source source :product product :old-source old-source :old-product old-product
-                     :old-boxes old-boxes :resizing? resizing? :ink-only? ink-only? :separator-ink? separator-ink?
+                     :old-boxes old-boxes :resizing? resizing? :ink-only? ink-only?
+                     :stroke-only? stroke-only? :separator-ink? separator-ink?
                      :carried (condition-object-ids rows) :captions (carried-captions before document rows)})
           fits (when (seq plans)
                  (following-arrow-fits before document plans
-                   (fn [{:keys [source product resizing? ink-only? separator-ink? arrow] :as plan} clearance]
+                   (fn [{:keys [source product resizing? ink-only? stroke-only? separator-ink? arrow] :as plan} clearance]
                      (let [fit (cond
-                                 (and resizing? ink-only? (curved-path? arrow))
-                                 (refit-stationary-curve before document @previous-boxes @boxes plan clearance)
+                                 (and resizing? ink-only? (or stroke-only? (curved-path? arrow)))
+                                 (refit-stationary-arrow before document @previous-boxes @boxes plan clearance)
                                  resizing? (resized-arrow before document @boxes plan clearance)
                                  (or (not (arrow-obstructed? document @boxes source product arrow))
                                      (and separator-ink?

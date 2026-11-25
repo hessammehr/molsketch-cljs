@@ -2761,16 +2761,15 @@
 
 (defn bond-editor [{:keys [app-state] :as session}
                    {:keys [id ids base preview double-ids initial-side shown-side fields panel error focus-drawer?] :as edit}]
-  (let [{:keys [order query-order]} fields
+  (let [document (or preview base)
+        {:keys [order query-order]} fields
         display (drawing/stroke-display fields 0)
         {:keys [shown-order bold-enabled? bold-state outline-enabled? outline-state]}
-        (if ids (editor/selected-bond-format (or preview base) ids)
+        (if ids (editor/selected-bond-format document ids)
           {:shown-order (or query-order order) :bold-enabled? (editor/bold-stroke? fields) :bold-state (= display :bold)})
         side? (if ids (seq double-ids) (m/positionable-double? fields))
-        angle (if (and id side?)
-                (let [document (or preview base)]
-                  (item-menu/bond-screen-angle document (get-in document [:bonds id])))
-                0)
+        bond (when (and id side?) (get-in document [:bonds id]))
+        angle (if bond (item-menu/bond-screen-angle document bond) 0)
         outline-control? (and ids (or outline-enabled?
                                       (and preview (:outline-enabled? (editor/selected-bond-format base ids)))))
         button-count (if (or id outline-control?) 9 8)
@@ -2787,6 +2786,7 @@
                         (change! :order order)
                         (when (and (= panel :positions) (not= 2 order)) (toggle! :positions)))
         side (if ids shown-side (:double-side fields))
+        shown-side (when side? (if bond (drawing/double-side document bond) side))
         style (bond-toolbar-style @app-state edit button-count)]
     [:form.inline-text-editor.bond-editor
      {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
@@ -2821,13 +2821,15 @@
                    :data-format-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
           (if (#{:solid :bold} display) (tool-icons/icon :wedge)
             (bond-preview-icon {:order order :display display}))])
-       [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
+       [:button {:type "button" :aria-label "Second stroke position"
+                 :title (str "Second stroke position" (when (and side? (nil? side)) " (automatic)") " · L / C / R")
+                 :aria-keyshortcuts "L C R"
                  :data-format-drawer "positions" :aria-expanded (and (boolean side?) (= panel :positions))
                  :disabled (not side?) :on-click #(toggle! :positions)}
-        (case (when side? side)
+        (case shown-side
           nil (tool-icons/icon :double)
           :mixed (tool-icons/icon :parallel)
-          (item-menu/second-stroke-icon angle side))]
+          (item-menu/second-stroke-icon angle shown-side))]
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]

@@ -492,6 +492,29 @@
     (is (= (:to arrow) (:to fitted)))
     (is (not (:blocked? result)))))
 
+(deftest an-outward-double-stroke-refits-only-the-touched-curve
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-bond-ink-before.cdxml" "utf8"))
+        edited (m/edit-bond document 27 {:double-side -1})
+        curve #(get-in % [:objects 41])
+        contacts? (fn [drawing arrow]
+                    (some (fn [region]
+                            (some #(drawing/ink-contact? region %) (drawing/bond-paint-regions drawing 27)))
+                          (drawing/arrow-paint-regions drawing arrow)))
+        {:keys [blocked?] placed :document} (geometry/reflow-edited-participants document edited)
+        remote (m/edit-bond document 30 {:display :bold})]
+    (is (= (geometry/participant-boxes document) (geometry/participant-boxes edited)))
+    (is (not (contacts? document (curve document))))
+    (is (contacts? edited (curve document)))
+    (is (not blocked?))
+    (is (not (contacts? placed (curve placed))))
+    (is (< (get-in (curve document) [:from 0]) (get-in (curve placed) [:from 0])))
+    (is (= (:to (curve document)) (:to (curve placed))))
+    (is (= (get-in (curve document) [:arc :angle]) (get-in (curve placed) [:arc :angle])))
+    (is (= (get-in document [:objects 40]) (get-in placed [:objects 40])))
+    (is (= (:nodes document) (:nodes placed)))
+    (is (= (:schemes document) (:schemes placed)))
+    (is (= (:objects document) (:objects (geometry/follow-edited-participants document remote))))))
+
 (deftest a-one-ended-curve-keeps-its-loose-tip-when-a-label-grows-away-from-it
   (let [arrow (arrows/set-handle {:kind :arrow :from [59 80] :to [106 80]} :bend [82.5 99])
         drawing (-> m/blank

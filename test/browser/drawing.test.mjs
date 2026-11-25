@@ -7889,6 +7889,18 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
   assert.equal(await focused(placement), true);
   const left = positions.getByRole("button", { name: "Left of bond", exact: true });
   const centre = positions.getByRole("button", { name: "Centred on bond", exact: true });
+  const automatic = await placement.locator(".second-stroke-icon").innerHTML();
+  const automaticGeometry = await edge.locator("line").evaluateAll(([first, second]) => {
+    const dx = first.x2.baseVal.value - first.x1.baseVal.value;
+    const dy = first.y2.baseVal.value - first.y1.baseVal.value;
+    return dx * (second.y1.baseVal.value - first.y1.baseVal.value)
+      - dy * (second.x1.baseVal.value - first.x1.baseVal.value);
+  });
+  const automaticSide = automaticGeometry > 0 ? "Right of bond" : "Left of bond";
+  assert.equal(automatic, await positions.getByRole("button", { name: automaticSide, exact: true })
+    .locator(".second-stroke-icon").innerHTML(), "the icon shows the side used by automatic placement");
+  assert.match(await placement.getAttribute("title"), /\(automatic\)/);
+  await screenshot(page, "floating-automatic-bond-placement.png");
   await left.click();
   await left.and(positions.locator('[aria-pressed="true"]')).waitFor();
   await checkAnchor();
@@ -50578,6 +50590,100 @@ test("keep linked shafts in place when an off-axis atom label grows", async t =>
   await canvas.getByText("THF", { exact: true }).waitFor();
   await shafts.nth(1).waitFor({ state: "attached" });
   await screenshot(page, "off-axis-label-reopened.png");
+});
+
+test("refit a curved reaction arrow when a double stroke moves into it", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 760, height: 520 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = {
+    name: "curved-bond-ink-before.cdxml",
+    mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/curved-bond-ink-before.cdxml", import.meta.url)),
+  };
+  const open = async saved => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+  };
+  const save = (format, name = "curved-bond-ink") => saveChainFixture(page, tools, name, format);
+  await open(source);
+  const control = await save("cdx");
+  const edge = canvas.locator('[data-bond="27"]');
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const paths = () => shafts.evaluateAll(lines => lines.map(line => line.getAttribute("d")));
+  const baseline = await paths();
+  assert.equal(baseline.length, 2);
+  const inner = await edge.locator("line").nth(1).getAttribute("x1");
+  const condition = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const initialCaption = await condition.getAttribute("x");
+  const point = () => edge.locator("line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const outer = async () => {
+    await page.waitForFunction(before =>
+      document.querySelectorAll('[data-bond="27"] line')[1]?.getAttribute("x1") > Number(before), inner);
+  };
+  await page.mouse.move(...await point());
+  await canvas.press("Enter");
+  await edit.getByRole("button", { name: "Second stroke position", exact: true }).click();
+  await edit.getByRole("button", { name: "Left of bond", exact: true }).click();
+  await outer();
+  const preview = await paths();
+  assert.equal(preview[0], baseline[0], "the other step remains stationary");
+  assert.notEqual(preview[1], baseline[1], "the painted second stroke would touch the starting curve");
+  const previewCaption = await condition.getAttribute("x");
+  assert.notEqual(previewCaption, initialCaption);
+  await screenshot(page, "curved-bond-ink-preview.png");
+  await page.keyboard.press("Escape");
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), baseline);
+  assert.equal(await condition.getAttribute("x"), initialCaption);
+  assert.deepEqual((await save("cdx")).buffer, control.buffer);
+
+  await page.mouse.move(...await point());
+  await canvas.press("l");
+  await outer();
+  assert.deepEqual(await paths(), preview);
+  assert.equal(await condition.getAttribute("x"), previewCaption);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), baseline);
+  assert.deepEqual((await save("cdx")).buffer, control.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await outer();
+  assert.deepEqual(await paths(), preview);
+
+  function layout(buffer) {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const curve = Array.from(xml.getElementsByTagName("arrow")).find(arrow => arrow.hasAttribute("AngularSize"));
+    return {
+      tail: curve.getAttribute("Tail3D"), head: curve.getAttribute("Head3D"), angle: curve.getAttribute("AngularSize"),
+      atoms: Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p")),
+      conditions: Array.from(xml.getElementsByTagName("step"), step => step.getAttribute("ReactionStepObjectsAboveArrow")),
+    };
+  }
+  const signature = layout((await save("cdxml")).buffer);
+  const original = layout(source.buffer);
+  assert.equal(signature.head, original.head);
+  near(Number(signature.angle), Number(original.angle), 0.002);
+  assert.ok(Number(signature.tail.split(" ")[0]) > Number(original.tail.split(" ")[0]) + 0.5);
+  assert.deepEqual(signature.atoms, original.atoms);
+  assert.deepEqual(signature.conditions, original.conditions);
+  const identity = (await save("smiles")).buffer;
+  assert.equal(identity.toString().trim(), "C1CCCCC1>>C1=CCCCC1\nC1=CCCCC1>>c1ccccc1");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    await condition.waitFor();
+    const reopened = layout((await save("cdxml", "after-curved-bond-ink-" + format)).buffer);
+    assert.deepEqual(reopened.atoms, signature.atoms);
+    assert.deepEqual(reopened.conditions, signature.conditions);
+    near(Number(reopened.tail.split(" ")[0]), Number(signature.tail.split(" ")[0]), 0.006);
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
 });
 
 test("edit labels beside both sides of a curved linked reaction arrow", async t => {
