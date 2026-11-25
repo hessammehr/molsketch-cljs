@@ -2589,29 +2589,27 @@
                         :bonds {3 (assoc properties :nodes #{1 2} :ends [1 2] :style {:color "currentColor"})})]
     [:svg.brush-preview {:viewBox "0 0 22 12" :aria-hidden true} (drawing/bond document 3)]))
 
-(defn- bond-toolbar-style [{:keys [size view] :as state} {:keys [id ids anchor base preview panel error]} button-count]
-  (let [settings? (= panel :settings)
-        document (if settings? (or preview base) base)
-        bond (or id anchor)
+(defn- bond-toolbar-style [{:keys [size view] :as state} {:keys [id ids anchor base]} button-count]
+  (let [bond (or id anchor)
         targets (map #(vector :bonds %) (if bond [bond] ids))
         shallow? (< (second size) 200)
         ;; Match the caption buttons: 27 px, with a 2 px gap and 8 px of outer padding and border.
         button-pitch 29
-        toolbar-width (if settings? 318 (+ 6 (* button-pitch button-count)))
+        toolbar-width (+ 6 (* button-pitch button-count))
         available-width (min toolbar-width (- (first size) 12))
         buttons-per-row (max 1 (quot (- available-width 6) button-pitch))
         toolbar-height (+ 8 (* button-pitch (js/Math.ceil (/ button-count buttons-per-row))))
-        ;; Reserve space on the same side before opening either icon drawer.
-        panel-height (+ toolbar-height (if settings? (+ 250 (if error 52 0)) 78))
-        minimum-height (cond shallow? (+ toolbar-height 22) settings? 126 :else (+ toolbar-height 38))
+        ;; Let any drawer use the clear space behind the same action row.
+        panel-height (+ toolbar-height 78)
+        minimum-height (+ toolbar-height (if shallow? 22 38))
         options (when shallow?
-                  {:avoid (when bond (some->> (drawing/bond document bond) drawing/bond-ink-box
+                  {:avoid (when bond (some->> (drawing/bond base bond) drawing/bond-ink-box
                                               (screen-ink-box view)))
-                   :ink (delay (formatting-ink document))})
-        layout (artwork-formatting-style state document targets toolbar-width panel-height minimum-height options)]
+                   :ink (delay (formatting-ink base))})
+        layout (artwork-formatting-style state base targets toolbar-width panel-height minimum-height options)]
     (if (:max-width layout)
       layout
-      (artwork-formatting-style state document targets toolbar-width panel-height toolbar-height options))))
+      (artwork-formatting-style state base targets toolbar-width panel-height toolbar-height options))))
 
 (defn- toggle-format-drawer! [app-state edit-key drawer & [focus?]]
   (swap! app-state update edit-key
@@ -2734,8 +2732,9 @@
                 (let [document (or preview base)]
                   (item-menu/bond-screen-angle document (get-in document [:bonds id])))
                 0)
-        stroke-control? (or (not ids) outline-enabled?)
-        button-count (+ 7 (if stroke-control? 1 0) (if side? 1 0))
+        outline-control? (and ids (or outline-enabled?
+                                      (and preview (:outline-enabled? (editor/selected-bond-format base ids)))))
+        button-count (if (or id outline-control?) 9 8)
         displays (cond query-order (filter (comp m/query-bond-displays first) bond-display-options)
                        (= 1 order) bond-display-options
                        :else
@@ -2755,7 +2754,8 @@
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
       :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
-      {:style style :data-drawer-above (when (and (not= panel :settings) (number? (:bottom style))) true)
+      {:style style :data-drawer-above (when (number? (:bottom style)) true)
+       :data-settings-open (when (= panel :settings) true)
        :on-click #(focus-inline-button! app-state :bond-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]
@@ -2772,22 +2772,23 @@
                               (change! :display (if (= display :bold) :solid :bold)))}
         (bond-preview-icon {:order 1 :display :bold})]
        (if ids
-         (when outline-enabled?
+         (when outline-control?
            [:button {:type "button" :aria-label "Hollow wedges"
                      :title (if (true? outline-state) "Fill the selected wedges" "Outline the selected filled wedges")
-                     :aria-pressed outline-state :on-click #(change! :wedge-outline? (not (true? outline-state)))}
+                     :aria-pressed outline-state :disabled (not outline-enabled?)
+                     :on-click #(change! :wedge-outline? (not (true? outline-state)))}
             (bond-preview-icon {:order 1 :display :hollow})])
          [:button {:type "button" :aria-label "Stroke styles" :title "Stroke styles"
                    :data-format-drawer "strokes" :aria-expanded (= panel :strokes) :on-click #(toggle! :strokes)}
           (if (#{:solid :bold} display) (tool-icons/icon :wedge)
             (bond-preview-icon {:order order :display display}))])
-       (when side?
-         [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
-                   :data-format-drawer "positions" :aria-expanded (= panel :positions) :on-click #(toggle! :positions)}
-          (case side
-            nil (tool-icons/icon :double)
-            :mixed (tool-icons/icon :parallel)
-            (item-menu/second-stroke-icon angle side))])
+       [:button {:type "button" :aria-label "Second stroke position" :title "Second stroke position · L / C / R"
+                 :data-format-drawer "positions" :aria-expanded (and (boolean side?) (= panel :positions))
+                 :disabled (not side?) :on-click #(toggle! :positions)}
+        (case (when side? side)
+          nil (tool-icons/icon :double)
+          :mixed (tool-icons/icon :parallel)
+          (item-menu/second-stroke-icon angle side))]
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]
@@ -2805,9 +2806,11 @@
             (bond-preview-icon {:order order :display value})])])
       (when (and side? (= panel :positions))
         [bond-editor-positions angle side initial-side change! focus-drawer?])
-      (when (= panel :settings)
-        (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays]))
-      (when error [:p.atom-error {:role "alert"} error])]]))
+      (if (= panel :settings)
+        [:div.bond-settings-drawer
+         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays])
+         (when error [:p.atom-error {:role "alert"} error])]
+        (when error [:p.atom-error {:role "alert"} error]))]]))
 
 (defn finish-arrow! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-arrow) (swap! app-state dissoc :arrow-edit))

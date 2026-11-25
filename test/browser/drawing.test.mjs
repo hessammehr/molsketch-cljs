@@ -7628,14 +7628,15 @@ test("edit a bond from a floating icon toolbar in a narrow editor", async t => {
 
   await edit();
   await page.keyboard.press("2");
+  await placement.and(bar.locator(":enabled")).waitFor();
   await placement.focus();
   await page.keyboard.press("ArrowDown");
   await positions.waitFor();
   await page.keyboard.press("1");
-  await placement.waitFor({ state: "detached" });
+  await placement.and(bar.locator(":disabled")).waitFor();
   assert.equal(await focused(single), true);
   await page.keyboard.press("2");
-  await placement.waitFor();
+  await placement.and(bar.locator(":enabled")).waitFor();
   assert.equal(await focused(double), true);
   assert.equal(await positions.count(), 0, "changing order closes a drawer that no longer applies");
   await placement.click();
@@ -7783,6 +7784,53 @@ test("keep the floating bond toolbar usable in a 280 by 184 pane", async t => {
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.notEqual(await line.getAttribute("stroke-width"), "1.4");
   await waitForPosition();
+});
+
+test("keep bond icons in place when changing bond order and opening settings", async t => {
+  const { page, canvas, tool, drag, point, countBonds } = await drawing(t, { viewport: { width: 640, height: 440 } });
+  const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
+  const settings = bar.getByRole("button", { name: "Bond settings", exact: true });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const placement = bar.getByRole("button", { name: "Second stroke position", exact: true });
+
+  await tool("Bond");
+  await drag([300, 230], [336, 230]);
+  await countBonds(1);
+  await tool("Select");
+  await page.mouse.move(...await point([318, 230]));
+  await canvas.press("Enter");
+  await bar.waitFor();
+  const original = await lineGeometry(canvas);
+  const positions = await Promise.all([bar.boundingBox(), settings.boundingBox(), apply.boundingBox()]);
+  async function checkAnchor() {
+    for (const [index, control] of [bar, settings, apply].entries()) {
+      const current = await control.boundingBox();
+      near(current.x, positions[index].x, 0.5);
+      near(current.y, positions[index].y, 0.5);
+    }
+  }
+
+  await bar.getByRole("button", { name: "Double bond", exact: true }).click();
+  await canvas.locator("[data-bond] line").nth(1).waitFor({ state: "attached" });
+  await checkAnchor();
+  await placement.click();
+  await dialog.getByRole("group", { name: "Second stroke position", exact: true }).waitFor();
+  await checkAnchor();
+  await settings.click();
+  await dialog.getByRole("combobox", { name: "Order", exact: true }).waitFor();
+  await checkAnchor();
+  await dialog.getByText("Dimensions", { exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Line width (pt)", exact: true }).fill("1.4");
+  await canvas.locator('[data-bond] line[stroke-width="1.4"]').first().waitFor({ state: "attached" });
+  await checkAnchor();
+  await screenshot(page, "floating-bond-toolbar-settings.png");
+  await settings.click();
+  await dialog.getByRole("combobox", { name: "Order", exact: true }).waitFor({ state: "detached" });
+  await checkAnchor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
 });
 
 test("keep single-bond Bold editing consistent with the stroke it can change", async t => {

@@ -264,12 +264,16 @@
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .brush-preview { width: 21px; height: 14px; }
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .second-stroke-icon { width: 24px; height: 21px; }
 :where(.molsketch-editor) :is(.bond-strokes, .format-drawer-options) { padding: 4px 0 0; margin-top: 3px; border-top: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .bond-tools[data-settings-open] { display: flex; flex-direction: column; overflow: hidden; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] { display: flex; flex-direction: column-reverse; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] > * { flex-shrink: 0; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] > .floating-formatting-toolbar { top: auto; bottom: 0; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] [data-format-drawer]::after { top: 6px; bottom: auto; transform: rotate(225deg); }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] :is(.bond-strokes, .circle-colour-drawer) { padding: 0 0 4px; margin: 0 0 3px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] .circle-colour-drawer .format-drawer-options { padding-top: 0; margin-top: 0; border-top: 0; }
+:where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-toolbar { position: static; flex: none; }
+:where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-settings-drawer { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:where(.molsketch-editor) .bond-tools[data-drawer-above] .bond-settings { margin: 0 0 3px; padding: 3px 5px 7px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) :is(.bond-settings, .arrow-settings) { margin-top: 3px; }
 :where(.molsketch-editor) :is(.bond-tools, .arrow-edit-tools) .atom-error { margin: 5px 4px; }
 :where(.molsketch-editor) .arrow-clearance { flex-wrap: nowrap; }
@@ -305,6 +309,7 @@
 :where(.molsketch-editor) .atom-typography summary { cursor: pointer; }
 :where(.molsketch-editor) .atom-typography .atom-properties { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 :where(.molsketch-editor) .atom-label-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); }
+:where(.molsketch-editor) .bond-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr)); gap: 8px; }
 :where(.molsketch-editor) .atom-label-settings .atom-hydrogens { max-width: 100%; text-align: left; white-space: normal; }
 :where(.molsketch-editor) .atom-actions { display: flex; justify-content: flex-end; gap: 6px; }
 :where(.molsketch-editor) .atom-error { color: #a53936; margin: 12px 0; line-height: 1.4; }
