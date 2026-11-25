@@ -247,7 +247,7 @@
       (throw (ex-info "SVG radial gradients with focal circles outside the outer circle" {})))
     [[from start] [to end]]))
 
-(defn- gradient-paint [{:keys [ids viewport]} id segments]
+(defn- gradient-paint [{:keys [ids viewport paint-box]} id]
   (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
         spread (:spreadMethod attrs "pad")]
     (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "linearRGB" "auto"} interpolation))
@@ -260,7 +260,7 @@
                              [(length-in (:x2 attrs "100%") w) (length-in (:y2 attrs "0%") h)]]})
           gradient-transform (transform (:gradientTransform attrs))
           context (if object-space?
-                    (let [[l t r b] (path-bounds identity-matrix segments)]
+                    (let [[l t r b] (force paint-box)]
                       (when (and l (< l r) (< t b))
                         (multiply [(- r l) 0 0 (- b t) l t] gradient-transform)))
                     gradient-transform)]
@@ -292,13 +292,13 @@
       (throw (ex-info "invalid SVG viewports" {})))
     box))
 
-(defn- pattern-paint [{:keys [ids viewport pattern-stack warn!] :as context} id segments opacity]
+(defn- pattern-paint [{:keys [ids viewport pattern-stack warn! paint-box] :as context} id opacity]
   (when (pattern-stack id) (throw (ex-info "circular SVG pattern references" {})))
   (let [{:keys [attrs items style]} (pattern-definition ids id #{})
         relative-tile? (not= "userSpaceOnUse" (:patternUnits attrs))
         box (view-box attrs)
         relative-content? (and (nil? box) (= "objectBoundingBox" (:patternContentUnits attrs)))
-        [l t r b] (when (or relative-tile? relative-content?) (path-bounds identity-matrix segments))
+        [l t r b] (when (or relative-tile? relative-content?) (force paint-box))
         [bw bh] (when l [(- r l) (- b t)])
         dimensions (if relative-tile? [1 1] viewport)
         [width height :as size] (mapv length-in ((juxt :width :height) attrs) dimensions)
@@ -334,13 +334,12 @@
         opacity (alpha (style ({:fill :fill-opacity :stroke :stroke-opacity} key)))]
     (if (and id (pos? opacity))
       (try
-        (let [segments (:paint-segments owner)
-              pattern? (= :pattern (first (get-in owner [:ids id :node])))
+        (let [pattern? (= :pattern (first (get-in owner [:ids id :node])))
               paint (if pattern?
-                      (pattern-paint owner id segments opacity)
+                      (pattern-paint owner id opacity)
                       (do (when (< opacity 1)
                             (throw (ex-info (str "transparent SVG gradient " (name key) "s") {})))
-                          (gradient-paint owner id segments)))]
+                          (gradient-paint owner id)))]
           (when-let [local (paint-in-frame owner context paint)]
             {(keyword (str (name key) (if pattern? "-pattern" "-gradient"))) local}))
         (catch cljs.core.ExceptionInfo error
@@ -374,6 +373,10 @@
         stroke (when (pos? width) (path-paint context :stroke))]
     (merge (path-paint context :fill) stroke (stroke-style context attrs stroke width))))
 
+(def ^:private fill-paints [:fill :fill-gradient :fill-pattern])
+(def ^:private stroke-paints [:stroke :stroke-gradient :stroke-pattern])
+(def ^:private paints (into fill-paints stroke-paints))
+
 (defn- text-position [[x y] {:keys [viewport]} attrs]
   (let [[w h] viewport]
     [(+ (if-some [value (:x attrs)] (length-in value w) x) (length-in (:dx attrs) w))
@@ -399,13 +402,9 @@
         context (assoc context :style style)
         opacity (alpha (:opacity attrs))
         size (length-in (:font-size style) (get-in context [:viewport 1]))
-        fill (when-not measure? (paint-colour context :fill))
-        stroke-width (when-not measure? (length-in (:stroke-width style) (stroke-scale (:viewport context))))
-        stroke (when (and (some? stroke-width) (pos? stroke-width)) (paint-colour context :stroke))
         visible? (and (pos? size)
-                      (or measure? (and (or fill stroke) (pos? opacity) (not (#{"hidden" "collapse"} (:visibility style))))))
-        settings (merge (assoc style :font-size size :fill fill :stroke stroke)
-                        (when stroke (stroke-style context attrs stroke stroke-width)))
+                      (or measure? (and (pos? opacity) (not (#{"hidden" "collapse"} (:visibility style))))))
+        settings (assoc style :font-size size)
         start (text-position start context attrs)
         chunk (if (some attrs [:x :y]) (js-obj) chunk)]
     (when (and (not measure?) (< 0 opacity 1))
@@ -421,7 +420,7 @@
                           {:keys [width cell box]} (measure-text settings text)]
                       {:position [(+ x width) y] :chunk chunk
                        :items (conj items {:kind :text :matrix matrix :text text :width width :cell cell :chunk chunk
-                                          :ink-box box
+                                          :ink-box box :attrs attrs
                                           :style (assoc settings :x x :y y) :visible? visible?})})))
                 (let [[tag attrs children] (node-parts child)]
                   (if (and (= :tspan tag) (not= "none" (:display attrs)))
@@ -430,16 +429,37 @@
                     state))))
             {:position start :items [] :chunk chunk} children)))
 
-(defn- text-items [context attrs children]
-  (let [items (:items (text-commands context attrs children [0 0] (js-obj)))]
+(defn- text-cell-box [{:keys [style width cell]}]
+  (let [{:keys [x y]} style [top bottom] cell]
+    [x (+ y top) (+ x width) (+ y bottom)]))
+
+(defn- anchor-text [items]
+  (into []
+        (mapcat (fn [[first-run :as runs]]
+                  (let [last-run (last runs)
+                        width (- (+ (get-in last-run [:style :x]) (:width last-run)) (get-in first-run [:style :x]))
+                        shift (case (get-in first-run [:style :text-anchor]) "middle" (/ width 2) "end" width 0)]
+                    (for [run runs]
+                      (-> run (dissoc :chunk) (update :style #(-> % (dissoc :text-anchor) (update :x - shift))))))))
+        (partition-by :chunk items)))
+
+(defn- text-items [{:keys [measure?] :as context} attrs children]
+  (let [runs (anchor-text (:items (text-commands context attrs children [0 0] (js-obj))))
+        ;; Object-relative paint uses the entire text element's glyph cells, including sibling spans.
+        paint-box (delay (let [cells (filter #(pos? (get-in % [:style :font-size])) runs)]
+                           (when (seq cells)
+                             (v/points-box (mapcat (comp v/box-corners text-cell-box) cells)))))
+        context (assoc context :paint-box paint-box)]
     (into []
-          (mapcat (fn [[first-run :as runs]]
-                    (let [last-run (last runs)
-                          width (- (+ (get-in last-run [:style :x]) (:width last-run)) (get-in first-run [:style :x]))
-                          shift (case (get-in first-run [:style :text-anchor]) "middle" (/ width 2) "end" width 0)]
-                      (for [run runs :when (:visible? run)]
-                        (-> run (update :style #(-> % (dissoc :text-anchor) (update :x - shift))))))))
-          (partition-by :chunk items))))
+          (keep (fn [{:keys [visible? style attrs] :as run}]
+                  (when visible?
+                    (let [run (dissoc run :visible? :attrs)]
+                      (if measure?
+                        run
+                        (let [paint (path-style (assoc context :style style) attrs)]
+                          (when (some paint paints)
+                            (assoc run :style (merge (dissoc style :fill :stroke) paint)))))))))
+          runs)))
 
 (declare walk with-clip with-paint-boundaries)
 
@@ -535,13 +555,11 @@
           items)))))
 
 (defn- geometry-box [items]
-  (let [points (mapcat (fn [{:keys [kind matrix segments size cell width style]}]
+  (let [points (mapcat (fn [{:keys [kind matrix segments size] :as item}]
                          (case kind
                            :path (some-> (path-bounds matrix segments) v/box-corners)
                            :image (let [[w h] size] (map #(project matrix %) (v/box-corners [0 0 w h])))
-                           :text (let [{:keys [x y]} style [top bottom] cell]
-                                   (map #(project matrix %)
-                                        (v/box-corners [x (+ y top) (+ x width) (+ y bottom)])))))
+                           :text (map #(project matrix %) (v/box-corners (text-cell-box item)))))
                        items)]
     (when (seq points) (v/points-box points))))
 
@@ -635,12 +653,10 @@
         (walk context node)))))
 
 (defn- shape-items [{:keys [style matrix measure? clip-shape?] :as context} attrs segments marked?]
-  (let [context (assoc context :paint-segments segments)
+  (let [context (assoc context :paint-box (delay (path-bounds identity-matrix segments)))
         paint (when-not (or measure? clip-shape?) (path-style context attrs))
         path {:kind :path :matrix matrix :style paint :segments segments}
-        fills [:fill :fill-gradient :fill-pattern]
-        strokes [:stroke :stroke-gradient :stroke-pattern]
-        painted? (and paint (some paint (into fills strokes)))
+        painted? (and paint (some paint paints))
         symbols (when marked? (into [] (mapcat #(marker-items context (:stroke-width paint) %))
                                     (markers/vertices segments)))]
     (cond
@@ -656,8 +672,8 @@
           (into [] (mapcat (fn [layer]
                              (case layer
                                "markers" symbols
-                               "fill" (when (some paint fills) [(update path :style #(apply dissoc % strokes))])
-                               "stroke" (when (some paint strokes) [(update path :style #(apply dissoc % fills))]))))
+                               "fill" (when (some paint fill-paints) [(update path :style #(apply dissoc % stroke-paints))])
+                               "stroke" (when (some paint stroke-paints) [(update path :style #(apply dissoc % fill-paints))]))))
                 order))))))
 
 (defn- element-items [{:keys [viewport warn! measure? clip-shape?] :as context} tag attrs children]

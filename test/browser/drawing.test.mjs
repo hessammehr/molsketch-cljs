@@ -1189,7 +1189,8 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
-async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours, minimumColours = 0, textRuns }) {
+async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
+  minimumColours = 0, textRuns, dropAt = [600, 320] }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   await tool("Benzene");
@@ -1197,7 +1198,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   await countBonds(6);
   const drawn = await lineGeometry(canvas);
   await tool("Select");
-  const [clientX, clientY] = await point([600, 320]);
+  const [clientX, clientY] = await point(dropAt);
   const dataTransfer = await page.evaluateHandle(({ source, fixture }) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([source], fixture, { type: "image/svg+xml" }));
@@ -1260,6 +1261,12 @@ test("export SVG text halos and clipped outlined labels as vectors", t => checkV
   fixture: "svg-text-strokes.svg", filename: "Benzene with outlined chart labels",
   sourceSelector: "text[paint-order=stroke]", clipCount: 2, fillColours: [0xd9d5b9, 0x2f5199],
   textRuns: ["Time (s)"],
+}));
+
+test("export gradient and patterned SVG lettering as vectors", t => checkVectorClipExport(t, {
+  fixture: "painted-svg-text.svg", filename: "Benzene with painted lettering",
+  sourceSelector: "tspan[fill^='url(']", clipCount: 2, fillColours: [0x8b5734, 0x726a1b],
+  minimumColours: 75, textRuns: ["I", "Wavelength (nm)"], dropAt: [770, 320],
 }));
 
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {

@@ -99,6 +99,29 @@
     (is (some #(str/includes? % "outlined SVG text in fonts or scripts without vector outlines") warnings))
     (is (= ["Filled"] (into [] (keep (fn [[tag view]] (when (= 84 tag) (record-text view)))) (records bytes))))))
 
+(deftest object-relative-text-paint-spans-all-anchored-glyph-cells
+  (let [warnings (volatile! [])
+        scene (emf-svg/scene
+               [:svg {:width "200" :height "100" :overflow "visible"}
+                [:defs
+                 [:linearGradient {:id "spectrum"} [:stop {:offset "0" :stop-color "#296659"}]
+                  [:stop {:offset "1" :stop-color "#247cad"}]]
+                 [:pattern {:id "dots" :width ".4" :height ".5" :viewBox "0 0 1 1"}
+                  [:circle {:cx ".5" :cy ".5" :r ".45" :fill "#89452d"}]]]
+                [:text {:x "120" :y "40" :text-anchor "middle" :fill "#000"}
+                 "AA" [:tspan {:fill "url(#spectrum)"} "BC"]
+                 [:tspan {:x "170" :y "65" :text-anchor "end" :fill "none" :stroke "url(#dots)"} "D"]]]
+               #(vswap! warnings conj %)
+               (fn [_ text] {:width (* 10 (count text)) :cell [-8 2]}))
+        [plain gradient pattern :as styles] (mapv :style scene)]
+    (is (empty? @warnings))
+    (is (= [[100 40] [120 40] [160 65]] (mapv (juxt :x :y) styles)))
+    (is (= "#000000" (:fill plain)))
+    (is (= [70 0 0 35 100 32] (get-in gradient [:fill-gradient :matrix])))
+    (is (= [70 0 0 35 100 32] (get-in pattern [:stroke-pattern :matrix])))
+    (is (= [0.4 0.5] (get-in pattern [:stroke-pattern :size])))
+    (is (nil? (:stroke pattern)))))
+
 (deftest svg-marker-vertices-follow-real-seams-and-path-tangents
   (let [segments (emf-svg/path-segments "M0 20 a20 20 0 1 1 40 0 L60 20 M80 20 h10 v10 z" true)
         vertices (markers/vertices segments)]

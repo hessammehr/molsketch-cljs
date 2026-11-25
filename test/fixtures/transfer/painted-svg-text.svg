@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="322pt" height="205pt" viewBox="0 0 322 205">
+  <defs>
+    <linearGradient id="spectrum" x2="100%" y2="0%">
+      <stop offset="0" stop-color="#19696f"/>
+      <stop offset="0.58" stop-color="#5088be"/>
+      <stop offset="0.58" stop-color="#a54a2f"/>
+      <stop offset="1" stop-color="#d6813b"/>
+    </linearGradient>
+    <linearGradient id="outline" gradientUnits="userSpaceOnUse" x1="16" y1="0" x2="217" y2="0">
+      <stop offset="0" stop-color="#89452d"/>
+      <stop offset="1" stop-color="#376d70"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="75%" cy="55%" r="67%">
+      <stop offset="0" stop-color="#dfbd55"/>
+      <stop offset="1" stop-color="#45677d"/>
+    </radialGradient>
+    <pattern id="hatch" width="8" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-23)">
+      <path fill="#34578b" d="M0 0H3V7H0Z"/>
+    </pattern>
+    <clipPath id="cut"><rect x="16" y="65" width="128" height="54"/></clipPath>
+  </defs>
+  <g font-family="Arial" font-weight="bold">
+    <text x="161" y="50" font-size="42" text-anchor="middle" fill="url(#spectrum)">SPECT<tspan font-weight="normal">RUM</tspan></text>
+    <g clip-path="url(#cut)">
+      <text x="16" y="108" font-size="43" fill="none" stroke="url(#outline)" stroke-width="1.8" transform="translate(1 0) scale(1.04 1)">Emission</text>
+    </g>
+    <text x="16" y="159" font-size="42" fill="url(#hatch)" stroke="#80a6bb" stroke-width="1.2" paint-order="stroke">Absorb</text>
+    <text x="174" y="159" font-size="28" fill="#34586a">I<tspan fill="url(#halo)">NTENSITY</tspan></text>
+  </g>
+  <text x="16" y="187" font-family="Arial" font-size="14" fill="#526770">Wavelength (nm)</text>
+</svg>

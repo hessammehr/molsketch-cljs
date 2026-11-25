@@ -530,13 +530,13 @@
                        segments)]
         (into [] (path-items {:kind :path :matrix matrix :style style :segments segments} clip options))))))
 
-(defn- outline-or-live [item measurement clip {:keys [outline-fonts need-outlines! warn! pattern-tile?] :as options}]
+(defn- outline-or-live [item measurement clip outlined? {:keys [outline-fonts need-outlines! warn! pattern-tile?] :as options}]
   (let [style (:style item)]
     (or (when-let [face (and outline-fonts (font-outline style outline-fonts))]
           (outlined-label item measurement face clip options))
         (do
           (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
-            (warn! (str (if (:stroke style) "outlined" "clipped") " SVG text in fonts or scripts without vector outlines")))
+            (warn! (str (if outlined? "outlined" "clipped") " SVG text in fonts or scripts without vector outlines")))
           (when (:fill style)
             ;; A live-text fallback needs the native clip even in a pattern tile.
             (if (and clip pattern-tile?) [{:kind :clip :paths (polygon-clip-path (:paths clip)) :items [item]}]
@@ -547,13 +547,14 @@
   (let [{ink :box :as measurement} (measure-text style text)]
     (when ink
       (let [{:keys [x y]} style
+            outlined? (some style [:stroke :fill-gradient :stroke-gradient :fill-pattern :stroke-pattern])
             bounds (v/points-box (map #(svg/project matrix (v/translate [x y] %))
                                       (v/box-corners (into (vec (first ink)) (second ink)))))]
         (cond
-          (:stroke style) (outline-or-live item measurement clip options)
+          outlined? (outline-or-live item measurement clip outlined? options)
           (or (nil? clip) (covers? clip bounds)) [item]
           (v/boxes-intersect? (:bounds clip) bounds)
-          (outline-or-live item measurement clip options))))))
+          (outline-or-live item measurement clip outlined? options))))))
 
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
