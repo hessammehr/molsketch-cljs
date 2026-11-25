@@ -3124,6 +3124,8 @@
                            (construction/ring-layout base options preview))
                 clearance (:clearance-document result)
                 layout (cond-> (select-keys result [:points :link :replaced-hydrogens])
+                         (< 1 (count (:seams result))) (assoc :new-edges (construction/new-ring-edges result)
+                                                             :seam-count (count (:seams result)))
                          clearance (assoc :document clearance))]
             (cond
               (and (:hover state) (or (seq (:replaced-hydrogens result)) (seq (:inferred-charges result))))

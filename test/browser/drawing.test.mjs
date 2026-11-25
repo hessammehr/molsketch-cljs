@@ -6877,10 +6877,7 @@ test("ring placement on an alcohol and a methyl sprout on pyridine assign the fo
   const nitrogen = label(/^(N\+|\+N)$/);
   const alcohol = label(/^(OH|HO)$/);
   const neutralN = label(/^N$/);
-  const hover = async locator => {
-    const { x, y, width, height } = await locator.boundingBox();
-    await page.mouse.move(x + width / 2, y + height / 2);
-  };
+  const hover = async locator => page.mouse.move(...await svgGlyphPoint(locator, (await locator.textContent()).startsWith("H")));
 
   await tool("Bond");
   await drag([220, 245], [256, 245]);
@@ -24716,7 +24713,18 @@ test("fuse a ring and a template through the clear interior of an SVG frame", as
   assert.deepEqual(await lineGeometry(canvas), original);
 
   await tool("Select");
-  await drag([580, 205], [580, 415]);
+  const rim = await svgScreenBox(frame.locator("rect"));
+  const grip = [rim.x + rim.width, rim.y + rim.height / 2];
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(grip[0], grip[1] + 210, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(y => {
+    const element = document.querySelector("[data-svg-artwork] rect");
+    const { x, y: top, width, height } = element.getBBox();
+    const edge = new DOMPoint(x + width, top + height / 2).matrixTransform(element.getScreenCTM());
+    return Math.abs(edge.y - y) < 0.5;
+  }, grip[1] + 210);
   const moved = await frame.getAttribute("transform");
   assert.notEqual(moved, position);
   await startRing();
@@ -25404,6 +25412,75 @@ test("draw and fuse aromatic heterocycles from the ring drawer", async t => {
     await countBonds(16);
     assert.deepEqual(await colours(), [...Array(10).fill("#000000"), ...Array(6).fill("#21773F")]);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("close a fused aromatic bay with one ring placement", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "pyrene-bay-closure", format);
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  const h = Math.sqrt(3) * 18;
+  const centre = [430, 320];
+  const baySeam = [457, 320 - 1.5 * h];
+  await tool("Benzene");
+  await click(...centre);
+  await countBonds(6);
+  await click(430, 320 - h);
+  await countBonds(11);
+  await click(457, 320 - 2.5 * h);
+  await countBonds(16);
+  const before = await lineGeometry(canvas);
+  assert.equal(await smiles(), "c1ccc2c(c1)ccc1ccccc12");
+  await tool("Benzene");
+  const aim = async () => page.mouse.move(...await point(baySeam));
+  const candidate = canvas.locator('polygon[data-ring-preview="true"]');
+  await aim();
+  await candidate.waitFor();
+  await status.getByText("Click to close the ring along 3 existing bonds", { exact: true }).waitFor();
+  assert.equal(await canvas.locator("[data-ring-new-edge]").count(), 3);
+  assert.equal(await canvas.locator("[data-ring-double-preview]").count(), 1);
+  await screenshot(page, "pyrene-bay-preview.png");
+  await page.mouse.down();
+  await countBonds(19);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(16);
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await tool("Benzene");
+  await click(...baySeam);
+  await countBonds(19);
+  const finished = await lineGeometry(canvas);
+  assert.deepEqual(finished.slice(0, before.length), before);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(16);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await aim();
+  await canvas.press("Shift+6");
+  await countBonds(19);
+  assert.deepEqual(await lineGeometry(canvas), finished);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(16);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(19);
+  assert.deepEqual(await lineGeometry(canvas), finished);
+  await tool("Select");
+  const identity = "c1cc2ccc3cccc4ccc(c1)c2c34";
+  assert.equal(await smiles(), identity);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const file of files) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(19);
+    const reopened = await lineGeometry(canvas);
+    const offset = reopened[0].slice(0, 2).map((value, axis) => value - finished[0][axis]);
+    assert.equal(reopened.length, finished.length);
+    reopened.forEach((stroke, i) => stroke.forEach((value, axis) =>
+      near(value - offset[axis % 2], finished[i][axis], 0.003)));
+    assert.equal(await smiles(), identity);
   }
 });
 
@@ -48452,6 +48529,7 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
   await drag([220, 345], [420, 345]);
   await drag([420, 345], [690, 345]);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
   const centers = await shafts.evaluateAll(paths => paths.map(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
@@ -48470,8 +48548,8 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
 
   const caption = canvas.getByText(text, { exact: true });
   const secondCaption = canvas.getByText("Heat", { exact: true });
-  const originalCaption = await caption.boundingBox();
-  const stationary = await secondCaption.boundingBox();
+  const originalCaption = await svgScreenBox(caption);
+  const stationary = await svgScreenBox(secondCaption);
   const original = await lineGeometry(canvas);
   const seam = await point([420, 314]);
   const away = await point([420, 274]);
@@ -48487,9 +48565,9 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
     const p = new DOMPoint(top.x, top.y).matrixTransform(shape.getScreenCTM());
     return [p.x, p.y];
   });
-  const hovering = await caption.boundingBox();
+  const hovering = await svgScreenBox(caption);
   assert.ok(hovering.y + hovering.height < apex[1]);
-  assert.deepEqual(await secondCaption.boundingBox(), stationary);
+  assert.deepEqual(await svgScreenBox(secondCaption), stationary);
   await screenshot(page, "linked-ring-hover-clearance.png");
 
   await page.mouse.down();
@@ -48501,7 +48579,7 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
   await page.mouse.up();
   await page.mouse.move(...leave);
   await countBonds(18);
-  assert.deepEqual(await caption.boundingBox(), originalCaption);
+  assert.deepEqual(await svgScreenBox(caption), originalCaption);
 
   await tool("Select");
   const panel = await dropTemplatePanel(page, canvas, apex, 5, 5, false);
@@ -48524,14 +48602,14 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
   await page.mouse.click(...seam);
   await countBonds(22);
   assert.deepEqual(await lineGeometry(canvas), preview);
-  assert.deepEqual(await caption.boundingBox(), hovering);
+  assert.deepEqual(await svgScreenBox(caption), hovering);
   await canvas.press("ControlOrMeta+z");
   await page.mouse.move(...leave);
   await countBonds(18);
-  assert.deepEqual(await caption.boundingBox(), originalCaption);
+  assert.deepEqual(await svgScreenBox(caption), originalCaption);
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(22);
-  assert.deepEqual(await caption.boundingBox(), hovering);
+  assert.deepEqual(await svgScreenBox(caption), hovering);
   await canvas.press("ControlOrMeta+z");
   await countBonds(18);
   await tool("Select");
@@ -48539,7 +48617,7 @@ test("fuse a ring on a linked intermediate and move its caption clear", async t 
   await canvas.press("5");
   await countBonds(22);
   assert.deepEqual(await lineGeometry(canvas), preview);
-  assert.deepEqual(await caption.boundingBox(), hovering);
+  assert.deepEqual(await svgScreenBox(caption), hovering);
 
   const save = format => saveChainFixture(page, tools, "fused-intermediate-caption", format);
   const file = tools.getByLabel("File", { exact: true });

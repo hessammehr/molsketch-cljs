@@ -172,6 +172,36 @@
     (is (= 4 (m/bond-order spiro (first atoms))))
     (is (= 2 (count (filter #(= 2 (:order %)) (vals (:bonds spiro))))))))
 
+(deftest fused-rings-reuse-the-connected-edges-of-a-bay
+  (let [length (get-in m/blank [:style :bond-length])
+        h (* length (/ (js/Math.sqrt 3) 2))
+        seam-at (fn [document position]
+                  (some (fn [[id bond]]
+                          (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends bond))]
+                            (when (near? position (v/scale (v/translate a b) 0.5)) id))) (:bonds document)))
+        initial (:document (construction/ring m/blank {:at [(- length) 0] :alternating? true}))
+        fuse (fn [document position & [side]]
+               (construction/ring document {:bond (seam-at document position) :side side :alternating? true}))
+        second (:document (fuse initial [0 (- h)]))
+        base (:document (fuse second [(* 0.75 length) (* -2.5 h)]))
+        bay [(* 1.5 length) (- h)]
+        middle [(* 0.75 length) (* -1.5 h)]
+        outcomes (for [seam [middle [(* 0.75 length) (* -0.5 h)] [(* 1.5 length) (* -2 h)]]]
+                   (fuse base seam (construction/side-toward base (seam-at base seam) bay)))]
+    (doseq [{:keys [document seams points shared]} outcomes]
+      (is (= 3 (count seams)))
+      (is (= 16 (count (:nodes document))))
+      (is (= 19 (count (:bonds document))))
+      (is (= {1 11, 2 8} (frequencies (map :order (vals (:bonds document))))))
+      (is (= (:nodes base) (select-keys (:nodes document) (keys (:nodes base)))))
+      (is (= (:bonds base) (select-keys (:bonds document) (keys (:bonds base)))))
+      (is (every? #(<= (m/bond-order document %) 4) (keys (:nodes document))))
+      (let [free-position (some (fn [[point id]] (when-not id point)) (map vector points shared))
+            [crowded] (m/add-atom base free-position)
+            bond (seam-at base middle)
+            side (construction/side-toward base bond bay)]
+        (is (thrown-with-msg? js/Error #"(enclose|touch)" (construction/ring crowded {:bond bond :side side})))))))
+
 (deftest ring-layout-refuses-an-existing-outline
   (let [options {:at [20 55] :angle 37}
         {base :document [bond] :bonds} (construction/ring m/blank options)

@@ -1504,7 +1504,7 @@
      (when (and preview ring-drop-target)
        [:g {:data-ring-drop-target (name (first ring-drop-target)) :aria-hidden true}
         (item-highlight document ring-drop-target zoom false)]))
-   (when-let [{:keys [points link double-strokes preview-bonds attachment]} (:ring-preview state)]
+   (when-let [{:keys [points link new-edges double-strokes preview-bonds attachment]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
        (if (seq preview-bonds)
@@ -1515,8 +1515,10 @@
              (bond-highlight document id colour)])]
          [:g {:stroke colour}
           (when points
-            [:polygon {:points (drawing/points points) :stroke-dasharray dash
+            [:polygon {:points (drawing/points points) :stroke (when (seq new-edges) "none") :stroke-dasharray dash
                        :fill colour :fill-opacity 0.07 :data-ring-preview true}])
+          (for [[i [from to]] (map-indexed vector new-edges)]
+            ^{:key i} (drawing/line from to {:stroke-dasharray dash :data-ring-new-edge true}))
           (for [[i [_ attrs]] (map-indexed vector double-strokes)]
             ^{:key (str "ring-double-" i)}
             [:line (assoc (dissoc attrs :stroke :stroke-width) :data-ring-double-preview true)])
@@ -4324,7 +4326,7 @@
                (str title (if (:gesture state) " · Release to draw" " · Drag to draw")
                     (if (= shape :rectangle) " · Shift makes a square" " · Shift makes a circle")
                     " · Option/Alt draws from the centre")))
-    :ring (let [{:keys [error mode link attachment target ring-drop-target replaced-hydrogens]}
+    :ring (let [{:keys [error mode link attachment target ring-drop-target replaced-hydrogens seam-count]}
                 (or (:gesture state) (:ring-preview state))]
             (or error
                 (str (if (= :ring mode)
@@ -4336,7 +4338,8 @@
                             (when ring-drop-target " · Alt keeps it free")
                             " · [ / ] resizes")
                        (case (first (:hover state))
-                       :bonds "Click to fuse along this bond · Drag across it to choose the side"
+                       :bonds (if seam-count (str "Click to close the ring along " seam-count " existing bonds")
+                                "Click to fuse along this bond · Drag across it to choose the side")
                        :nodes (if link "Click to attach by a single bond · Drag to set direction"
                                 "Click to share this atom · Drag to set the angle")
                        (str (:ring-size state 6) "-membered ring"
