@@ -1575,21 +1575,34 @@
                  (-> index (assoc-in [a b] cuts) (assoc-in [b a] cuts))))
              {} bands))
 
-(defn- painted-join [join id joined cuts preview-neighbour]
+(defn- painted-seam-patches [patches id joined cuts preview-neighbour]
+  (into []
+        (mapcat (fn [{[color same-colour?] :paint :keys [opposites outline] :as patch}]
+                  (when-not (or (and same-colour? (contains? joined [id color]))
+                                (some #{preview-neighbour} opposites))
+                    ;; Only the strokes sharing this seam can cut it.
+                    (map #(assoc patch :outline %)
+                         (reduce (fn [pieces band]
+                                   (mapcat #(crossings/subtract-band % band) pieces))
+                                 [outline] (mapcat cuts opposites))))))
+        patches))
+
+(defn- painted-joins [document bond-ids join id joined cuts preview-neighbour]
   (if-let [patches (::seam-patches (meta join))]
-    (let [visible (into []
-                        (mapcat (fn [{[color same-colour?] :paint :keys [opposites outline] :as patch}]
-                                  (when-not (or (and same-colour? (contains? joined [id color]))
-                                                (some #{preview-neighbour} opposites))
-                                    ;; Only the two strokes sharing this seam can
-                                    ;; cut it. A third branch may cross nearby.
-                                    (map #(assoc patch :outline %)
-                                         (reduce (fn [pieces band]
-                                                   (mapcat #(crossings/subtract-band % band) pieces))
-                                                 [outline] (mapcat cuts opposites))))))
-                        patches)]
-      (if (= visible patches) join (seam-underlay visible)))
-    join))
+    (let [visible (painted-seam-patches patches id joined cuts preview-neighbour)]
+      (if bond-ids
+        ;; Paint directly behind the lower stroke of each pair. The atom's
+        ;; own depth can be on the other side of an unrelated object.
+        (let [bonds (:bonds document)
+              lower-bond (fn [{[a b] :opposites}]
+                           (let [left (bond-ids #{id a}) right (bond-ids #{id b})]
+                             (if (neg? (compare (bond-depth left (bonds left)) (bond-depth right (bonds right))))
+                               left right)))]
+          (for [[bond seams] (sort-by key (group-by lower-bond visible))]
+            [[:bonds bond] (with-meta (seam-underlay seams) {:key (str "j" id "-" bond)})]))
+        (when (seq visible)
+          [[[:nodes id] (with-meta (if (= visible patches) join (seam-underlay visible)) {:key (str "j" id)})]])))
+    [[[:nodes id] (with-meta join {:key (str "j" id)})]]))
 
 (defonce ^:private bond-layouts (js/WeakMap.))
 
@@ -1817,12 +1830,13 @@
                                                junction-ink)
         [preview-a preview-b] (m/ends (get-in document [:bonds preview-bond]))
         {:keys [number query]} (atom-note-layouts document)
+        ordered? (uses-z-order? document)
+        bond-ids (when ordered? (into {} (map (fn [[id bond]] [(:nodes bond) id])) (:bonds document)))
         shapes (concat
                 (for [[id [join]] atoms :when join
-                      :let [preview-neighbour (cond (= id preview-a) preview-b (= id preview-b) preview-a)
-                            join (painted-join join id joined (bands-by-end id {}) preview-neighbour)]
-                      :when join]
-                  [[:nodes id] (with-meta join {:key (str "j" id)})])
+                      :let [preview-neighbour (cond (= id preview-a) preview-b (= id preview-b) preview-a)]
+                      entry (painted-joins document bond-ids join id joined (bands-by-end id {}) preview-neighbour)]
+                  entry)
                 (for [[id shape] (or painted-bonds bonds)
                       :let [shape (cond-> shape
                                     (= id preview-bond) (update 1 assoc :opacity 0.55 :data-bond-hover-preview true)
@@ -1866,7 +1880,7 @@
                   [[:objects id] (with-meta shape {:key (str "o" id) ::layer (get layers id 0)})]))
         shapes (if index-items?
                  (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)
-        shapes (if (uses-z-order? document) (sort-by #(z-order document (first %)) shapes) shapes)
+        shapes (if ordered? (sort-by #(z-order document (first %)) shapes) shapes)
         shapes (if (seq layers) (sort-by (comp shape-layer second) shapes) shapes)]
     (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes fills) (map second shapes))))
 

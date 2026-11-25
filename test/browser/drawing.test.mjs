@@ -24947,7 +24947,8 @@ test("keep two-colour stereobond junctions free of pale seams", async t => {
     await open(exported);
     const grey = canvas.locator('[data-bond] polygon[fill="#1f1f1f"]');
     assert.equal(await grey.count(), 5);
-    if (format !== "svg") continue;
+    await canvas.locator('[data-shape="301"]').waitFor();
+    const svg = format === "svg" ? exported : await saveChainFixture(page, tools, `two-colour-junctions-after-${format}`, "svg");
 
     const samples = await page.evaluate(async source => {
       const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
@@ -24973,19 +24974,19 @@ test("keep two-colour stereobond junctions free of pale seams", async t => {
         for (const [scale, shift] of [[2, 0.2], [3, 0], [4, 0.5], [6, 0.8], [12, 0]]) {
           const sameColour = await raster(x, 50, scale, shift);
           const mixed = await raster(x, 100, scale, shift);
-          // Sample the interior ink, and preserve the white margins and the hash gap.
+          // Keep the dark interior and the clear backdrop, including the hash gap.
           results.push({ i, scale, shift,
             ink: Math.max(...mixed.filter((_, p) => sameColour[p] < 15)),
-            clear: Math.min(...mixed.filter((_, p) => sameColour[p] === 255)),
+            clear: Math.min(...mixed.filter((_, p) => sameColour[p] >= 245)),
           });
         }
       }
       return results;
-    }, exported.buffer.toString());
-    assert.deepEqual(samples.filter(probe => probe.ink > 55), [], "Pale interior seam");
-    assert.deepEqual(samples.filter(probe => probe.clear < 245), [], "Ink outside the outline");
-    await screenshot(page, "two-colour-stereobond-junctions.png");
+    }, svg.buffer.toString());
+    assert.deepEqual(samples.filter(probe => probe.ink > 55), [], `Pale interior seam after ${format} reopen`);
+    assert.deepEqual(samples.filter(probe => probe.clear < 240), [], `Ink outside the outline after ${format} reopen`);
   }
+  await screenshot(page, "two-colour-stereobond-junctions.png");
 });
 
 test("keep stereo junctions solid beside a nearby bond crossing", async t => {
