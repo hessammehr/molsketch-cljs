@@ -24988,6 +24988,62 @@ test("keep two-colour stereobond junctions free of pale seams", async t => {
   }
 });
 
+test("keep stereo junctions solid beside a nearby bond crossing", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const name = "stereobond-seams-by-crossings";
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(16);
+  }
+  await open({
+    name: name + ".cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL(`../fixtures/transfer/${name}.cdxml`, import.meta.url)),
+  });
+  const svg = await saveChainFixture(page, tools, name, "svg");
+  const samples = await page.evaluate(async source => {
+    const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+    const size = 30;
+    const surface = document.createElement("canvas");
+    surface.width = surface.height = size;
+    const context = surface.getContext("2d");
+    root.setAttribute("width", size);
+    root.setAttribute("height", size);
+    async function sample(x, y, scale, offset) {
+      const radius = (size / 2 + offset) / scale;
+      root.setAttribute("viewBox", [x - radius, y - radius, size / scale, size / scale].join(" "));
+      const image = new Image();
+      image.src = "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+      await image.decode();
+      context.fillStyle = "white";
+      context.fillRect(0, 0, size, size);
+      context.drawImage(image, 0, 0);
+      return context.getImageData(size / 2, size / 2, 1, 1).data[0];
+    }
+    const pixels = [];
+    for (const [index, crossing] of [42, 42.7, 41.25, 41.25].entries()) {
+      const y = 50 + 40 * index;
+      for (const [scale, offset] of [[6, 0.5], [10, 0.7], [15, 0.3]]) {
+        pixels.push({ index, scale, seam: await sample(39.8, y, scale, offset),
+          gap: await sample(crossing + 0.68, y, scale, offset) });
+      }
+    }
+    return pixels;
+  }, svg.buffer.toString());
+  assert.deepEqual(samples.filter(({ seam }) => seam > 50), [], "Pale seam between the ordinary bonds");
+  assert.deepEqual(samples.filter(({ gap }) => gap < 248), [], "Ink in the deliberate crossing gap");
+  for (const format of ["cdx", "cdxml"]) {
+    await open(await saveChainFixture(page, tools, name + "-saved", format));
+    assert.equal(await canvas.locator('g[data-stereo-junction="true"]').count(), 4);
+  }
+  await open(svg);
+  assert.equal(await canvas.locator('g[data-stereo-junction="true"]').count(), 4);
+  await screenshot(page, name + ".png");
+});
+
 test("keep plain bond joins solid when a stereo branch is previewed or layered", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

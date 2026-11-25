@@ -885,33 +885,34 @@
     (conj (if bevel [(seam-edge corner inner)] [])
           (seam-edge (v/translate corner (v/scale outline reach)) end) end)))
 
-(defn- seam-underlay [origin spokes seams through-atom?]
-  (let [n (count spokes)
-        patches (keep-indexed
-                 (fn [i left]
-                   (let [right (spokes (mod (inc i) n))
-                         color (:color left)
-                         adjacent (:color right)
-                         seam (seams i)
-                         a (or (:corner seam) (second (:left seam)))]
-                     (when (and a (opaque-bond-colour? color) (opaque-bond-colour? adjacent)
-                                (or through-atom? (zero? i)))
-                       (let [b (if through-atom? origin (:corner (seams 1)))
-                             left-edge (seam-shoulders origin (:left seam) b left 1 through-atom?)
-                             right-edge (seam-shoulders origin (:right seam) b right -1 through-atom?)
-                             outline (into [(seam-edge a b)] (concat left-edge [b] (rseq right-edge)))]
-                         ;; A shared edge between distinct colours still needs an underlay
-                         ;; when another pair of strokes at this atom has merged.
-                         [[color (= color adjacent)] outline]))))
-                 spokes)]
-    (when (seq patches)
-      (with-meta
-        [:g {:data-stereo-junction true}
-         (for [[[color same-colour? :as key] seams] (sort-by key (group-by first patches))]
-           (let [paths (map (comp outline-path positive-outline second) seams)]
-             (with-meta [:path {:fill color :d (str/join " " paths)}]
-               {:key (str key) ::merge-fill (when same-colour? color)})))]
-        {::seam-points (into [] (mapcat second) patches)}))))
+(defn- seam-patches [origin spokes seams through-atom?]
+  (let [n (count spokes)]
+    (into []
+          (keep-indexed (fn [i left]
+                          (let [right (spokes (mod (inc i) n))
+                                color (:color left)
+                                adjacent (:color right)
+                                seam (seams i)
+                                a (or (:corner seam) (second (:left seam)))]
+                            (when (and a (opaque-bond-colour? color) (opaque-bond-colour? adjacent)
+                                       (or through-atom? (zero? i)))
+                              (let [b (if through-atom? origin (:corner (seams 1)))
+                                    left-edge (seam-shoulders origin (:left seam) b left 1 through-atom?)
+                                    right-edge (seam-shoulders origin (:right seam) b right -1 through-atom?)
+                                    outline (into [(seam-edge a b)] (concat left-edge [b] (rseq right-edge)))]
+                                {:paint [color (= color adjacent)]
+                                 :opposites [(:opposite left) (:opposite right)]
+                                 :outline outline})))))
+          spokes)))
+
+(defn- seam-underlay [patches]
+  (when (seq patches)
+    (with-meta
+      [:g {:data-stereo-junction true}
+       (for [[[color :as key] seams] (sort-by key (group-by :paint patches))]
+         (let [paths (map (comp outline-path positive-outline :outline) seams)]
+           (with-meta [:path {:fill color :d (str/join " " paths)}] {:key (str key)})))]
+      {::seam-patches patches})))
 
 (defn- stereo-junction [document atom]
   (cached-geometry stereo-junction-cache document atom
@@ -935,7 +936,7 @@
                                       [opposite (into (cond-> before through-atom? (conj origin)) (rseq after))]))
                                   spokes))]
                {:caps caps
-                :underlay (seam-underlay origin spokes seams through-atom?)})))))))
+                :patches (seam-patches origin spokes seams through-atom?)})))))))
 
 (defn- shared-bond-cap [document id normal]
   (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
@@ -1570,14 +1571,25 @@
 
 (defn- bands-by-end [document bands]
   (reduce-kv (fn [index id cuts]
-               (reduce #(update %1 %2 (fnil into []) cuts) index (get-in document [:bonds id :nodes])))
+               (let [[a b] (m/ends (get-in document [:bonds id]))]
+                 (-> index (assoc-in [a b] cuts) (assoc-in [b a] cuts))))
              {} bands))
 
-(defn- seam-crossed? [vertices bands]
-  (some (fn [{:keys [origin axis low high]}]
-          (let [offsets (map #(crossings/projection origin axis %) vertices)]
-            (and (< (apply min offsets) high) (> (apply max offsets) low))))
-        bands))
+(defn- painted-join [join id joined cuts preview-neighbour]
+  (if-let [patches (::seam-patches (meta join))]
+    (let [visible (into []
+                        (mapcat (fn [{[color same-colour?] :paint :keys [opposites outline] :as patch}]
+                                  (when-not (or (and same-colour? (contains? joined [id color]))
+                                                (some #{preview-neighbour} opposites))
+                                    ;; Only the two strokes sharing this seam can
+                                    ;; cut it. A third branch may cross nearby.
+                                    (map #(assoc patch :outline %)
+                                         (reduce (fn [pieces band]
+                                                   (mapcat #(crossings/subtract-band % band) pieces))
+                                                 [outline] (mapcat cuts opposites))))))
+                        patches)]
+      (if (= visible patches) join (seam-underlay visible)))
+    join))
 
 (defonce ^:private bond-layouts (js/WeakMap.))
 
@@ -1601,7 +1613,8 @@
 (defn- atom-artwork [document previous changed]
   (into (sorted-map)
         (map (fn [id] [id (or (when-not (changed id) (previous id))
-                              (into [(or (:underlay (stereo-junction document id)) (outside-bond-join document id))
+                              (into [(or (seam-underlay (:patches (stereo-junction document id)))
+                                         (outside-bond-join document id))
                                      (or (attachment-marker document id) (atom-label document id))]
                                     (map #(symbols/artwork % (style document %))) (atom-symbols document id)))]))
         (keys (:nodes document))))
@@ -1802,19 +1815,13 @@
         {joined :joined painted-bonds :bonds} (if preview-bond
                                                (merge-junction-ink bonds junction-pieces junction-owners preview-bond)
                                                junction-ink)
-        preview-ends (get-in document [:bonds preview-bond :nodes] #{})
+        [preview-a preview-b] (m/ends (get-in document [:bonds preview-bond]))
         {:keys [number query]} (atom-note-layouts document)
         shapes (concat
-                (for [[id [join]] atoms
-                      :let [seam (::seam-points (meta join))]
-                      ;; A crossing on the far end of a bond needn't interrupt this join.
-                      :when (and join (or (nil? seam) (and (not (preview-ends id))
-                                                          (not (seam-crossed? seam (bands-by-end id))))))
-                      :let [join (if seam (update join 2 #(remove (fn [path]
-                                                                  (contains? joined [id (::merge-fill (meta path))]))
-                                                                %))
-                                   join)]
-                      :when (or (nil? seam) (seq (nth join 2)))]
+                (for [[id [join]] atoms :when join
+                      :let [preview-neighbour (cond (= id preview-a) preview-b (= id preview-b) preview-a)
+                            join (painted-join join id joined (bands-by-end id {}) preview-neighbour)]
+                      :when join]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
                 (for [[id shape] (or painted-bonds bonds)
                       :let [shape (cond-> shape

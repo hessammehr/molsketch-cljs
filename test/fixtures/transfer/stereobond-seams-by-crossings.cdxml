@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BoldWidth="2" BondLength="14.3984375" HashSpacing="1.92755126953125" LineWidth="0.907073974609375">
+  <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0.12" g="0.12" b="0.12"/></colortable>
+  <page id="1">
+    <fragment id="10">
+      <n id="11" p="40 50"/><n id="12" p="56 50"/>
+      <n id="13" p="32 36.143594"/><n id="14" p="32 63.856406"/>
+      <b id="15" B="11" E="12" Display="WedgeBegin" MarginWidth="0.5"/>
+      <b id="16" B="11" E="13"/><b id="17" B="11" E="14" color="4"/>
+    </fragment>
+    <fragment id="110">
+      <n id="111" p="42 45"/><n id="112" p="42 55"/>
+      <b id="113" B="111" E="112"/>
+    </fragment>
+    <fragment id="20">
+      <n id="21" p="40 90"/><n id="22" p="56 90"/>
+      <n id="23" p="32 76.14359400000001"/><n id="24" p="32 103.85640599999999"/>
+      <b id="25" B="21" E="22" Display="WedgeEnd" MarginWidth="0.5"/>
+      <b id="26" B="21" E="23"/><b id="27" B="21" E="24" color="4"/>
+    </fragment>
+    <fragment id="120">
+      <n id="121" p="42.7 85"/><n id="122" p="42.7 95"/>
+      <b id="123" B="121" E="122"/>
+    </fragment>
+    <fragment id="30">
+      <n id="31" p="40 130"/><n id="32" p="56 130"/>
+      <n id="33" p="32 116.14359400000001"/><n id="34" p="32 143.856406"/>
+      <b id="35" B="31" E="32" Display="WedgedHashBegin" MarginWidth="0.5"/>
+      <b id="36" B="31" E="33"/><b id="37" B="31" E="34" color="4"/>
+    </fragment>
+    <fragment id="130">
+      <n id="131" p="41.25 125"/><n id="132" p="41.25 135"/>
+      <b id="133" B="131" E="132"/>
+    </fragment>
+    <fragment id="40">
+      <n id="41" p="40 170"/><n id="42" p="56 170"/>
+      <n id="43" p="32 156.143594"/><n id="44" p="32 183.856406"/>
+      <b id="45" B="41" E="42" Display="WedgedHashEnd" MarginWidth="0.5"/>
+      <b id="46" B="41" E="43"/><b id="47" B="41" E="44" color="4"/>
+    </fragment>
+    <fragment id="140">
+      <n id="141" p="41.25 165"/><n id="142" p="41.25 175"/>
+      <b id="143" B="141" E="142"/>
+    </fragment>
+  </page>
+</CDXML>
