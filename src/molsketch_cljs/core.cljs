@@ -2283,7 +2283,7 @@
 (defn- screen-ink-box [{:keys [x y zoom]} box]
   (into [] (mapcat #(v/scale (v/displacement [x y] %) zoom)) (partition 2 box)))
 
-(defn- caption-input-layout [state {:keys [runs anchor existing? positioned condition
+(defn- caption-input-layout [state {:keys [runs initial-runs caption anchor existing? positioned condition
                                           base id preview remove? settings?]}
                              compact?]
   (let [value (captions/text runs)
@@ -2306,7 +2306,9 @@
                                    (v/box-corners (picking/object-box base arrow)))]
                 (mapv vec (partition 2 (v/points-box (into caption-points arrow-points))))))
         top (cond
-              rotated-caption (or (get-in (typography/bounds style positioned display-runs [x y]) [0 1])
+              ;; Draft glyphs change their ink bounds as the user types.
+              ;; Keep the field on its opening line.
+              rotated-caption (or (get-in (typography/bounds style caption initial-runs [x y]) [0 1])
                                   (- y (:font-size style)))
               (and condition preview (not remove?)) (second (picking/object-box preview id))
               existing? (second (picking/object-box base id))

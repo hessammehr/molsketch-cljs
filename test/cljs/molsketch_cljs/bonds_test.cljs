@@ -1175,6 +1175,22 @@
       (is (v/inside-polygon? (v/polygon-edges outline) centre))
       (is (< (apply max (map #(v/distance centre %) outline)) 13)))))
 
+(deftest shallow-hashed-branches-leave-daylight-beside-the-joined-strokes
+  (doseq [[display angle] [[:hash 18] [:hash-end 35]]
+          rotation [0 71 183]
+          :let [centre [32 32]
+                point #(v/translate centre (v/rotate-degrees [14.4 0] (+ rotation %)))
+                document (-> (assoc m/blank :nodes {1 {:pos centre} 2 {:pos (point 0)}
+                                                    3 {:pos (point angle)} 4 {:pos (point 205)}})
+                             (m/connect 1 2)
+                             (m/connect 1 3 {:display display})
+                             (m/connect 1 4))
+                bars (shape-polygons (get (drawing/bond-artwork document) 6))
+                separation (fn [p] (- (second (v/rotate-degrees (v/displacement centre p) (- rotation)))))]]
+    (is (= 1 (count (junction-paths document))))
+    (is (>= (count bars) 5))
+    (is (every? #(< 0.52 (separation %)) (mapcat identity bars)) (str display " at " rotation "°"))))
+
 (deftest distant-depth-ordered-artwork-keeps-stereobond-junctions-merged
   (doseq [display [:wedge :wedge-end :hash :hash-end]
           :let [document (-> (assoc m/blank :nodes {1 {:pos [32 32]} 2 {:pos [50 32]}

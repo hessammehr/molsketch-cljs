@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BoldWidth="2" BondLength="14.3984375" HashSpacing="1.92755126953125" LineWidth="0.907073974609375">
+  <page id="1">
+    <fragment id="10">
+      <n id="11" p="36 35"/><n id="12" p="50.4 35"/>
+      <n id="13" p="49.695214 39.449845"/><n id="14" p="22.949168 28.914297"/>
+      <b id="15" B="11" E="12"/><b id="16" B="11" E="13" Display="WedgedHashBegin"/>
+      <b id="17" B="11" E="14"/>
+    </fragment>
+    <fragment id="20">
+      <n id="21" p="76 35"/><n id="22" p="90.4 35"/>
+      <n id="23" p="87.795789 43.259500"/><n id="24" p="62.949168 28.914297"/>
+      <b id="25" B="21" E="22"/><b id="26" B="21" E="23" Display="WedgedHashEnd"/>
+      <b id="27" B="21" E="24"/>
+    </fragment>
+  </page>
+</CDXML>

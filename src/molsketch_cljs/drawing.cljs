@@ -1038,6 +1038,20 @@
       (max (- limit) (min limit (/ (+ width (* cosine half-width)) divisor)))
       0)))
 
+(defn- hash-setback [document end opposite axis half-width spacing line-width length]
+  (if (and (empty? (atom-runs document end))
+           (some #(not ((:nodes %) opposite)) (painted-incident-bonds document end)))
+    (let [clearance (for [[ray width] (axial-joins document end opposite)
+                          :let [sine (abs (crossings/cross ray axis))
+                                cosine (v/inner-product ray axis)]
+                          :when (and (pos? cosine) (> sine 1e-8))]
+                      ;; The near corner of a hash bar must clear the adjacent
+                      ;; stroke. Bound the setback when the axes nearly coincide.
+                      (min (* 0.45 length)
+                           (/ (+ width (* 0.2 line-width) (* half-width cosine)) sine)))]
+      (reduce max spacing clearance))
+    0))
+
 (defn stereo-outline [document display narrow wide p q s]
   (let [length (v/distance p q)
         [dx dy :as axis] (v/normalize (v/displacement p q) 1)
@@ -1065,12 +1079,8 @@
 
         (:hash :hash-end)
         (let [spacing (if (pos? (:hash-spacing s)) (:hash-spacing s) (:hash-spacing m/reference-style))
-              junction-gap (fn [id other]
-                             (if (and (empty? (atom-runs document id))
-                                      (seq (disj (m/neighbours document id) other)))
-                               spacing 0))
-              tip-gap (junction-gap narrow wide)
-              cap-gap (junction-gap wide narrow)
+              tip-gap (hash-setback document narrow wide axis inner spacing (:line-width s) length)
+              cap-gap (hash-setback document wide narrow (v/invert axis) outer spacing (:line-width s) length)
               clearance (+ tip-gap cap-gap)
               ;; Fit a single bar if the junction gaps would hide the whole bond.
               fit (if (< clearance length) 1 (/ (max 0 (- length (:line-width s))) clearance))

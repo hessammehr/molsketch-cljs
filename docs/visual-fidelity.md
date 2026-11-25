@@ -1,6 +1,6 @@
 # Visual fidelity checkpoints
 
-Use a local duplicate of the private ChemDraw reference. Never save changes to the original or its unsaved work, and never commit reference artwork. Native CDXML and SVG exports of the duplicate are useful measurement fixtures.
+Use a local duplicate of the private ChemDraw reference. Never save changes to the original or its unsaved work, and never commit reference artwork. Native CDXML and SVG exports of the duplicate are useful measurement fixtures. Close the ChemDraw copies opened for testing as soon as that check is finished.
 
 Source composition now retains the full reference's 573 raw atoms, 557 bonds, 56 fragments, six reaction schemes and nine steps through insertion and a subsequent native ChemDraw CDXML export. The copied native SVG retains 754 paths and 237 text elements. Counts prove retention, not geometric equivalence. An unchanged native control exposed two important requirements: insert page contents without artificial chemical groups, and preserve native object properties when only provenance changes. Copying a complete source into a new drawing also retains its print layout; selecting a fragment does not carry the page frame. Opaque object references and merging document/table metadata still need broader coverage.
 
@@ -77,6 +77,8 @@ Solid strokes at a shared atom join within their paint depth. A faded wedge prev
 A crossing clips the backing under the seam between its own bond and each adjoining stroke. The seam between two other bonds at the same atom stays intact. The crossing control samples both ends of solid and hashed wedges, including the join between two differently coloured plain bonds and the white gap beside the overpass.
 
 Each seam sits immediately behind the lower of the two strokes it joins. The two-colour control puts a filled panel between the atoms and the bonds in paint order. Pixel samples check the narrow and wide wedge ends, the plain strokes beside both directions of hashed wedge, and the clear backdrop after editable SVG, CDX and CDXML reopen.
+
+At shallow angles a hash bar can reach an adjacent single bond even when the two solid strokes meet cleanly. The renderer sets the bars back using the angle and both stroke widths. The 18° and 35° cases check both hash directions with rotated geometry, and sample the solid join and the white channel at several SVG raster scales.
 
 Hollow wedges stroke the same tapered perimeter with a transparent interior. In ten synthetic controls at the reference scale, the perimeter differs from the ChemDraw SVG by less than 0.005pt for unlabelled ends and 0.055pt at labelled ends. These comparisons include the native CDXML re-save, normal and reversed wedges, junctions at both ends, a short bond and a local stroke-width override. Picking and crossing gaps use the stroke's mitred corners and open interior. The standalone browser's hollow-wedged bromopyrrolidine retains its configuration through both ChemDraw formats and editable SVG. ChemDraw 18 re-saved its browser CDX to CDXML with the same directed wedge and configuration.
 

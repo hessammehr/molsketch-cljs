@@ -10190,6 +10190,30 @@ test("keep caption controls steady while typing and clear the whole field withou
   assert.equal(await value(), "B");
 });
 
+test("keep the writing line steady while editing a rotated caption", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "angled-caption.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from('<CDXML><page id="1"><t id="2" p="100 100" RotationAngle="983040"><s size="10">Ace</s></t></page></CDXML>'),
+  });
+  const text = canvas.getByText("Ace", { exact: true });
+  await text.dblclick();
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  const top = () => caption.evaluate(element => element.style.top);
+  await caption.waitFor();
+  assert.equal(await caption.evaluate(element => element.style.transform), "rotate(15deg)");
+  const original = await top();
+  await caption.press("ControlOrMeta+a");
+  await page.keyboard.type("gy");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.textContent === "gy");
+  assert.equal(await top(), original);
+  await caption.press("ControlOrMeta+a");
+  await caption.press("Delete");
+  await page.waitForFunction(() => document.querySelector(".caption-input")?.textContent === "");
+  assert.equal(await top(), original);
+});
+
 test("format formulas and type superscripts directly in the caption", async t => {
   const { page, canvas, tools, tool, click, point } = await drawing(t);
   await tool("Text");
@@ -24862,7 +24886,7 @@ test("render continuous solid and hashed stereobond junctions at different scale
     await countBonds(bonds);
   }
 
-  for (const name of ["androstane", "glucose-chair-projection", "stereo-controls", "acute-stereobond-joins"]) {
+  for (const name of ["androstane", "glucose-chair-projection", "stereo-controls", "acute-stereobond-joins", "shallow-hashed-joins"]) {
     let bonds;
     if (name === "androstane") {
       await tool("Templates…");
@@ -24893,7 +24917,7 @@ test("render continuous solid and hashed stereobond junctions at different scale
     // The fused ring retains its hole. The other joined strokes each have one perimeter.
     assert.deepEqual(outlines, {
       androstane: [2], "glucose-chair-projection": [1], "stereo-controls": Array(8).fill(1),
-      "acute-stereobond-joins": [1, 1, 1, 1],
+      "acute-stereobond-joins": [1, 1, 1, 1], "shallow-hashed-joins": [1, 1],
     }[name], name);
 
     const probeBatches = {
@@ -24904,6 +24928,10 @@ test("render continuous solid and hashed stereobond junctions at different scale
       "acute-stereobond-joins": {
         ink: [[45, 55], [95, 55], [45.18, 90], [95.18, 90], [42.6, 90], [92.6, 90]],
         gaps: [[44, 90], [94, 90]],
+      },
+      "shallow-hashed-joins": {
+        ink: [[36, 35], [76, 35], [39.65, 36.25], [79.03, 37.12]],
+        gaps: [[38.24, 35.86], [77.99, 36.40]],
       },
     };
     if (name in probeBatches) {
