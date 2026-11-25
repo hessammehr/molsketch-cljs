@@ -23275,6 +23275,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   const before = cleanup.getByRole("button", { name: "Before", exact: true });
   await before.click();
   await before.and(cleanup.locator('button[aria-pressed="true"]')).waitFor();
+  assert.ok(await before.evaluate(button => button === document.activeElement));
   assert.deepEqual(await lineGeometry(canvas), distorted);
   await cleanup.getByRole("button", { name: "After", exact: true }).click();
   await apply.click();

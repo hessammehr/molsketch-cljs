@@ -2506,6 +2506,12 @@
     (when-let [button (.closest (.-target event) "button")]
       (.focus button #js {:preventScroll true}))))
 
+(defn- focus-pressed-button! [event]
+  ;; WebKit can blur the editor before a click unless its button takes focus first.
+  (when-let [button (.closest (.-target event) "button")]
+    (.preventDefault event)
+    (when-not (.-disabled button) (.focus button #js {:preventScroll true}))))
+
 (defn- inline-toolbar-navigation! [event]
   (when-let [step ({"ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
     (let [target (.-target event)]
@@ -3037,11 +3043,7 @@
 (defn- floating-edit-form [label finish!]
   {:role "dialog" :aria-label label :no-validate true
    :on-submit #(do (.preventDefault %) (finish! true))
-   :on-mouse-down (fn [event]
-                    (when-let [button (.closest (.-target event) "button")]
-                      ;; WebKit blurs the form before click unless the button takes focus here.
-                      (.preventDefault event)
-                      (when-not (.-disabled button) (.focus button #js {:preventScroll true}))))
+   :on-mouse-down focus-pressed-button!
    :on-key-down (fn [event]
                   (.stopPropagation event)
                   (case (.-key event)
@@ -4793,7 +4795,7 @@
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
-   [:div.reaction-actions
+   [:div.reaction-actions {:on-mouse-down focus-pressed-button!}
     (when atom-labels
       [:button {:type "button" :aria-label "Fit selected atoms" :title "Fit selected atoms · Shift-F"
                 :on-click #(fit! session true)} "Fit"])
