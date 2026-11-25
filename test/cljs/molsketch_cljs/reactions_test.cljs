@@ -1767,19 +1767,26 @@
     (is (some? (:attachment-warning disconnected)))))
 
 (deftest a-shaft-shared-by-two-destination-schemes-needs-an-explicit-choice
-  (let [document (assoc-in m/blank [:objects 7] {:kind :arrow :from [22 44] :to [104 44]})
+  (let [document (assoc m/blank :objects
+                        {7 {:kind :arrow :from [22 44] :to [104 44]}
+                         8 {:kind :arrow :from [22 80] :to [104 80]}})
         original (assoc (editor/create document) :reaction-edit
                         {:base document :return-tool :select
-                         :destination-choice {:choices [[31 [7]] [40 [7]]]}})
+                         :destination-choice {:choices [[31 [7 8]] [40 [7]]]}})
         picked (editor/pointer-down original [63 44] {})
         next (editor/cycle-reaction-destination picked 1)
         previous (editor/cycle-reaction-destination next -1)
+        previewed (editor/pointer-move previous [63 80] {})
+        candidate (comp edit/destination-candidate :destination-choice :reaction-edit)
         cancelled (editor/undo picked)]
     (is (re-find #"belongs to several schemes" (get-in picked [:reaction-edit :error])))
     (is (= document (get-in picked [:history :present])))
     (is (nil? (get-in next [:reaction-edit :error])))
-    (is (= 31 (get-in next [:reaction-edit :destination-choice :candidate])))
-    (is (= 40 (get-in previous [:reaction-edit :destination-choice :candidate])))
+    (is (= 31 (candidate next)))
+    (is (= 40 (candidate previous)))
+    (is (= 31 (candidate previewed)))
+    (is (= 40 (candidate (editor/pointer-leave previewed))))
+    (is (= 40 (candidate (editor/pointer-move previewed [200 180] {}))))
     (is (= (:history original) (:history cancelled)))
     (is (= "Reaction link cancelled" (:message cancelled)))))
 

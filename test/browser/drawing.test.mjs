@@ -106,6 +106,35 @@ async function drawing(t, contextOptions = {}) {
   };
 }
 
+async function deferCanvasResizes(page, canvas) {
+  await page.addInitScript(() => {
+    const Resize = window.ResizeObserver;
+    const pending = new Map();
+    window.editorResize = {
+      held: false,
+      waiting: () => pending.size > 0,
+      release() {
+        this.held = false;
+        for (const run of pending.values()) run();
+        pending.clear();
+      },
+    };
+    window.ResizeObserver = class extends Resize {
+      constructor(callback) {
+        super((entries, observer) => {
+          if (window.editorResize.held && entries.some(entry => entry.target.closest(".molsketch-editor"))) {
+            pending.set(observer, () => callback(entries, observer));
+          } else {
+            callback(entries, observer);
+          }
+        });
+      }
+    };
+  });
+  await page.reload();
+  await canvas.waitFor();
+}
+
 async function arrowStyle(tools, name) {
   await tools.getByLabel("Arrow styles", { exact: true }).click();
   await tools.locator(".arrow-picker").getByRole("button", { name, exact: true }).click();
@@ -36334,32 +36363,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
 
 test("preview, cancel and correct atom maps by dragging either way across a reaction", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
-  await page.addInitScript(() => {
-    const Resize = window.ResizeObserver;
-    const pending = new Map();
-    window.editorResize = {
-      held: false,
-      waiting: () => pending.size > 0,
-      release() {
-        this.held = false;
-        for (const run of pending.values()) run();
-        pending.clear();
-      },
-    };
-    window.ResizeObserver = class extends Resize {
-      constructor(callback) {
-        super((entries, observer) => {
-          if (window.editorResize.held && entries.some(entry => entry.target.closest(".molsketch-editor"))) {
-            pending.set(observer, () => callback(entries, observer));
-          } else {
-            callback(entries, observer);
-          }
-        });
-      }
-    };
-  });
-  await page.reload();
-  await canvas.waitFor();
+  await deferCanvasResizes(page, canvas);
   const centers = [188, 548, 908];
   const y = 350;
   await tool("Ring");
@@ -38966,6 +38970,7 @@ test("move a draft arrow past a frame while keeping its free tip ready to link",
 
 test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing commands", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await deferCanvasResizes(page, canvas);
   const status = page.getByRole("status");
   const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
   const snapshot = name => panel.getByRole("textbox", { name, exact: true }).inputValue().then(JSON.parse);
@@ -39043,7 +39048,12 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
   await status.getByText(`Opened ${draftFile.name}`, { exact: false }).waitFor();
   await countBonds(21);
   await tool("Select");
-  await canvas.getByText("H2O", { exact: true }).click();
+  const caption = await canvas.getByText("H2O", { exact: true }).evaluate(text => {
+    const { x, y, width, height } = text.getExtentOfChar(0);
+    const center = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM());
+    return [center.x, center.y];
+  });
+  await page.mouse.click(...caption);
   const before = await openCommands();
   assert.ok(before.selection.length > 0);
   const origin = before.schemes.find(scheme => scheme.steps[0].arrows[0] === left.id);
@@ -39089,8 +39099,12 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
     await status.getByText("Undone", { exact: true }).waitFor();
   }
   const chooser = page.getByRole("region", { name: "Choose reaction scheme", exact: true });
+  const previousScheme = chooser.getByRole("button", { name: "Previous scheme", exact: true });
+  const nextScheme = chooser.getByRole("button", { name: "Next scheme", exact: true });
+  const joinScheme = chooser.getByRole("button", { name: "Join selected scheme", exact: true });
   const candidates = canvas.locator("[data-reaction-scheme-candidate]");
-  const screen = at => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+  const canvasLayer = canvas.locator("[data-canvas-layer]");
+  const screen = at => canvasLayer.evaluate((layer, [x, y]) => {
     const position = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
     return [position.x, position.y];
   }, at);
@@ -39111,9 +39125,14 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
     await canvas.locator('[data-arrow-handle=":to"][data-active-arrow-handle]').waitFor();
     await page.mouse.move(...await screen(target), { steps: 7 });
     await canvas.locator('[data-arrow-participant="product"]').waitFor();
+    const beforeChoice = await canvas.boundingBox();
+    const reference = before.nodes[0].pos;
+    const beforePoint = await screen(reference);
     await page.mouse.up();
     await chooser.waitFor();
     assert.equal(await candidates.count(), 2);
+    assert.ok((await canvas.boundingBox()).height >= beforeChoice.height, "The chooser leaves the canvas room");
+    assert.deepEqual(await screen(reference), beforePoint, "Opening the chooser leaves the drawing in place");
   }
   async function checkRoutes(expected) {
     assert.deepEqual((await openCommands()).schemes, expected);
@@ -39135,16 +39154,34 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
   await checkRoutes(before.schemes);
 
   await dropFreeTip();
-  assert.ok((await chooser.boundingBox()).height <= 48);
+  assert.equal(await page.locator(".toolbox[inert]").count(), 1);
+  assert.equal(await chooser.locator("button svg").count(), 5);
+  assert.equal((await chooser.textContent()).trim(), "");
+  assert.ok(await joinScheme.isDisabled());
+  async function checkFloatingToolbar() {
+    const art = await canvas.boundingBox();
+    const bar = await chooser.boundingBox();
+    assert.ok(bar.height <= 40 && bar.width <= 180);
+    assert.ok(bar.x >= art.x && bar.x + bar.width <= art.x + art.width);
+    assert.ok(bar.y >= art.y && bar.y + bar.height <= art.y + art.height);
+  }
+  async function fitChoice() {
+    await canvas.press("f");
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("svg.canvas").getBoundingClientRect();
+      return Array.from(document.querySelectorAll("[data-reaction-scheme-candidate]")).every(group => {
+        const box = group.getBoundingClientRect();
+        return box.width > 0 && box.left >= canvas.left && box.right <= canvas.right
+          && box.top >= canvas.top && box.bottom <= canvas.bottom;
+      });
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await checkFloatingToolbar();
   await page.setViewportSize({ width: 360, height: 650 });
   await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientWidth === 360);
-  assert.ok((await chooser.boundingBox()).height <= 86);
-  await canvas.press("f");
-  await page.waitForFunction(() => Array.from(document.querySelectorAll("[data-reaction-scheme-candidate]"))
-    .every(group => {
-      const box = group.getBoundingClientRect();
-      return box.width > 0 && box.left >= 0 && box.right <= 360;
-    }));
+  await fitChoice();
+  await checkFloatingToolbar();
   await screenshot(page, "choose-reaction-scheme-narrow.png");
   await chooser.getByRole("button", { name: "Keep separate", exact: true }).click();
   await status.getByText("Reaction step linked in a separate scheme", { exact: true }).waitFor();
@@ -39155,9 +39192,39 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
 
   const chosen = canvas.locator(`[data-reaction-scheme-candidate="${destination.id}"][data-reaction-scheme-active]`);
   await dropFreeTip();
+  await page.evaluate(() => { window.editorResize.held = true; });
+  await page.setViewportSize({ width: 360, height: 650 });
+  await page.waitForFunction(() => window.editorResize.waiting());
   await canvas.press("ArrowLeft");
   await chosen.waitFor();
+  await page.evaluate(() => window.editorResize.release());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await chosen.count(), 1, "A delayed layout update keeps the keyboard choice");
+  await fitChoice();
+  await chosen.waitFor();
+  const other = canvas.locator(`[data-reaction-scheme-candidate="${origin.id}"][data-reaction-scheme-active]`);
+  const otherShaft = canvas.locator(`[data-reaction-scheme-shaft="${left.id}"] path[fill="none"]`).first();
+  await page.mouse.move(...await otherShaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await other.waitFor();
+  await chooser.hover();
+  await chosen.waitFor();
+  await screenshot(page, "choose-reaction-scheme-keyboard-narrow.png");
   await canvas.press("Enter");
+  await status.getByText("Reaction step added to scheme", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientWidth === 1280);
+  await checkRoutes(joined.schemes);
+  await undoLink();
+
+  await dropFreeTip();
+  await nextScheme.click();
+  await other.waitFor();
+  await previousScheme.click();
+  await chosen.waitFor();
+  await joinScheme.click();
   await status.getByText("Reaction step added to scheme", { exact: true }).waitFor();
   await checkRoutes(joined.schemes);
   await undoLink();

@@ -26,21 +26,30 @@
   [:button (merge {:type "button" :aria-label label :title tooltip :on-click action} attrs)
    [icons/icon icon]])
 
-(defn destination-panel [{:keys [candidate choices]} error choose!]
-  (let [index (first (keep-indexed #(when (= candidate (first %2)) %1) choices))]
-    [:section.reaction-panel {:aria-label "Choose reaction scheme"}
-     [:div.reaction-row
-      [:span {:role "status"}
-       (or error (if index (str "Scheme " (inc index) " of " (count choices) " · Click its arrow or press Enter to join")
-                  "Click a highlighted arrow to join its scheme · ← / → to browse"))]
-      [:div.reaction-actions
-       [:button {:type "button" :on-click #(choose! :separate)} "Keep separate"]
-       [tool-button :cancel "Cancel" "Cancel (Esc)" #(choose! nil) {:aria-keyshortcuts "Escape"}]]]]))
+(defn destination-status [{:keys [choices] :as choice} error]
+  (let [candidate (edit/destination-candidate choice)
+        index (first (keep-indexed #(when (= candidate (first %2)) %1) choices))]
+    (or error
+        (if index
+          (str "Scheme " (inc index) " of " (count choices) " · Enter joins")
+          "Click a highlighted arrow or browse with ← / →"))))
 
-(defn destination-overlay [document {:keys [choices candidate]} zoom]
+(defn destination-controls [choice style {:keys [browse! choose! focus-pressed!]}]
+  (let [candidate (edit/destination-candidate choice)]
+    [:section.inline-text-tools.reaction-placement-tools {:aria-label "Choose reaction scheme" :style style
+                                                          :on-mouse-down focus-pressed!}
+     [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Reaction scheme choices"}
+      [tool-button :previous "Previous scheme" "Previous scheme · ←" #(browse! -1) {:aria-keyshortcuts "ArrowLeft"}]
+      [tool-button :next "Next scheme" "Next scheme · →" #(browse! 1) {:aria-keyshortcuts "ArrowRight"}]
+      [tool-button :reaction-arrow "Keep separate" "Keep this step in a separate scheme" #(choose! :separate) {}]
+      [tool-button :cancel "Cancel" "Cancel · Esc" #(choose! nil) {:aria-keyshortcuts "Escape"}]
+      [tool-button :apply "Join selected scheme" "Join selected scheme · Enter" #(choose! candidate)
+       {:aria-keyshortcuts "Enter" :disabled (nil? candidate)}]]]))
+
+(defn destination-overlay [document {:keys [choices] :as choice} zoom]
   [:g {:pointer-events "none" :aria-hidden true}
    (for [[scheme ids] choices
-         :let [active? (= candidate scheme)]]
+         :let [active? (= (edit/destination-candidate choice) scheme)]]
      ^{:key scheme}
      [:g {:data-reaction-scheme-candidate scheme :data-reaction-scheme-active (when active? true)}
       (for [id ids

@@ -3762,7 +3762,9 @@
                                          "PageDown" (+ (.-scrollTop target) (.-clientHeight target)))))))))}])))
 
 (defn toolbox [{:keys [app-state] :as session} {:keys [size pane-height selection] :as state} document inert? narrow-toolbar?]
-  [:nav.toolbox {:aria-label "Drawing tools" :inert (when inert? "")
+  [:nav.toolbox {:aria-label "Drawing tools"
+                 ;; React 18 and 19 treat the inert attribute differently.
+                 :ref #(when % (set! (.-inert %) (boolean inert?)))
                  ;; Use the measured canvas instead of the surrounding web page.
                  :style {"--toolbox-room" (str (max 0 (- (second size) 10)) "px")}
                  ;; Side menus need room for all the File entries.
@@ -4913,7 +4915,7 @@
         canvas-transform (str "scale(" zoom ") translate(" (- x) " " (- y) ")")]
     [:div.molsketch-editor {:data-compact-inline-edit (when compact-inline? true)
                            :data-short-pane (when short-pane? true)
-                           :data-reaction-edit (when reaction true)
+                           :data-reaction-edit (when (and reaction (not destination-choice)) true)
                            :data-structure-search (when (:structure-search state) true)
                            :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
@@ -4926,18 +4928,14 @@
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
-       destination-choice [reaction-panel/destination-panel destination-choice (:error reaction)
-                           (fn [destination]
-                             (swap! app-state editor/finish-reaction-destination destination)
-                             (some-> @svg-element .focus))]
-       reaction
+       (and reaction (not destination-choice))
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
-       :else [toolbox session state document (or inspector? alignment branch placement) narrow-toolbar?])
+       :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
      [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
@@ -5139,6 +5137,16 @@
       (when alignment [alignment-controls session alignment])
       (when branch [branch-controls session branch])
       (when placement [extension-controls session placement])
+      (when destination-choice
+        (let [style (artwork-formatting-style state document [[:objects (:arrow destination-choice)]] 166 38 38)]
+          [reaction-panel/destination-controls destination-choice style
+           {:browse! (fn [direction]
+                       (swap! app-state editor/cycle-reaction-destination direction)
+                       (some-> @svg-element .focus))
+            :choose! (fn [destination]
+                       (swap! app-state editor/finish-reaction-destination destination)
+                       (some-> @svg-element .focus))
+            :focus-pressed! focus-pressed-button!}]))
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit compact-inline?)])
@@ -5181,12 +5189,13 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     (when-not (:reaction-edit state)
+     (when (or (not reaction) destination-choice)
        [editor-footer {:captured-height (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
                        :short? short-pane? :room (second (:size state))}
-        (when-not (or inspector? alignment branch (:reaction-extension state) (:structure-preview state) (:alternative-edit state))
+        (when-not (or inspector? alignment branch placement destination-choice (:structure-preview state) (:alternative-edit state))
           (active-tool-controls session state))
-        (or (when-let [drop (:import-drop state)] (import-drop-hint drop))
+        (or (when destination-choice (reaction-panel/destination-status destination-choice (:error reaction)))
+             (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))
              (:error alignment)
              (when alignment

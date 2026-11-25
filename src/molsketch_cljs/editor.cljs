@@ -656,20 +656,21 @@
                                 "Reaction step added to scheme"))))))))
 
 (defn cycle-reaction-destination [state direction]
-  (let [{:keys [choices candidate]} (get-in state [:reaction-edit :destination-choice])
+  (let [{:keys [choices] :as choice} (get-in state [:reaction-edit :destination-choice])
+        candidate (reaction-edit/destination-candidate choice)
         schemes (mapv first choices)
         index (first (keep-indexed #(when (= %2 candidate) %1) schemes))
         next (mod (+ (or index (if (pos? direction) -1 0)) direction) (count schemes))]
     (-> state
         (update :reaction-edit dissoc :error)
-        (assoc-in [:reaction-edit :destination-choice :candidate] (schemes next)))))
+        (update-in [:reaction-edit :destination-choice] #(assoc % :candidate (schemes next) :hovered nil)))))
 
 (defn finish-reaction [state apply? & [mark-changes?]]
-  (let [{:keys [base scheme steps layout-preview layout-error return-tool] :as draft} (:reaction-edit state)]
+  (let [{:keys [base scheme steps layout-preview layout-error return-tool destination-choice] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
-      (:destination-choice draft)
-      (finish-reaction-destination state (when apply? (or (get-in draft [:destination-choice :candidate]) :separate)))
+      destination-choice
+      (finish-reaction-destination state (when apply? (or (reaction-edit/destination-candidate destination-choice) :separate)))
       (not apply?) (-> state (dissoc :reaction-edit)
                        (assoc :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
       (not= base (get-in state [:history :present]))
@@ -2564,7 +2565,7 @@
     (if (:destination-choice reaction-edit)
       (let [[destination & others] (reaction-destinations-at state point)]
         (if (seq others)
-          (assoc-in state [:reaction-edit :error] "This arrow belongs to several schemes · Choose another arrow or use ← / →")
+          (assoc-in state [:reaction-edit :error] "This arrow belongs to several schemes · Browse with ← / →")
           (finish-reaction-destination state destination)))
       (let [[kind id :as item] (reaction-role-target state (:role reaction-edit) point)
             step (reaction-edit/current-step reaction-edit)
@@ -3725,7 +3726,7 @@
         (:reaction-extension state) (preview-extension (update state :reaction-extension dissoc :in-toolbar?) point modifiers)
         (get-in state [:reaction-edit :destination-choice])
         (let [[candidate & others] (reaction-destinations-at state point)]
-          (cond-> (assoc-in state [:reaction-edit :destination-choice :candidate] (when-not (seq others) candidate))
+          (cond-> (assoc-in state [:reaction-edit :destination-choice :hovered] (when-not (seq others) candidate))
             (not (seq others)) (update :reaction-edit dissoc :error)))
         (= :atom-map (get-in state [:reaction-edit :role])) state
         :else (case (:tool state)
@@ -3768,8 +3769,8 @@
   (if (:gesture state) state
     (cond-> (dissoc state :hover :symbol-hover :ring-interior-hover :pointer-offset :pointer-modifiers :bond-preview-paused)
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
-      (get-in state [:reaction-edit :destination-choice :candidate])
-      (update-in [:reaction-edit :destination-choice] dissoc :candidate)
+      (get-in state [:reaction-edit :destination-choice :hovered])
+      (update-in [:reaction-edit :destination-choice] dissoc :hovered)
       (and (:alignment state) (not= :axis (get-in state [:alignment :target])))
       (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
@@ -3809,13 +3810,15 @@
 
 (defn repoint [state]
   ;; Controls can wrap or change the footer height while a reference is held.
-  (if (or (get-in state [:alignment :in-toolbar?])
-          (get-in state [:reaction-extension :in-toolbar?])
-          (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point]))))
-    state
-    (if-let [point (pointer-position state)]
-      (pointer-move state point (:pointer-modifiers state))
-      (-> state pointer-leave (dissoc :cursor :last-insert)))))
+  (let [{:keys [candidate hovered]} (get-in state [:reaction-edit :destination-choice])]
+    (if (or (get-in state [:alignment :in-toolbar?])
+            (get-in state [:reaction-extension :in-toolbar?])
+            (and (:reaction-extension state) (nil? (get-in state [:reaction-extension :point])))
+            (and candidate (not hovered)))
+      state
+      (if-let [point (pointer-position state)]
+        (pointer-move state point (:pointer-modifiers state))
+        (-> state pointer-leave (dissoc :cursor :last-insert))))))
 
 (defn change-view [state view size]
   (let [placement (:reaction-extension state)

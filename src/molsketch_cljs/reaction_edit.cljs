@@ -14,6 +14,9 @@
 
 (defn current-step [{:keys [steps active]}] (get steps active))
 
+(defn destination-candidate [{:keys [hovered candidate]}]
+  (or hovered candidate))
+
 (defn preview-artwork [{:keys [base direction-preview caption-artwork]}]
   (or direction-preview caption-artwork base))
 
