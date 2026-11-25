@@ -235,3 +235,25 @@
                                               :boundary (mapv #(vector % (v/segment-box % 0)) edges)))))]
       (.set painted-outlines object outline)
       outline)))
+
+(defn- text-clipping? [tree]
+  (let [nodes (tree-seq map? :children tree)
+        text-ids (into #{} (keep #(when (= "text" (:name %)) (get-in % [:attrs "id"]))) nodes)
+        glyph? (fn [{:keys [name attrs]}]
+                 (or (= "text" name)
+                     (and (= "use" name)
+                          (some-> (or (attrs "href") (attrs "xlink:href")) local-ref text-ids))))]
+    (some #(and (= "clipPath" (:name %)) (some glyph? (tree-seq map? :children %))) nodes)))
+
+(defn ink-sample-source
+  "Return a viewport-sized SVG image for picking artwork with text-dependent clips."
+  [object sample-size]
+  (let [{:keys [tree size]} (parse-artwork (:artwork object))]
+    (when (and (text-clipping? tree) (nil? (painted-outline object)))
+      (let [[width height] (sample-size size)
+            [_ _ svg] (render object "ink-sample-")
+            source (xml/hiccup [:svg {:xmlns svg-uri :xmlns:xlink "http://www.w3.org/1999/xlink"
+                                     :width width :height height
+                                     :viewBox (str/join " " (into [0 0] size))
+                                     :preserveAspectRatio "none"} svg])]
+        {:mime "image/svg+xml" :pixels [width height] :bytes (.encode (js/TextEncoder.) source)}))))

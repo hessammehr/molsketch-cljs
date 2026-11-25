@@ -16,7 +16,7 @@
 
 (defn- decode-browser [bytes mime width height]
   (let [blob (js/Blob. #js [bytes] #js {:type mime})]
-    (if (exists? js/createImageBitmap)
+    (if (and (not= mime "image/svg+xml") (exists? js/createImageBitmap))
       (-> (js/createImageBitmap blob #js {:resizeWidth width :resizeHeight height :resizeQuality "high"})
           (.then (fn [^js image]
                    (try (image-on-canvas image width height)

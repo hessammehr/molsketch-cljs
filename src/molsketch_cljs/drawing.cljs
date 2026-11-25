@@ -1808,7 +1808,8 @@
 
 (defn painted-artwork-outline [{:keys [kind] :as object}]
   (case kind
-    (:svg-artwork :math-formula) (svg-artwork/painted-outline object)
+    :svg-artwork (or (raster-ink/painted-outline object) (svg-artwork/painted-outline object))
+    :math-formula (svg-artwork/painted-outline object)
     :raster-artwork (raster-ink/painted-outline object)
     nil))
 

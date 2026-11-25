@@ -1436,6 +1436,83 @@ test("pick chemistry through a transparent gap in embedded SVG hatching", async 
     .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
 });
 
+test("edit a bond through the hole of an SVG glyph clip", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 800, height: 550 } });
+  const figure = canvas.locator("[data-svg-artwork] svg");
+  const artworkMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
+  const bondMenu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const source = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="50" viewBox="0 0 64 50">' +
+    '<defs><text id="letter" x="13" y="44" font-size="48" font-family="Georgia, serif" font-weight="bold">O</text>' +
+    '<clipPath id="aperture"><use href="#letter"/></clipPath></defs>' +
+    '<rect width="64" height="50" clip-path="url(#aperture)" fill="#407d88"/></svg>';
+  await tool("Bond");
+  await drag([382, 237], [418, 237]);
+  await countBonds(1);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond]");
+  const [clientX, clientY] = await bond.locator("line").evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "letter-aperture.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await dataTransfer.dispose();
+  await figure.locator("clipPath use").waitFor({ state: "attached" });
+  const figurePoint = ([x, y]) => figure.evaluate((svg, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+    return [p.x, p.y];
+  }, [x, y]);
+  const leftStem = [18, 25];
+  const waitForStem = expected => page.waitForFunction(({ leftStem, expected }) => {
+    const matrix = document.querySelector("[data-svg-artwork] svg")?.getScreenCTM();
+    if (!matrix) return false;
+    const p = new DOMPoint(...leftStem).matrixTransform(matrix);
+    return Math.abs(p.x - expected[0]) < 0.5 && Math.abs(p.y - expected[1]) < 0.5;
+  }, { leftStem, expected });
+  async function openArtworkMenu() {
+    await page.mouse.click(...await figurePoint(leftStem), { button: "right" });
+    await artworkMenu.waitFor();
+    await page.keyboard.press("Escape");
+    await artworkMenu.waitFor({ state: "detached" });
+  }
+  await openArtworkMenu();
+  await page.mouse.click(clientX, clientY, { button: "right" });
+  await bondMenu.getByRole("menuitem", { name: "Double", exact: true }).click();
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await bond.locator("line").nth(1).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  const chemistry = await lineGeometry(canvas);
+  const [inkX, inkY] = await figurePoint(leftStem);
+  await page.mouse.move(inkX, inkY);
+  await page.mouse.down();
+  await page.mouse.move(inkX + 110, inkY - 30, { steps: 5 });
+  await page.mouse.up();
+  await waitForStem([inkX + 110, inkY - 30]);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await openArtworkMenu();
+  await canvas.press("ControlOrMeta+z");
+  await waitForStem([inkX, inkY]);
+  await screenshot(page, "bond-through-svg-glyph-clip.png");
+
+  const file = await saveChainFixture(page, tools, "bond-through-svg-glyph-clip", "svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(file);
+  await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  await countBonds(1);
+  await figure.locator("clipPath use").waitFor({ state: "attached" });
+  await openArtworkMenu();
+  await page.mouse.click(...await figurePoint([32, 25]), { button: "right" });
+  await bondMenu.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal((await saveChainFixture(page, tools, "bond-through-svg-glyph-clip", "smiles")).buffer.toString().trim(), "C=C");
+});
+
 test("edit a carbonyl through an SVG mask and export the open window as vectors", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/transfer/binary-mask-artwork.svg", import.meta.url), "utf8");
@@ -17102,6 +17179,11 @@ test("open molecule actions from a ring through the transparent part of foregrou
   await page.mouse.move(...await point(pentagon));
   await canvas.locator("[data-ring-interior-hover]").waitFor();
   await drag(pentagon, [526, 440]);
+  await page.waitForFunction(before => {
+    const svg = document.querySelector("svg.canvas");
+    const fill = svg?.querySelector("[data-ring-fill]");
+    return fill && fill.getAttribute("points") !== before && !svg.classList.contains("moving-ring-interior");
+  }, fillBefore);
   const moved = await lineGeometry(canvas);
   assert.notDeepEqual(moved.slice(0, -9), before.slice(0, -9));
   assert.deepEqual(moved.slice(-9), before.slice(-9));
@@ -18740,8 +18822,17 @@ test("lasso a sparse SVG diagram without selecting the chemistry in its transpar
     document.querySelector("[data-svg-artwork]")?.getAttribute("transform") !== before, origin);
   const originalPosition = () => page.waitForFunction(before =>
     document.querySelector("[data-svg-artwork]")?.getAttribute("transform") === before, origin);
+  const originalInk = await art.evaluate(element => {
+    const p = new DOMPoint().matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  });
   await drag([401, 314], [446, 355]);
-  await displaced();
+  await page.waitForFunction(([x, y]) => {
+    const matrix = document.querySelector("[data-svg-artwork]")?.getScreenCTM();
+    if (!matrix) return false;
+    const p = new DOMPoint().matrixTransform(matrix);
+    return Math.abs(p.x - (x + 45)) < 0.5 && Math.abs(p.y - (y + 41)) < 0.5;
+  }, originalInk);
   const moved = await art.getAttribute("transform");
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   assert.equal(await shaft.getAttribute("d"), originalShaft);

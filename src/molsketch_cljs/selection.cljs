@@ -279,7 +279,7 @@
   (let [distance (object-distance document point limit entry)]
     (if (and (#{:svg-artwork :math-formula} kind)
              (or (< distance limit) (svg-artwork/overflow-visible? object)))
-      (if-let [coverage (svg-artwork/painted-outline object)]
+      (if-let [coverage (drawing/painted-artwork-outline object)]
         (when (:box coverage) (outline-distance coverage point limit))
         distance)
       distance)))

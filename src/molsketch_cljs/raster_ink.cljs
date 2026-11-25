@@ -1,9 +1,10 @@
 (ns molsketch-cljs.raster-ink
-  "Sample embedded image alpha for selection and artwork clearance."
+  "Sample artwork alpha for selection and artwork clearance."
   (:require ["clipper-lib" :as clipper]
             [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.raster-artwork :as raster]
             [molsketch-cljs.raster-pixels :as pixels]
+            [molsketch-cljs.svg-artwork :as svg]
             [molsketch-cljs.util :as v]))
 
 (defonce ^:private pending (js/WeakMap.))
@@ -41,6 +42,10 @@
   (let [scale (min 1 (/ 192 (max w h)))]
     (mapv #(max 1 (js/Math.round (* scale %))) [w h])))
 
+(defn- svg-sample-size [size]
+  (let [scale (/ 384 (apply max size))]
+    (mapv #(max 1 (js/Math.round (* scale %))) size)))
+
 (defn- row-runs [^js rgba width y]
   (loop [x 0, start nil, runs []]
     (if (< x width)
@@ -59,26 +64,42 @@
                     [] column))
           (vals (group-by (fn [[l _ r]] [l r]) rows))))
 
-(defn- alpha-mask [{:keys [width height rgba]}]
+(defn- alpha-mask [{:keys [width height rgba]} rectangle-limit]
   (when rgba
     (let [runs (into [] (mapcat #(row-runs rgba width %)) (range height))]
       ;; A fully occupied image uses its usual frame. Keep an empty image
       ;; reachable by its frame so it can be removed or replaced.
       (when (and (seq runs) (not (and (= (count runs) height)
                                      (every? (fn [[l _ r]] (and (zero? l) (= r width))) runs))))
-        (let [rectangles (vec (merge-runs runs))
-              paths (into-array (map (comp polygon/integer-path v/box-corners) rectangles))
-              contours (polygon/combine (.. clipper -ClipType -ctUnion) paths nil nil)]
-          {:size [width height] :rectangles rectangles
-           :contours (mapv #(mapv polygon/point (array-seq %)) (array-seq contours))})))))
+        (let [rectangles (vec (merge-runs runs))]
+          (when (<= (count rectangles) rectangle-limit)
+            (let [paths (into-array (map (comp polygon/integer-path v/box-corners) rectangles))
+                  contours (polygon/combine (.. clipper -ClipType -ctUnion) paths nil nil)]
+              {:size [width height] :rectangles rectangles
+               :contours (mapv #(mapv polygon/point (array-seq %)) (array-seq contours))})))))))
 
-(defn- prepare! [{:keys [kind artwork]}]
-  (when (and (= :raster-artwork kind) (#{"image/png" "image/webp"} (:mime artwork)))
+(defn- sample-source! [{:keys [kind artwork] :as object}]
+  (case kind
+    :raster-artwork
+    (when (#{"image/png" "image/webp"} (:mime artwork))
+      (-> (js/Promise.resolve (raster/data-url artwork))
+          (.then raster/read-data-url)
+          (.then (fn [image] (when (sample-alpha? image) (pixels/rgba image sample-size))))))
+
+    :svg-artwork
+    (when (exists? js/document)
+      (when-let [source (svg/ink-sample-source object svg-sample-size)]
+        (pixels/rgba source identity)))
+
+    nil))
+
+(defn- prepare! [{:keys [kind artwork] :as object}]
+  (when artwork
     (or (.get pending artwork)
-        (let [ready (-> (js/Promise.resolve (raster/data-url artwork))
-                        (.then raster/read-data-url)
-                        (.then (fn [image] (when (sample-alpha? image) (pixels/rgba image sample-size))))
-                        (.then alpha-mask)
+        (let [ready (-> (js/Promise.resolve nil)
+                        (.then #(sample-source! object))
+                        ;; Keep fragmented pixels from delaying an SVG drop.
+                        (.then #(alpha-mask % (if (= :svg-artwork kind) 8192 js/Infinity)))
                         (.then (fn [mask]
                                  (when mask
                                    (.set masks artwork mask)

@@ -127,7 +127,7 @@
   (let [filename (.-name file)]
     (cond
       (str/ends-with? (str/lower-case filename) ".cdx") (.then (.arrayBuffer file) read-binary)
-      (pdf-file? file) (.then (.arrayBuffer file) read-pdf)
+        (pdf-file? file) (-> (.arrayBuffer file) (.then read-pdf) (.then raster-ink/prepare-document!))
       (raster-file? file) (.then (.arrayBuffer file) read-raster)
       (svg-file? file) (.then (.text file) #(read-text % "artwork.svg" style))
       :else (.then (.text file) #(read-text % filename style)))))
