@@ -301,6 +301,21 @@
         (is (= expected (count matches) (count (distinct (map :path matches)))))
         (is (every? #(< (:error %) tolerance) matches) (str "Bond " id " " matches))))))
 
+(deftest native-hash-bar-spacing-across-lengths-and-junctions
+  (let [name "hashed-wedge-controls"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (vec (native-polygons (str "test/fixtures/native/" name ".svg")
+                                     #(= "#3f7f72" (.getAttribute % "fill"))))
+        expected [5 7 7 6 6 4 5 7 2 1 1 2 5 5 9 9]
+        ids (range 13 164 10)
+        matches (mapv #(stereo-matches document % native) ids)]
+    (is (= expected (mapv count matches)))
+    (is (= (count native) (count (into #{} (map :path) (mapcat identity matches)))))
+    (doseq [[id bars] (map vector ids matches)]
+      (let [labelled? (>= id 133)
+            error (reduce max 0 (map :error bars))]
+        (is (< error (if labelled? 0.085 0.013)) (str "Bond " id " differs by " error " pt"))))))
+
 (defn- perimeter-error [a b]
   (let [distances (fn [points contour]
                     (let [edges (partition 2 1 (conj contour (first contour)))]

@@ -5194,11 +5194,11 @@
     (= 2 order) (conj :wavy)))
 
 (def bond-dimensions
-  [[:line-width "Line width (pt)"] [:bold-width "Bold width (pt)"]
+  [[:hash-spacing "Hash spacing (pt)"] [:line-width "Line width (pt)"] [:bold-width "Bold width (pt)"]
    [:margin "Label margin (pt)"] [:spacing "Stroke spacing (pt or %)"]])
 
 (def drawing-dimensions
-  (into [[:bond-length "New bond length (pt)"] [:hash-spacing "Hash spacing (pt)"]] bond-dimensions))
+  (into [[:bond-length "New bond length (pt)"]] bond-dimensions))
 
 (def drawing-dimension-defaults
   (select-keys m/reference-style (conj (mapv first drawing-dimensions) :bond-spacing)))

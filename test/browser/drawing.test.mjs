@@ -22075,9 +22075,11 @@ test("join molecules dropped from differently styled ChemDraw drawings", async t
     await countBonds(count);
   }
   const pieces = canvas.locator("[data-bond]");
-  const strokeStyle = () => pieces.evaluateAll(bonds => bonds.map(bond =>
-    Array.from(bond.querySelectorAll("line, path, polygon"), stroke =>
-      ["stroke", "stroke-width", "fill"].map(key => stroke.getAttribute(key)))));
+  const strokeStyle = () => pieces.evaluateAll(bonds => bonds.map(bond => {
+    const stroke = bond.querySelector("line, path, polygon");
+    return ["stroke", "stroke-width", "fill"].map(key => stroke.getAttribute(key));
+  }));
+  const hashes = () => pieces.nth(2).locator("polygon").count();
   await open(payload("light-alcohol.cdxml", left), 2);
   const [clientX, clientY] = await point([980, 520]);
   await canvas.evaluate((element, { xml, clientX, clientY }) => {
@@ -22102,10 +22104,11 @@ test("join molecules dropped from differently styled ChemDraw drawings", async t
       return [p.x, p.y];
     }), points);
   const expectedStyles = await strokeStyle();
-  assert.equal(expectedStyles[0][0][0], "#000000");
-  near(Number(expectedStyles[0][0][1]), 0.8, 0.00002);
-  assert.equal(expectedStyles[3][0][0], "#297a73");
-  near(Number(expectedStyles[3][0][1]), 1.37, 0.00002);
+  assert.equal(expectedStyles[0][0], "#000000");
+  near(Number(expectedStyles[0][1]), 0.8, 0.00002);
+  assert.equal(expectedStyles[3][0], "#297a73");
+  near(Number(expectedStyles[3][1]), 1.37, 0.00002);
+  assert.equal(await hashes(), 6);
   const check = (output, expectedFragments, expectedBonds) => {
     const parsed = read(output);
     const tables = Array.from(parsed.getElementsByTagName("fragment"));
@@ -22133,6 +22136,7 @@ test("join molecules dropped from differently styled ChemDraw drawings", async t
     const styles = await strokeStyle();
     assert.deepEqual(styles.slice(0, 4), expectedStyles);
     assert.deepEqual(styles[4], expectedStyles[0], "a new bond uses the drawing defaults");
+    assert.equal(await hashes(), 5, "the new junction makes room for its adjoining stroke");
   };
   await join();
   await canvas.press("ControlOrMeta+z");
@@ -22148,6 +22152,7 @@ test("join molecules dropped from differently styled ChemDraw drawings", async t
   for (const copy of [joined, await save("styled-native-join", "cdx"), await save("styled-native-join", "svg")]) {
     await open(copy, 5);
     assert.deepEqual((await strokeStyle()).slice(0, 4), expectedStyles);
+    assert.equal(await hashes(), 5);
     check(await save("styled-native-join-reopened", "cdxml"), 1, 5);
     assert.equal((await save("styled-native-join-reopened", "smiles")).buffer.toString().trim(), "NCC/C=C/O");
   }
@@ -28861,6 +28866,93 @@ test("aim a wedge at either end of an existing bond before painting", async t =>
     await countBonds(6);
     await wedge.waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("adjust one hashed wedge in the floating bond editor", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const spacing = dialog.getByRole("textbox", { name: "Hash spacing (pt)", exact: true });
+  const save = (format, name = "hashed-wedge-pyrrolidine") => saveChainFixture(page, tools, name, format);
+
+  await tool("5-ring");
+  await click(360, 240);
+  await countBonds(5);
+  await tool("Nitrogen (N)");
+  await click(329.4, 240);
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tool("Hashed wedge");
+  await drag([384.8, 222], [416, 204]);
+  await countBonds(6);
+  const id = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
+  const bars = canvas.locator(`[data-bond="${id}"] polygon`);
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tool("Bromine (Br)");
+  await click(416, 204);
+  await canvas.getByText("Br", { exact: true }).waitFor();
+  await tool("Select");
+  await click(690, 370);
+
+  const polygons = () => bars.evaluateAll(shapes => shapes.map(shape => shape.getAttribute("points")));
+  const barCount = n => page.waitForFunction(({ id, n }) =>
+    document.querySelectorAll(`svg.canvas [data-bond="${id}"] polygon`).length === n, { id, n });
+  const edit = async () => {
+    const hit = await bars.last().evaluate(polygon => {
+      const box = polygon.getBBox();
+      const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2)
+        .matrixTransform(polygon.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...hit);
+    await canvas.press("Enter");
+    await openBondSettings(dialog);
+    await dialog.getByText("Dimensions", { exact: true }).click();
+    await spacing.waitFor();
+  };
+
+  const identity = (await save("smiles", "before-hash-edit")).buffer.toString().trim();
+  assert.equal(identity, "Br[C@@H]1CCNC1");
+  const original = await polygons();
+  await edit();
+  assert.equal(await spacing.inputValue(), "");
+  await spacing.fill("5.5");
+  await barCount(1);
+  await spacing.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await polygons(), original);
+
+  await edit();
+  await dialog.getByRole("textbox", { name: "Length (pt)", exact: true }).fill("24");
+  await spacing.fill("3.7 pt");
+  await barCount(4);
+  await spacing.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await click(690, 370);
+  const changed = await polygons();
+  await screenshot(page, "hashed-wedge-pyrrolidine.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await polygons(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await polygons(), changed);
+  await click(690, 370);
+
+  const cdxml = await save("cdxml");
+  const source = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const wedge = Array.from(source.getElementsByTagName("b")).find(b => b.getAttribute("id") === id);
+  assert.equal(wedge.getAttribute("Display"), "WedgedHashBegin");
+  near(Number(wedge.getAttribute("HashSpacing")), 3.7, 0.00002);
+  for (const input of [cdxml, await save("cdx"), await save("svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await barCount(4);
+    assert.equal((await save("smiles", "reopened-hash-edit")).buffer.toString().trim(), identity);
   }
 });
 

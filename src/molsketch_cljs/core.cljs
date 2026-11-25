@@ -2413,12 +2413,15 @@
                :aria-describedby help-id :aria-invalid (= field error-field)
                :on-change #(change! field (.-value (.-target %)))}]])])
 
-(defn bond-dimension-controls [{:keys [app-state id-prefix]} base fields error-field]
+(defn- visible-bond-dimensions [hashed?]
+  (cond->> editor/bond-dimensions (not hashed?) (remove #(= :hash-spacing (first %)))))
+
+(defn bond-dimension-controls [{:keys [app-state id-prefix]} base fields error-field hashed?]
   (let [defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))]
     [:details.bond-dimensions
      [:summary "Dimensions"]
      [:p {:id (str id-prefix "-bond-dimensions-help")} "Blank fields inherit their values."]
-     [dimension-inputs editor/bond-dimensions fields
+     [dimension-inputs (visible-bond-dimensions hashed?) fields
       {:defaults (assoc defaults :margin "Inherited") :error-field error-field :help-id (str id-prefix "-bond-dimensions-help")
        :change! #(swap! app-state editor/preview-bond-dimension %1 %2)}]]))
 
@@ -2559,7 +2562,8 @@
   (let [help-id (str id-prefix "-selected-bond-dimensions-help")
         defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))
         defaults (into defaults (keep (fn [[key value]] (when (= :mixed value) [key "Mixed"]))) fields)
-        values (update-vals fields #(if (= :mixed %) "" %))]
+        values (update-vals fields #(if (= :mixed %) "" %))
+        hashed? (some #(#{:hash :hash-end} (get-in base [:bonds % :display])) ids)]
     [:div.atom-label-settings.bond-settings
       [:p.dimension-help (str (count ids) " bonds")]
       [:div.atom-properties.bond-position
@@ -2571,7 +2575,7 @@
           (cond-> [[nil "Automatic"] [-1 "Left of each bond"] [0 "Centred"] [1 "Right of each bond"]]
             (= :mixed initial-side) (conj [:mixed "Mixed (as drawn)"]))
           #(swap! app-state editor/preview-selected-bonds {:double-side %})]])
-      [dimension-inputs editor/bond-dimensions values
+      [dimension-inputs (visible-bond-dimensions hashed?) values
        {:defaults defaults :error-field error-field :help-id help-id
         :change! #(swap! app-state editor/preview-selected-bonds {:dimensions {%1 %2}})}]
       [:p.dimension-help {:id help-id} "Dimensions apply to every selected bond. Clear an edited field to inherit."]
@@ -2698,7 +2702,7 @@
          (if fixed
            [bond-choice session :fixed "Keep fixed" fixed [[a-id "End 1"] [b-id "End 2"]]]
            [:small.dimension-help {:id ring-length-help} "Scales the whole molecule around this bond."])])]
-     [bond-dimension-controls session base dimensions error-field]]))
+     [bond-dimension-controls session base dimensions error-field (#{:hash :hash-end} display)]]))
 
 (defn- bond-editor-positions [angle side initial-side change! focus-drawer?]
   [:div.caption-controls.bond-strokes {:role "group" :aria-label "Second stroke position" :data-format-options "positions"}

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" BoldWidth="2" HashSpacing="1.92755126953125" MarginWidth="1.6015625" LabelFont="3" LabelSize="10" LabelFace="96">
+  <fonttable><font id="3" charset="iso-8859-1" name="Helvetica"/></fonttable>
+  <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0.25" g="0.5" b="0.45"/></colortable>
+  <page id="1" BoundingBox="0 0 595 842">
+    <fragment id="10">
+      <n id="11" p="52 50"/><n id="12" p="64 70.7846097"/>
+      <b id="13" B="11" E="12" Display="WedgedHashBegin" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+      <n id="14" p="53.1961524 40.0717968"/><b id="15" B="11" E="14"/>
+      <n id="16" p="62.8038476 80.7128129"/><b id="17" B="12" E="16"/>
+    </fragment>
+    <fragment id="20">
+      <n id="21" p="138 50"/><n id="22" p="169 50"/>
+      <b id="23" B="22" E="21" Display="WedgedHashEnd" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+      <n id="24" p="130 44"/><b id="25" B="21" E="24"/>
+      <n id="26" p="177 56"/><b id="27" B="22" E="26"/>
+    </fragment>
+    <fragment id="30">
+      <n id="31" p="224 50"/><n id="32" p="248 50"/>
+      <b id="33" B="31" E="32" Display="WedgedHashBegin" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+    </fragment>
+    <fragment id="40">
+      <n id="41" p="310 50"/><n id="42" p="334 50"/>
+      <b id="43" B="42" E="41" Display="WedgedHashEnd" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+      <n id="44" p="302 44"/><b id="45" B="41" E="44"/>
+    </fragment>
+    <fragment id="50">
+      <n id="51" p="52 110"/><n id="52" p="76 110"/>
+      <b id="53" B="51" E="52" Display="WedgedHashBegin" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+      <n id="56" p="84 116"/><b id="57" B="52" E="56"/>
+    </fragment>
+    <fragment id="60">
+      <n id="61" p="138 110"/><n id="62" p="158 110"/>
+      <b id="63" B="62" E="61" Display="WedgedHashEnd" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+      <n id="64" p="130 104"/><b id="65" B="61" E="64"/>
+      <n id="66" p="166 116"/><b id="67" B="62" E="66"/>
+    </fragment>
+    <fragment id="70">
+      <n id="71" p="224 110"/><n id="72" p="236.469413 102.800781"/>
+      <b id="73" B="71" E="72" Display="WedgedHashBegin" color="4"/>
+      <n id="74" p="214.071797 108.803848"/><b id="75" B="71" E="74"/>
+      <n id="76" p="246.397616 103.996934"/><b id="77" B="72" E="76"/>
+    </fragment>
+    <fragment id="80">
+      <n id="81" p="310 110"/><n id="82" p="324.398438 110"/>
+      <b id="83" B="82" E="81" Display="WedgedHashEnd" color="4"/>
+    </fragment>
+    <fragment id="90">
+      <n id="91" p="52 170"/><n id="92" p="59.5 170"/>
+      <b id="93" B="91" E="92" Display="WedgedHashBegin" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+    </fragment>
+    <fragment id="100">
+      <n id="101" p="138 170"/><n id="102" p="147 170"/>
+      <b id="103" B="102" E="101" Display="WedgedHashEnd" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+      <n id="104" p="130 164"/><b id="105" B="101" E="104"/>
+      <n id="106" p="155 176"/><b id="107" B="102" E="106"/>
+    </fragment>
+    <fragment id="110">
+      <n id="111" p="224 170"/><n id="112" p="231.5 170"/>
+      <b id="113" B="111" E="112" Display="WedgedHashBegin" color="4" LineWidth="0.7" BoldWidth="2" HashSpacing="4"/>
+      <n id="114" p="216 164"/><b id="115" B="111" E="114"/>
+    </fragment>
+    <fragment id="120">
+      <n id="121" p="310 170"/><n id="122" p="322 170"/>
+      <b id="123" B="122" E="121" Display="WedgedHashEnd" color="4" LineWidth="2.2" BoldWidth="3.6" HashSpacing="4"/>
+      <n id="126" p="330 176"/><b id="127" B="122" E="126"/>
+    </fragment>
+    <fragment id="130">
+      <n id="131" p="52 230"/><n id="132" p="76 230" Element="8"/>
+      <b id="133" B="131" E="132" Display="WedgedHashBegin" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+    </fragment>
+    <fragment id="140">
+      <n id="141" p="138 230" Element="8"/><n id="142" p="162 230"/>
+      <b id="143" B="142" E="141" Display="WedgedHashEnd" color="4" LineWidth="1.37" BoldWidth="2.9" HashSpacing="3.7"/>
+    </fragment>
+    <fragment id="150">
+      <n id="151" p="224 230"/><n id="152" p="248 230" Element="8"/>
+      <b id="153" B="151" E="152" Display="WedgedHashBegin" color="4"/>
+      <n id="154" p="216 224"/><b id="155" B="151" E="154"/>
+      <n id="156" p="256 236"/><b id="157" B="152" E="156"/>
+    </fragment>
+    <fragment id="160">
+      <n id="161" p="310 230" Element="8"/><n id="162" p="334 230"/>
+      <b id="163" B="162" E="161" Display="WedgedHashEnd" color="4"/>
+      <n id="164" p="302 224"/><b id="165" B="161" E="164"/>
+      <n id="166" p="342 236"/><b id="167" B="162" E="166"/>
+    </fragment>
+  </page>
+</CDXML>

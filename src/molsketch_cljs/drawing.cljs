@@ -896,21 +896,33 @@
                  [(cap 1) (shoulder 1) p (shoulder -1)])])
 
         (:hash :hash-end)
-        (let [spacing (:hash-spacing s)
-              joined-wide? (and (empty? (atom-runs document wide))
-                                (seq (disj (m/neighbours document wide) narrow)))
-              end (if joined-wide? (max (/ length 2) (- length spacing)) length)
-              thickness (min (:line-width s) end)
-              start (min spacing (- end thickness))
+        (let [spacing (if (pos? (:hash-spacing s)) (:hash-spacing s) (:hash-spacing m/reference-style))
+              junction-gap (fn [id other]
+                             (if (and (empty? (atom-runs document id))
+                                      (seq (disj (m/neighbours document id) other)))
+                               spacing 0))
+              tip-gap (junction-gap narrow wide)
+              cap-gap (junction-gap wide narrow)
+              clearance (+ tip-gap cap-gap)
+              ;; Fit a single bar if the junction gaps would hide the whole bond.
+              fit (if (< clearance length) 1 (/ (max 0 (- length (:line-width s))) clearance))
+              start (* fit tip-gap)
+              end (- length (* fit cap-gap))
               span (- end start)
-              count (max 1 (min (js/Math.round (/ span spacing)) (js/Math.floor (/ span thickness))))
-              pitch (if (> count 1) (/ (- span thickness) (dec count)) 0)
+              thickness (min (:line-width s) span)
+              room (- span thickness)
+              ;; The first and last bars are flush with the available ends.
+              intervals (js/Math.floor (+ 1e-9 (/ room (max spacing thickness))))
+              pitch (if (pos? intervals) (/ room intervals) 0)
+              ;; A lone bar follows the stored end of the directed bond.
+              first-bar (if (and (zero? intervals) (= :hash display)) (- end thickness) start)
               half-width (fn [x] (+ inner (* (- outer inner) (/ (- x start) span))))]
-          (mapv (fn [i]
-                  (let [a (if (= count 1) (- end thickness) (+ start (* i pitch)))
-                        b (+ a thickness) w1 (half-width a) w2 (half-width b)]
-                    [(point a (- w1)) (point b (- w2)) (point b w2) (point a w1)]))
-                (range count)))))))
+          (when (pos? thickness)
+            (mapv (fn [i]
+                    (let [a (+ first-bar (* i pitch))
+                          b (+ a thickness) w1 (half-width a) w2 (half-width b)]
+                      [(point a (- w1)) (point b (- w2)) (point b w2) (point a w1)]))
+                  (range (inc intervals)))))))))
 
 (defn- stereo-primitives [document bond p q s attrs]
   (let [[a b] (m/ends bond)
