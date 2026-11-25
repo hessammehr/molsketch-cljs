@@ -46,7 +46,7 @@
                                     (update entry :systems #(mapv (fn [candidate]
                                                                    (if (= (:bonds candidate) (:bonds system))
                                                                      (patch-system candidate bonds edits) candidate)) %)))
-                                  (m/current-aromatic document))))
+                                  (m/aromatic-entries document))))
           {:keys [face shape ring-width]} (site revised face)
           {:keys [cx cy r stroke-width]} (second shape)
           clearance (when face

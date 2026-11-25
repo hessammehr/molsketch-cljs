@@ -697,18 +697,33 @@
           (when-let [systems (not-empty (filterv match? (:systems entry)))]
             (assoc entry :systems systems))) entries))
 
+(defn- aromatic-circle-style [system]
+  (select-keys system [:circle-style :face-styles]))
+
+(defn- hide-aromatic-circles [entries]
+  (let [styled (select-aromatic-systems entries (comp seq aromatic-circle-style))]
+    (map #(update % :systems (partial mapv (fn [system] (assoc system :hidden? true)))) styled)))
+
+(defn- show-aromatic-circles [prior verified]
+  (let [saved (into {} (map (juxt :bonds aromatic-circle-style)) (mapcat :systems prior))
+        seen (into #{} (mapcat :bonds) (mapcat :systems verified))
+        unmatched (select-aromatic-systems prior #(not-any? seen (:bonds %)))
+        restore (fn [system] (merge system (saved (:bonds system))))]
+    (concat unmatched (map #(update % :systems (partial mapv restore)) verified))))
+
 (defn aromatic-depiction [document selection mode & [at]]
   (let [selected (if (seq at) (set at) (m/selection-nodes document selection))
         all? (and (empty? selection) (empty? at))
         targets (filterv #(or all? (some selected %)) (m/components document))
         touched (into #{} cat targets)
-        active (m/current-aromatic document)
+        entries (m/aromatic-entries document)
         at-system? (fn [{:keys [boundary seams]}] (every? (into seams boundary) at))
         [prior untouched] (if (seq at)
-                            [(select-aromatic-systems active at-system?)
-                             (select-aromatic-systems active (complement at-system?))]
-                            ((juxt filter remove) #(some touched (:atoms %)) active))
-        mode (if (= mode :toggle) (if (seq prior) :bonds :circle) mode)]
+                            [(select-aromatic-systems entries at-system?)
+                             (select-aromatic-systems entries (complement at-system?))]
+                            ((juxt filter remove) #(some touched (:atoms %)) entries))
+        visible (remove :hidden? (mapcat :systems prior))
+        mode (if (= mode :toggle) (if (seq visible) :bonds :circle) mode)]
     (-> (if (= mode :circle)
           (js/Promise.all (into-array (for [ids targets]
                                        (-> (js/Promise.resolve nil) (.then #(aromatic-component document ids))
@@ -717,9 +732,16 @@
         (.then (fn [values]
                  (let [results (array-seq values)
                        verified (cond-> (filter map? results) (seq at) (select-aromatic-systems at-system?))
-                       entries (vec (concat untouched verified))]
-                   {:document (cond-> (dissoc document :aromatic) (seq entries) (assoc :aromatic entries))
-                    :mode mode :systems (reduce + (map #(count (:systems %)) (if (= mode :circle) verified prior)))
+                       systems (if (= mode :circle) (count (mapcat :systems verified)) (count visible))
+                       revised (when (pos? systems)
+                                 (vec (concat untouched
+                                              (if (= mode :circle)
+                                                (show-aromatic-circles prior verified)
+                                                (hide-aromatic-circles prior)))))]
+                   {:document (cond (nil? revised) document
+                                    (seq revised) (assoc document :aromatic revised)
+                                    :else (dissoc document :aromatic))
+                    :mode mode :systems systems
                     :unverified (count (filter #{:unverified} results))}))))))
 
 (defn- aromatic-repair-graph [document ids]
@@ -759,7 +781,7 @@
 (defn- finish-aromatic-repair [before updated candidates bonds entries]
   (let [recovered (select-aromatic-systems entries #(some bonds (:bonds %)))
         drawn (into #{} (mapcat :bonds) (mapcat :systems recovered))
-        kept (select-aromatic-systems (m/current-aromatic before) #(not-any? drawn (:bonds %)))
+        kept (select-aromatic-systems (m/aromatic-entries before) #(not-any? drawn (:bonds %)))
         existing (mapv #(assoc % :signature (m/aromatic-signature updated (:atoms %))) kept)
         style-system (fn [system]
                        (if-let [style (aromatic-review/circle-style candidates system)]

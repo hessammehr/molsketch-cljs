@@ -34,29 +34,32 @@
         (.then #(cond-> % (nil? style) (m/with-import-style-mode nil))))))
 
 (defn- restore-native-aromatic [document]
-  (let [marked (aromatic/marked-bond-styles document)
+  (let [marked (aromatic/marked-bond-presentations document)
         face-styles (aromatic/marked-face-styles document)]
     (if (seq marked)
       (-> (chemistry/aromatic-depiction document (into #{} (map #(vector :bonds %)) (keys marked)) :circle)
           (.then (fn [{perceived :document}]
                    (let [restore (fn [{:keys [bonds] :as system}]
-                                   (let [styles (map marked bonds)
+                                   (let [presentations (map marked bonds)
+                                         {:keys [style hidden?]} (first presentations)
                                          faces (when (seq face-styles)
                                                  (select-keys face-styles
                                                               (map :bonds (drawing/aromatic-face-bonds document system))))]
                                      ;; Recheck the chemistry and require a complete marked ring system.
-                                     (when (and (seq styles) (every? some? styles) (apply = styles))
-                                       (cond-> system (seq (first styles)) (assoc :circle-style (first styles))
-                                         (seq faces) (assoc :face-styles faces)))))
+                                     (when (and (seq presentations) (every? some? presentations) (apply = presentations))
+                                       (cond-> system (seq style) (assoc :circle-style style)
+                                         (seq faces) (assoc :face-styles faces)
+                                         hidden? (assoc :hidden? true)))))
                          entries (keep (fn [entry]
                                          (let [systems (into [] (keep restore) (:systems entry))]
                                            (when (seq systems) (assoc entry :systems systems))))
                                        (m/current-aromatic perceived))]
                      (if (seq entries)
-                       (let [aromatic (into (m/current-aromatic document) entries)]
-                         (-> document (assoc :aromatic aromatic)
-                             (assoc-in [:cdx-source :baseline :aromatic] aromatic)
-                             (assoc-in [:cdx-source :tree :aromatic-omissions] true)))
+                       (let [aromatic (into (m/aromatic-entries document) entries)
+                             fallback? (some (complement :hidden?) (mapcat :systems entries))]
+                         (cond-> (-> document (assoc :aromatic aromatic)
+                                     (assoc-in [:cdx-source :baseline :aromatic] aromatic))
+                           fallback? (assoc-in [:cdx-source :tree :aromatic-omissions] true)))
                        document)))))
       (js/Promise.resolve document))))
 

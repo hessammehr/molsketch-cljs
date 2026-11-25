@@ -26594,12 +26594,14 @@ test("colour each fused aromatic circle without recolouring its bonds", async t 
     await countBonds(11);
   };
   const save = format => saveChainFixture(page, tools, "independent-circle-colours", format);
-  const begin = async index => {
-    const { x, y } = (await marks())[index];
+  const aim = async ({ x, y }, dx = 0, dy = 0) => {
     await page.mouse.move(...await canvas.evaluate((svg, [x, y]) => {
       const point = new DOMPoint(x, y).matrixTransform(svg.querySelector("[data-canvas-layer]").getScreenCTM());
       return [point.x, point.y];
-    }, [x, y]));
+    }, [x + dx, y + dy]));
+  };
+  const begin = async index => {
+    await aim((await marks())[index]);
     await canvas.press("Shift+Enter");
     await bar.waitFor();
   };
@@ -26695,6 +26697,51 @@ test("colour each fused aromatic circle without recolouring its bonds", async t 
     reopened.forEach((line, i) => line.forEach((value, axis) => near(value - offset[axis % 2], geometry[i][axis], 0.0001)));
     assert.deepEqual(await canvas.locator("[data-bond] line").evaluateAll(lines =>
       [...new Set(lines.map(line => line.getAttribute("stroke")))]), [black]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
+  }
+
+  await begin(0);
+  await dialog.getByRole("spinbutton", { name: "Radius (pt)", exact: true }).fill("5.7");
+  await dialog.getByRole("spinbutton", { name: "Stroke width (pt)", exact: true }).fill("1.25");
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  const styled = await marks();
+  near(styled[0].radius, 5.7);
+  near(styled[0].width, 1.25);
+  const switchDepiction = async (dx, dy) => {
+    await aim(styled[0], dx, dy);
+    await canvas.press("m");
+  };
+  await switchDepiction();
+  await circles.first().waitFor({ state: "detached" });
+  const bondLines = await lineGeometry(canvas);
+  const hidden = [];
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    hidden.push(await saveChainFixture(page, tools, "styled-aromatic-bond-lines", format));
+  }
+  await canvas.press("ControlOrMeta+z");
+  await waitColours(red, blue);
+  assert.deepEqual(await marks(), styled);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await circles.first().waitFor({ state: "detached" });
+  await switchDepiction();
+  await waitColours(red, blue);
+  assert.deepEqual(await marks(), styled);
+
+  for (const exported of hidden) {
+    await open(exported);
+    assert.equal(await circles.count(), 0);
+    const reopened = await lineGeometry(canvas);
+    assert.equal(reopened.length, bondLines.length);
+    const [dx, dy] = reopened[0].slice(0, 2).map((value, axis) => value - bondLines[0][axis]);
+    await switchDepiction(dx, dy);
+    await waitColours(red, blue);
+    (await marks()).forEach((circle, i) => {
+      near(circle.x - dx, styled[i].x, 0.002);
+      near(circle.y - dy, styled[i].y, 0.002);
+      near(circle.radius, styled[i].radius, 0.002);
+      near(circle.width, styled[i].width, 0.002);
+    });
     assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
   }
 

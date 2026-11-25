@@ -840,7 +840,7 @@
                                      (let [ids (filterv (:nodes after) atoms)]
                                        (assoc entry :atoms ids :signature (m/aromatic-signature after ids)
                                               :systems surviving)))))
-                        (m/current-aromatic before))]
+                        (m/aromatic-entries before))]
       (cond-> (dissoc after :aromatic)
         (seq entries) (assoc :aromatic entries)))))
 

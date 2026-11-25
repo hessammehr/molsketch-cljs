@@ -475,7 +475,7 @@
   ;; Empty corners of a molecule's bounds can provide room for a caption.
   ;; Keep the full footprint for coloured and delocalised rings.
   (let [area (padded-box (:box row) (* 3 unit))
-        ring-atoms (into #{} cat (concat (keys (:ring-fills document)) (map :atoms (:aromatic document))))]
+        ring-atoms (into #{} cat (concat (keys (:ring-fills document)) (map :atoms (m/current-aromatic document))))]
     (update row :obstacles
             (fn [obstacles]
               (mapcat (fn [{:keys [atoms box] :as obstacle}]

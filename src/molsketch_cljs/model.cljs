@@ -407,12 +407,20 @@
                 :let [ids (vec (sort ids))]]
             (assoc entry :atoms ids :signature (aromatic-signature document ids) :systems retained)))))))
 
-(defn current-aromatic [document]
+(defn aromatic-entries
+  "Validated aromatic systems, including saved circle styles in bond-line mode."
+  [document]
   (into [] (mapcat #(current-aromatic-entry document %)) (:aromatic document)))
 
+(defn current-aromatic [document]
+  (into [] (keep (fn [entry]
+                   (when-let [visible (not-empty (filterv (complement :hidden?) (:systems entry)))]
+                     (assoc entry :systems visible))))
+        (aromatic-entries document)))
+
 (defn retain-aromatic [document]
-  (if-let [active (not-empty (current-aromatic document))]
-    (assoc document :aromatic active) (dissoc document :aromatic)))
+  (if-let [entries (not-empty (aromatic-entries document))]
+    (assoc document :aromatic entries) (dissoc document :aromatic)))
 
 (defn- drawing-colour [document]
   (or (get-in document [:style :color]) (:color reference-style)))
@@ -1311,7 +1319,7 @@
         aromatic (mapv (fn [entry]
                          (-> entry (update :atoms #(mapv node-id %))
                              (update :systems #(mapv (partial copy-aromatic-system fragment result ids) %))))
-                       (current-aromatic fragment))
+                       (aromatic-entries fragment))
         fills (ring-fills/remap (:ring-fills fragment) node-id)
         item-id (fn [[kind :as item]] (when-let [id (ids item)] [kind id]))
         definitions (mapv (fn [definition]

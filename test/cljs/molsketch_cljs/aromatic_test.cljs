@@ -223,7 +223,7 @@
     (doseq [edited [resized shifted]]
       (is (empty? (native-circles (chemdraw/write edited))))
       (is (= (set (keys (:bonds benzene)))
-             (set (keys (circular/marked-bond-styles (cdxml/read (cdxml/write edited))))))))
+             (set (keys (circular/marked-bond-presentations (cdxml/read (cdxml/write edited))))))))
     (let [retained (native-circles (chemdraw/write imported))]
       (is (= 1 (count retained)))
       (is (= (geometry before) (geometry (first retained)))))))
@@ -596,6 +596,67 @@
                    (is (= 2 (count (circles resaved))))
                    (is (= 11 (count (:bonds resaved))))
                    (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest hidden-circle-styles-survive-local-edits-and-copy
+  (async done
+    (let [systems (fn [document] (mapcat :systems (m/aromatic-entries document)))
+          colour (fn [document face] (get-in (circle-style/site document face) [:shape 1 :stroke]))]
+      (-> (chemistry/read-smiles "c1ccc2ccccc2c1-c1ccccc1")
+          (.then #(chemistry/aromatic-depiction % #{} :circle))
+          (.then (fn [{:keys [document]}]
+                   (let [fused (some #(when (:fused? %) %) (systems document))
+                         a (:face (first (drawing/aromatic-circles document fused)))
+                         b (:boundary (first (remove :fused? (systems document))))
+                         styled (circle-style/change-circle document a {:color "#E54438"})]
+                     (-> (chemistry/aromatic-depiction styled #{} :toggle a)
+                         (.then (fn [{hidden :document}]
+                                  (is (nil? (circle-style/site hidden a)))
+                                  (let [hidden (circle-style/change-circle hidden b {:color "#435F8D"})
+                                        ids (into (:seams fused) (:boundary fused))
+                                        fragment (m/selected-document hidden (m/molecular-items hidden ids))
+                                        [copy] (m/append-document m/blank fragment [65 0])
+                                        saved (native/read (native/write copy))
+                                        bond (first (:bonds fused))
+                                        edited (update-in hidden [:bonds bond :order] #(if (= % 1) 2 1))]
+                                    (is (= "#435F8D" (colour hidden b) (colour (m/retain-aromatic edited) b)))
+                                    (is (not-any? :hidden? (systems edited)))
+                                    (is (empty? (m/current-aromatic saved)))
+                                    (is (= 1 (count (filter :hidden? (systems saved)))))
+                                    (is (not (:aromatic-omissions (chemdraw/write saved))))
+                                    (js/Promise.all
+                                     #js [(chemistry/aromatic-depiction hidden #{} :toggle a)
+                                          (chemistry/aromatic-depiction saved #{} :circle)]))))
+                         (.then (fn [[{original :document} {copied :document}]]
+                                  (is (= "#E54438" (colour original a)))
+                                  (is (= "#435F8D" (colour original b)))
+                                  (is (= #{"#E54438" "#000000"}
+                                         (into #{} (comp (mapcat #(drawing/aromatic-circles copied %))
+                                                        (map #(get-in % [:shape 1 :stroke])))
+                                               (systems copied))))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-resaves-preserve-styles-in-bond-line-mode
+  (async done
+    (let [base "test/fixtures/native/styled-aromatic-bond-lines"
+          check (fn [before]
+                  (is (empty? (m/current-aromatic before)))
+                  (is (= {1 6, 2 5} (frequencies (map :order (vals (:bonds before))))))
+                  (-> (chemistry/aromatic-depiction before #{} :circle)
+                      (.then (fn [{after :document}]
+                               (let [system (-> after m/current-aromatic first :systems first)
+                                     shapes (map (comp second :shape) (drawing/aromatic-circles after system))
+                                     colours (into {} (map (juxt :stroke identity)) shapes)]
+                                 (is (= (:nodes before) (:nodes after)))
+                                 (is (= (:bonds before) (:bonds after)))
+                                 (is (= #{"#435F8D" "#E54438"} (set (keys colours))))
+                                 (is (= 1.25 (get-in colours ["#E54438" :stroke-width])))
+                                 (is (< (abs (- 5.7 (get-in colours ["#E54438" :r]))) 0.002)))))))]
+      (-> (js/Promise.all #js [(transfer/read-binary (fs/readFileSync (str base ".cdx")))
+                              (transfer/read-text (fs/readFileSync (str base ".cdxml") "utf8"))])
+          (.then #(js/Promise.all (into-array (map check (array-seq %)))))
+          (.then (fn [_] (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest a-circle-only-colour-is-written-to-the-native-palette

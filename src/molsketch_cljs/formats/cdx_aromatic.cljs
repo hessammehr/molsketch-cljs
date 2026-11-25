@@ -200,19 +200,21 @@
         (dissoc :xml-index))))
 
 (def tag-prefix "/molsketch/aromatic-presentation/")
-(def tag-prefix-bytes (text/utf8 tag-prefix))
+(def ^:private hidden-prefix "/molsketch/aromatic-hidden/1/")
 (def ^:private face-prefix "/molsketch/aromatic-face/1/")
+(def ^:private bond-prefixes (mapv text/utf8 [tag-prefix hidden-prefix]))
 (def ^:private face-prefix-bytes (text/utf8 face-prefix))
 
 (defn tag-name? [name]
-  (or (= order-review-tag name) (str/starts-with? name tag-prefix) (str/starts-with? name face-prefix)))
-(defn- depiction-bytes? [data] (= tag-prefix-bytes (vec (take (count tag-prefix-bytes) data))))
-(defn- face-bytes? [data] (= face-prefix-bytes (vec (take (count face-prefix-bytes) data))))
-(defn tag-bytes? [data] (or (= order-review-bytes data) (depiction-bytes? data) (face-bytes? data)))
+  (or (= order-review-tag name) (some #(str/starts-with? name %) [tag-prefix hidden-prefix face-prefix])))
+(defn- starts-with-bytes? [data prefix] (= prefix (vec (take (count prefix) data))))
+(defn- bond-prefix [data] (some #(when (starts-with-bytes? data %) %) bond-prefixes))
+(defn- face-bytes? [data] (starts-with-bytes? data face-prefix-bytes))
+(defn tag-bytes? [data] (or (= order-review-bytes data) (bond-prefix data) (face-bytes? data)))
 
 (defn- depiction-tag? [object]
   (let [bytes (get-in object [:properties 0x8])]
-    (and (= 0x8011 (:tag object)) (or (depiction-bytes? bytes) (face-bytes? bytes)))))
+    (and (= 0x8011 (:tag object)) (or (bond-prefix bytes) (face-bytes? bytes)))))
 
 (defn- style-tag [prefix style]
   (let [{:keys [radius-ratio line-width color]} style]
@@ -227,10 +229,12 @@
       (cond-> {} radius (assoc :radius-ratio radius) width (assoc :line-width width)
         (seq color) (assoc :color color)))))
 
-(defn- tag-style [object]
-  (let [data (get-in object [:properties 0x8])]
-    (when (and (= 0x8011 (:tag object)) (depiction-bytes? data))
-      (parse-style (apply str (map char (drop (count tag-prefix-bytes) data)))))))
+(defn- tag-presentation [object]
+  (when (= 0x8011 (:tag object))
+    (let [data (get-in object [:properties 0x8])]
+      (when-let [prefix (bond-prefix data)]
+        (when-let [style (parse-style (apply str (map char (drop (count prefix) data))))]
+          {:style style :hidden? (= prefix (second bond-prefixes))})))))
 
 (defn- face-tag-style [object]
   (let [data (get-in object [:properties 0x8])]
@@ -259,17 +263,23 @@
                 (reduce #(update %1 %2 (fnil conj []) tag) by-bond bonds)))
             {} (map-indexed vector profiles))))
 
-(defn marked-bond-styles [document]
+(defn marked-bond-presentations [document]
   (let [{:keys [tree aromatic-graphics]} (:cdx-source document)
         native-bonds (into #{} cat (keys aromatic-graphics))]
     (into {} (keep (fn [[id {:keys [cdx-path]}]]
                     (when-not (native-bonds id)
-                      (let [styles (distinct (keep tag-style (:children (get-in tree cdx-path))))]
-                        (when (= 1 (count styles)) [id (first styles)])))))
+                      (let [presentations (distinct (keep tag-presentation (:children (get-in tree cdx-path))))]
+                        (when (= 1 (count presentations)) [id (first presentations)])))))
           (:bonds document))))
+
+(defn- bond-tags [prefix systems]
+  (into {} (mapcat (fn [{:keys [bonds circle-style]}]
+                    (let [tag (style-tag prefix circle-style)]
+                      (map #(vector % tag) bonds)))) systems))
 
 (defn write-circles [tree document color-id old-graphics baseline]
   (let [systems (vec (visible-systems document))
+        hidden (filter :hidden? (mapcat :systems (m/aromatic-entries document)))
         fragments (for [fragment (source/objects tree) :when (= 0x8003 (:tag fragment))]
                     [(:id fragment) (set (keep #(when (= 0x8005 (:tag %)) (:id %)) (:children fragment)))])
         old-ids (set (vals old-graphics))
@@ -282,11 +292,9 @@
                          :let [parent (some (fn [[id ids]] (when (set/subset? bonds ids) id)) fragments)] :when parent]
                      (assoc system :parent parent :original original :retain-geometry? retain-geometry?))
         drawn (set (map :bonds placements))
-        fallback (into {} (mapcat (fn [{:keys [bonds circle-style]}]
-                                   (let [tag (style-tag tag-prefix circle-style)]
-                                     (map #(vector % tag) bonds))))
-                       (remove #(drawn (:bonds %)) systems))
-        faces (face-tags systems)
+        fallback (bond-tags tag-prefix (remove #(drawn (:bonds %)) systems))
+        markers (into (bond-tags hidden-prefix hidden) fallback)
+        faces (face-tags (concat systems hidden))
         next-id (atom (source/maximum-id tree))
         exported (into #{} (mapcat :bonds) placements)
         former (into #{} cat (keys old-graphics))
@@ -299,11 +307,11 @@
                                                          shape color-id original retain-geometry?)))
                                    (circles id))]
                 (cond-> (assoc object :children children)
-                  (and (= 0x8005 (:tag object)) (fallback id)) (update :children into (cons (fallback id) (faces id)))
+                  (and (= 0x8005 (:tag object)) (markers id)) (update :children into (cons (markers id) (faces id)))
                   (and (= 0x8005 (:tag object)) (former id) (not (exported id)))
                   (assoc-in [:properties 0x600] (cdx/bytes (get {1 1 1.5 128 2 2 3 4} (get-in document [:bonds id :order] 1) 1) 2))
                   (and (= 0x8005 (:tag object)) (exported id))
                   (update :properties #(assoc (dissoc % 0x602 0x603) 0x600 [128 0])))))]
-      (cond-> (dissoc (if (or (seq systems) (seq old-ids) (some depiction-tag? (source/objects tree)))
+      (cond-> (dissoc (if (or (seq systems) (seq markers) (seq old-ids) (some depiction-tag? (source/objects tree)))
                         (visit tree) tree) :aromatic-omissions)
         (seq fallback) (assoc :aromatic-omissions true)))))

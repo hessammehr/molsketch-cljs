@@ -262,7 +262,7 @@ Template atom 7 is the anomeric hydroxyl of both `3-amino-3-deoxy-alpha-d-glucop
 
 Use `{"op":"fill-ring","at":[52,41],"color":"#E1ECF3"}` to fill the smallest bounded ring containing that point. The snapshot lists each coloured face as its atom IDs and colour. SVG and molsketch retain the editable fill. EMF and PDF include the vector artwork. CDX and CDXML encode closed curves. Molsketch restores the ring attachment when the vertices still match the atom positions.
 
-Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. SVG and EMF retain the artwork. CDX and CDXML carry editable circles for supported six-membered rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
+Use `aromatic` with `mode` set to `"circle"` to show delocalised rings within the selected connected molecules. Switch to `"bonds"` and back to restore the circles with their saved colours and dimensions. SVG and EMF retain the artwork. CDX and CDXML carry editable circles for supported rings. Other rings use editable bond lines, with a warning when the display changes. SMILES retains the molecular identity.
 
 Use `{"op":"stereo-group","items":[["nodes",3]],"group":"&17","show-label":false}` to assign atom 3 to mixture group 17 and hide its marker. Choose `"abs"` for absolute, `"or1"` for a numbered relative group, or `"none"` to clear membership. Omit `group` to change only visibility. Assign several stereocentres the same group in one command by selecting all their IDs. Read `stereo-group` and `stereo-label-hidden?` in the snapshot to verify the result. Group membership transfers through V3000 and CXSMILES, which omit annotation visibility.
 
