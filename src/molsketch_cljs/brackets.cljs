@@ -39,6 +39,9 @@
                    (< (abs (v/inner-product across other-axis)) (* 0.001 (v/len other-axis))))
           {:items items :axes [across down] :box box :lip-width (reduce + (map abs lips))})))))
 
+(defn annotation-end [{:keys [from to]}]
+  (first (sort-by (juxt second (comp - first)) [from to])))
+
 (defn stretch-pair [document {:keys [items axes]} factors pivot]
   (let [stretch (fn [p]
                   (let [delta (v/displacement pivot p)]
@@ -46,7 +49,13 @@
                             (map (fn [axis factor] (v/scale axis (* factor (v/inner-product axis delta))))
                                  axes factors))))]
     (if (every? #(= 1 %) factors) document
-      (reduce #(update-in %1 %2 (fn [mark] (-> mark (update :from stretch) (update :to stretch))))
+      (reduce #(update-in %1 %2
+                          (fn [mark]
+                            (let [stretched (-> mark (update :from stretch) (update :to stretch))]
+                              (cond-> stretched
+                                (:annotation-pos mark)
+                                (update :annotation-pos v/translate
+                                        (v/displacement (annotation-end mark) (annotation-end stretched)))))))
               document items))))
 
 (defn geometry [{:keys [from to bracket-type lip]}]
@@ -92,15 +101,20 @@
                       (annotation-owner document item))))
         items))
 
+(defn- clear-unused-position [mark]
+  (if (or (:bracket-charge mark) (:transition-state? mark)) mark (dissoc mark :annotation-pos)))
+
 (defn adjust-charge [document id delta]
   (update-in document [:objects id]
              (fn [mark]
                (let [charge (max -999 (min 999 (+ (:bracket-charge mark 0) delta)))]
-                 (if (zero? charge) (dissoc mark :bracket-charge) (assoc mark :bracket-charge charge))))))
+                 (if (zero? charge) (clear-unused-position (dissoc mark :bracket-charge))
+                   (assoc mark :bracket-charge charge))))))
 
 (defn toggle-transition-state [document id]
   (update-in document [:objects id]
-             #(if (:transition-state? %) (dissoc % :transition-state?) (assoc % :transition-state? true))))
+             #(if (:transition-state? %) (clear-unused-position (dissoc % :transition-state?))
+                (assoc % :transition-state? true))))
 
 (defn annotation-text [{:keys [bracket-charge transition-state?]}]
   (let [charge (when bracket-charge (str (when (> (abs bracket-charge) 1) (abs bracket-charge))

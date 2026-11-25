@@ -798,7 +798,13 @@
                                 :message "An unsupported rectangle or oval is retained in the ChemDraw source."})))
                     (source/bracket-graphic? object)
                     (when-let [mark (read-bracket object (bracket-lips id))]
-                      (swap! result assoc-in [:objects id] (merge common mark (get-in bracket-annotations [id :properties]))))
+                      (let [{:keys [properties position]} (bracket-annotations id)
+                            bracket (merge common mark properties)
+                            automatic (when position (:pos (drawing/bracket-annotation @result bracket)))]
+                        (swap! result assoc-in [:objects id]
+                               (cond-> bracket
+                                 (and automatic (> (v/distance automatic position) 0.01))
+                                 (assoc :annotation-pos position)))))
                     (source/plus-symbol? object)
                     (let [box (prop object 0x204)
                           [a b] (when (= 16 (count box))

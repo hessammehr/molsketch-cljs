@@ -843,7 +843,7 @@
 
 (defn transform-object [object f]
   (let [result (reduce (fn [o k] (if (get o k) (update o k f) o)) object
-                       [:pos :from :to :control :control2 :center :major :minor])
+                       [:pos :from :to :control :control2 :center :major :minor :annotation-pos])
         origin (f [0 0]) [ax ay] (v/displacement origin (f [1 0]))
         [bx by] (v/displacement origin (f [0 1]))
         reflection? (neg? (- (* ax by) (* ay bx)))]

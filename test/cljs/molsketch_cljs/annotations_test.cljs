@@ -298,13 +298,23 @@
           items (into #{} (map #(vector :objects %)) (keys (:objects document)))
           id (first (brackets/annotation-targets document items))
           charged (-> document (brackets/adjust-charge id -2) (brackets/toggle-transition-state id))
-          shifted (m/transform-selection charged items #(v/translate % [13 9]))
           annotation #(drawing/bracket-annotation % (get-in % [:objects id]))
+          target (annotations/resolve-mark charged {:bracket id})
+          moved (annotations/move-mark charged target [8 -12])
+          shifted (m/transform-selection moved items #(v/translate % [13 9]))
+          clamped (annotations/move-mark charged target [90 0])
+          stretched (brackets/stretch-pair moved (brackets/selected-pair moved items) [1.2 1.3] [31 81])
+          corner-relative #(v/displacement (brackets/annotation-end (get-in % [:objects id])) (:pos (annotation %)))
           copy (m/copy-document shifted items)]
       (is (= id (apply max (keys (:objects document)))))
       (is (= "‡ 2−" (:text (annotation shifted))))
-      (is (= [13 9] (v/displacement (:pos (annotation charged)) (:pos (annotation shifted)))))
+      (is (= [8 -12] (v/displacement (:pos (annotation charged)) (:pos (annotation moved)))))
+      (is (= [13 9] (v/displacement (:pos (annotation moved)) (:pos (annotation shifted)))))
+      (is (< (apply v/distance (map corner-relative [moved stretched])) 1e-8))
+      (is (< (abs (- (* 2 (get-in charged [:style :bond-length]))
+                     (v/distance (:pos (annotation charged)) (:pos (annotation clamped))))) 1e-8))
       (is (= (:nodes document) (:nodes shifted)))
+      (is (nil? (get-in (cdxml/read (cdxml/write charged)) [:objects id :annotation-pos])))
       (is (re-find #"‡ 2−" (svg/write shifted)))
       (doseq [format [:mol :sdf]]
         (is (some #(re-find #"omit overall bracket charges" %) (chemistry/mol-warnings shifted format))))
@@ -312,6 +322,7 @@
                         (-> shifted chemdraw/write-binary cdx/read chemdraw/read)]]
         (is (= 2 (count (:objects restored))))
         (is (= "‡ 2−" (:text (annotation restored))))
+        (is (< (apply v/distance (map corner-relative [shifted restored])) 0.001))
         (is (= #{id} (brackets/annotation-targets restored #{[:objects (dec id)]}))))
       (let [restored (-> shifted cdxml/write cdxml/read)
             excerpt (m/copy-document restored items)
@@ -324,4 +335,23 @@
         (is (= "‡ 2−" (:text (annotation reopened))
                (:text (drawing/bracket-annotation reopened (get-in reopened [:objects paste-id])))))
         (is (nil? (annotation rewritten)))
+        (is (nil? (get-in cleared [:objects id :annotation-pos])))
         (is (= 2 (count (:objects rewritten))))))))
+
+(deftest native-resaves-retain-a-positioned-bracket-annotation
+  (let [filename "positioned-bracket-annotation"
+        read-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/" filename ".cdxml") "utf8"))
+        original (read-xml "transfer")
+        copies [(read-xml "native")
+                (-> (fs/readFileSync (str "test/fixtures/native/" filename ".cdx")) cdx/read chemdraw/read)]
+        marked #(some (fn [mark] (when (:transition-state? mark) mark)) (vals (:objects %)))
+        offset (fn [document]
+                 (let [mark (marked document)
+                       pos (:pos (drawing/bracket-annotation document mark))]
+                   (v/displacement (brackets/annotation-end mark) pos)))]
+    (doseq [document copies]
+      (is (= 2 (count (:objects document))))
+      (is (= 6 (count (:bonds document))))
+      (is (= "‡ −" (brackets/annotation-text (marked document))))
+      (is (some? (:annotation-pos (marked document))))
+      (is (< (v/distance (offset document) (offset original)) 0.01)))))

@@ -388,6 +388,7 @@
    "plus" [:id :pos :style]
    "shape" [:id :shape :from :to :properties :style :corner-radius] "set-shape" [:id :properties :style :corner-radius]
    "brackets" [:id :shape :from :to :style]
+   "move-bracket-annotation" [:id :at]
    "arrow" [:id :from :to :control :control2 :bend :arrow-type :style :equilibrium-ratio :shaft-spacing :head-profile]
    "set-arrow" [:id :properties :allow-overlap]
    "set-arrow-handle" [:id :handle :at :follow-conditions]
@@ -575,6 +576,15 @@
                              (assoc-in [:document :objects object-id]
                                        (cond-> mark (:style command) (assoc :style (style (:style command)))))
                              (bind-id id :objects object-id)))
+      "move-bracket-annotation"
+      (let [item [:objects (reference context :objects id)]
+            bracket (first (brackets/annotation-targets document #{item}))
+            mark (annotations/resolve-mark document {:bracket bracket})]
+        (require! mark "Choose a bracket with a charge or transition-state mark")
+        (require! (contains? command :at) "Give the new drawing position or null to reset it")
+        (if (nil? (:at command))
+          (update-in context [:document :objects bracket] dissoc :annotation-pos)
+          (update context :document annotations/move-mark mark (v/displacement (:pos mark) (point (:at command))))))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
       "set-bonds" (let [ids (m/bonds-in-selection document (targets context command))]
                     (require! (seq ids) "Select bonds or both endpoints of a bond")

@@ -461,7 +461,9 @@
 (defn finish-nudge [state]
   (let [{:keys [preview mark]} (:nudge state)]
     (if preview
-      (cond-> (assoc (commit state preview) :message (if mark "Atom symbol moved" "Selection moved"))
+      (cond-> (assoc (commit state preview) :message (cond (:bracket mark) "Bracket annotation moved"
+                                                          mark "Atom symbol moved"
+                                                          :else "Selection moved"))
         mark (assoc :symbol-selection mark))
       (dissoc state :nudge))))
 
@@ -477,7 +479,9 @@
           (if-let [preview (cond mark (annotations/move-mark base mark offset)
                                  (seq selection) (arrange/translate base selection offset))]
             (assoc state :nudge {:key key :offset offset :preview preview :mark mark}
-                   :message (if mark "Moving atom symbol · Esc cancels" "Moving selection · Esc cancels"))
+                   :message (cond (:bracket mark) "Moving bracket annotation · Esc cancels"
+                                  mark "Moving atom symbol · Esc cancels"
+                                  :else "Moving selection · Esc cancels"))
             state)
           (catch :default error
             (let [{:keys [feature obstacles]} (ex-data error)]
@@ -2195,9 +2199,10 @@
 (def ^:private eraser-reach 4) ;; Screen pixels for both picking and sweep sampling.
 
 (defn- visible-symbol-at [document point zoom]
-  (when-let [{:keys [atom pos] [a b] :box :as mark} (annotations/at document point zoom)]
+  (when-let [{:keys [atom bracket pos] [a b] :box :as mark} (annotations/at document point zoom)]
     ;; An attached mechanism arrow and its electron mark can share a point.
-    (let [covered? #(covering-object document % [:nodes atom] m/layerable-artwork?)]
+    (let [owner (if bracket [:objects bracket] [:nodes atom])
+          covered? #(covering-object document % owner m/layerable-artwork?)]
       (when (and (not (covered? point))
                  (or (selection/inside-box? (into a b) point) (not (covered? pos))))
         mark))))
@@ -2316,10 +2321,12 @@
       :else state)))
 
 (defn- pointed-symbol [state point]
-  (when (and (#{:select :lasso :annotation} (:tool state))
-             (not (handle-at state point))
-             (not (transform-handle state (selection-frame state) point)))
-    (visible-symbol-at (document state) point (get-in state [:view :zoom]))))
+  (when (#{:select :lasso :annotation} (:tool state))
+    (when-let [{:keys [bracket box] :as mark} (visible-symbol-at (document state) point (get-in state [:view :zoom]))]
+      (when (and (not (and bracket (= :annotation (:tool state))))
+                 (or (and bracket (selection/inside-box? (apply into box) point))
+                     (not (or (handle-at state point) (transform-handle state (selection-frame state) point)))))
+        mark))))
 
 (defn selected-symbol [state]
   (when (and (#{:select :lasso} (:tool state)) (empty? (:selection state)))
@@ -4904,7 +4911,10 @@
         hover (:hover state)]
     (if (bracket? hover) hover
       (let [pointed (some->> (pointer-position state) (hover-target state))]
-        (when (bracket? pointed) pointed)))))
+        (or (when-let [id (:bracket (:symbol-hover state))] [:objects id])
+            (when (bracket? pointed) pointed)
+            (when-not pointed
+              (when-let [id (:bracket (selected-symbol state))] [:objects id])))))))
 
 (defn adjust-charge [state delta & [circled? bracket-item]]
   (let [doc (document state)

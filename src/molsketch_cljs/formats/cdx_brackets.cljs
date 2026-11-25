@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.brackets :as brackets]
+            [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.util :as v]))
@@ -107,10 +108,12 @@
   (let [objects (source/objects tree)
         brackets (into #{} (comp (filter source/bracket-graphic?) (map :id)) objects)
         links (for [caption objects
-                    :let [[id properties] (annotation-link caption)]
+                    :let [[id properties] (annotation-link caption)
+                          point (get-in caption [:properties 0x200])]
                     :when (and (brackets id) (seq properties)
                                (= (brackets/annotation-text properties) (read-text caption)))]
-                {:bracket id :caption (:id caption) :properties properties})]
+                {:bracket id :caption (:id caption) :properties properties
+                 :position (when (= 8 (count point)) (cdx/read-point point))})]
     (into {} (keep (fn [[id [link & more]]] (when (empty? more) [id link])))
           (group-by :bracket links))))
 

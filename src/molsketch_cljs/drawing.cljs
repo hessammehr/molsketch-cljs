@@ -1126,15 +1126,15 @@
             pos (or (first (filter clear? [preferred left])) [x (+ bottom margin (- (get-in box [0 1])))])]
         {:runs runs :pos pos :box (typography/translate-box box pos)}))))
 
-(defn bracket-annotation [document {:keys [from to bracket-charge transition-state?] :as bracket}]
+(defn bracket-annotation [document {:keys [annotation-pos bracket-charge transition-state?] :as bracket}]
   (when (or bracket-charge transition-state?)
     (let [{:keys [font-size line-width] :as style} (style document bracket)
           text (brackets/annotation-text bracket)
           runs [{:text text :size (* 0.78 font-size)}]
           [[left _] [_ bottom]] (typography/bounds style bracket runs [0 0])
-          [x y] (first (sort-by (juxt second (comp - first)) [from to]))
+          [x y] (brackets/annotation-end bracket)
           clearance (max (* 1.4 line-width) (* 0.14 font-size))
-          pos [(+ x clearance (- left)) (- y (* 0.6 clearance) bottom)]]
+          pos (or annotation-pos [(+ x clearance (- left)) (- y (* 0.6 clearance) bottom)])]
       {:kind :text :text text :runs runs :pos pos :style (:style bracket)
        :box (typography/bounds style bracket runs pos)})))
 

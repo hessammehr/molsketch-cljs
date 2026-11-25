@@ -1480,7 +1480,7 @@
      (let [chosen (editor/selected-symbol state)
            hovered (editor/hover-symbol state)]
        (for [{[a b] :box :as mark} (distinct (remove nil? [chosen hovered]))]
-         ^{:key [(:atom mark) (:index mark)]}
+         ^{:key [(:atom mark) (:index mark) (:bracket mark)]}
          [:g {:data-symbol-hover (when (= mark hovered) true)
               :data-symbol-selected (when (= mark chosen) true)
               :data-erase-target (when erase? (name (:symbol mark)))

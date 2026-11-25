@@ -199,9 +199,16 @@
           (map (fn [{[a b] :box :as mark}] (assoc mark :atom id :pos (v/box-center (into a b)))))
           inline)))
 
+(defn- bracket-target [document id]
+  (let [mark (get-in document [:objects id])]
+    (when (= :bracket (:kind mark))
+      (when-let [{:keys [pos box]} (drawing/bracket-annotation document mark)]
+        {:bracket id :symbol :bracket-annotation :pos pos :box box}))))
+
 (defn- targets [document]
   (or (.get pick-cache document)
-      (let [entries (into [] (mapcat (fn [[id node]] (atom-targets document id node))) (:nodes document))]
+      (let [entries (into (into [] (mapcat (fn [[id node]] (atom-targets document id node))) (:nodes document))
+                          (keep #(bracket-target document %)) (keys (:objects document)))]
         (.set pick-cache document entries)
         entries)))
 
@@ -215,22 +222,25 @@
                  (let [distance (if a (max 0 (- (v/distance-line-section a b point) dot-radius))
                                     (box-distance box point))]
                    (when (<= distance padding)
-                     [[distance (v/distance-squared pos point) (:atom target)] target]))))
+                     [[distance (v/distance-squared pos point) (or (:atom target) (:bracket target))] target]))))
          (sort-by first) first second)))
 
-(defn resolve-mark [document {:keys [atom index symbol pair-id electron-id] :as key}]
+(defn resolve-mark [document {:keys [atom bracket index symbol pair-id electron-id] :as key}]
   (when key
-    (some (fn [target]
-            (when (and (= symbol (:symbol target))
-                       (cond pair-id (= pair-id (:pair-id target))
-                             electron-id (= electron-id (:electron-id target))
-                             (some? index) (= index (:index target))
-                             :else true))
-              target))
-          (atom-targets document atom (get-in document [:nodes atom])))))
+    (if bracket
+      (bracket-target document bracket)
+      (some (fn [target]
+              (when (and (= symbol (:symbol target))
+                         (cond pair-id (= pair-id (:pair-id target))
+                               electron-id (= electron-id (:electron-id target))
+                               (some? index) (= index (:index target))
+                               :else true))
+                target))
+            (atom-targets document atom (get-in document [:nodes atom]))))))
 
-(defn remove-mark [document {:keys [atom index symbol]}]
+(defn remove-mark [document {:keys [atom bracket index symbol]}]
   (case symbol
+    :bracket-annotation (update-in document [:objects bracket] dissoc :bracket-charge :transition-state? :annotation-pos)
     :lone-pair (set-lone-pair document atom nil false (get-in document [:nodes atom :chemical-symbols index]))
     :electron (let [node (get-in document [:nodes atom])]
                 (if (= 3 (:radical node))
@@ -244,19 +254,21 @@
   ;; Marks are picked against the same drawing throughout a stroke. Remove
   ;; pairs in reverse index order before a charge or radical can shift them.
   (let [order (juxt #(not= :lone-pair (:symbol %)) :atom #(- (:index % -1)))]
-    (reduce (fn [document {:keys [atom symbol] :as mark}]
+    (reduce (fn [document {:keys [atom bracket symbol] :as mark}]
               (let [node (get-in document [:nodes atom])
-                    target (if (and (= :electron symbol) (= 3 (:radical node)))
+                    target (cond
+                             bracket (resolve-mark document mark)
+                             (and (= :electron symbol) (= 3 (:radical node)))
                              (some #(when (and (= :electron (:symbol %)) (= (:pos mark) (:pos %))) %)
                                    (atom-targets document atom node))
-                             (when node (resolve-mark document (cond-> mark (not= :lone-pair symbol) (dissoc :index)))))]
+                             node (resolve-mark document (cond-> mark (not= :lone-pair symbol) (dissoc :index))))]
                 (if target
                   (remove-mark document target)
                   document)))
             document (sort-by order marks))))
 
 (defn mark-name [symbol]
-  (case symbol :lone-pair "lone pair" :electron "radical dot" "charge"))
+  (case symbol :lone-pair "lone pair" :electron "radical dot" :bracket-annotation "bracket annotation" "charge"))
 
 (defn- separate-charge [document id node {:keys [run symbol box]} offset]
   (let [style (drawing/style document node)
@@ -282,7 +294,7 @@
                node)]
     (m/edit-atom document id (charge-notation node circled?))))
 
-(defn move-mark [document {:keys [atom index run pos symbol] :as target} delta]
+(defn- move-atom-mark [document {:keys [atom index run pos symbol] :as target} delta]
   (let [node (get-in document [:nodes atom])
         offset (contain-offset document atom (v/displacement (:pos node) (v/translate pos delta)))
         offset (if (= :electron symbol) (drawing/owned-electron-offset document atom offset) offset)
@@ -297,3 +309,15 @@
                                    (assoc :separation (pair-tangent offset (symbols/lone-pair-separation mark)))))))]
     (mechanism-arrows/reflow-edited-ink document (m/edit-atom document atom updated)
                                        {:require-mark-clearance? (#{:lone-pair :electron} symbol)})))
+
+(defn move-mark [document {:keys [bracket pos] :as target} delta]
+  (if bracket
+    (let [item [:objects bracket]
+          object (get-in document item)
+          anchor (:pos (drawing/bracket-annotation document (dissoc object :annotation-pos)))
+          displacement (v/displacement anchor (v/translate pos delta))
+          limit (* 2 (:bond-length (drawing/style document object)))]
+      (update-in document item assoc :annotation-pos
+                 (v/translate anchor (if (> (v/len-squared displacement) (* limit limit))
+                                       (v/normalize displacement limit) displacement))))
+    (move-atom-mark document target delta)))

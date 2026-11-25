@@ -30658,6 +30658,8 @@ test("change bracket charge from the keyboard and add an attached transition-sta
   await page.mouse.down();
   await page.mouse.move(handle[0] + 30, handle[1] - 15, { steps: 4 });
   await page.mouse.up();
+  await page.waitForFunction(x => document.querySelector("[data-bracket-annotation]")?.getBoundingClientRect().left > x,
+    after.x + 25);
   const resized = await annotation.boundingBox();
   near(resized.x - after.x, 30, 0.7);
   near(resized.y - after.y, -15, 0.7);
@@ -30695,6 +30697,125 @@ test("change bracket charge from the keyboard and add an attached transition-sta
     await label("‡").waitFor();
     await canvas.press("ControlOrMeta+z");
     await label("‡ −").waitFor();
+  }
+});
+
+test("reposition bracket annotations without moving the brackets or chemistry", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const brackets = canvas.locator("[data-repeat-bracket]");
+  const mark = canvas.locator("[data-bracket-annotation]");
+  const status = page.getByRole("status");
+  const save = (format, name = "positioned-bracket-annotation") => saveChainFixture(page, tools, name, format);
+  const strokes = () => brackets.locator("polyline").evaluateAll(items => items.map(item => item.getAttribute("points")));
+  const pose = () => mark.locator("text").evaluate(text => [Number(text.getAttribute("x")), Number(text.getAttribute("y"))]);
+  const waitForPose = expected => page.waitForFunction(([x, y]) => {
+    const text = document.querySelector("[data-bracket-annotation] text");
+    return Number(text?.getAttribute("x")) === x && Number(text?.getAttribute("y")) === y;
+  }, expected);
+  const relative = async () => {
+    const lip = await brackets.nth(1).locator("polyline").evaluate(line => {
+      const { x, y } = line.points.getItem(1);
+      return [x, y];
+    });
+    return (await pose()).map((v, i) => v - lip[i]);
+  };
+  await tool("Benzene");
+  await click(392, 337);
+  await countBonds(6);
+  const chemistry = await lineGeometry(canvas);
+  await tool("Shapes and brackets");
+  await drag([270, 246], [508, 422]);
+  await brackets.nth(1).waitFor();
+  await canvas.press("-");
+  await canvas.press("Shift+g");
+  await mark.getByText("‡ −", { exact: true }).waitFor();
+  await tool("Select");
+  await click(798, 610);
+  const outline = await strokes();
+  const original = await pose();
+  await save("cdxml", "bracket-annotation-before");
+  const origin = await svgGlyphPoint(mark.locator("text"), false);
+  await page.mouse.move(...origin);
+  await canvas.locator("[data-symbol-hover]").waitFor();
+  await page.mouse.down();
+  await page.mouse.move(origin[0] + 46, origin[1] - 26, { steps: 5 });
+  await page.waitForFunction(([x, y]) => {
+    const text = document.querySelector("[data-bracket-annotation] text");
+    return Number(text?.getAttribute("x")) > x + 5 && Number(text?.getAttribute("y")) < y - 4;
+  }, original);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await waitForPose(original);
+
+  await page.mouse.move(...origin);
+  await page.mouse.down();
+  await page.mouse.move(origin[0] + 46, origin[1] - 26, { steps: 5 });
+  await page.mouse.up();
+  await canvas.locator("[data-symbol-selected]").waitFor();
+  const moved = await pose();
+  assert.notDeepEqual(moved, original);
+  assert.deepEqual(await strokes(), outline);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await save("cdxml", "bracket-annotation-dragged");
+  await page.mouse.click(...await svgGlyphPoint(mark.locator("text"), false));
+  await canvas.locator("[data-symbol-selected]").waitFor();
+  await canvas.press("ArrowRight");
+  await status.getByText("Bracket annotation moved", { exact: true }).waitFor();
+  assert.ok((await pose())[0] > moved[0]);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPose(moved);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPose(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPose(moved);
+  await page.mouse.move(...await svgGlyphPoint(mark.locator("text"), false));
+  await canvas.press("Delete");
+  await mark.waitFor({ state: "detached" });
+  assert.deepEqual(await strokes(), outline);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPose(moved);
+
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const bracket = snapshot.objects.find(object => object["bracket-charge"] === -1);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "move-bracket-annotation", id: bracket.id, at: null }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await waitForPose(original);
+  assert.deepEqual(await strokes(), outline);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPose(moved);
+
+  const displacement = await relative();
+  await drag([270, 334], [322, 368]);
+  await page.waitForFunction(points => document.querySelector("[data-repeat-bracket] polyline")?.getAttribute("points") !== points,
+    outline[0]);
+  const translated = await relative();
+  translated.forEach((v, i) => near(v, displacement[i], 0.01));
+  assert.notDeepEqual(await strokes(), outline);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(798, 610);
+  await screenshot(page, "positioned-bracket-annotation.png");
+
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const payload of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await mark.getByText("‡ −", { exact: true }).waitFor();
+    (await relative()).forEach((v, i) => near(v, displacement[i], 0.01));
+    await page.mouse.move(...await svgGlyphPoint(mark.locator("text"), false));
+    await canvas.locator("[data-symbol-hover]").waitFor();
   }
 });
 
