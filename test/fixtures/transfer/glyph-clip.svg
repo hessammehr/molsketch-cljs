@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="218" height="100" viewBox="0 0 218 100">
+  <defs>
+    <linearGradient id="spectrum" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#27436C"/>
+      <stop offset="1" stop-color="#4E9382"/>
+    </linearGradient>
+    <clipPath id="window">
+      <rect x="7" y="26" width="113" height="43"/>
+    </clipPath>
+    <clipPath id="letters" clip-path="url(#window)">
+      <text x="8" y="66" font-size="66" font-family="Arial" font-weight="bold">H<tspan>O</tspan></text>
+      <circle cx="111" cy="60" r="6"/>
+    </clipPath>
+    <text id="stamp-text" x="14" y="66" font-size="66" font-family="Arial" font-weight="bold">O</text>
+    <clipPath id="stamp" clipPathUnits="objectBoundingBox">
+      <use href="#stamp-text" transform="scale(.0125)"/>
+    </clipPath>
+  </defs>
+  <rect x="7" y="12" width="113" height="59" fill="url(#spectrum)" clip-path="url(#letters)"/>
+  <rect x="134" y="7" width="80" height="80" fill="#BD7947" clip-path="url(#stamp)"/>
+  <text x="109" y="91" text-anchor="middle" font-size="12" font-family="Arial" fill="#394945">Vector apertures</text>
+</svg>

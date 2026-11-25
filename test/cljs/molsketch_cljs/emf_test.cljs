@@ -289,6 +289,37 @@
     (is (some #(str/includes? % "circular SVG clip references") warnings))
     (is (= [(emf/color-ref "#AD7C24")] colours))))
 
+(deftest unsupported-glyph-clips-retain-only-the-supported-siblings
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='75' height='45'>"
+                    "<defs><clipPath id='crop'>"
+                    "<text x='4' y='28' font-family='Georgia' font-size='17'>A</text>"
+                    "<rect x='35' y='4' width='32' height='18'/>"
+                    "<circle cx='42' cy='30' r='4'/></clipPath></defs>"
+                    "<rect width='75' height='40' fill='#407d88' clip-path='url(#crop)'/>"
+                    "<text x='36' y='38'>Label</text></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        safe (emf/export (svg/read (str/replace source #"<text x='4'[^>]*>A</text>" "")))]
+    (is (some #(str/includes? % "SVG text clipping geometry in fonts or scripts without vector outlines") warnings))
+    (is (empty? (:warnings safe)))
+    (is (= (vec (:bytes safe)) (vec bytes)))))
+
+(deftest an-unsupported-text-clip-in-a-mask-cannot-reveal-extra-paint
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='50'>"
+                    "<defs><clipPath id='hole'><text x='8' y='32' font-family='Georgia'>O</text></clipPath>"
+                    "<mask id='mask'><rect width='50' height='40' fill='white'/>"
+                    "<rect width='50' height='40' fill='black' clip-path='url(#hole)'/></mask></defs>"
+                    "<rect width='50' height='40' fill='#407d88' mask='url(#mask)'/>"
+                    "<rect x='60' width='12' height='12' fill='#ad7c24'/></svg>")
+        {:keys [bytes warnings]} (emf/export (svg/read source))
+        supported (emf/export (svg/read (str/replace source " font-family='Georgia'" "")))
+        brush-colours (fn [file]
+                        (for [[tag view] (records file) :when (= tag (emf/record-types :brush))]
+                          (.getUint32 view 16 true)))]
+    (is (some #(str/includes? % "SVG text clipping geometry in fonts or scripts without vector outlines") warnings))
+    (is (= [(emf/color-ref "#ad7c24")] (brush-colours bytes)))
+    (is (empty? (:warnings supported)))
+    (is (= (map emf/color-ref ["#407d88" "#ad7c24"]) (brush-colours (:bytes supported))))))
+
 (deftest an-unsupported-svg-paint-does-not-discard-supported-strokes
   (let [document (svg/read (str "<svg width='50' height='40' xmlns='http://www.w3.org/2000/svg'>"
                                 "<defs><radialGradient id='shade'><stop stop-color='red' stop-opacity='0.5'/></radialGradient></defs>"
@@ -310,6 +341,28 @@
               (let [hex (:fill style)]
                 (mapv #(js/parseInt (subs hex % (+ % 2)) 16) [1 3 5])))))
         (rseq shapes)))
+
+(deftest glyph-clips-use-silhouettes-with-holes-and-union-with-paths
+  (let [source [:g
+                [:defs
+                 [:clipPath {:id "trim"} [:rect {:x 4 :y 25 :width 70 :height 30}]]
+                 [:clipPath {:id "letters" :clip-path "url(#trim)"}
+                  [:text {:x 10 :y 50 :font-family "Arial" :font-size 48 :font-weight "bold"
+                          :fill "none" :stroke "red" :stroke-width 15}
+                   "O"
+                   [:tspan {:x 49 :visibility "hidden" :font-family "Georgia"} "O"]]
+                  [:rect {:x 66 :y 38 :width 12 :height 8}]]]
+                [:rect {:width 80 :height 60 :fill "#407d88" :clip-path "url(#letters)"}]]
+        warn! #(throw (js/Error. %))
+        scene (emf-svg/scene source warn! emf-svg/measure-text)
+        fonts (js/JSON.parse (fs/readFileSync "resources/public/third-party/emf-outlines.json" "utf8"))
+        [clip] (emf-clip/prepare scene warn! emf-svg/measure-text {:outline-fonts fonts})
+        paint (partial shade-at (:items clip))]
+    (is (= :clip (:kind clip)))
+    (is (= [64 125 136] (paint [15 33])))
+    (is (= [64 125 136] (paint [71 42])))
+    (doseq [point [[7 33] [29 33] [10 22] [51 33] [76 42]]]
+      (is (nil? (paint point)) (str point)))))
 
 (deftest non-scaling-strokes-retain-width-and-dashes-in-page-coordinates
   (let [source [:g {:transform "translate(5 12) scale(5 3)"}

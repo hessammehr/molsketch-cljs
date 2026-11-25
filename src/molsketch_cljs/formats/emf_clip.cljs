@@ -34,18 +34,22 @@
                 {:points [] :paths []} segments)]
     (cond-> paths (> (count points) 1) (conj {:points points}))))
 
-(declare clip-region)
+(defn- region-paths [{:keys [matrix segments rule]}]
+  (let [project #(svg/project matrix %)
+        paths (contours segments (/ tolerance (scale-bound matrix)))]
+    (combine (.. clipper -ClipType -ctUnion)
+             (into-array (map #(integer-path (map project (:points %))) paths)) nil rule)))
 
-(defn- region-paths [{:keys [kind matrix segments rule paths items]}]
-  (if (= :clip kind)
-    (intersection (clip-region items) (clip-region paths) nil)
-    (let [project #(svg/project matrix %)
-          paths (contours segments (/ tolerance (scale-bound matrix)))]
-      (combine (.. clipper -ClipType -ctUnion)
-               (into-array (map #(integer-path (map project (:points %))) paths)) nil rule))))
-
-(defn- clip-region [paths]
-  (let [polygons (mapcat (comp array-seq region-paths) paths)]
+(defn- clip-region [paths outline-text]
+  (let [polygons (mapcat (fn [{:keys [kind items paths] :as child}]
+                           (case kind
+                             :clip (array-seq (intersection (clip-region items outline-text)
+                                                            (clip-region paths outline-text) nil))
+                             :text (if outline-text
+                                     (some-> (outline-text child) region-paths array-seq)
+                                     (throw (ex-info "SVG text clips require font outlines" {})))
+                             (array-seq (region-paths child))))
+                         paths)]
     (combine (.. clipper -ClipType -ctUnion) (into-array polygons) nil nil)))
 
 (defn- region [paths]
@@ -406,20 +410,20 @@
           strokes (when stroke [[(mask-operation type stroke) (stroke-region item)]])]
       (if stroke-first? (concat strokes fills) (concat fills strokes)))))
 
-(defn- mask-layers [{:keys [kind paths items] :as item} type]
+(defn- mask-layers [{:keys [kind paths items] :as item} type outline-text]
   (case kind
     :path (mask-path-layers item type)
-    (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths) (mask-region item))]
+    (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-text) (mask-region item outline-text))]
                     (for [child items
-                          [operation polygons] (mask-layers child type)]
+                          [operation polygons] (mask-layers child type outline-text)]
                       [operation (intersection polygons extent nil)]))
     (throw (ex-info "SVG masks with text or raster content" {}))))
 
-(defn- mask-region [{:keys [type mask-items area]}]
+(defn- mask-region [{:keys [type mask-items area]} outline-text]
   (let [;; A luminance mask can knock out a hole and then paint back into it.
         visible (reduce (fn [visible [operation polygons]]
                           (combine operation visible polygons nil))
-                        #js [] (mapcat #(mask-layers % type) mask-items))]
+                        #js [] (mapcat #(mask-layers % type outline-text) mask-items))]
     (intersection visible (region-paths area) nil)))
 
 (declare clip-items)
@@ -512,7 +516,7 @@
     :cubic [command (mapv project data)]
     [command (project data)]))
 
-(defn- outlined-label [{:keys [matrix style]} {:keys [width glyphs]} ^js face clip options]
+(defn- glyph-path [{:keys [style] :as item} {:keys [width glyphs]} ^js face]
   (let [{:keys [x y font-size text-decoration]} style
         scale (/ font-size (.-units face))
         table (.-glyphs face)
@@ -528,12 +532,28 @@
                        (let [[a b c d] (v/box-corners [x top (+ x width) (+ top (* scale thickness))])]
                          (into segments [[:move a] [:line b] [:line c] [:line d] [:close]]))
                        segments)]
-        (into [] (path-items {:kind :path :matrix matrix :style style :segments segments} clip options))))))
+        (assoc item :kind :path :segments segments)))))
+
+(defn- outline-text [item measurement fonts]
+  (when-let [face (and fonts (font-outline (:style item) fonts))]
+    (glyph-path item measurement face)))
+
+(defn- outline-clip-text [{:keys [style text] :as item} {:keys [measure-text outline-fonts need-outlines! warn!]} mask?]
+  (let [{:keys [box] :as measurement} (measure-text style text)]
+    (when box
+      (or (outline-text item measurement outline-fonts)
+          (let [description "SVG text clipping geometry in fonts or scripts without vector outlines"]
+            (cond
+              (and (nil? outline-fonts) need-outlines!) (need-outlines!)
+              ;; An unknown mask layer can either reveal paint or knock a hole in it.
+              mask? (throw (ex-info description {}))
+              :else (warn! description))
+            nil)))))
 
 (defn- outline-or-live [item measurement clip outlined? {:keys [outline-fonts need-outlines! warn! pattern-tile?] :as options}]
   (let [style (:style item)]
-    (or (when-let [face (and outline-fonts (font-outline style outline-fonts))]
-          (outlined-label item measurement face clip options))
+    (or (when-let [path (outline-text item measurement outline-fonts)]
+          (into [] (path-items path clip options)))
         (do
           (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
             (warn! (str (if outlined? "outlined" "clipped") " SVG text in fonts or scripts without vector outlines")))
@@ -558,8 +578,8 @@
 
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
-    :clip (clip-group items (clip-region paths) paths clip options)
-    :mask (clip-group items (mask-region item) nil clip options)
+    :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
+    :mask (clip-group items (mask-region item #(outline-clip-text % options true)) nil clip options)
     :path (path-items item clip options)
     :image [(assoc item :clip clip)]
     :text (text-ink item clip options)))
@@ -579,8 +599,8 @@
 
 (defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
-    :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths) nil))
-    :mask (array-seq (intersection (painted-region items pattern-budget) (mask-region item) nil))
+    :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths nil) nil))
+    :mask (array-seq (intersection (painted-region items pattern-budget) (mask-region item nil) nil))
     :path (let [paint (fn [polygons pattern]
                         (if pattern
                           (into [] (mapcat (fn [[local visible]]

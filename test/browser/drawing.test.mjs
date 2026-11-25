@@ -1325,6 +1325,12 @@ test("export gradient and patterned SVG lettering as vectors", t => checkVectorC
   minimumColours: 75, textRuns: ["I", "Wavelength (nm)"], dropAt: [770, 320],
 }));
 
+test("export SVG glyph silhouettes as vector clips", t => checkVectorClipExport(t, {
+  fixture: "glyph-clip.svg", filename: "Benzene with vector apertures",
+  sourceSelector: "clipPath[clipPathUnits=objectBoundingBox] use", clipCount: 3, fillColours: [0x4779bd],
+  minimumColours: 18, textRuns: ["Vector apertures"], dropAt: [770, 320],
+}));
+
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,

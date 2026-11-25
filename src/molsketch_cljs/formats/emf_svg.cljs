@@ -395,7 +395,7 @@
         scale (/ font-size units)]
     (assoc (typography/measure-run style {:text text}) :cell [(* (- ascent) scale) (* (- descent) scale)])))
 
-(defn- text-commands [{:keys [style matrix warn! measure-text measure?] :as context} attrs children start chunk]
+(defn- text-commands [{:keys [style matrix warn! measure-text measure? clip-shape?] :as context} attrs children start chunk]
   (when (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :dominant-baseline :baseline-shift])
     (warn! "some SVG text positioning"))
   (let [style (inherit style attrs)
@@ -403,11 +403,12 @@
         opacity (alpha (:opacity attrs))
         size (length-in (:font-size style) (get-in context [:viewport 1]))
         visible? (and (pos? size)
-                      (or measure? (and (pos? opacity) (not (#{"hidden" "collapse"} (:visibility style))))))
+                      (or measure? (and (or clip-shape? (pos? opacity))
+                                        (not (#{"hidden" "collapse"} (:visibility style))))))
         settings (assoc style :font-size size)
         start (text-position start context attrs)
         chunk (if (some attrs [:x :y]) (js-obj) chunk)]
-    (when (and (not measure?) (< 0 opacity 1))
+    (when (and (not (or measure? clip-shape?)) (< 0 opacity 1))
       (warn! "partial SVG opacity"))
     (reduce (fn [{:keys [position items chunk] :as state} child]
               (if (string? child)
@@ -443,7 +444,7 @@
                       (-> run (dissoc :chunk) (update :style #(-> % (dissoc :text-anchor) (update :x - shift))))))))
         (partition-by :chunk items)))
 
-(defn- text-items [{:keys [measure?] :as context} attrs children]
+(defn- text-items [{:keys [measure? clip-shape?] :as context} attrs children]
   (let [runs (anchor-text (:items (text-commands context attrs children [0 0] (js-obj))))
         ;; Object-relative paint uses the entire text element's glyph cells, including sibling spans.
         paint-box (delay (let [cells (filter #(pos? (get-in % [:style :font-size])) runs)]
@@ -454,8 +455,11 @@
           (keep (fn [{:keys [visible? style attrs] :as run}]
                   (when visible?
                     (let [run (dissoc run :visible? :attrs)]
-                      (if measure?
-                        run
+                      (cond
+                        measure? run
+                        clip-shape? (assoc run :rule (:clip-rule style)
+                                                :style (dissoc style :text-decoration))
+                        :else
                         (let [paint (path-style (assoc context :style style) attrs)]
                           (when (some paint paints)
                             (assoc run :style (merge (dissoc style :fill :stroke) paint)))))))))
@@ -585,7 +589,8 @@
                     transformed)]
         (when-not (= tag :clipPath) (throw (ex-info "unsupported SVG clipping geometry" {})))
         (when local
-          (let [clip-context (assoc context :matrix local :style style :clip-shape? true :clip-stack (conj clip-stack id))
+          (let [clip-context (assoc context :matrix local :style (merge default-style style)
+                                    :clip-shape? true :clip-stack (conj clip-stack id))
                 paths (with-clip clip-context (:clip-path attrs) #(child-items % children))]
             (when (seq paths) [{:kind :clip :paths paths :items items}])))))))
 
@@ -637,13 +642,14 @@
   (with-mask context (:mask attrs) #(with-clip % (:clip-path attrs) render)))
 
 (def ^:private shapes #{:path :line :polygon :polyline :rect :ellipse :circle})
+(def ^:private clip-shapes (conj shapes :text))
 
 (defn- use-items [{:keys [ids visiting warn! clip-shape?] :as context} attrs]
   (let [id (some-> (or (:href attrs) (:xlink-href attrs)) (subs 1))
         target (:node (ids id))]
     (cond
       (or (nil? target) (visiting id)) (warn! "missing or circular SVG references")
-      (and clip-shape? (not (shapes (first target)))) (warn! "unsupported SVG clipping geometry")
+      (and clip-shape? (not (clip-shapes (first target)))) (warn! "unsupported SVG clipping geometry")
       :else
       (let [[tag props children] (node-parts target)
             context (update context :visiting conj id)
@@ -681,7 +687,7 @@
     (#{:defs :symbol :mask :clipPath :marker :linearGradient :radialGradient :pattern} tag) nil
     (= :g tag) (child-items context children)
     (= :use tag) (use-items context attrs)
-    (and clip-shape? (not (shapes tag))) (warn! "unsupported SVG clipping geometry")
+    (and clip-shape? (not (clip-shapes tag))) (warn! "unsupported SVG clipping geometry")
     (= :svg tag) (svg-viewport context attrs children)
     (= :text tag) (text-items context attrs children)
     (and (not measure?) (#{"hidden" "collapse"} (get-in context [:style :visibility]))) nil
