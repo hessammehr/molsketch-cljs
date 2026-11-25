@@ -850,6 +850,13 @@
 
 (defonce ^:private stereo-junction-cache (js/WeakMap.))
 
+(defn- opaque-bond-colour? [colour]
+  (and (string? colour) (re-matches #"(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$" colour)))
+
+(defn- outline-path [outline]
+  (let [outline (if (neg? (aromatic/signed-area-twice outline)) (rseq outline) outline)]
+    (str "M" (str/replace (points outline) " " " L") " Z")))
+
 (defn- seam-edge [outline inner]
   ;; Stay just inside the silhouette so the underlay does not darken its edge.
   (curves/interpolate outline inner 0.04))
@@ -868,8 +875,7 @@
                  (fn [i left]
                    (let [right (spokes (mod (inc i) n))
                          color (:color left)]
-                     (when (and (= color (:color right)) (string? color)
-                                (re-matches #"(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$" color)
+                     (when (and (= color (:color right)) (opaque-bond-colour? color)
                                 (or through-atom? (zero? i)))
                        (let [a (corners i)
                              b (if through-atom? origin (corners 1))
@@ -878,14 +884,13 @@
                              outline (into [(seam-edge a b)] (concat left-edge [b] (rseq right-edge)))]
                          ;; Follow both stroke outlines to the shared corner.
                          ;; A point-only underlay leaves the end of the seam visible.
-                         [color (if (neg? (aromatic/signed-area-twice outline)) (rseq outline) outline)]))))
+                         [color outline]))))
                  spokes)]
     (when (seq patches)
       (with-meta
         [:g {:data-stereo-junction true}
          (for [[color seams] (sort-by key (group-by first patches))]
-           (let [paths (for [[_ outline] seams]
-                         (str "M" (str/replace (points outline) " " " L") " Z"))]
+           (let [paths (map (comp outline-path second) seams)]
              ^{:key color} [:path {:fill color :d (str/join " " paths)}]))]
         {::seam-points (into [] (mapcat second) patches)}))))
 
@@ -937,15 +942,18 @@
               (if (pos? (v/inner-product outer normal)) [inside outside] [outside inside]))))))))
 
 (defn- axial-stroke [document a z from to normal {:keys [stroke-width stroke] :as attrs}]
-  (let [start (or (get-in (stereo-junction document a) [:caps z]) (shared-bond-cap document a normal))
-        end (or (some-> (get-in (stereo-junction document z) [:caps a]) reverse) (shared-bond-cap document z normal))]
+  (let [start-join (get-in (stereo-junction document a) [:caps z])
+        end-join (get-in (stereo-junction document z) [:caps a])
+        start (or start-join (shared-bond-cap document a normal))
+        end (or (some-> end-join reverse) (shared-bond-cap document z normal))]
     (if (or start end)
       (let [edge (v/scale normal (/ stroke-width 2))
             cap (fn [p] [(v/displacement edge p) (v/translate p edge)])
             start (or start (cap from))
             end (or end (cap to))]
-        [:polygon {:fill stroke :points (points (concat (take 1 start) end (reverse (rest start))))
-                   :data-joined-bond true}])
+        (with-meta [:polygon {:fill stroke :points (points (concat (take 1 start) end (reverse (rest start))))
+                              :data-joined-bond true}]
+          {::junction-ends (cond-> [] start-join (conj a) end-join (conj z))}))
       (line from to attrs))))
 
 (defn outside-bond-join [document id]
@@ -1070,9 +1078,13 @@
   (let [[a b] (m/ends bond)
         display (:display bond)
         [narrow wide p q] (if (m/reversed-wedge? bond) [b a q p] [a b p q])
-        ink (if (#{:hollow :hollow-end} display) attrs {:fill (:color s)})]
+        ink (if (#{:hollow :hollow-end} display) attrs {:fill (:color s)})
+        joins (when (filled-wedges display)
+                (filterv (fn [[end other]] (get-in (stereo-junction document end) [:caps other]))
+                         [[a b] [b a]]))]
     (map-indexed (fn [i outline]
-                   (with-meta [:polygon (assoc ink :points (points outline))] {:key i}))
+                   (with-meta [:polygon (assoc ink :points (points outline))]
+                     {:key i ::junction-ends (mapv first joins)}))
                  (stereo-outline document display narrow wide p q s))))
 
 (defn- overlaps-glyph? [vertices bounds {:keys [pos box scale] :as glyph}]
@@ -1245,7 +1257,7 @@
                                        (zero? i) (#{:solid :bold} stroke))
                                 (axial-stroke document a z from to normal ink)
                                 (line from to ink))]
-                    (with-meta shape {:key i}))))) offsets))))]
+                    (vary-meta shape assoc :key i))))) offsets))))]
       {::axis axis})))
 
 (defn bond [document id]
@@ -1441,12 +1453,51 @@
 (defn- paint-bonds [shapes bands]
   (reduce-kv
    (fn [artwork id cuts]
-     (assoc artwork id
-            [:g {:data-bond id}
-             (map-indexed (fn [i [paint outline]]
-                            (with-meta [:polygon {:points (points outline) :fill paint}] {:key i}))
-                          (crossings/clipped-ink (bond-primitives (shapes id)) cuts))]))
+     (let [pieces (for [primitive (bond-primitives (shapes id))
+                        [paint outline] (crossings/clipped-ink [primitive] cuts)]
+                    (with-meta [:polygon {:points (points outline) :fill paint}] (meta primitive)))]
+       (assoc artwork id [:g {:data-bond id} (map-indexed #(vary-meta %2 assoc :key %1) pieces)])))
    shapes bands))
+
+(defn- uses-z-order? [document]
+  (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
+
+(defn- merge-junction-ink [document bonds parents preview]
+  ;; Paint shared edges as a continuous fill. Keep the per-bond geometry in
+  ;; bond-layout for hit testing and apply crossing cuts before joining the ink.
+  (let [pieces (for [[id shape] bonds
+                     [index [_ {:keys [fill points]} :as primitive]] (map-indexed vector (bond-primitives shape))
+                     :let [ends (::junction-ends (meta primitive))]
+                     :when (and (seq ends) (opaque-bond-colour? fill))]
+                 {:bond id :index index :fill fill :points points :ends ends
+                  :owner (if (= id preview) :preview (parents [:bonds id]))})
+        at-end (group-by first (for [piece pieces, end (:ends piece)] [[end (:fill piece)] piece]))
+        joined (into #{} (keep (fn [[end members]]
+                                 (let [strokes (map second members)]
+                                   (when (and (= 1 (count (into #{} (map :owner) strokes)))
+                                              (not= :preview (:owner (first strokes)))
+                                              (> (count (into #{} (map :bond) strokes)) 1))
+                                     end)))) at-end)
+        component (when (seq joined)
+                    (into {} (mapcat (fn [ids] (let [root (apply min ids)] (map #(vector % root) ids))))
+                          (m/components document)))
+        patches (group-by (fn [{:keys [owner fill ends]}] [owner fill (component (first ends))])
+                          (filter (fn [{:keys [fill ends]}] (some #(joined [% fill]) ends)) pieces))
+        removed (reduce (fn [by-id {:keys [bond index]}] (update by-id bond (fnil conj #{}) index))
+                        {} (mapcat val patches))
+        paths (reduce-kv (fn [by-id [_ fill] parts]
+                           (let [data (str/join " " (map (comp outline-path crossings/coordinates :points) parts))]
+                             (assoc by-id (:bond (first parts))
+                                    (with-meta [:path {:fill fill :d data
+                                                       :data-stereo-junction (str/join " " (map :bond parts))}]
+                                      {:key :junction}))))
+                         {} patches)]
+    {:joined joined
+     :bonds (reduce-kv (fn [by-id id indices]
+                         (let [shape (by-id id)
+                               rest (keep-indexed #(when-not (indices %1) %2) (bond-primitives shape))]
+                           (assoc by-id id (assoc shape 2 (cond->> rest (paths id) (cons (paths id)))))))
+                       bonds removed)}))
 
 (defn- bands-by-end [document bands]
   (reduce-kv (fn [index id cuts]
@@ -1504,8 +1555,11 @@
             atoms (atom-artwork drawn (get previous :atoms {}) changed)
             gaps (bond-intersections drawn shapes)
             bands (crossing-bands drawn shapes gaps)
-            layout {:aromatic aromatic :shapes shapes :atoms atoms :gaps gaps
-                    :bands-by-end (bands-by-end drawn bands) :bonds (paint-bonds shapes bands)}]
+            bonds (paint-bonds shapes bands)
+            junction-parents (when-not (uses-z-order? document) (groups/parent-index (:groups document)))
+            layout {:aromatic aromatic :shapes shapes :atoms atoms :gaps gaps :junction-parents junction-parents
+                    :bands-by-end (bands-by-end drawn bands) :bonds bonds
+                    :junction-ink (when junction-parents (merge-junction-ink drawn bonds junction-parents nil))}]
         (.set bond-layouts document layout)
         layout)))
 
@@ -1671,15 +1725,15 @@
 (defn atom-number-layouts [document] (:number (atom-note-layouts document)))
 (defn atom-query-layouts [document] (:query (atom-note-layouts document)))
 
-(defn- uses-z-order? [document]
-  (some #(and (= :shape (:kind %)) (some? (:z-order %))) (vals (:objects document))))
-
 (defn- z-order [document [_ id :as item]]
   [(get-in document (conj item :z-order) id) id])
 
 (defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
-        {:keys [aromatic atoms bonds bands-by-end]} (bond-layout document base)
+        {:keys [aromatic atoms bonds bands-by-end junction-ink junction-parents]} (bond-layout document base)
+        {joined :joined painted-bonds :bonds} (if (and preview-bond junction-parents)
+                                               (merge-junction-ink document bonds junction-parents preview-bond)
+                                               junction-ink)
         preview-ends (get-in document [:bonds preview-bond :nodes] #{})
         {:keys [number query]} (atom-note-layouts document)
         shapes (concat
@@ -1687,9 +1741,11 @@
                       :let [seam (::seam-points (meta join))]
                       ;; A crossing on the far end of a bond needn't interrupt this join.
                       :when (and join (or (nil? seam) (and (not (preview-ends id))
-                                                          (not (seam-crossed? seam (bands-by-end id))))))]
+                                                          (not (seam-crossed? seam (bands-by-end id))))))
+                      :let [join (if seam (update join 2 #(remove (fn [[_ {:keys [fill]}]] (contains? joined [id fill])) %)) join)]
+                      :when (or (nil? seam) (seq (nth join 2)))]
                   [[:nodes id] (with-meta join {:key (str "j" id)})])
-                (for [[id shape] bonds
+                (for [[id shape] (or painted-bonds bonds)
                       :let [shape (cond-> shape
                                     (= id preview-bond) (update 1 assoc :opacity 0.55 :data-bond-hover-preview true)
                                     thumbnail? (update 1 dissoc :data-bond))]]

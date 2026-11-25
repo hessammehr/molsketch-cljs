@@ -241,9 +241,22 @@ function canvasMatrix(canvas) {
   });
 }
 
-async function lineGeometry(canvas) {
-  return canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line =>
+async function lineGeometry(canvas, ids) {
+  const selector = ids ? ids.map(id => `[data-bond="${id}"] line`).join(", ") : "[data-bond] line";
+  return canvas.locator(selector).evaluateAll(lines => lines.map(line =>
     ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)));
+}
+
+function paintedBondPolygons(canvas, id) {
+  return canvas.locator(`[data-bond="${id}"] > polygon, path[data-stereo-junction~="${id}"]`);
+}
+
+function paintedBondOutline(canvas, id) {
+  return paintedBondPolygons(canvas, id).first().evaluate((shape, id) => {
+    if (shape.localName === "polygon") return shape.getAttribute("points");
+    const index = shape.getAttribute("data-stereo-junction").split(" ").indexOf(id);
+    return shape.getAttribute("d").match(/M[^Z]+Z/g)[index].slice(1, -2).replaceAll(" L", " ");
+  }, id);
 }
 
 function svgScreenBox(locator) {
@@ -5787,10 +5800,13 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   const fixedFills = () => Promise.all(["#E1ECF3", "#E7EEE1"].map(colour => fill(colour).getAttribute("points")));
   const fixed = await fixedFills();
   const geometry = await lineGeometry(canvas);
+  const core = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.slice(0, 6).map(bond => bond.dataset.bond));
+  const coreStrokes = await lineGeometry(canvas, core);
   const face = await outer.getAttribute("points");
-  const wedge = canvas.locator("[data-bond] polygon");
+  const wedgeId = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
+  const wedge = paintedBondPolygons(canvas, wedgeId);
   // Joins are recomputed at the junction. The wide end and the tip stay put.
-  const wedgeEnds = async () => (await wedge.getAttribute("points")).split(/\s+/).filter((_, index) => [0, 1, 3].includes(index));
+  const wedgeEnds = async () => (await paintedBondOutline(canvas, wedgeId)).split(/\s+/).filter((_, index) => [0, 1, 3].includes(index));
   const stationaryWedge = await wedgeEnds();
   const outerBond = Number(await canvas.locator("[data-bond]").nth(8).getAttribute("data-bond"));
 
@@ -5828,7 +5844,7 @@ test("edit a coloured outer ring without shifting the fused tricyclic core", asy
   await countBonds(18);
   assert.deepEqual(await fixedFills(), fixed);
   assert.deepEqual(await wedgeEnds(), stationaryWedge);
-  assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), geometry.slice(0, 6));
+  assert.deepEqual(await lineGeometry(canvas, core), coreStrokes);
   const expanded = await outer.getAttribute("points");
   assert.notEqual(expanded, face);
   await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
@@ -8350,6 +8366,8 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   await tool("Ring");
   await click(158, 138);
   await countBonds(6);
+  const bondId = index => bonds.nth(index).getAttribute("data-bond");
+  const wedgePaint = async () => paintedBondPolygons(canvas, await bondId(2)).first().waitFor();
   const middle = async index => bonds.nth(index).locator("line").first().evaluate(line => {
     const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
       (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
@@ -8361,24 +8379,27 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   await bonds.nth(1).locator("line").nth(1).waitFor({ state: "attached" });
   await page.mouse.move(...wedge);
   await canvas.press("w");
-  await bonds.nth(2).locator("polygon").first().waitFor();
+  await wedgePaint();
   await tool("Select");
   const original = await read();
   const identity = (await save("smiles")).buffer.toString().trim();
   const thickStrokes = async () => {
     for (const i of [0, 1]) {
-      const stroke = bonds.nth(i).locator("line, polygon[data-joined-bond]").first();
-      const width = await stroke.evaluate(element => {
-        if (element.tagName === "line") return Number(element.getAttribute("stroke-width"));
-        const points = Array.from(element.points);
-        const edges = points.map((point, index) => {
+      const id = await bondId(i);
+      let width;
+      if (await paintedBondPolygons(canvas, id).count()) {
+        const outline = await paintedBondOutline(canvas, id);
+        const points = outline.split(/\s+/).map(point => point.split(",").map(Number));
+        const edges = points.map(([x, y], index) => {
           const next = points[(index + 1) % points.length];
-          const dx = next.x - point.x, dy = next.y - point.y;
-          return { point, dx, dy, length: Math.hypot(dx, dy) };
+          const dx = next[0] - x, dy = next[1] - y;
+          return { x, y, dx, dy, length: Math.hypot(dx, dy) };
         }).sort((a, b) => b.length - a.length);
-        const [{ point: a, dx, dy, length }, { point: b }] = edges;
-        return Math.abs((b.x - a.x) * dy - (b.y - a.y) * dx) / length;
-      });
+        const [a, b] = edges;
+        width = Math.abs((b.x - a.x) * a.dy - (b.y - a.y) * a.dx) / a.length;
+      } else {
+        width = Number(await bonds.nth(i).locator("line").first().getAttribute("stroke-width"));
+      }
       near(width, 2, 0.001);
     }
   };
@@ -8403,7 +8424,7 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
   await thickStrokes();
   const preview = await read();
   assert.deepEqual(preview.slice(4), original.slice(4));
-  assert.equal(await bonds.nth(2).locator("polygon:not([data-joined-bond])").count(), 1);
+  assert.equal(await paintedBondPolygons(canvas, await bondId(2)).count(), 1);
   await screenshot(page, "floating-selected-bonds.png");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
@@ -8435,7 +8456,7 @@ test("bold selected ring bonds in the floating editor and leave the wedge intact
     await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
     await thickStrokes();
-    await bonds.nth(2).locator("polygon").first().waitFor();
+    await wedgePaint();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
@@ -23880,80 +23901,54 @@ test("render continuous solid and hashed stereobond junctions at different scale
     const svg = await saveChainFixture(page, tools, `${name}-joined`, "svg");
     const measurements = await page.evaluate(async source => {
       const parse = () => new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+      const actual = parse();
       const separated = parse();
-      separated.querySelectorAll("[data-stereo-junction]").forEach(shape => shape.remove());
-      const joined = separated.cloneNode(true);
-      const contours = Array.from(joined.querySelectorAll('[data-bond] > polygon[fill="#000000"]:not([stroke])'), polygon => {
-        const points = polygon.getAttribute("points").split(/\s+/).map(pair => pair.split(",").map(Number));
-        const area = points.reduce((sum, [x, y], i) => {
-          const [nextX, nextY] = points[(i + 1) % points.length];
-          return sum + x * nextY - nextX * y;
-        }, 0);
-        if (area < 0) points.reverse();
-        polygon.remove();
-        return points;
-      });
-      const ink = joined.ownerDocument.createElementNS(joined.namespaceURI, "path");
-      ink.setAttribute("d", contours.map(points => "M" + points.join(" L") + " Z").join(" "));
-      joined.querySelector("g[shape-rendering]").prepend(ink);
-      function contains(points, x, y) {
-        let inside = false;
-        for (let i = 0; i < points.length; i++) {
-          const [a, b] = points[i];
-          const [c, d] = points[(i + 1) % points.length];
-          const cross = (x - a) * (d - b) - (y - b) * (c - a);
-          if (Math.abs(cross) < 1e-7 && (x - a) * (x - c) + (y - b) * (y - d) <= 1e-7) return true;
-          if ((b > y) !== (d > y) && x < a + (c - a) * (y - b) / (d - b)) inside = !inside;
+      const joins = [...separated.querySelectorAll("path[data-stereo-junction]")];
+      let count = 0;
+      for (const join of joins) {
+        const contours = join.getAttribute("d").match(/M[^Z]+Z/g);
+        count += contours.length;
+        for (const contour of contours) {
+          const stroke = join.cloneNode(false);
+          stroke.setAttribute("d", contour);
+          join.before(stroke);
         }
-        return inside;
+        join.remove();
       }
-      const underlays = [...parse().querySelectorAll("[data-stereo-junction] path")];
-      const withinSilhouette = underlays.every(underlay => underlay.getAttribute("d").match(/M[^Z]+/g).every(patch => {
-        const vertices = patch.slice(1).split(" L").map(pair => pair.split(",").map(Number));
-        return vertices.every(([x, y], i) => {
-          const [nextX, nextY] = vertices[(i + 1) % vertices.length];
-          return [0, 0.25, 0.5, 0.75].every(t =>
-            contours.some(outline => contains(outline, x + t * (nextX - x), y + t * (nextY - y))));
-        });
-      }));
 
-      async function raster(root, width) {
+      async function raster(root, width, offset) {
         const [, , w, h] = root.getAttribute("viewBox").split(/\s+/).map(Number);
         const surface = document.createElement("canvas");
-        surface.width = width;
-        surface.height = Math.ceil(width * h / w);
-        root.setAttribute("width", surface.width);
-        root.setAttribute("height", surface.height);
+        surface.width = width + 1;
+        surface.height = Math.ceil(width * h / w) + 1;
+        root.setAttribute("width", width);
+        root.setAttribute("height", width * h / w);
         const image = new Image();
         image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
         await image.decode();
         const ctx = surface.getContext("2d");
         ctx.fillStyle = "white";
         ctx.fillRect(0, 0, surface.width, surface.height);
-        ctx.drawImage(image, 0, 0);
+        ctx.drawImage(image, offset, offset);
         return ctx.getImageData(0, 0, surface.width, surface.height).data;
       }
 
       const results = [];
-      for (const width of [420, 900]) {
-        const [actual, baseline, expected] = await Promise.all([parse(), separated, joined].map(root => raster(root, width)));
-        let before = 0, after = 0, outside = 0;
+      for (const [width, offset] of [[420, 0], [421, 0.35], [900, 0], [902, 0.5]]) {
+        const [expected, split] = await Promise.all([actual, separated].map(root => raster(root, width, offset)));
+        let pale = 0, outside = 0;
         for (let i = 0; i < expected.length; i += 4) {
-          if (expected[i] === 0) {
-            before += baseline[i];
-            after += actual[i];
-          } else if (expected[i] === 255) {
-            outside = Math.max(outside, baseline[i] - actual[i]);
-          }
+          if (expected[i] === 0) pale = Math.max(pale, split[i]);
+          if (expected[i] === 255) outside = Math.max(outside, 255 - split[i]);
         }
-        results.push({ width, before, after, outside });
+        results.push({ width, offset, pale, outside });
       }
-      return { results, withinSilhouette };
+      return { count, results };
     }, svg.buffer.toString());
-    assert.ok(measurements.withinSilhouette, `${name} has a seam outside the vector outline`);
+    assert.ok(measurements.count > 4, `${name} has connected wedge or hash junctions in its exported artwork`);
     for (const result of measurements.results) {
-      assert.ok(result.before > 0 && result.after < result.before * 0.16, JSON.stringify({ name, ...result }));
-      // The browser may quantize the edge differently when rendering it as separate shapes.
+      assert.ok(result.pale > 20, JSON.stringify({ name, ...result }));
+      // Canvas can quantize the edge differently across separate paths.
       assert.ok(result.outside <= 12, JSON.stringify({ name, ...result }));
     }
     await open(svg, bonds);
@@ -30698,7 +30693,8 @@ test("aim a wedge at either end of an existing bond before painting", async t =>
   await click(329.4, 240);
   const branch = canvas.locator("[data-bond]").last();
   const bondId = await branch.getAttribute("data-bond");
-  const wedge = canvas.locator(`[data-bond="${bondId}"] polygon`);
+  const wedge = paintedBondPolygons(canvas, bondId);
+  const outline = () => paintedBondOutline(canvas, bondId);
   const preview = canvas.locator(`[data-bond="${bondId}"][data-bond-hover-preview]`);
   const axis = await branch.locator("line").evaluate(line => [0.31, 0.68].map(t => {
     const p = new DOMPoint(line.x1.baseVal.value * (1 - t) + line.x2.baseVal.value * t,
@@ -30708,13 +30704,13 @@ test("aim a wedge at either end of an existing bond before painting", async t =>
   await tool("Wedge bond");
   await page.mouse.move(...axis[0]);
   await preview.waitFor();
-  const first = await wedge.getAttribute("points");
+  const first = await outline();
   await page.mouse.move(...axis[1]);
   await page.waitForFunction(({ bondId, first }) => {
     const points = document.querySelector(`[data-bond="${bondId}"][data-bond-hover-preview] polygon`)?.getAttribute("points");
     return points && points !== first;
   }, { bondId, first });
-  const second = await wedge.getAttribute("points");
+  const second = await outline();
   assert.notEqual(first, second);
   await page.mouse.move(...await point([670, 335]));
   await preview.waitFor({ state: "detached" });
@@ -30724,24 +30720,24 @@ test("aim a wedge at either end of an existing bond before painting", async t =>
   await screenshot(page, "pointed-wedge-preview.png");
   await page.mouse.click(...axis[1]);
   await preview.waitFor({ state: "detached" });
-  assert.equal(await wedge.getAttribute("points"), second);
+  assert.equal(await outline(), second);
   await tool("Select");
   await canvas.press("Control+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.equal(await wedge.count(), 0);
   await canvas.press("Control+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
-  assert.equal(await wedge.getAttribute("points"), second);
+  assert.equal(await outline(), second);
 
   await tools.getByLabel("Bond options", { exact: true }).click();
   await tool("Hollow wedge");
   const ringEnd = axis[1];
   await page.mouse.move(...ringEnd);
   await preview.waitFor();
-  const hollow = await wedge.getAttribute("points");
+  const hollow = await outline();
   await page.mouse.move(...axis[0]);
   await preview.waitFor();
-  assert.equal(await wedge.getAttribute("points"), hollow);
+  assert.equal(await outline(), hollow);
   await page.mouse.click(...axis[0]);
   assert.equal(await wedge.getAttribute("fill"), "none");
   await tools.getByLabel("More elements", { exact: true }).click();
@@ -31056,20 +31052,15 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     }
   }
   await tool("Wedge bond");
-  const wedge = canvas.locator(`[data-bond="${methyl.id}"] polygon`);
-  const original = await wedge.getAttribute("points");
+  const wedgePath = `path[data-stereo-junction~="${methyl.id}"]`;
+  const original = await canvas.locator(wedgePath).getAttribute("d");
   const hint = page.getByText("Click to reverse the wedge direction");
   await page.mouse.move(...methyl.hotspot);
   await hint.waitFor();
   await page.mouse.click(...methyl.hotspot);
-  await page.waitForFunction(({ id, original }) => {
-    const points = document.querySelector(`[data-bond="${id}"] polygon`)?.getAttribute("points");
-    return points && points !== original;
-  }, { id: methyl.id, original });
+  await canvas.locator(`${wedgePath}:not([d="${original}"])`).waitFor();
   await canvas.press("Control+z");
-  await page.waitForFunction(({ id, original }) =>
-    document.querySelector(`[data-bond="${id}"] polygon`)?.getAttribute("points") === original,
-    { id: methyl.id, original });
+  await canvas.locator(`${wedgePath}[d="${original}"]`).waitFor();
 
   await tool("Select");
   for (const id of [1, 9, 11, 19, 24, 27, 31]) await key(atom(id), "o");
@@ -31856,25 +31847,26 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
 
   const bonds = canvas.locator("[data-bond]");
   const ids = await bonds.evaluateAll(items => items.slice(0, 2).map(bond => bond.dataset.bond));
-  const wedge = id => canvas.locator(`[data-bond="${id}"] polygon`);
+  const wedge = id => paintedBondPolygons(canvas, id);
+  const outline = id => paintedBondOutline(canvas, id);
   const preview = canvas.locator(`[data-bond="${ids[0]}"][data-bond-hover-preview]`);
   const start = await point([260, 264]);
   const end = await point([660, 264]);
   await tool("Wedge bond");
   await page.mouse.move(...start);
   await preview.waitFor();
-  const firstAim = await wedge(ids[0]).getAttribute("points");
+  const firstAim = await outline(ids[0]);
   await page.mouse.down();
   await page.mouse.move(...end, { steps: 1 });
   await wedge(ids[1]).waitFor();
-  assert.equal(await wedge(ids[0]).getAttribute("points"), firstAim, "drag starts with the wedge that was previewed");
-  const vertexY = index => wedge(ids[1]).first().evaluate((polygon, index) => {
-    const point = polygon.points.getItem(index < 0 ? polygon.points.numberOfItems + index : index);
-    const tip = new DOMPoint(point.x, point.y).matrixTransform(polygon.getScreenCTM());
-    return tip.y;
-  }, index);
+  assert.equal(await outline(ids[0]), firstAim, "drag starts with the wedge that was previewed");
+  const vertexY = async index => {
+    const vertex = (await outline(ids[1])).split(/\s+/).at(index).split(",").map(Number);
+    return wedge(ids[1]).first().evaluate((shape, vertex) =>
+      new DOMPoint(...vertex).matrixTransform(shape.getScreenCTM()).y, vertex);
+  };
   assert.ok(await vertexY(-2) < end[1], "the second wedge is narrow at the nearest, upper end");
-  const placed = await Promise.all(ids.map(id => wedge(id).getAttribute("points")));
+  const placed = await Promise.all(ids.map(outline));
 
   await page.keyboard.press("h");
   await wedge(ids[1]).nth(1).waitFor();
@@ -31883,7 +31875,7 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
   await page.mouse.move(...await point([230, 249]), { steps: 1 });
   await page.keyboard.press("w");
   await wedge(ids[1]).nth(1).waitFor({ state: "detached" });
-  assert.deepEqual(await Promise.all(ids.map(id => wedge(id).getAttribute("points"))), placed);
+  assert.deepEqual(await Promise.all(ids.map(outline)), placed);
   await page.mouse.up();
   await tool("Select");
   await canvas.press("ControlOrMeta+z");
@@ -31891,7 +31883,7 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
   await wedge(ids[1]).waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
   await wedge(ids[1]).waitFor();
-  assert.deepEqual(await Promise.all(ids.map(id => wedge(id).getAttribute("points"))), placed);
+  assert.deepEqual(await Promise.all(ids.map(outline)), placed);
   await screenshot(page, "directional-sweep.png");
   const save = format => saveChainFixture(page, tools, "directional-sweep", format);
   const identity = "C[C@@H](Cl)Br.C[C@H](Cl)Br";
@@ -31905,7 +31897,7 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
     await tools.locator("input[type=file]").setInputFiles(source);
     await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
     await countBonds(6);
-    assert.equal(await canvas.locator("[data-bond] polygon:not([data-joined-bond])").count(), 2);
+    for (const id of ids) assert.equal(await wedge(id).count(), 1);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });

@@ -1100,7 +1100,7 @@
     (is (= 1 (count (drawing/bond-crossings (in-xml visible)))))
     (is (= 1 (count (drawing/bond-crossings (in-binary visible)))))))
 
-(deftest a-distant-crossing-keeps-the-stereobond-seam-painted
+(deftest merged-stereobond-ink-retains-crossing-cuts-and-hash-gaps
   (let [drawing (fn [cross-x]
                   (assoc m/blank
                          :nodes {1 {:pos [32 32]} 2 {:pos [50 32]}
@@ -1113,12 +1113,18 @@
         distant (drawing 45)
         near (drawing 32.28)
         joins (fn [document]
-                (filter #(get-in % [1 :data-stereo-junction])
-                        (mapcat identity (drop 2 (drawing/structure document)))))]
+                (for [[tag attrs] (filter vector? (tree-seq coll? seq (drawing/structure document)))
+                      :when (and (= :path tag) (:data-stereo-junction attrs))] attrs))
+        counts (fn [document] (mapv #(count (re-seq #"M" (:d %))) (joins document)))
+        hash-bars (fn [document] (shape-polygons (get (drawing/bond-artwork document) 9)))]
     (doseq [document [distant near]]
-      (is (= #{[7 10]} (into #{} (map (juxt :under :over)) (drawing/bond-crossings document)))))
-    (is (= 1 (count (joins distant))))
-    (is (empty? (joins near)))))
+      (is (= #{[7 10]} (into #{} (map (juxt :under :over)) (drawing/bond-crossings document))))
+      (is (= 8 (count (hash-bars document))))
+      (is (nil? (selection/bond-at document [31.35 33.08] 0.01))))
+    (is (= [3] (counts distant)) "Merge the two single strokes, including the two pieces of the crossed stroke")
+    (is (= [2] (counts near)) "Keep the near crossing open")
+    (let [joint (first (joins near))]
+      (is (not= (:d (first (joins distant))) (:d joint))))))
 
 (deftest private-reference-crossed-bond-gap
   (when-let [source (.-MOLSKETCH_REFERENCE_CDXML js/process.env)]
