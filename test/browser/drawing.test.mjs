@@ -2967,7 +2967,7 @@ test("pivot one terminal bond clear of a neighbouring atom label", async t => {
   await countBonds(7);
   const water = await drawLargeWater(context, [473, 284]);
   await tool("Select");
-  const waterBox = await water.boundingBox();
+  const waterBox = await svgScreenBox(water);
   const [x, y] = await point([425, 274]);
   assert.ok(x > waterBox.x && x < waterBox.x + waterBox.width);
   assert.ok(y > waterBox.y && y < waterBox.y + waterBox.height);
@@ -2990,7 +2990,7 @@ test("pivot one terminal bond clear of a neighbouring atom label", async t => {
   await page.mouse.up();
   await blocked.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);
-  assert.deepEqual(await water.boundingBox(), waterBox);
+  assert.deepEqual(await svgScreenBox(water), waterBox);
 
   await startDrag();
   await page.keyboard.down("Control");
@@ -3008,7 +3008,7 @@ test("pivot one terminal bond clear of a neighbouring atom label", async t => {
   assert.deepEqual(after[6].slice(0, 2), before[6].slice(0, 2));
   near(bondLength(after[6]), bondLength(before[6]));
   assert.ok(after[6][3] < after[6][1]);
-  assert.deepEqual(await water.boundingBox(), waterBox);
+  assert.deepEqual(await svgScreenBox(water), waterBox);
   const waitForEndHeight = y => page.waitForFunction(y =>
     document.querySelectorAll("svg.canvas [data-bond] line")[6].y2.baseVal.value === y, y);
   await canvas.press("ControlOrMeta+z");
@@ -51500,6 +51500,145 @@ test("stop a held keyboard move at the last clear reaction position", async t =>
     assert.deepEqual((await save("smiles")).buffer, identity);
   }
   await screenshot(page, "keyboard-move-refitted-reaction.png");
+});
+
+test("reshape and position an atom in a linked reaction without covering nearby ink", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = session;
+  const { caption, shafts } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  await tool("Bond");
+  await drag([596, 300], [632, 300]);
+  await countBonds(18);
+  await tool("Oxygen (O)");
+  await click(632, 300);
+  const hydroxyl = canvas.getByText("OH", { exact: true });
+  await hydroxyl.waitFor();
+  await tool("Ring");
+  await click(718, 446);
+  await countBonds(24);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([608, 369], [652, 404]);
+  await tool("Select");
+  const frame = canvas.locator("[data-shape]");
+  await frame.waitFor({ state: "attached" });
+  const save = (format, name = "positioned-reaction-atom") => saveChainFixture(page, tools, name, format);
+  const start = await save("cdx", "before-positioned-reaction-atom");
+  const identity = (await save("smiles")).buffer;
+  const geometry = () => lineGeometry(canvas);
+  const arrows = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const original = await geometry();
+  const oldArrows = await arrows();
+  const grab = await svgGlyphPoint(hydroxyl);
+  const frameAim = await point([630, 418]);
+  const moleculeAim = await point([754, 446]);
+  const clearAim = await point([596, 426]);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const fromScreen = position => layer.evaluate((node, [x, y]) => {
+    const local = new DOMPoint(x, y).matrixTransform(node.getScreenCTM().inverse());
+    return [local.x, local.y];
+  }, position);
+  const [frameTarget, moleculeTarget, clearTarget] = await Promise.all([frameAim, moleculeAim, clearAim].map(fromScreen));
+  const artwork = canvas.locator("[data-layout-artwork-overlap]");
+  const molecule = canvas.locator("[data-layout-molecule-overlap]");
+  const crossing = "The move would put a molecule under foreground artwork";
+  const collision = "The move would overlap another molecule";
+
+  await page.mouse.move(...grab);
+  await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(...frameAim, { steps: 6 });
+  await artwork.waitFor({ state: "attached" });
+  await status.getByText(crossing, { exact: false }).waitFor();
+  const oldBond = canvas.locator("[data-layout-original-position] [data-bond-highlight]");
+  assert.equal(await oldBond.count(), 1, "Only the reshaped bond gets an original-position outline");
+  await screenshot(page, "atom-reshape-blocked.png");
+  await page.keyboard.down("Control");
+  await status.getByText(crossing, { exact: false }).waitFor({ state: "hidden" });
+  await page.keyboard.up("Control");
+  await status.getByText(crossing, { exact: false }).waitFor();
+  await page.keyboard.up("Alt");
+  await artwork.waitFor({ state: "detached" });
+  await status.getByText("Bond length locked · Alt to resize", { exact: true }).waitFor();
+  await page.keyboard.down("Alt");
+  await artwork.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual(await arrows(), oldArrows);
+  assert.deepEqual((await save("cdx")).buffer, start.buffer);
+
+  const openPosition = async () => {
+    await page.mouse.click(...await svgGlyphPoint(hydroxyl), { button: "right" });
+    await page.getByRole("menuitem", { name: "Position atom…", exact: true }).click();
+  };
+  await openPosition();
+  const dialog = page.getByRole("dialog", { name: "Position atom", exact: true });
+  const x = dialog.getByRole("spinbutton", { name: "X (pt)", exact: true });
+  const y = dialog.getByRole("spinbutton", { name: "Y (pt)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const override = dialog.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  const enter = async ([left, top]) => {
+    await x.fill(String(left));
+    await y.fill(String(top));
+  };
+  await enter(frameTarget);
+  await dialog.getByRole("alert").getByText(crossing, { exact: true }).waitFor();
+  await artwork.waitFor({ state: "attached" });
+  assert.equal(await oldBond.count(), 1);
+  assert.equal(await apply.isDisabled(), true);
+  await page.setViewportSize({ width: 320, height: 216 });
+  await dialog.and(page.locator(".docked-formatting")).waitFor();
+  assert.ok((await canvas.boundingBox()).height >= 110);
+  await screenshot(page, "atom-position-short-pane.png");
+  await override.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Position atom"] button[aria-label="Apply"]:enabled'));
+  await override.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Position atom"] button[aria-label="Apply"]:disabled'));
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await dialog.and(page.locator(".inline-text-editor:not(.docked-formatting)")).waitFor();
+  await enter(moleculeTarget);
+  await molecule.waitFor({ state: "attached" });
+  await dialog.getByRole("alert").getByText(collision, { exact: false }).waitFor();
+  await y.press("Enter");
+  await dialog.waitFor();
+  await y.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, start.buffer);
+
+  await openPosition();
+  await enter(clearTarget);
+  await artwork.waitFor({ state: "detached" });
+  await molecule.waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  const clear = await geometry();
+  assert.equal(clear.length, original.length);
+  const changed = clear.filter((stroke, i) => stroke.some((value, coordinate) => value !== original[i][coordinate]));
+  assert.equal(changed.length, 1, "Only the oxygen bond reshapes");
+  const newArrows = await arrows();
+  assert.notEqual(newArrows[1], oldArrows[1], "The outgoing reaction shaft follows the edit");
+  await y.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await status.getByText("Atom positioned", { exact: true }).waitFor();
+  const after = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, start.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText("Opened " + exported.name, { exact: false }).waitFor();
+    await countBonds(24);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
 });
 
 test("drag a shared reaction intermediate clear of molecules and foreground artwork", async t => {

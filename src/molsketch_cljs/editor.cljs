@@ -2732,7 +2732,19 @@
             (prepare-join base (templates/fuse-moving-ring base ring target {:fit? true}))
             (catch :default error (join-failure {:kind :bonds :target target} error))))))))
 
-(defn preview-translation [state {:keys [base start selection alignment join-anchor join-preview atom-drag bond-only?
+(defn- free-atom-placement [base proposal {:keys [molecule-overlap artwork-overlap] :as contacts} atom zoom]
+  (let [at (get-in proposal [:nodes atom :pos])
+        target (when (and molecule-overlap (not artwork-overlap))
+                 (visible-atom-at base at (/ 8 zoom) :centre))
+        separate? (when target
+                    (some #(and (not (contains? % atom)) (contains? % target))
+                          (:molecules molecule-overlap)))]
+    ;; Alt lets an atom stay separate at a join target. Other overlaps still
+    ;; require the same override as an ordinary drag.
+    (cond-> (assoc contacts :atom-id atom)
+      separate? (dissoc :overlap-error))))
+
+(defn preview-translation [state {:keys [base start target selection alignment join-anchor join-preview atom-drag bond-only?
                                         duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
@@ -2762,9 +2774,11 @@
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
         placement (when (and (not (or drop separator join terminal)) (> (* zoom (v/len delta)) 3))
-                    (let [options (cond-> translation-options (and free? atom-drag) (assoc :allow-overlap? true))]
-                      (select-keys (arrange/translation-placement working motion options)
-                                   [:molecule-overlap :artwork-overlap :overlap-error])))
+                    (let [layout (arrange/translation-placement working motion translation-options)]
+                      (when-let [contacts (not-empty (select-keys layout [:molecule-overlap :artwork-overlap :overlap-error]))]
+                        (if (and free? atom-drag)
+                          (free-atom-placement working (:document layout) contacts (second target) zoom)
+                          contacts))))
         spacing (or (:reaction-spacing-message join) (reaction-spacing-message motion))
         mechanism-issue (or (:mechanism-error join) (:mechanism-error motion))
         mechanism-error (some-> mechanism-issue .-message)
@@ -2775,7 +2789,7 @@
                       (clearance (:document motion))))
         clearance-error (or mechanism-error (:error separator) (branch-clearance-note "Bond" obstacles))]
     (update state :gesture assoc :branch-preview nil :on-pivot? false :guides (:guides guided) :spacing (:spacing guided)
-            :join-preview join :placement (not-empty placement)
+            :join-preview join :placement placement
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
             :reaction-arrow-obstacles (:arrow-artwork motion)
@@ -4313,19 +4327,20 @@
                 (preview-artwork-size draft field)
                 (let [at (mapv (fn [axis origin] (if (contains? edited axis) (transform-number axis (fields axis)) origin))
                                [:x :y] center)
-                      options {:allow-overlap? allow-overlap?}]
-                  (if atom-id
-                    (let [delta (v/displacement center at)]
-                      (when-not (every? js/Number.isFinite delta)
-                        (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
-                      (assoc draft :preview (arrange/translate base selection delta options)))
-                    (let [layout (arrange/transform-layout base selection
-                                                          (assoc options :at at :angle (transform-number :angle (:angle fields))
-                                                                 :factor (/ (transform-number :percent (:percent fields)) 100)))
-                          error (arrange/layout-error layout)]
-                      (cond-> (merge draft (select-keys layout [:molecule-overlap :artwork-overlap :arrow-artwork])
-                                     {:preview (:document layout) :notice (reaction-spacing-message layout)})
-                        error (assoc :blocked? true :error (.-message error)))))))))
+                      options {:allow-overlap? allow-overlap?}
+                      layout (if atom-id
+                               (let [delta (v/displacement center at)]
+                                 (when-not (every? js/Number.isFinite delta)
+                                   (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
+                                 (arrange/translation-placement base (arrange/translation base selection delta options) options))
+                               (arrange/transform-layout base selection
+                                                         (assoc options :at at :angle (transform-number :angle (:angle fields))
+                                                                :factor (/ (transform-number :percent (:percent fields)) 100))))
+                      error (arrange/layout-error layout)]
+                  (cond-> (merge draft (select-keys layout [:molecule-overlap :artwork-overlap :arrow-artwork])
+                                 {:preview (:document layout) :notice (reaction-spacing-message layout)
+                                  :obstacles (:obstacles (ex-data (:mechanism-error layout)))})
+                    error (assoc :blocked? true :error (.-message error)))))))
       (catch :default error
         (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]
           (frame-transform-preview

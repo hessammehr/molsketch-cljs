@@ -1334,11 +1334,18 @@
                       ^{:key index} [:polygon {:points (drawing/points contour)}])]
                    (text-highlight (picking/object-box document id) zoom id "#A86B00"))])])
 
-(defn- layout-overlap-overlay [base proposal {:keys [molecule-overlap artwork-overlap]} zoom]
+(defn- layout-overlap-overlay [base proposal {:keys [molecule-overlap artwork-overlap atom-id]} zoom]
   (when (or molecule-overlap artwork-overlap)
     (let [moved (into #{} cat (concat (:moved molecule-overlap) (:moved artwork-overlap)))
-          source (when base (m/molecular-items base (into #{} (filter (:nodes base)) moved)))
-          boxes (distinct (map #(drawing/bounds proposal % [])
+          atom-items (when (and base (moved atom-id))
+                       (into [[:nodes atom-id]]
+                             (keep (fn [[id bond]] (when (contains? (:nodes bond) atom-id) [:bonds id])))
+                             (:bonds base)))
+          source (when base (or atom-items (m/molecular-items base (into #{} (filter (:nodes base)) moved))))
+          boxes (distinct (map (fn [atoms]
+                                (if (and atom-items (contains? atoms atom-id))
+                                  (arrange/arrangement-bounds proposal atom-items base)
+                                  (drawing/bounds proposal atoms [])))
                                (concat (:molecules molecule-overlap) (:molecules artwork-overlap))))]
       [:g {:pointer-events "none" :aria-hidden true
            :data-layout-molecule-overlap (when molecule-overlap true)}
