@@ -104,10 +104,13 @@
 
 (defonce ^:private arrow-obstacle-cache (js/WeakMap.))
 
-(defn- arrow-obstacle [document arrow]
-  (let [ink (vec (drawing/arrow-paint-regions document arrow))]
+(defn- painted-obstacle [regions]
+  (let [ink (vec regions)]
     (when (seq ink)
       {:ink ink :bounds (v/points-box (mapcat (comp v/box-corners :box) ink))})))
+
+(defn- arrow-obstacle [document arrow]
+  (painted-obstacle (drawing/arrow-paint-regions document arrow)))
 
 (defn- arrow-obstacles [document]
   (or (.get arrow-obstacle-cache document)
@@ -1093,6 +1096,35 @@
 (defn end-molecules [boxes step arrow & [document]]
   (mapv #(nearest-molecule boxes %1 %2 document) (lane-molecules step arrow) [(:from arrow) (:to arrow)]))
 
+(defn- ordered-lane [boxes axis molecules]
+  (sort-by (juxt #(v/inner-product axis (v/box-center (boxes %))) #(apply min %))
+           (filter boxes molecules)))
+
+(defn- moved-step-layout [before after step {:keys [from to] :as arrow}]
+  (let [axis (v/displacement from to)
+        changed-lanes (mapv (fn [lane]
+                              (when (next lane)
+                                (let [old (vec (ordered-lane before axis lane))
+                                      new (vec (ordered-lane after axis lane))]
+                                  (when (and (= (count old) (count new) (count lane)) (not= old new))
+                                    [old new]))))
+                            (lane-molecules step arrow))
+        ends (end-molecules before step arrow)
+        ;; A staggered layout may already aim at a different molecule than the innermost one.
+        reordered (mapv (fn [end inward [old new]]
+                          (if (and old (= end (inward old))) (inward new) end))
+                        ends [peek first] changed-lanes)
+        retargeted? (not= ends reordered)
+        reversed? (when retargeted?
+                    (let [[start finish] (participant-endpoints after arrow reordered)]
+                      (not (pos? (v/inner-product axis (v/displacement start finish))))))]
+    (if reversed?
+      {:ends ends}
+      {:ends reordered :retargeted? retargeted?
+       :reordered-pairs (into {} (mapcat (fn [[old new]]
+                                           (map vector (partition 2 1 old) (partition 2 1 new))))
+                              (keep identity changed-lanes))})))
+
 (defn- gap-point [a b offset]
   (when (and a b)
     (let [start (v/box-center a)
@@ -1111,7 +1143,7 @@
         here (along position)
         center #(along (v/box-center (boxes %)))
         matches (for [lane (lane-molecules step arrow)
-                      [a b] (partition 2 1 (sort-by center (filter boxes lane)))
+                      [a b] (partition 2 1 (ordered-lane boxes axis lane))
                       :when (< (center a) here (center b))
                       :let [gap (or (gap-center (boxes a) (boxes b))
                                     (when estimate-gap?
@@ -1188,9 +1220,41 @@
                          (fn [_ ink] (seq (collisions @ink)))
                          (separator-mark-contacts document id))))))
 
-(defn- follow-separators [before result step arrow old-boxes boxes current excluded & [ink-edit?]]
+(defn- moved-separator-shifts [document boxes changes]
+  (let [obstructed? (fn [placed _] (some #(v/boxes-intersect? placed %) (vals boxes)))
+        shift (fn [drawing [id {:keys [object box deltas reordered?]}]]
+                [id (separator-shift drawing object box deltas obstructed?
+                                     (when reordered? (separator-mark-contacts drawing id)))])]
+    (if (some (comp :reordered? second) changes)
+      (loop [pending changes, parked {}]
+        (let [drawing (update document :objects #(apply dissoc % (map first pending)))
+              fits (into {} (map (partial shift drawing)) pending)
+              blocked (into {} (remove (comp :object val)) fits)]
+          ;; Once a sign has to stay at its old position, check that position against the other moves.
+          (if (< 0 (count blocked) (count fits))
+            (recur (remove (comp blocked first) pending) (into parked blocked))
+            (into parked fits))))
+      (map (partial shift document) changes))))
+
+(defn- movable-separators [before document step excluded]
+  (let [uses (frequencies (mapcat :pluses (mapcat val (:schemes before))))]
+    (for [id (:pluses step)
+          :let [item [:objects id], object (get-in before item)]
+          :when (and (= 1 (uses id)) (not (excluded item)) (reactions/plus-sign? object)
+                     (= object (get-in document item))
+                     (= #{item} (m/expand-selection before #{item})))]
+      [id object])))
+
+(defn- reordered-separators [before document step arrow boxes excluded pairs]
+  (when (seq pairs)
+    (into #{} (keep (fn [[id]]
+                     (let [position (v/box-center (drawing/bounds before [] [id]))
+                           [pair] (separator-pair boxes step arrow position)]
+                       (when (contains? pairs pair) id))))
+          (movable-separators before document step excluded))))
+
+(defn- follow-separators [before result step arrow old-boxes boxes current excluded & [{:keys [ink-edit? reordered-pairs]}]]
   (let [document (:document result)
-        uses (frequencies (mapcat :pluses (mapcat val (:schemes before))))
         ;; The same two molecules still bound the gap after a long label
         ;; extends beyond either molecule's old rectangle.
         pair-boxes (if ink-edit?
@@ -1198,16 +1262,12 @@
                                      [atoms (v/points-box (map #(get-in before [:nodes % :pos]) atoms))]))
                            (keys old-boxes))
                      old-boxes)
-        shifts (for [id (:pluses step)
-                     :let [item [:objects id]
-                           object (get-in before item)]
-                     :when (and (= 1 (uses id)) (not (excluded item)) (reactions/plus-sign? object)
-                                (= object (get-in document item))
-                                (= #{item} (m/expand-selection before #{item})))
+        changes (for [[id object] (movable-separators before document step excluded)
                      :let [box (drawing/bounds before [] [id])
                            position (v/box-center box)
                            [pair old-center] (separator-pair pair-boxes step arrow position ink-edit?)
-                           updated (mapv #(boxes (current % position)) pair)]
+                           reordered (get reordered-pairs pair)
+                           updated (mapv #(boxes (current % position)) (or reordered pair))]
                      :when (and pair (or ink-edit? (not= (mapv old-boxes pair) updated)))
                      :let [[a b] updated
                            center (gap-center a b)
@@ -1215,14 +1275,16 @@
                                     (into [(v/displacement old-center center) (v/displacement position center)]
                                           (map #(v/displacement position (gap-point a b %)))
                                           [-0.125 0.125 -0.25 0.25]))]]
-                 [id (if ink-edit?
-                       (ink-separator-shift before document id old-boxes boxes pair pair-boxes)
-                       (separator-shift document object box deltas
-                                        (fn [placed _] (some #(v/boxes-intersect? placed %) (vals boxes)))))])]
+                  [id {:object object :box box :deltas deltas :pair pair :reordered? (some? reordered)}])
+        shifts (if ink-edit?
+                 (map (fn [[id {:keys [pair]}]]
+                        [id (ink-separator-shift before document id old-boxes boxes pair pair-boxes)]) changes)
+                 (moved-separator-shifts document boxes changes))]
     (reduce (fn [result [id {:keys [object artwork]}]]
               (if object
                 (assoc-in result [:document :objects id] object)
                 (cond-> (assoc result :separator-blocked? true)
+                  (seq reordered-pairs) (update :blocked-separators (fnil conj #{}) id)
                   (seq artwork) (update :separator-artwork (fnil into #{}) artwork))))
             result shifts)))
 
@@ -1533,13 +1595,13 @@
       (assoc snapped :angle-snap? true)
       (arrow-between document boxes source product arrow points clearance))))
 
-(defn- arrow-for-moved-participants [document boxes arrow source product offsets snap-angle? clearance]
+(defn- arrow-for-moved-participants [document boxes {:keys [arrow source product offsets retargeted?]} snap-angle? clearance]
   (let [offset (first offsets)]
     (cond
       (not (and source product))
       (fit-open-reaction-arrow document boxes arrow source product snap-angle? clearance)
 
-      (every? #(< (v/distance-squared offset %) 1e-16) (rest offsets))
+      (and (not retargeted?) (every? #(< (v/distance-squared offset %) 1e-16) (rest offsets)))
       (let [updated (m/transform-object arrow #(v/translate % offset))]
         (check-arrow-fit document boxes source product updated clearance))
 
@@ -1662,22 +1724,43 @@
                             (assoc entry :arrow arrow :independent? independent?)))
             plans (vec (for [{:keys [id arrow step independent?] :as entry} affected
                              :when (and (not independent?) (not (selected [:objects id])))
-                             :let [[source product] (end-molecules @before-boxes step arrow)]
+                             :let [{:keys [ends retargeted? reordered-pairs]}
+                                   (moved-step-layout @before-boxes @boxes step arrow)
+                                   [source product] ends]
                              :when (or source product)
                              :let [rows (existing-condition-rows document (condition-rows before #{id} selected))]]
                          (assoc entry :source source :product product :offsets (mapv moved (set/union source product))
+                                :retargeted? retargeted? :reordered-pairs reordered-pairs
+                                :moving-separators (reordered-separators before document step arrow @before-boxes selected reordered-pairs)
                                 :rows rows :carried (condition-object-ids rows)
                                 :captions (carried-captions before document rows))))
-            fits (when (seq plans)
-                   (following-arrow-fits before document plans
-                     (fn [{:keys [arrow source product offsets]} clearance]
-                       (arrow-for-moved-participants document @boxes arrow source product offsets snap-angle? clearance))))
-            results (place-following-arrows before document plans fits)]
-        (reduce (fn [result {:keys [path step arrow independent?]}]
-                  (cond independent? (update-in result (into [:document] path) dissoc :follow-participants?)
-                        (seq (:pluses step)) (follow-separators before result step arrow @before-boxes @boxes (fn [atoms _] atoms) selected)
-                        :else result))
-                results affected))
+            gaps (into {} (map (juxt :id :reordered-pairs)) plans)
+            moving (into #{} (mapcat :moving-separators) plans)
+            follow (fn [result {:keys [id path step arrow independent?]}]
+                     (cond independent? (update-in result (into [:document] path) dissoc :follow-participants?)
+                           (seq (:pluses step)) (follow-separators before result step arrow @before-boxes @boxes
+                                                                  (fn [atoms _] atoms) selected {:reordered-pairs (gaps id)})
+                           :else result))]
+        (loop [parked #{}]
+          (let [pending (if (seq moving)
+                          (mapv (fn [{:keys [moving-separators] :as plan}]
+                                  (update plan :carried into (remove parked moving-separators))) plans)
+                          plans)
+                parked-ink (into {} (keep (fn [id]
+                                            (let [mark (get-in document [:objects id])]
+                                              (when (= :plus (:kind mark))
+                                                [id (painted-obstacle (drawing/plus-paint-regions document mark))])))) parked)
+                fits (when (seq pending)
+                       (following-arrow-fits before document pending
+                         (fn [plan clearance]
+                           (arrow-for-moved-participants document @boxes plan snap-angle?
+                                                         (update clearance :stationary-arrows into parked-ink)))))
+                placed (reduce follow (place-following-arrows before document pending fits) affected)
+                blocked (set/intersection moving (:blocked-separators placed))]
+            ;; Imported plus signs can be captions. Include any that could not move in the shaft's clearance.
+            (if (some #(not (parked %)) blocked)
+              (recur (into parked blocked))
+              (dissoc placed :blocked-separators)))))
       {:document document})))
 
 (defn follow-participants [before document selection]
@@ -1864,7 +1947,7 @@
           placed (place-following-arrows before document plans fits)]
       (reduce (fn [result {:keys [step arrow current separator-ink?]}]
                 (if (seq (:pluses step))
-                  (follow-separators before result step arrow @previous-boxes @boxes current #{} separator-ink?)
+                  (follow-separators before result step arrow @previous-boxes @boxes current #{} {:ink-edit? separator-ink?})
                   result))
               placed plans))
     {:document document}))

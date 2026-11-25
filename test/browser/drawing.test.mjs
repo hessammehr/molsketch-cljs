@@ -42459,8 +42459,9 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
 
   // The toolbar sign can be unlinked before it has ever been saved as a caption.
   await page.mouse.click(...sign, { button: "right" });
-  await page.getByRole("menuitem", { name: "Unlink plus sign", exact: true }).click();
-  await page.getByRole("status").getByText("Plus sign unlinked", { exact: true }).waitFor();
+  const unlink = page.getByRole("menuitem", { name: "Unlink plus sign", exact: true });
+  await unlink.click();
+  await unlink.waitFor({ state: "detached" });
   assert.deepEqual(await identity(), after);
   const detached = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
   assert.ok(!detached.getElementsByTagName("step")[0].getAttribute("ReactionStepPlusses"));
@@ -42648,6 +42649,199 @@ test("unlink an extra participant directly from a reaction arrow", async t => {
     await countBonds(22);
     assert.deepEqual(await identity(), expected);
     await heat.waitFor();
+  }
+});
+
+test("reorder participants on both sides of a linked route", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const fileMenu = tools.getByLabel("File", { exact: true });
+  const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  const shaft = '[data-canvas-layer] path[fill="none"][stroke-width]';
+  const sign = '[data-canvas-layer] > g[shape-rendering="geometricPrecision"] line:not([data-bond] line)';
+  const save = format => saveChainFixture(page, tools, "reordered-participants", format);
+  function layout({ shaft, sign, expected }) {
+    const artwork = document.querySelector("svg.canvas");
+    const marks = Array.from(artwork.querySelectorAll(sign), line => line.parentElement);
+    const captions = [...artwork.querySelectorAll("[data-canvas-layer] text")];
+    const plusLabels = captions.filter(label => label.textContent === "+");
+    const context = document.createElement("canvas").getContext("2d");
+    const current = {
+      shafts: Array.from(artwork.querySelectorAll(shaft), path => {
+        const a = path.getPointAtLength(0), b = path.getPointAtLength(path.getTotalLength());
+        return [a.x, a.y, b.x, b.y];
+      }),
+      signs: [
+        ...Array.from(new Set(marks), group => {
+          const { x, y, width, height } = group.getBBox();
+          return [x + width / 2, y + height / 2];
+        }),
+        ...plusLabels.map(label => {
+          const glyph = label.querySelector("tspan");
+          const style = getComputedStyle(glyph);
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const { actualBoundingBoxLeft, actualBoundingBoxRight, actualBoundingBoxAscent, actualBoundingBoxDescent } =
+            context.measureText("+");
+          return [Number(glyph.getAttribute("x")) + (actualBoundingBoxRight - actualBoundingBoxLeft) / 2,
+            Number(glyph.getAttribute("y")) + (actualBoundingBoxDescent - actualBoundingBoxAscent) / 2];
+        }),
+      ],
+      captions: captions.filter(label => label.textContent !== "+").map(label =>
+        [Number(label.getAttribute("x")), Number(label.getAttribute("y"))]),
+    };
+    return expected ? JSON.stringify(current) === JSON.stringify(expected) : current;
+  }
+  const positions = () => page.evaluate(layout, { shaft, sign });
+  const waitForLayout = expected => page.waitForFunction(layout, { shaft, sign, expected });
+  const snapping = status.getByText(/Reaction arrows snap to 15°/);
+  async function release() {
+    await page.mouse.up();
+    await snapping.waitFor({ state: "hidden" });
+  }
+  const row = 350;
+  const reactant = [95, row], newReactant = [548, row];
+  const product = [1130, row], newProduct = [853, row];
+  for (const [ring, x] of [["5-ring", 95], ["Ring", 260], ["5-ring", 435],
+    ["Benzene", 700], ["5-ring", 960], ["Ring", 1130]]) {
+    await tool(ring);
+    await click(x, row);
+  }
+  await countBonds(33);
+  await tool("Arrow");
+  await drag([435, row], [700, row]);
+  await drag([700, row], [960, row]);
+  for (const [x, role] of [[351, "Reactant"], [177, "Reactant"], [1043, "Product"]]) {
+    await plus.click();
+    await click(x, row);
+    await status.getByText(`${role} and plus sign linked`, { exact: true }).waitFor();
+  }
+  for (const [x, text] of [[563, "H2O"], [828, "Heat"]]) {
+    await tool("Text");
+    await click(x, row);
+    const entry = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+    await entry.fill(text);
+    await entry.press("Enter");
+    await canvas.getByText(text, { exact: true }).waitFor();
+  }
+  await tool("Select");
+  const [zoom, originX, originY] = await canvas.evaluate(element => {
+    const matrix = element.querySelector("[data-canvas-layer]").getScreenCTM();
+    const rect = element.getBoundingClientRect();
+    return [matrix.a, matrix.e - rect.left, matrix.f - rect.top];
+  });
+  const canvasX = x => x * zoom + originX;
+  const original = await positions();
+  assert.equal(original.signs.length, 3);
+  const originalBonds = await lineGeometry(canvas);
+  const before = (await saveChainFixture(page, tools, "reordered-participants-start", "cdx")).buffer;
+  const identity = (await save("smiles")).buffer.toString();
+  async function move(from, to, ringLine, originalLine) {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point([to[0], row + 122]), { steps: 6 });
+    await page.mouse.move(...await point(to), { steps: 6 });
+    const x = originalLine[0] + (to[0] - from[0]) / zoom;
+    const y = originalLine[1];
+    await page.waitForFunction(({ ringLine, x, y }) => {
+      const line = document.querySelectorAll("svg.canvas [data-bond] line")[ringLine];
+      return line && Math.abs(line.x1.baseVal.value - x) < 0.001 && Math.abs(line.y1.baseVal.value - y) < 0.001;
+    }, { ringLine, x, y });
+    await snapping.waitFor();
+  }
+
+  await move(reactant, newReactant, 0, originalBonds[0]);
+  const left = await positions();
+  const reactantBonds = await lineGeometry(canvas);
+  assert.deepEqual(reactantBonds.slice(5), originalBonds.slice(5));
+  assert.ok(canvasX(left.shafts[0][0]) > newReactant[0] + 34);
+  near(left.shafts[0][1], left.shafts[0][3], 0.001);
+  assert.deepEqual(left.shafts[1], original.shafts[1]);
+  near(canvasX(left.signs[0][0]), (435 + newReactant[0]) / 2, 8);
+  near(canvasX(left.signs[1][0]), (260 + 435) / 2, 8);
+  assert.deepEqual(left.signs[2], original.signs[2]);
+  assert.ok(left.captions[0][0] > original.captions[0][0] + 10);
+  assert.deepEqual(left.captions[1], original.captions[1]);
+  await screenshot(page, "reordered-reactants-preview.png");
+  await canvas.press("Escape");
+  await release();
+  await waitForLayout(original);
+  assert.deepEqual((await save("cdx")).buffer, before);
+
+  await move(reactant, newReactant, 0, originalBonds[0]);
+  await release();
+  await waitForLayout(left);
+  await move(newReactant, reactant, 0, reactantBonds[0]);
+  await release();
+  const restored = await positions();
+  restored.shafts[0].forEach((value, i) => near(value, original.shafts[0][i], 0.001));
+  restored.signs.forEach(([x], i) => near(x, original.signs[i][0], 0.001));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await waitForLayout(left);
+
+  const firstProductLine = originalBonds.length - 6;
+  await move(product, newProduct, firstProductLine, originalBonds[firstProductLine]);
+  const final = await positions();
+  assert.deepEqual(final.shafts[0], left.shafts[0]);
+  assert.ok(canvasX(final.shafts[1][2]) < newProduct[0] - 35);
+  near(final.shafts[1][1], final.shafts[1][3], 0.001);
+  assert.deepEqual(final.signs.slice(0, 2), left.signs.slice(0, 2));
+  near(canvasX(final.signs[2][0]), (newProduct[0] + 960) / 2, 8);
+  assert.deepEqual(final.captions[0], left.captions[0]);
+  assert.ok(final.captions[1][0] < left.captions[1][0] - 10);
+  await release();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await waitForLayout(left);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await waitForLayout(final);
+  assert.equal((await save("smiles")).buffer.toString(), identity);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+
+  for (const file of files) {
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(33);
+    const reopened = await positions();
+    for (const key of ["shafts", "signs", "captions"]) {
+      assert.equal(reopened[key].length, final[key].length);
+      const expected = final[key].flat();
+      reopened[key].flat().forEach((value, i) => near(value, expected[i], key === "signs" ? 1 : 0.02));
+    }
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const roleCounts = Array.from(xml.getElementsByTagName("step"), step =>
+      ["Reactants", "Products", "Plusses", "ObjectsAboveArrow"].map(role =>
+        step.getAttribute(`ReactionStep${role}`).trim().split(/\s+/).length));
+    assert.deepEqual(roleCounts, [[3, 1, 2, 1], [1, 2, 1, 1]]);
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+    if (file.name.endsWith(".cdx")) {
+      const layer = canvas.locator("[data-canvas-layer]");
+      const at = ([x, y]) => layer.evaluate((element, pos) => {
+        const p = new DOMPoint(...pos).matrixTransform(element.getScreenCTM());
+        return [p.x, p.y];
+      }, [(x - originX) / zoom, (y - originY) / zoom]);
+      const pane = await canvas.boundingBox();
+      await page.mouse.move(...await at([(reactant[0] + newReactant[0]) / 2, row]));
+      await page.mouse.down({ button: "middle" });
+      await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2, { steps: 5 });
+      await page.mouse.up({ button: "middle" });
+      const to = await at(reactant);
+      await page.mouse.move(...await at(newReactant));
+      await page.mouse.down();
+      await page.mouse.move(to[0], to[1] + 122, { steps: 6 });
+      await page.mouse.move(...to, { steps: 6 });
+      await page.waitForFunction(({ shaft, tailX }) =>
+        Math.abs(document.querySelector(shaft).getPointAtLength(0).x - tailX) < 0.02,
+        { shaft, tailX: original.shafts[0][0] });
+      const edited = await positions();
+      near(edited.signs[0][0], original.signs[0][0], 1);
+      await release();
+      await canvas.press("ControlOrMeta+z");
+      await waitForLayout(reopened);
+    }
   }
 });
 
@@ -43385,7 +43579,7 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
   const nativeCentre = await signCenter();
   await openSignMenu();
   await unlink.click();
-  await page.getByRole("status").getByText("Plus sign unlinked", { exact: true }).waitFor();
+  await unlink.waitFor({ state: "detached" });
   assert.deepEqual(await signCenter(), nativeCentre);
   assert.deepEqual(await lineGeometry(canvas), nativeBonds);
   await exportedSeparator(false);
