@@ -45507,6 +45507,105 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   }
 });
 
+test("keep reaction shortcuts active after using the step and action pickers", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const sites = [[170, 300], [510, 300], [850, 300]];
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = panel.getByRole("combobox", { name: "Reaction step", exact: true });
+  const actions = panel.getByRole("combobox", { name: "Reaction step actions", exact: true });
+  const edit = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const caption = canvas.getByText("H2O", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "reaction-picker-shortcuts", format);
+  const onShaft = () => shafts.first().evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const open = async () => {
+    await page.mouse.click(...await onShaft(), { button: "right" });
+    await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+    await panel.waitFor();
+  };
+  await tool("Ring");
+  for (const site of sites) await click(...site);
+  await countBonds(18);
+  await tool("5-ring");
+  for (const [x, y] of sites) await drag([x - 9, y - 31], [x - 9, y - 68]);
+  await countBonds(30);
+  await tool("Select");
+  for (const [x, y] of sites) {
+    await page.mouse.move(...await point([x + 36, y]));
+    await canvas.press("o");
+    await page.mouse.move(...await point([x + 18, y + 31]));
+    await canvas.press("n");
+  }
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  await open();
+
+  await step.hover();
+  await step.focus();
+  await step.selectOption("1");
+  assert.equal(await step.evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("m");
+  await panel.getByText(/Review \d+ suggested pair/).waitFor();
+  assert.equal(await step.inputValue(), "1");
+  await page.keyboard.press("2");
+  await panel.getByRole("button", { name: "Products", exact: true, pressed: true }).waitFor();
+  assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
+  await actions.focus();
+  await page.keyboard.press("Shift+m");
+  await panel.getByText(/Review \d+ new pair.*across the scheme/).waitFor();
+  assert.equal(await step.inputValue(), "1");
+  await screenshot(page, "reaction-picker-shortcuts.png");
+  const geometry = await lineGeometry(canvas);
+
+  await actions.focus();
+  await actions.selectOption("fit-route");
+  await page.keyboard.press("t");
+  await edit.fill("H2O");
+  await edit.press("Enter");
+  await caption.waitFor();
+  await actions.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await caption.waitFor({ state: "detached" });
+  await actions.focus();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await caption.waitFor();
+  await panel.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  const review = async () => {
+    const source = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...source.getElementsByTagName("step")];
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+    assert.deepEqual(steps.map(node => node.getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length), [18, 18]);
+    assert.ok(!steps[0].getAttribute("ReactionStepObjectsAboveArrow"));
+    assert.ok(steps[1].getAttribute("ReactionStepObjectsAboveArrow"));
+  };
+  await review();
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(30);
+    await caption.waitFor();
+    await review();
+    await open();
+    await step.focus();
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
+  }
+});
+
 test("fit the active reaction step without leaving atom mapping", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const centers = [[170, 240], [510, 240], [850, 240]];
@@ -45563,8 +45662,9 @@ test("fit the active reaction step without leaving atom mapping", async t => {
   await contained(canvas.locator("text").filter({ hasText: /^H2O$/ }));
   assert.ok((await panel.boundingBox()).height <= 120);
   await screenshot(page, "fit-active-reaction-step.png");
+  await step.focus();
   await step.selectOption("1");
-  await fitChanged(() => canvas.press("Shift+f"));
+  await fitChanged(() => page.keyboard.press("Shift+f"));
   await contained(canvas.locator("[data-reaction-role]"));
   await panel.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
 

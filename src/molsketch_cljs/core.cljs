@@ -944,6 +944,20 @@
       (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
       :else false)))
 
+(defn- reaction-picker-key! [{:keys [app-state svg-element] :as session} ^js event]
+  (let [state @app-state
+        key (.-key event)
+        command (or (.-metaKey event) (.-ctrlKey event))]
+    ;; Enter and Space open the native picker. Leave its navigation to the browser.
+    (when (and (:reaction-edit state)
+               (not (or (.-defaultPrevented event) (.. event -nativeEvent -isComposing)
+                        (#{"Enter" " "} key) (and (.-altKey event) (not command))))
+               (reaction-key session event state key (str/lower-case key) command))
+      (.preventDefault event)
+      (.stopPropagation event)
+      (when (reaction-panel/shortcuts key)
+        (some-> @svg-element .focus)))))
+
 (defn- resize-ring-gesture [state size modifiers]
   (let [drawer-ring? (and (nil? (:ring-picker-template state))
                           (= (:ring-size state 6) (:ring-picker-size state 6))
@@ -5591,7 +5605,7 @@
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :undo! #(history! session editor/undo) :redo! #(history! session editor/redo)
-         :history-key! (partial reaction-history-key! session)
+         :picker-key! (partial reaction-picker-key! session)
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
         :help! #(open-shortcuts! session)

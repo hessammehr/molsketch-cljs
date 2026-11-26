@@ -137,18 +137,12 @@
 
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback fragment-edit merge-schemes choose-scheme?] :as draft}
-             gesture {:keys [change! finish! fit! undo! redo! history-key! review! focus! copy! caption! help! guide]}]
+             gesture {:keys [change! finish! fit! undo! redo! picker-key! review! focus! copy! caption! help! guide]}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
         pairs (when step (reactions/mapped-pairs step))
         mark-count (count (edit/reviewed-centres draft))
         act (fn [action] (fn [event] (action) (when (pos? (.-detail event)) (focus!))))
-        role-key! (fn [event]
-                    (when-not (or (history-key! event) (.-altKey event) (.-ctrlKey event) (.-metaKey event))
-                      (when-let [role (shortcuts (.-key event))]
-                        (.preventDefault event)
-                        (change! edit/choose-role role)
-                        (focus!))))
         message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft))
                     (when merge-schemes "Both schemes highlighted · Enter joins")
                     (when choose-scheme? "Several schemes share a participant · Enter to choose")
@@ -189,7 +183,7 @@
       [:div.scheme-steps
        [:select {:aria-label "Reaction step" :value (if step (str active) "") :disabled (empty? steps)
                  :title "Use Left and Right on the canvas to switch steps"
-                 :on-key-down role-key!
+                 :on-key-down picker-key!
                  :on-change #(change! edit/choose-step (js/parseInt (.-value (.-target %))))}
         (when-not step [:option {:value ""} "No step"])
         (for [i (range (count steps))]
@@ -209,7 +203,7 @@
        (when (or step (edit/undo-available? draft) (edit/redo-available? draft))
          [:div.scheme-action-menu
           [icons/icon :more]
-          [:select {:aria-label "Reaction step actions" :title "Reaction step actions" :value "" :on-key-down role-key!
+          [:select {:aria-label "Reaction step actions" :title "Reaction step actions" :value "" :on-key-down picker-key!
                    :on-change (fn [event]
                                 (let [action (.-value (.-target event))]
                                   (case action
