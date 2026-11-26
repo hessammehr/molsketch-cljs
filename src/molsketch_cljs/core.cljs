@@ -3274,12 +3274,25 @@
                     (or (when open-drawer! (inline-drawer-navigation! event open-drawer!))
                         (inline-toolbar-navigation! event))))})
 
+(defn- sample-ring-fill! [app-state source colour active?]
+  (let [path [:structure-preview :ring-fill-edit]
+        sample {:source source :colour colour}]
+    (swap! app-state
+           (fn [state]
+             (if-let [edit (get-in state path)]
+               (cond
+                 active? (assoc-in state (conj path :sample) sample)
+                 (= sample (:sample edit)) (update-in state path dissoc :sample)
+                 :else state)
+               state)))))
+
 (defn- ring-fill-editor [{:keys [app-state] :as session}
                          {:keys [base preview error] {:keys [face colour hex custom?]} :ring-fill-edit}]
   (let [swatches (mapv second ring-fills/palette)
         custom-colour? (and colour (not (some #{colour} swatches)))
         finish! (partial finish-structure-preview! session)
         change! #(swap! app-state editor/preview-ring-fill %)
+        sample! (partial sample-ring-fill! app-state)
         tools-height (if custom? (if error 97 77) 38)
         style (artwork-formatting-style @app-state base (map #(vector :nodes %) face) 298 tools-height 38)]
     [:form.inline-text-editor (floating-edit-form "Edit ring fill" finish!)
@@ -3290,7 +3303,19 @@
              :let [label (or swatch "Clear fill")]]
          ^{:key label}
          [:button {:type "button" :aria-label label :title label :aria-pressed (= colour swatch)
-                   :auto-focus (= colour swatch) :on-click #(change! swatch)}
+                   :auto-focus (= colour swatch)
+                   :on-pointer-enter #(sample! :pointer swatch true)
+                   :on-pointer-leave #(sample! :pointer swatch false)
+                   :on-focus #(sample! :focus swatch true)
+                   :on-blur #(sample! :focus swatch false)
+                   :on-click #(change! swatch)
+                   :on-key-down (fn [event]
+                                  (when (= "Enter" (.-key event))
+                                    (.preventDefault event)
+                                    (.stopPropagation event)
+                                    (when-not (.-repeat event)
+                                      (change! swatch)
+                                      (finish! true))))}
           [colour-chip swatch (when-not swatch "clear-colour")]])
        [:button {:type "button" :aria-label "Custom colour" :title "Custom colour" :aria-expanded (boolean custom?)
                  :auto-focus (boolean custom-colour?)
@@ -5266,10 +5291,12 @@
         ring-document (get-in state [:ring-preview :document])
         fill-target (when-not floating? (editor/ring-fill-target state))
         state (assoc state :ring-fill-target fill-target)
-        fill-document (when-let [face (when-not (editor/ring-fill-sampling? state) (:face fill-target))]
-                        (let [colour (editor/ring-fill-colour state)]
-                          (when-not (ring-fills/fill-matches? document face colour)
-                            (ring-fills/set-fill document face colour))))
+        fill-document (let [[face colour] (if-let [sample (:sample ring-fill-edit)]
+                                             [(:face ring-fill-edit) (:colour sample)]
+                                             (when (and fill-target (not (editor/ring-fill-sampling? state)))
+                                               [(:face fill-target) (editor/ring-fill-colour state)]))]
+                        (when (and face (not (ring-fills/fill-matches? document face colour)))
+                          (ring-fills/set-fill document face colour)))
         aligned (:preview alignment)
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]

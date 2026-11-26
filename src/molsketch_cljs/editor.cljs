@@ -320,7 +320,7 @@
   (if-let [face (get-in state [:structure-preview :ring-fill-edit :face])]
     (let [base (get-in state [:structure-preview :base])
           colour (some-> value ring-fills/hex-colour)
-          state (assoc-in state [:structure-preview :ring-fill-edit :hex] value)]
+          state (update-in state [:structure-preview :ring-fill-edit] #(-> % (assoc :hex value) (dissoc :sample)))]
       (if (and value (nil? colour))
         (assoc-in state [:structure-preview :error] "Use a six-digit hex colour.")
         (update state :structure-preview

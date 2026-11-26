@@ -18143,16 +18143,36 @@ test("recolour one fused ring from the floating toolbar", async t => {
   const [panel, bounds] = await Promise.all([bar.boundingBox(), canvas.boundingBox()]);
   assert.ok(panel.height <= 34 && panel.x >= bounds.x && panel.x + panel.width <= bounds.x + bounds.width);
   assert.ok(panel.y >= bounds.y && panel.y + panel.height <= bounds.y + bounds.height);
+  await bar.getByRole("button", { name: sage, exact: true }).hover();
+  await fill(sage).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await clear.hover();
+  await fill(sage).waitFor({ state: "detached" });
+  assert.equal(await fill(blue).count(), 0);
+  assert.equal(await fill(straw).getAttribute("points"), neighbour);
+  await bar.getByRole("button", { name: "Cancel", exact: true }).hover();
+  await fill(blue).waitFor();
   await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Space");
   await fill(sage).waitFor();
   assert.equal(await fill(blue).count(), 0);
   assert.equal(await fill(straw).getAttribute("points"), neighbour);
   assert.deepEqual(await lineGeometry(canvas), geometry);
   await screenshot(page, "floating-ring-fill.png");
+  await page.keyboard.press("Space");
+  await bar.locator('button[aria-label="Apply"]:enabled').waitFor();
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await fill(blue).waitFor();
+
+  await editAt(blue);
+  await page.keyboard.press("ArrowRight");
+  await fill(sage).waitFor();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await fill(sage).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await fill(blue).waitFor();
+  await fill(sage).waitFor({ state: "detached" });
 
   const atBlue = await centreOf(blue);
   await fillColour(tools, straw);
@@ -18163,6 +18183,10 @@ test("recolour one fused ring from the floating toolbar", async t => {
   await clear.click();
   await fill(blue).waitFor({ state: "detached" });
   const customButton = bar.getByRole("button", { name: "Custom colour", exact: true });
+  await bar.getByRole("button", { name: blue, exact: true }).hover();
+  await fill(blue).waitFor();
+  await customButton.hover();
+  await fill(blue).waitFor({ state: "detached" });
   await customButton.click();
   const hex = dialog.getByRole("textbox", { name: "Hex colour", exact: true });
   await hex.fill("nope");
@@ -18343,8 +18367,8 @@ test("pick a custom ring fill from the canvas and count only changed faces", asy
   await page.keyboard.down("Alt");
   await click(...pentagon);
   await page.keyboard.up("Alt");
-  await countFills(1);
   await page.mouse.move(...source);
+  await countFills(1);
   await page.mouse.down();
   await page.mouse.move(...await point(pentagon), { steps: 1 });
   await countFills(2);
