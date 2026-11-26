@@ -29393,6 +29393,8 @@ test("drag a new ring from blank space onto an exposed bond or atom", async t =>
   await aimAtSeam();
   await screenshot(page, "new-ring-fusion-preview.png");
   await page.mouse.up();
+  await status.getByText("Ring added", { exact: true }).waitFor();
+  assert.equal(await tools.getByLabel("Save selection", { exact: true }).count(), 0);
   await countBonds(10);
   assert.deepEqual((await lineGeometry(canvas)).slice(0, benzene.length), benzene);
   assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
@@ -29409,6 +29411,8 @@ test("drag a new ring from blank space onto an exposed bond or atom", async t =>
   await status.getByText(/Release to link by a bond/).waitFor();
   await countBonds(14);
   await page.mouse.up();
+  await status.getByText("Ring added", { exact: true }).waitFor();
+  assert.equal(await tools.getByLabel("Save selection", { exact: true }).count(), 0);
   await countBonds(14);
   const attached = await lineGeometry(canvas);
   assert.deepEqual(attached.slice(0, fused.length), fused);
@@ -30507,6 +30511,7 @@ test("draw and fuse aromatic heterocycles from the ring drawer", async t => {
   await countBonds(10);
   await canvas.press("Enter");
   await status.getByText("Fused Thiophene", { exact: true }).waitFor();
+  assert.equal(await tools.getByLabel("Save selection", { exact: true }).count(), 0);
   assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
   await canvas.press("ControlOrMeta+z");
   await countBonds(6);
@@ -30523,6 +30528,8 @@ test("draw and fuse aromatic heterocycles from the ring drawer", async t => {
   assert.equal(await ghost.getAttribute("stroke"), "#21773F");
   await click(228, 400);
   await countBonds(16);
+  await status.getByText("Placed Pyrimidine", { exact: true }).waitFor();
+  assert.equal(await tools.getByLabel("Save selection", { exact: true }).count(), 1);
   const colours = () => canvas.locator("[data-bond]").evaluateAll(bonds =>
     bonds.map(bond => bond.querySelector("line").getAttribute("stroke").toUpperCase()));
   assert.deepEqual(await colours(), [...Array(10).fill("#000000"), ...Array(6).fill("#21773F")]);
@@ -48359,8 +48366,9 @@ test("preview the first bond and build a two-step cyclohexanone oxime route", as
 
   await tool("Select");
   for (let i = 0; i < 2; i++) {
-    await page.mouse.dblclick(...centres[i]);
+    if (i === 1) await page.mouse.dblclick(...centres[i]);
     await move(centres[i]);
+    if (i === 0) await status.getByText(/Drag to move molecule/).waitFor();
     if (i === 0) await page.keyboard.down("Alt");
     await page.mouse.down();
     if (i === 1) {

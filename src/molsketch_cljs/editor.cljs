@@ -1044,11 +1044,14 @@
 (def ^:private template-join-settings [:anchor :edge :join-kind :share-atom? :reverse-fusion?])
 
 (defn commit-template [state {:keys [document selection attachment fusion shared-atom position condition-drop removed-maps?]} {:keys [shift]}]
-  (let [{:keys [name import-source branch relocate library-preset?] :as template} (:template state)
+  (let [{:keys [name import-source branch relocate library-preset? drawn-ring?] :as template} (:template state)
         repeat? (and shift (repeatable-template? template))
-        selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
-                    (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
-                    selection)
+        imported-bond (and import-source (get-in document [:bonds (or attachment fusion)]))
+        selection (cond
+                    imported-bond (m/expand-selection document (m/molecular-items document
+                                                                  (m/component document (first (m/ends imported-bond)))))
+                    (and drawn-ring? (or attachment fusion shared-atom)) #{}
+                    :else selection)
         state (cond-> (-> ((if import-source commit-import commit) state document)
                           (dissoc :template-point :template-preview :template-modifiers)
                           (assoc :selection selection :hover nil))
@@ -3987,6 +3990,10 @@
                              reaction-context "Drag to move the endpoint · ⌘/Ctrl links a reaction step"
                              carries-conditions? "Conditions move with the arrow · Alt keeps them in place"))))
 
+(defn- finish-ring [state document selection]
+  (assoc (commit state document) :selection selection
+         :hover nil :ring-preview-paused? true :message "Ring added"))
+
 (defn graft-ring [state size alternating? flip? & [target]]
   (if-let [[kind id] (or target (some->> (pointer-position state) (ring-target state)))]
     (let [base (document state)]
@@ -4000,9 +4007,8 @@
                         (assoc :angle (+ 180 (if (:attach-to options)
                                               (construction/ring-link-angle base id)
                                               (construction/open-direction base id)))))
-              {:keys [document selection]} (build-ring base options)]
-          (-> state (commit (colour-new-items state base document))
-              (assoc :selection selection :hover nil :ring-preview-paused? true :message "Ring added")))
+              {:keys [document]} (build-ring base options)]
+          (finish-ring state (colour-new-items state base document) #{}))
         (catch :default error (assoc state :message (:error (construction-error error))))))
     (arm-ring state size alternating?)))
 
@@ -4680,9 +4686,10 @@
                      (and moved? (not= base doc)) (assoc (commit state doc) :message (transform-status state))
                      :else finished))
       :bridge (finish-bridge-drag state point modifiers moved?)
-      :ring (if (get-in state [:gesture :error]) (cancel state)
-              (assoc (commit state doc) :selection (get-in state [:gesture :selection])
-                     :hover nil :ring-preview-paused? true :message "Ring added"))
+      :ring (let [{:keys [error target ring-drop-target selection]} (:gesture state)]
+              (if error (cancel state)
+                ;; Leave the joined molecule available to the normal click and drag rules.
+                (finish-ring state doc (if (or target ring-drop-target) #{} selection))))
       :shape (let [{:keys [preview selection]} (:gesture state)]
                (repoint (if preview
                           (cond-> (commit state doc) selection (assoc :selection selection))

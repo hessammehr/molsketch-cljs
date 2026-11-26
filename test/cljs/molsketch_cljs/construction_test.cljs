@@ -384,6 +384,7 @@
       (is (= 1 (get-in document [:nodes 2 :charge])))
       (is (= 0 (get-in document [:nodes 2 :hydrogen-count])))
       (is (= document (editor/document shortcut)))
+      (is (every? (comp empty? :selection) [placed shortcut linked]))
       (is (= 2 (m/bond-order (editor/document linked) 2)))
       (is (nil? (get-in (editor/document linked) [:nodes 2 :charge])))
       (is (= alcohol (editor/document (editor/undo placed))))))
@@ -502,6 +503,8 @@
       (is (= alternating? (some? (:link layout))))
       (is (= (if alternating? 12 11) (count (:nodes (editor/document placed)))))
       (is (= (editor/document placed) (editor/document shortcut)))
+      (is (empty? (:selection placed)))
+      (is (empty? (:selection shortcut)))
       (is (= before (editor/document (editor/undo placed)))))))
 
 (deftest hovered-ring-previews-the-new-double-bond-strokes
