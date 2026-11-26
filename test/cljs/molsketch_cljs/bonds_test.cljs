@@ -554,21 +554,20 @@
         (is (nil? (drawing/bond doc hidden)))
         (is (nil? (selection/bond-at doc [(+ x 3.6) 76.235] 0.35)))))))
 
-(deftest hidden-aromatic-neighbours-match-the-native-cap-corners
+(deftest hidden-aromatic-branches-match-the-native-joins
   (let [stem "test/fixtures/native/hidden-naphthalene"
         document (cdxml/read (fs/readFileSync (str stem ".cdxml") "utf8"))
         native (vec (native-polygons (str stem ".svg")))
-        errors (for [[id bond] (:bonds document) :when (not (:hidden? bond))
-                     :let [[outline] (rendered-polygons document id)] :when outline
-                     :let [[match] (polygon-matches [outline] native)]
-                     atom (m/ends bond)
-                     :let [incident (m/incident-bonds document atom)
-                           at (get-in document [:nodes atom :pos])]
-                     :when (and (= 2 (count incident)) (some :hidden? incident))
-                     corner (take 2 (sort-by #(v/distance at %) outline))]
-                 (apply min (map #(v/distance corner %) (native (:path match)))))]
-    (is (= 16 (count errors)))
-    (is (< (reduce max 0 errors) 0.001))))
+        visible (keep (fn [[id bond]] (when-not (:hidden? bond) id)) (:bonds document))]
+    (doseq [doc [document (-> document cdxml/write cdxml/read)
+                 (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]]
+      (let [outlines (mapcat #(rendered-polygons doc %) visible)
+            matches (polygon-matches outlines native)]
+        (is (= 6 (count outlines) (count (distinct (map :path matches)))))
+        (is (= [4 4 5 5 5 5] (sort (map count outlines))))
+        (is (every? #(< (:error %) 0.001) matches) (str matches))
+        (is (nil? (drawing/bond doc 6121)))
+        (is (nil? (selection/bond-at doc [202 91] 0.35)))))))
 
 (deftest batch-weighted-double-strokes-match-the-native-widths-and-gap
   (let [name "selected-bond-weights"

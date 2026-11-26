@@ -38,7 +38,7 @@ The exact bond length fixture comes from a blank-canvas walkthrough. Extending t
 
 The selected bond weights fixture comes from a standalone ring drawn from blank. One bold edit changes a single and a double bond next to a wedge. The original chemical identity and all three displays survive both ChemDraw 18 re-saves. The independent SVG captures the native join between the bold double bond and the wedge. The test compares the primary and secondary stroke widths and their centre-to-centre gap within 0.001 pt.
 
-The hidden-branch double sheet compares automatic and explicit placement with a visible, hidden, or absent branch. ChemDraw 18's SVG supplies the cap and inset stroke contours. The geometry tests also measure the 16 cap corners where a visible naphthalene edge joins a hidden neighbour.
+The hidden-branch double sheet compares automatic and explicit placement with a visible, hidden, or absent branch. ChemDraw 18's SVG supplies the cap and inset stroke contours. The hidden-bond naphthalene comparison measures all six visible bond outlines, including the three-way joins at both ends of its hidden shared bond.
 
 The floating arrow route fixture comes from a standalone two-step drawing with a shared intermediate. Its first curved shaft is changed to a retrosynthesis arrow in the on-canvas editor. Both reaction identities and arrow types survive the ChemDraw 18 re-saves. The independent SVG is the binary re-save's artwork.
 

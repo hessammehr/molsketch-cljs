@@ -849,7 +849,7 @@
                 width (if wedge? (if narrow? inner outer)
                         (/ (if (= :bold display) (:bold-width ink) (:line-width ink)) 2))]
             {:opposite opposite :axis axis :width width :length length :color (:color ink)
-             :narrow? narrow? :wedge? wedge?
+             :narrow? narrow? :wedge? wedge? :hidden? (:hidden? bond)
              :slope (if wedge? (/ (* (if narrow? 1 -1) (- outer inner)) length) 0)}))))))
 
 (defn- junction-edge [{:keys [axis width slope]} side]
@@ -884,7 +884,7 @@
                 (curves/interpolate a b 0.5))]
       {:left (cond-> [a] mid (conj mid)) :right (cond-> [b] mid (conj mid))})))
 
-(defonce ^:private stereo-junction-cache (js/WeakMap.))
+(defonce ^:private bond-junction-cache (js/WeakMap.))
 
 (defn- opaque-bond-colour? [colour]
   (and (string? colour) (re-matches #"(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$" colour)))
@@ -917,7 +917,8 @@
                                 adjacent (:color right)
                                 seam (seams i)
                                 a (or (:corner seam) (second (:left seam)))]
-                            (when (and a (opaque-bond-colour? color) (opaque-bond-colour? adjacent)
+                            (when (and a (not (or (:hidden? left) (:hidden? right)))
+                                       (opaque-bond-colour? color) (opaque-bond-colour? adjacent)
                                        (or through-atom? (zero? i)))
                               (let [b (if through-atom? origin (:corner (seams 1)))
                                     left-edge (seam-shoulders origin (:left seam) b left 1 through-atom?)
@@ -937,26 +938,31 @@
            (with-meta [:path {:fill color :d (str/join " " paths)}] {:key (str key)})))]
       {::seam-patches patches})))
 
-(defn- stereo-junction [document atom]
-  (cached-geometry stereo-junction-cache document atom
-    #(let [bonds (painted-incident-bonds document atom)]
-       (when (and (next bonds) (empty? (atom-runs document atom))
-                  (some (comp (some-fn filled-wedges hashed-wedges) :display) bonds))
+(defn- bond-junction [document atom]
+  (cached-geometry bond-junction-cache document atom
+    #(let [incident (m/incident-bonds document atom)
+           painted (remove :hidden? incident)
+           stereo? (some (comp (some-fn filled-wedges hashed-wedges) :display) painted)
+           hidden-branch? (and (not stereo?) (= 3 (count incident)) (= 2 (count painted)))]
+       (when (and (or (and stereo? (next painted)) hidden-branch?)
+                  (empty? (atom-runs document atom)))
          (let [origin (get-in document [:nodes atom :pos])
-               spokes (->> bonds
+               ;; The hidden ray determines the cap corners of its neighbours.
+               spokes (->> (if hidden-branch? incident painted)
                            (keep (partial junction-profile document atom))
                            (sort-by (fn [{[x y] :axis}] (js/Math.atan2 y x)))
                            vec)
                n (count spokes)]
-           (when (> n 1)
+           (when (or (and stereo? (> n 1)) (and (= n 3) (not-any? :wedge? spokes)))
              (let [seams (mapv (partial junction-seam origin) spokes (concat (rest spokes) [(first spokes)]))
                    bevel? (some (comp nil? :corner) seams)
                    through-atom? (or bevel? (> n 2) (some :narrow? spokes))
-                   caps (into {} (map-indexed
-                                  (fn [i {:keys [opposite]}]
-                                    (let [before (:right (seams (mod (dec i) n)))
-                                          after (:left (seams i))]
-                                      [opposite (into (cond-> before through-atom? (conj origin)) (rseq after))]))
+                   caps (into {} (keep-indexed
+                                  (fn [i {:keys [opposite hidden?]}]
+                                    (when-not hidden?
+                                      (let [before (:right (seams (mod (dec i) n)))
+                                            after (:left (seams i))]
+                                        [opposite (into (cond-> before through-atom? (conj origin)) (rseq after))])))
                                   spokes))]
                {:caps caps
                 :patches (seam-patches origin spokes seams through-atom?)})))))))
@@ -983,8 +989,8 @@
               (if (pos? (v/inner-product outer normal)) [inside outside] [outside inside]))))))))
 
 (defn- axial-stroke [document a z from to normal {:keys [stroke-width stroke] :as attrs}]
-  (let [start-join (get-in (stereo-junction document a) [:caps z])
-        end-join (get-in (stereo-junction document z) [:caps a])
+  (let [start-join (get-in (bond-junction document a) [:caps z])
+        end-join (get-in (bond-junction document z) [:caps a])
         start (or start-join (shared-bond-cap document a normal))
         end (or (some-> end-join reverse) (shared-bond-cap document z normal))]
     (if (or start end)
@@ -999,7 +1005,7 @@
 
 (defn outside-bond-join [document id]
   (when-let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color]]
-             (when-not (stereo-junction document id)
+             (when-not (bond-junction document id)
                (let [{:keys [axes hidden-neighbour?]} (outside-join-axes document id)]
                  (when-not hidden-neighbour? axes)))]
     (when (= color other-color)
@@ -1096,8 +1102,8 @@
               cap (fn [side]
                     (let [x (wedge-shoulder cap-joins (v/invert axis) normal side outer (- slope) limit)]
                       (point (- length x) (* side (- outer (* slope x))))))
-              joint (when (filled-wedges display) (get-in (stereo-junction document wide) [:caps narrow]))
-              tip (when (filled-wedges display) (get-in (stereo-junction document narrow) [:caps wide]))]
+              joint (when (filled-wedges display) (get-in (bond-junction document wide) [:caps narrow]))
+              tip (when (filled-wedges display) (get-in (bond-junction document narrow) [:caps wide]))]
           [(into (if joint (vec (reverse joint))
                    (cond-> [(cap -1)] (> (count cap-joins) 1) (conj q) true (conj (cap 1))))
                  (if tip (reverse tip) [(shoulder 1) p (shoulder -1)]))])
@@ -1133,7 +1139,7 @@
         [narrow wide p q] (if (m/reversed-wedge? bond) [b a q p] [a b p q])
         ink (if (#{:hollow :hollow-end} display) attrs {:fill (:color s)})
         joins (when (filled-wedges display)
-                (filterv (fn [[end other]] (get-in (stereo-junction document end) [:caps other]))
+                (filterv (fn [[end other]] (get-in (bond-junction document end) [:caps other]))
                          [[a b] [b a]]))]
     (map-indexed (fn [i outline]
                    (with-meta [:polygon (assoc ink :points (points outline))]
@@ -1661,7 +1667,7 @@
 (defn- atom-artwork [document previous changed]
   (into (sorted-map)
         (map (fn [id] [id (or (when-not (changed id) (previous id))
-                              (into [(or (seam-underlay (:patches (stereo-junction document id)))
+                              (into [(or (seam-underlay (:patches (bond-junction document id)))
                                          (outside-bond-join document id))
                                      (or (attachment-marker document id) (atom-label document id))]
                                     (map #(symbols/artwork % (style document %))) (atom-symbols document id)))]))

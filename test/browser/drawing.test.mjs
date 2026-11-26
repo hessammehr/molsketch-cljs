@@ -45952,6 +45952,23 @@ test("move an imported ChemDraw circle group with hidden aromatic bonds", async 
   await countBonds(23);
   assert.equal(await group.locator("[data-bond]").count(), 6);
   assert.equal(await group.locator('path[fill="none"][stroke]').count(), 7);
+  const joined = group.locator("path[data-stereo-junction]");
+  await joined.first().waitFor();
+  const junctions = async () => {
+    const paths = await joined.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+    const points = paths.flatMap(pathPoints);
+    const [x, y] = points[0];
+    return points.map(([u, v]) => [u - x, v - y]);
+  };
+  const initialJunctions = await junctions();
+  const checkJunctions = async (tolerance = 0.0001) => {
+    const ink = await junctions();
+    assert.equal(ink.length, initialJunctions.length);
+    ink.forEach(([x, y], i) => {
+      near(x, initialJunctions[i][0], tolerance);
+      near(y, initialJunctions[i][1], tolerance);
+    });
+  };
 
   async function chemistryAndVisibility() {
     const saved = await save("cdxml");
@@ -45973,13 +45990,14 @@ test("move an imported ChemDraw circle group with hidden aromatic bonds", async 
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   });
-  const leftEdge = () => group.locator("[data-bond]").first().evaluate(bond => bond.getBBox().x);
+  const leftEdge = () => group.locator("[data-bond]:has(path, polygon, line)").first().evaluate(bond => bond.getBBox().x);
   const axis = await leftEdge();
   await page.mouse.move(...contact);
   await page.mouse.down();
   await page.mouse.move(contact[0] + 80, contact[1] + 20, { steps: 4 });
   await page.mouse.up();
   assert.ok((await leftEdge()) - axis > 25, "dragging the curve moves the native group's chemical graph");
+  await checkJunctions();
   const selection = await saveChainFixture(page, tools, "hidden-naphthalene-selection", "cdxml", true);
   const selected = new DOMParser().parseFromString(selection.buffer.toString(), "application/xml");
   const selectedBonds = [...selected.getElementsByTagName("b")];
@@ -46000,6 +46018,7 @@ test("move an imported ChemDraw circle group with hidden aromatic bonds", async 
     await countBonds(23);
     assert.equal(await group.locator("[data-bond]").count(), 6);
     assert.equal(await group.locator('path[fill="none"][stroke]').count(), 7);
+    await checkJunctions(0.02);
     await chemistryAndVisibility();
   }
   await screenshot(page, "hidden-naphthalene-beside-route.png");
