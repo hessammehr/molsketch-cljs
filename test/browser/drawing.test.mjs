@@ -49352,6 +49352,18 @@ test("pivot the terminal bond just drawn with Chain on a reaction intermediate",
   await countBonds(20);
   const appended = await lineGeometry(canvas);
   assert.deepEqual(appended.slice(0, initial.length), initial);
+  const reactionInk = () => Promise.all([
+    shafts.evaluateAll(paths => paths.map(path =>
+      [0, path.getTotalLength()].flatMap(distance => {
+        const { x, y } = path.getPointAtLength(distance);
+        return [x, y];
+      }))),
+    ...["Pd/C", "Heat"].map(label => caption(label).evaluate(element => {
+      const text = element.closest("text");
+      return ["x", "y"].map(attribute => Number(text.getAttribute(attribute)));
+    })),
+  ]);
+  const [originalShafts, ...originalCaptions] = await reactionInk();
 
   const [px, py] = await lineEnd(canvas, -1, 1);
   const [tx, ty] = await lineEnd(canvas, -1, 2);
@@ -49378,6 +49390,7 @@ test("pivot the terminal bond just drawn with Chain on a reaction intermediate",
   assert.deepEqual(preview.at(-1).slice(0, 2), appended.at(-1).slice(0, 2));
   near(bondLength(preview.at(-1)), bondLength(appended.at(-1)));
   assert.notDeepEqual(preview.at(-1), appended.at(-1));
+  assert.deepEqual(await reactionInk(), [originalShafts, ...originalCaptions]);
   await canvas.press("Escape");
   await checkGeometry(appended);
   await page.mouse.up();
@@ -49386,6 +49399,7 @@ test("pivot the terminal bond just drawn with Chain on a reaction intermediate",
   await start();
   await page.mouse.up();
   await checkGeometry(preview);
+  assert.deepEqual(await reactionInk(), [originalShafts, ...originalCaptions]);
   await canvas.press("ControlOrMeta+z");
   await checkGeometry(appended);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
@@ -49399,6 +49413,7 @@ test("pivot the terminal bond just drawn with Chain on a reaction intermediate",
   await checkGeometry(appended);
   await canvas.press("ControlOrMeta+Shift+z");
   await checkGeometry(preview);
+  assert.deepEqual(await reactionInk(), [originalShafts, ...originalCaptions]);
   await canvas.press("Escape");
 
   const save = format => saveChainFixture(page, tools, "attached-chain-terminal-pivot", format);
@@ -49417,6 +49432,9 @@ test("pivot the terminal bond just drawn with Chain on a reaction intermediate",
     assert.equal(await shafts.count(), 2);
     await caption("Pd/C").waitFor();
     await caption("Heat").waitFor();
+    const [reopenedShafts, ...reopenedCaptions] = await reactionInk();
+    reopenedShafts.forEach((shaft, i) => shaft.forEach((coordinate, j) => near(coordinate, originalShafts[i][j], 0.005)));
+    reopenedCaptions.forEach((point, i) => point.forEach((coordinate, j) => near(coordinate, originalCaptions[i][j], 0.005)));
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });

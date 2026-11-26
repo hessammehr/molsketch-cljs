@@ -2001,6 +2001,8 @@
                                   (update :arrow-artwork (fnil into #{}) artwork))))
             {:document placed} (vals fits))))
 
+(declare refit-stationary-arrow)
+
 (defn reflow-participants [before document selection & [snap-angle?]]
   (let [steps (for [[scheme steps] (:schemes before)
                     [index {:keys [follow-participants?] :as step}] (map-indexed vector steps)
@@ -2014,6 +2016,12 @@
             moved (fn [id] (v/displacement (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
             before-boxes (delay (participant-boxes before))
             boxes (delay (participant-boxes document))
+            ;; A fragment with a fixed atom is reshaped in place. Its overall
+            ;; bounding box can change even when the shaft's corridor is clear.
+            translated-atoms (delay (into #{} (comp (filter #(every? selected-atoms %))
+                                                    (filter #(every? (fn [id] (not= [0 0] (moved id))) %))
+                                                    cat)
+                                          (keys @before-boxes)))
             affected (vec (for [{:keys [id step atoms] :as entry} steps
                                 :let [item [:objects id]
                                       arrow (get-in before item)
@@ -2026,12 +2034,15 @@
                                           (and (some selected-atoms atoms) (every? (:nodes document) atoms)
                                                (some #(not= [0 0] (moved %)) atoms)))]
                             (assoc entry :arrow arrow :independent? independent?
+                                   :reshape? (not-any? @translated-atoms atoms)
                                    :before-boxes (step-participant-boxes before step @before-boxes)
                                    :boxes (step-participant-boxes document step @boxes))))
-            plans (vec (for [{:keys [id arrow step independent? before-boxes boxes] :as entry} affected
+            plans (vec (for [{:keys [id arrow step independent? before-boxes boxes reshape?] :as entry} affected
                              :when (and (not independent?) (not (selected [:objects id])))
                              :let [{:keys [ends retargeted? reordered-pairs]}
-                                   (moved-step-layout before-boxes boxes step arrow)
+                                   (if reshape?
+                                     {:ends (end-molecules before-boxes step arrow before)}
+                                     (moved-step-layout before-boxes boxes step arrow))
                                    [source product] ends]
                              :when (or source product)
                              :let [rows (existing-condition-rows document (condition-rows before #{id} selected))]]
@@ -2042,10 +2053,11 @@
                                 :captions (carried-captions before document rows))))
             gaps (into {} (map (juxt :id :reordered-pairs)) plans)
             moving (into #{} (mapcat :moving-separators) plans)
-            follow (fn [result {:keys [id path step arrow independent? before-boxes boxes]}]
+            follow (fn [result {:keys [id path step arrow independent? before-boxes boxes reshape?]}]
                      (cond independent? (update-in result (into [:document] path) dissoc :follow-participants?)
                            (seq (:pluses step)) (follow-separators before result step arrow before-boxes boxes
-                                                                  (fn [atoms _] atoms) selected {:reordered-pairs (gaps id)})
+                                                                  (fn [atoms _] atoms) selected
+                                                                  {:ink-edit? reshape? :reordered-pairs (gaps id)})
                            :else result))]
         (loop [parked #{}]
           (let [pending (if (seq moving)
@@ -2058,11 +2070,15 @@
                                                 [id (drawing/painted-obstacle (drawing/plus-paint-regions document mark))])))) parked)
                 fits (when (seq pending)
                        (following-arrow-fits before document pending
-                         (fn [plan clearance]
-                           (arrow-for-moved-participants
-                            document (:boxes plan) plan snap-angle?
-                            (-> clearance (assoc :obstacle-boxes @boxes)
-                                (update :stationary-arrows into parked-ink))))))
+                         (fn [{:keys [source product reshape?] :as plan} clearance]
+                           (let [clearance (-> clearance (assoc :obstacle-boxes @boxes)
+                                               (update :stationary-arrows into parked-ink))]
+                             (if reshape?
+                               (refit-stationary-arrow before document @before-boxes @boxes
+                                 (assoc plan :ink-only? true :old-source source :old-product product
+                                        :old-boxes (mapv (:before-boxes plan) [source product]))
+                                 clearance)
+                               (arrow-for-moved-participants document (:boxes plan) plan snap-angle? clearance))))))
                 placed (reduce follow (place-following-arrows before document pending fits) affected)
                 blocked (set/intersection moving (:blocked-separators placed))]
             ;; Imported plus signs can be captions. Include any that could not move in the shaft's clearance.

@@ -614,6 +614,29 @@
     (is (< (first (get-in document [:objects 8 :to])) (first (get-in result [:document :objects 8 :to]))))
     (is (= (get-in document [:nodes 3]) (get-in result [:document :nodes 3])))))
 
+(deftest reshaping-a-participant-keeps-the-shaft-lane-and-clears-new-contacts
+  (doseq [arrow [{:kind :arrow :from [36 60] :to [105 60]}
+                 (arrows/set-handle {:kind :arrow :from [36 60] :to [105 60]} :bend [70 41])]]
+    (let [drawing (-> m/blank
+                      (assoc :nodes {1 {:pos [9 60]} 2 {:pos [24 60]} 3 {:pos [24 44]}
+                                     4 {:pos [119 60]} 5 {:pos [133 60]}}
+                             :objects {20 arrow})
+                      (connected 25 [[1 2] [2 3] [4 5]]))
+          [document] (reactions/save-scheme drawing nil
+                       [{:arrows [20] :reactants [[1 2 3]] :products [[4 5]] :follow-participants? true}])
+          selected #{[:nodes 3]}
+          move (fn [pos] (geometry/reflow-participants document (assoc-in document [:nodes 3 :pos] pos) selected true))
+          remote (move [33.6 47.2])
+          close (move [40 60])
+          fitted (get-in close [:document :objects 20])]
+      (is (= arrow (get-in remote [:document :objects 20])))
+      (is (not (:blocked? close)))
+      (is (< 40 (get-in fitted [:from 0])))
+      (is (= 60 (get-in fitted [:from 1])))
+      (is (= (:to arrow) (:to fitted)))
+      (is (= (get-in arrow [:arc :angle]) (get-in fitted [:arc :angle])))
+      (is (= (:schemes document) (get-in close [:document :schemes]))))))
+
 (deftest a-separator-uses-the-painted-gap-even-when-its-neighbours-bounds-overlap
   (let [sign (m/plus-mark m/blank [88 80])
         arrow {:kind :arrow :from [134 80] :to [205 80]}
