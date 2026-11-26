@@ -1,5 +1,5 @@
 (ns molsketch-cljs.formats.mol-sgroups
-  "Read and write the supported CTfile abbreviation and repeat-unit records."
+  "Read and write CTfile abbreviation, repeat-unit and text-data records."
   (:require [clojure.string :as str]
             [molsketch-cljs.model :as m]))
 
@@ -45,6 +45,37 @@
 (defn- remap-vectors [vectors bond-id]
   (into {} (map (fn [[bond xyz]] [(bond-id bond) xyz])) vectors))
 
+(defn- detached-position [value]
+  (let [fixed (when (>= (count value) 20)
+                (numbers [(str/trim (subs value 0 10)) (str/trim (subs value 10 20))]))
+        [pos fields] (if fixed [fixed (tokens (subs value 20))]
+                         (let [[x y & rest] (tokens value)] [(when y (numbers [x y])) rest]))
+        [mode extent lines anchor & extra] fields]
+    (when (and (= "DA" mode) (= "ALL" extent) (= "1" lines) (contains? #{nil "5"} anchor) (empty? extra))
+      pos)))
+
+(defn- v2000-data-entry [groups kind line]
+  (when-let [[id] (indices [(str/trim (subs line 6 (min 10 (count line))))])]
+    (let [value (subs line (min 11 (count line)))
+          group (get groups id)]
+      (when (= "DAT" (:type group))
+        (when-let [updated
+                   (case kind
+                     "SDT" (let [name-end (min 30 (count value))
+                                 field (str/trim (subs value 0 name-end))
+                                 info (str/trim (subs value name-end))]
+                             (when (and (seq field) (#{"" "T"} info) (nil? (:data-field group)))
+                               (assoc group :data-field field)))
+                     "SDD" (when-let [pos (and (nil? (:data-position group)) (detached-position value))]
+                             (assoc group :data-position pos))
+                     "SCD" (when (and (:data-field group) (= 69 (count value)))
+                             (update group :data-chunk str value))
+                     "SED" (when (and (:data-field group) (<= (count value) 69))
+                             (let [row (str/trimr (str (:data-chunk group) value))]
+                               (when (<= (count row) 200)
+                                 (-> group (dissoc :data-chunk) (update :data-lines (fnil conj []) row))))))]
+          (assoc groups id updated))))))
+
 (defn v2000-entry [groups line]
   (let [[_ kind value] (re-matches #"M  (S[A-Z]{2})\s+(.*)" line)]
     (case kind
@@ -70,6 +101,7 @@
               (when-let [[id bond] (indices [id bond])]
                 (when-let [group (add-vector (get groups id) bond xyz)]
                   (assoc groups id group))))
+      ("SDT" "SDD" "SCD" "SED") (v2000-data-entry groups kind line)
       nil)))
 
 (defn- v2000-unsupported-group [line]
@@ -119,6 +151,15 @@
                                                     (when (even? (count bonds)) (mapv vec (partition 2 bonds))))
                                       (indices (counted 1 list)))]
                     (assoc group property parsed))
+                  (and (= type "DAT") (not list))
+                  (case key
+                    "FIELDNAME" (when-not (:data-field group) (assoc group :data-field (v3000-label value)))
+                    "FIELDINFO" (when (= "T" (v3000-label value)) group)
+                    "FIELDDATA" (update group :data-lines (fnil conj []) (v3000-label value))
+                    "FIELDDISP" (when-let [pos (and (nil? (:data-position group))
+                                                    (detached-position (v3000-label value)))]
+                                  (assoc group :data-position pos))
+                    nil)
                   (= key "BRKXYZ")
                   (when-let [bracket (v3000-bracket list)]
                     (update group :brackets (fnil conj []) bracket))
@@ -169,8 +210,11 @@
   (and (string? label) (seq (str/trim label)) (<= (count label) 40)
        (not (re-find #"[\r\n\t]" label))))
 
+(defn data-text? [value]
+  (and (string? value) (not (re-find #"[\x00-\x1f\x7f]" value))))
+
 (defn- supported-group? [document {:keys [type atoms bonds vectors label brackets connectivity shape head-bonds bond-pairs
-                                          unsupported?]}]
+                                          data-field data-lines data-chunk unsupported?]}]
   (let [ids (set atoms) crossing (crossing-bonds document ids)]
     (and (not unsupported?) (seq ids) (= (count atoms) (count ids)) (every? (:nodes document) ids)
          (or (nil? bonds) (and (= (count bonds) (count crossing)) (= (set bonds) crossing)))
@@ -183,13 +227,19 @@
                       (every? crossing head-bonds) (= (count head-bonds) (count (set head-bonds)))
                       (every? crossing (mapcat identity bond-pairs))
                       (= (* 2 (count bond-pairs)) (count (set (mapcat identity bond-pairs)))))
+           "DAT" (and (not (str/blank? data-field)) (data-text? data-field)
+                      (some (complement str/blank?) data-lines) (every? data-text? data-lines)
+                      (not-any? some? [bonds vectors label brackets connectivity shape head-bonds bond-pairs data-chunk]))
            false))))
 
 (defn supported-groups [document groups]
-  (let [counts (frequencies (mapcat :atoms groups))
-        independent? (fn [group]
+  (let [structural (remove #(= "DAT" (:type %)) groups)
+        counts (frequencies (mapcat :atoms structural))
+        condensed (into #{} (comp (filter #(= "SUP" (:type %))) (mapcat :atoms)) structural)
+        independent? (fn [{:keys [type atoms] :as group}]
                        (and (supported-group? document group)
-                            (every? #(= 1 (counts %)) (:atoms group))))
+                            (if (= "DAT" type) (not-any? condensed atoms)
+                                (every? #(= 1 (counts %)) atoms))))
         {valid true invalid false} (group-by (comp boolean independent?) groups)
         unsupported? (or (nil? groups) (seq invalid))
         scoped? (and unsupported? (seq invalid)
@@ -215,11 +265,33 @@
   (some (fn [[x y z]] (or (not (zero? z)) (not (every? exact-v2000-coordinate? [x y]))))
         (vals (:vectors group))))
 
+(defn v3000-data? [{:keys [data-field data-lines]}]
+  (or (> (count data-field) 30)
+      (some #(or (> (count %) 200) (not= % (str/trimr %))) data-lines)))
+
+(defn- data-display [position]
+  (let [fields (mapv v2000-coordinate position)]
+    (when-not (every? some? fields)
+      (throw (ex-info "The MOL data label is outside the supported display coordinate range" {})))
+    (str (apply str fields) "    DA    ALL  1       5")))
+
+(defn- v2000-data-lines [id {:keys [data-field data-position data-lines]}]
+  (when data-field
+    (let [prefix (str (.padStart (str id) 4 " ") " ")]
+      (concat [(str "M  SDT" prefix (.padEnd data-field 30 " ") "T")]
+              (when data-position [(str "M  SDD" prefix (data-display data-position))])
+              (mapcat (fn [row]
+                        (let [parts (mapv #(apply str %) (partition-all 69 row))]
+                          (concat (map #(str "M  SCD" prefix %) (butlast parts))
+                                  [(str "M  SED" prefix (last parts))])))
+                      data-lines)))))
+
 (defn rescale-coordinates [group factor]
   (if (= factor 1) group
     (let [point #(mapv (partial * factor) %)]
       (cond-> group
         (:vectors group) (update :vectors update-vals point)
+        (:data-position group) (update :data-position point)
         (:brackets group) (update :brackets #(mapv (fn [bracket] (mapv point bracket)) %))))))
 
 (defn v2000-lines [groups atom-ids bond-ids]
@@ -232,11 +304,13 @@
       (throw (ex-info "Use V3000 to retain the repeat bond correspondence" {})))
     (when (some v3000-vectors? groups)
       (throw (ex-info "Use V3000 to retain the abbreviation bond vectors" {})))
+    (when (some v3000-data? groups)
+      (throw (ex-info "Use V3000 to retain the MOL data label text" {})))
     (concat
      (for [batch (partition-all 8 indexed)]
        (str "M  STY" (pad (count batch) 3)
             (apply str (for [[id {:keys [type] :or {type "SUP"}}] batch] (str (pad id 4) " " type)))))
-     (mapcat (fn [[id {:keys [atoms bonds label brackets connectivity shape vectors]}]]
+     (mapcat (fn [[id {:keys [atoms bonds label brackets connectivity shape vectors] :as group}]]
                (concat (list-lines "SAL" id (sort (map atom-ids atoms)))
                        (list-lines "SBL" id (sort (map bond-ids bonds)))
                        (when label [(str "M  SMT" (pad id 4) " " label)])
@@ -244,6 +318,7 @@
                          (str "M  SBV" (pad id 4) (pad (bond-ids bond) 4) (v2000-coordinate x) (v2000-coordinate y)))
                        (when connectivity [(str "M  SCN  1" (pad id 4) " " (connection-values connectivity))])
                        (when (= :round shape) [(str "M  SBT  1" (pad id 4) "   1")])
+                       (v2000-data-lines id group)
                        (for [bracket brackets]
                          (str "M  SDI" (pad id 4) "  4"
                               (apply str (map #(pad (.toFixed % 4) 10) (mapcat identity bracket)))))))
@@ -257,16 +332,23 @@
 (defn v3000-list [values]
   (str "(" (count values) " " (str/join " " values) ")"))
 
+(defn- v3000-quoted [value]
+  (str "\"" (str/replace value "\"" "\"\"") "\""))
+
 (defn v3000-lines [groups atom-ids bond-ids]
   (when (seq groups)
     (concat ["M  V30 BEGIN SGROUP"]
             (mapcat continued-lines
                     (map-indexed
-                     (fn [i {:keys [type atoms bonds label brackets connectivity shape head-bonds bond-pairs vectors] :or {type "SUP"}}]
+                     (fn [i {:keys [type atoms bonds label brackets connectivity shape head-bonds bond-pairs vectors
+                                    data-field data-position data-lines] :or {type "SUP"}}]
                        (str (inc i) " " type " 0 ATOMS=" (v3000-list (sort (map atom-ids atoms)))
                             (when (seq bonds) (str " XBONDS=" (v3000-list (sort (map bond-ids bonds)))))
                             (when connectivity (str " CONNECT=" (connection-values connectivity)))
-                            (when label (str " LABEL=\"" (str/replace label "\"" "\"\"") "\""))
+                            (when label (str " LABEL=" (v3000-quoted label)))
+                            (when data-field (str " FIELDNAME=" (v3000-quoted data-field)))
+                            (when data-position (str " FIELDDISP=" (v3000-quoted (data-display data-position))))
+                            (apply str (map #(str " FIELDDATA=" (v3000-quoted %)) data-lines))
                             (apply str (for [[bond xyz] (sort-by (comp bond-ids key) vectors)]
                                          (str " CSTATE=" (v3000-list (into [(bond-ids bond)] xyz)))))
                             (when (= :round shape) " BRKTYP=PAREN")

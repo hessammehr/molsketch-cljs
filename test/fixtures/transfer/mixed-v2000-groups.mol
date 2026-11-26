@@ -36,5 +36,6 @@ M  SMT   1 Boc
 M  SBV   1   7    1.1250   -0.8750
 M  SAL   2  1  14
 M  SDT   2 SampleNote                     T
+M  SDD   2     1.0500   -2.0000    AR    ALL  1       5
 M  SED   2 Chloride assay
 M  END

@@ -19,6 +19,43 @@
 (defn labels [document]
   (set (keep (fn [node] (when (:abbreviation node) (:label node))) (vals (:nodes document)))))
 
+(deftest text-data-groups-survive-edits-selection-and-id-remapping
+  (let [[ester ketone] (molfile/sdf-records (fs/readFileSync "test/fixtures/transfer/atom-data-labels.sdf" "utf8"))
+        ester (chemistry/display-mol ester)
+        ketone (chemistry/display-mol ketone)
+        [id caption] (first (:objects ester))
+        data (:mol-data caption)
+        long-line (str "shift: " (apply str (repeat 70 "a")) "  next value")
+        text (str long-line "\n  observed twice")
+        edited (assoc-in ester [:objects id :text] text)
+        [x y] (:pos caption)
+        scale (molfile/scale-factor ester)
+        groups (fn [document] (get-in document [:mol-source :groups]))]
+    (is (= "carbonyl resonance" (:text caption)))
+    (is (= [(* 1.05 scale) (* 2 scale)] [x y]))
+    (is (= {:field "Assignment" :atoms #{4 6}} data))
+    (is (= 2 (count (:objects ketone))))
+    (is (empty? (concat (:warnings ester) (:warnings ketone))))
+    (is (= data (get-in (-> edited svg/write svg/read) [:objects id :mol-data])))
+    (doseq [write [molfile/write-v2000 molfile/write-v3000]]
+      (let [reopened (-> edited chemistry/mol-graph write molfile/read groups first)]
+        (is (= ["Assignment" [long-line "  observed twice"] [4 6]]
+               ((juxt :data-field :data-lines :atoms) reopened)))))
+    (let [selected (m/copy-document edited (m/molecular-items edited (set (keys (:nodes edited)))))
+          [duplicated _ ids] (m/append-document ketone selected [90 0])
+          copied (get-in duplicated [:objects (ids [:objects id])])
+          target (ids [:nodes 4])
+          fused (m/join-atoms duplicated target 2)
+          deleted (m/delete-selection duplicated #{[:nodes target]})]
+      (is (= text (:text copied)))
+      (is (= (into #{} (map #(ids [:nodes %])) [4 6]) (get-in copied [:mol-data :atoms])))
+      (is (= #{2 (ids [:nodes 6])} (get-in fused [:objects (ids [:objects id]) :mol-data :atoms])))
+      (is (= text (get-in deleted [:objects (ids [:objects id]) :text])))
+      (is (nil? (get-in deleted [:objects (ids [:objects id]) :mol-data])))
+      (is (nil? (get-in (m/copy-document ester #{[:objects id]}) [:objects id :mol-data])))
+      (is (= {"Assignment" 2 "Assignment provenance and notes" 1}
+             (frequencies (map :data-field (:mol-sgroups (chemistry/mol-graph duplicated)))))))))
+
 (deftest mixed-groups-keep-independent-abbreviations-and-the-original-file
   (doseq [[version label chloride field overlap] [["2000" "Boc" 14 "M  SAL   2  1  14" "M  SAL   2  1   1"]
                                                 ["3000" "OCH2CH2O" 7 "ATOMS=(1 7)" "ATOMS=(1 2)"]]

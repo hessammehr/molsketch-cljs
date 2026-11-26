@@ -1640,6 +1640,8 @@
   (cond-> []
     (sdf-data/data-present? document)
     (conj "ChemDraw export omits SDF record titles and fields. Save SDF or editable SVG to retain them.")
+    (some :mol-data (vals (:objects document)))
+    (conj "ChemDraw receives MOL data labels as captions. Save MOL, SDF or editable SVG to retain their atom associations.")
     (some #(= :unsupported-mol (:kind %)) (:warnings document))
     (conj "Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them.")
     (some #(seq (get-in % [:abbreviation :mol-display-vectors])) (vals (:nodes document)))

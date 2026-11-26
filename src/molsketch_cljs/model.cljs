@@ -794,6 +794,17 @@
       (if (seq definitions) (assoc document :alternative-definitions (vec definitions))
         (dissoc document :alternative-definitions)))))
 
+(defn- remap-mol-data [object atom-id]
+  (cond-> object
+    (:mol-data object) (update-in [:mol-data :atoms] #(into #{} (map atom-id) %))))
+
+(defn- retain-mol-data [document]
+  (update document :objects update-vals
+          (fn [object]
+            (if-let [ids (get-in object [:mol-data :atoms])]
+              (if (every? (:nodes document) ids) object (dissoc object :mol-data))
+              object))))
+
 (defn- selection-contents [document selection copy?]
   (let [ids (selection-nodes document selection)
         bonds (bonds-in-selection document selection)
@@ -806,13 +817,18 @@
         (assoc :bonds (select-keys (:bonds document) bonds))
         (assoc :objects (select-keys (:objects document)
                                     (into (set (keep (fn [[k id]] (when (= k :objects) id)) selection))
-                                          (keep (fn [[id object]] (when (:bracket-members object) id)))
+                                          (keep (fn [[id object]]
+                                                  (when (or (:bracket-members object)
+                                                            (when-let [atoms (seq (get-in object [:mol-data :atoms]))]
+                                                              (every? ids atoms)))
+                                                    id)))
                                           (:objects document))))
         (assoc :records (records-for-nodes document ids))
         (dissoc :source :mol-source)
         (cond-> (or (:cdx-source document) (seq (:cdx-imports document)))
           (assoc-in [:cdx-source :partial?] true))
-        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings
+        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-mol-data
+        retain-groups retain-warnings
         retain-aromatic ring-fills/retain
         (retain-selected-schemes omitted-edges copy?))))
 
@@ -839,7 +855,8 @@
         (update :objects #(apply dissoc % (map second (:objects selected))))
         (cond-> (and (seq ids) (drawing-records document))
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
-        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic
+        retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-mol-data
+        retain-groups retain-warnings retain-aromatic
         (ring-fills/reconcile document)
         (reconcile-schemes document)
         (split-disconnected-schemes document))))
@@ -1186,6 +1203,8 @@
         (assoc :bonds bonds)
         (cond-> (some :anchors (vals (:objects document)))
           (update :objects update-vals #(map-arrow-anchors % move-anchor))
+          (some :mol-data (vals (:objects document)))
+          (update :objects update-vals #(remap-mol-data % replace))
           (drawing-records document)
           (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
                                 (drawing-records document)))
@@ -1299,6 +1318,8 @@
         :nodes (cond-> (transform-node entity translate)
                  (:tetrahedral-order entity) (update :tetrahedral-order #(mapv (fn [id] (if (zero? id) 0 (ids [:bonds id]))) %)))
         :objects (cond-> (transform-object entity translate)
+                   (:mol-data entity)
+                   (remap-mol-data #(ids [:nodes %]))
                    (:anchors entity)
                    (map-arrow-anchors (fn [{[kind :as item] :item :as anchor}]
                                         (when-let [id (ids item)] (assoc anchor :item [kind id]))))

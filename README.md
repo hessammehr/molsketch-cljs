@@ -297,6 +297,8 @@ When the browser exposes several clipboard items, **Paste and place…** keeps t
 
 Right-click an atom or bond and choose **SDF data…** to give its record a title or edit its data fields. A counterion opens the same imported record as the rest of the salt. **Apply** saves the edits as one Undo step. Keep the data in SDF, an editable drawing, or editable SVG.
 
+Plain MOL and SDF text data groups appear as captions. Edit them with **Text** or move them with **Select**. MOL, SDF and editable SVG retain the atom associations when the labelled atoms are copied. ChemDraw receives the visible captions.
+
 **Shift-drop** a single molecule onto an atom or bond to preview attachment or fusion immediately. Release **Shift**, then click the highlighted site or press **Enter**. Hold **Alt** for free placement. **Choose join site…** picks the imported atom or ring edge, and **[ / ]** switch the fusion side. When you start a preview in blank space, hold **Shift** to snap. During placement, click **Match style** or press **Shift-M** to match the drawing’s bond dimensions and typography. Arrowheads scale with their shafts, and caption spacing and wrap width scale with the type. Source colours carry through. Toggle again to restore the source style.
 
 **Shift-drop** a molecule or salt above or below a linked arrow to preview it as a reagent. Move the pointer to switch sides or steps. Click or press **Enter** to place and link the drop in one edit, or hold **Alt** to place it freely. To move several reagents already on the same side of an arrow, select them together and drag to the new side or step.

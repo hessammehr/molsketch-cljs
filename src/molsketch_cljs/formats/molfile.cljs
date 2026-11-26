@@ -524,7 +524,8 @@
                   (or (> (count (get-in % [:element-list :elements])) 16)
                       (some? (:charge %)) (some? (:isotope %))))
             (vals (:nodes document)))
-      (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %)) (sgroups/v3000-vectors? %)) (:mol-sgroups document))))
+      (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %)) (sgroups/v3000-vectors? %) (sgroups/v3000-data? %))
+            (:mol-sgroups document))))
 
 (defn original-text [document]
   (when (and (not (contains? document :mol-sgroups))

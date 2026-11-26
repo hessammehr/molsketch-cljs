@@ -7,6 +7,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.bridges :as bridges]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
@@ -33,9 +34,11 @@
         (m/rescale-mol-units (/ length actual))) document))
 
 (defn mol-display-geometry [document]
-  (let [brackets (into {} (filter (fn [[_ object]] (= :bracket (:kind object)))) (:objects document))]
+  (let [brackets (into {} (filter (fn [[_ object]] (= :bracket (:kind object)))) (:objects document))
+        data (into {} (filter (comp :mol-data val)) (:objects document))]
     (cond-> (select-keys document [:nodes :bonds :name :mol-chiral :mol-scale])
-      (seq brackets) (assoc :brackets brackets))))
+      (seq brackets) (assoc :brackets brackets)
+      (seq data) (assoc :data data))))
 
 (defn- abbreviation-vector-frame [document id]
   (let [{:keys [point]} (abbreviations/placement document id)]
@@ -65,10 +68,25 @@
                            [bond [x (- y) (* z length)]]))))
             (abbreviations/external-bonds document id)))))
 
+(defn- display-mol-data [document {:keys [atoms data-field data-lines data-position]}]
+  (let [atoms (set atoms)
+        scale (molfile/scale-factor document)
+        caption {:kind :text :text (str/join "\n" data-lines) :mol-data {:field data-field :atoms atoms}}
+        pos (if-let [[x y] data-position]
+              [(* x scale) (* (- y) scale)]
+              (let [members (into #{} (mapcat (partial m/component document)) atoms)
+                    others (into #{} (keep (fn [[id object]]
+                                             (when (some members (get-in object [:mol-data :atoms])) id)))
+                                 (:objects document))
+                    [left _ _ bottom] (drawing/bounds document members others)]
+                [left (+ bottom (get-in document [:style :font-size] 10))]))]
+    (assoc-in document [:objects (m/next-id document)] (assoc caption :pos pos))))
+
 (defn- display-mol-groups [document groups]
   (let [[displayed vectors] (reduce (fn [[doc pending] {:keys [type label atoms vectors] :as group}]
-                                      (if (= "SRU" type)
-                                        [(mol-repeats/display doc group) pending]
+                                      (case type
+                                        "SRU" [(mol-repeats/display doc group) pending]
+                                        "DAT" [(display-mol-data doc group) pending]
                                         (let [selection (into #{} (map #(vector :nodes %)) atoms)
                                               [doc id] (abbreviations/condense doc selection label nil)]
                                           [doc (cond-> pending (seq vectors) (assoc id vectors))])))
@@ -334,6 +352,8 @@
 
 (defn smiles-warnings [document]
   (cond-> (vec (m/native-aromatic-warnings document))
+    (some :mol-data (vals (:objects document)))
+    (conj "MOL data labels require MOL, SDF or editable SVG.")
     (some :reaction-center (abbreviations/chemical-bonds document))
     (conj "SMILES omits reacting-centre annotations.")
     (some :atom-number (abbreviations/chemical-nodes document))
@@ -1186,6 +1206,21 @@
       explicit-stereo?
       (conj "V3000 stereo groups preserve the legacy chiral flags of the combined source records."))))
 
+(defn- mol-data-groups [document]
+  (let [scale (molfile/scale-factor document)]
+    (into []
+          (keep (fn [[_ {:keys [mol-data pos] :as caption}]]
+                  (when-let [{:keys [field atoms]} mol-data]
+                    (let [[x y] pos
+                          lines (str/split (captions/text (captions/runs caption)) #"\n" -1)]
+                      (when-not (and (seq atoms) (every? (:nodes document) atoms))
+                        (throw (ex-info "Expand the atoms associated with the MOL data label before saving the connection table" {})))
+                      (when-not (and (some (complement str/blank?) lines) (every? sgroups/data-text? lines))
+                        (throw (ex-info "Enter plain text for the MOL data label" {})))
+                      {:type "DAT" :atoms atoms :data-field field :data-lines lines
+                       :data-position [(/ x scale) (/ (- y) scale)]}))))
+          (sort-by key (:objects document)))))
+
 (defn mol-graph [document]
   (let [[record & other] (m/drawing-records document)
         document (cond-> document
@@ -1206,7 +1241,8 @@
             (throw (ex-info "MOL/SDF cannot retain this bracketed chemistry. Check the repeat's brackets and crossing bonds, or use the drawing format." {})))
         expanded (update expanded :warnings #(filterv (fn [warning] (not= :bracketed-group (:feature warning))) %))
         graph (check-expanded-graph expanded :ctfile)
-        groups (into (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups) repeats)]
+        groups (into (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups)
+                     (concat repeats (mol-data-groups graph)))]
     (cond-> graph
       (seq groups) (assoc :mol-sgroups groups))))
 

@@ -32944,7 +32944,7 @@ test("open mixed CTfile groups and export the independent abbreviation", async t
     const original = await save("mol");
     assert.deepEqual(original.buffer, await readFile(input));
     await screenshot(page, `mixed-v${version}-groups.png`);
-    await caption.dblclick();
+    await page.mouse.dblclick(...await svgGlyphPoint(caption));
     const selection = await save("mol", true);
     assert.match(selection.buffer.toString(), /\bSUP\b/);
     assert.doesNotMatch(selection.buffer.toString(), /SampleNote|\bDAT\b/);
@@ -33025,6 +33025,130 @@ test("keep SDF abbreviation attachment vectors after reflecting and reopening a 
   assert.deepEqual(readGroups((await save("mol", true)).buffer), [reflected[0]]);
 });
 
+test("edit and copy atom data labels from mixed-version SDF records", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const caption = value => canvas.getByText(value, { exact: true });
+  const original = caption("carbonyl resonance");
+  const revised = caption("revised carbonyl");
+  const journal = caption("sample A");
+  const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const save = (format, name = "edited-atom-data-labels", selection = false) =>
+    saveChainFixture(page, tools, name, format, selection);
+  const records = async (name, selection = false) =>
+    (await save("sdf", name, selection)).buffer.toString().split(/\$\$\$\$/).filter(row => row.trim());
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+  };
+  const dataPosition = row => row.split("\n").find(line => /M  SDD|FIELDDISP=/.test(line));
+  const waitForPosition = (text, x) => page.waitForFunction(({ text, x }) => {
+    const label = [...document.querySelectorAll("svg.canvas tspan")].find(label => label.textContent === text);
+    if (!label) return false;
+    const bounds = label.getBBox();
+    const screen = new DOMPoint(bounds.x, bounds.y).matrixTransform(label.getScreenCTM());
+    return Math.abs(screen.x - x) < 1;
+  }, { text, x });
+
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/atom-data-labels.sdf"));
+  await countBonds(12);
+  await original.waitFor();
+  await caption("ketone carbonyl").waitFor();
+  await caption("assigned by comparison").waitFor();
+  const identity = (await save("smiles")).buffer;
+  await status.getByText(/MOL data labels require MOL, SDF or editable SVG/).waitFor();
+  const source = await records("before-atom-data-labels");
+  assert.equal(source.length, 2);
+  assert.match(source[0], /V2000/);
+  assert.match(source[1], /V3000/);
+  assert.match(source[0], /carbonyl resonance/);
+  assert.match(source[1].replace(/-\nM  V30 /g, ""), /assigned by comparison/);
+
+  const edit = async label => {
+    await tool("Text");
+    await clickSvgGlyph(page, label);
+    await field.waitFor();
+  };
+  await edit(original);
+  await field.fill("cancel this text");
+  await field.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await original.waitFor();
+
+  await edit(original);
+  await field.fill("revised carbonyl\nsample A");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await revised.waitFor();
+  await journal.waitFor();
+  await tool("Select");
+  const beforeMove = await svgScreenBox(revised);
+  const [x, y] = await svgGlyphPoint(revised);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 32, y + 155, { steps: 5 });
+  await page.mouse.up();
+  await waitForPosition("revised carbonyl", beforeMove.x - 32);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPosition("revised carbonyl", beforeMove.x);
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await journal.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPosition("revised carbonyl", beforeMove.x - 32);
+  await canvas.press("Escape");
+  const [editedBox, noteBox] = await Promise.all([
+    svgScreenBox(revised), svgScreenBox(caption("assigned by comparison")),
+  ]);
+  assert.ok(editedBox.y > noteBox.y + noteBox.height, "The moved label clears the other record's text");
+  await screenshot(page, "edited-atom-data-labels.png");
+
+  const moved = await records("moved-atom-data-labels");
+  assert.match(moved[0], /revised carbonyl/);
+  assert.match(moved[0], /sample A/);
+  assert.match(moved[0], /<sample>\nester/);
+  assert.notEqual(dataPosition(moved[0]), dataPosition(source[0]));
+  assert.equal(moved[1], source[1]);
+  assert.deepEqual((await save("smiles")).buffer, identity);
+
+  const svg = await save("svg");
+  await open(svg);
+  await status.getByText("Opened " + svg.name, { exact: false }).waitFor();
+  await revised.waitFor();
+  assert.deepEqual(await records("reopened-atom-data-labels"), moved);
+
+  const firstBond = await canvas.locator("[data-bond]").first().locator("line").first().evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const point = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.dblclick(...firstBond);
+  const selected = await records("selected-atom-data-labels", true);
+  assert.equal(selected.length, 1);
+  assert.match(selected[0], /revised carbonyl/);
+  await canvas.press("ControlOrMeta+d");
+  await countBonds(17);
+  await revised.nth(1).waitFor();
+  const duplicates = await records("copied-atom-data-labels");
+  assert.equal(duplicates.length, 3);
+  assert.equal(duplicates.filter(row => row.includes("revised carbonyl") && row.includes("sample A")).length, 2);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  await revised.nth(1).waitFor({ state: "detached" });
+
+  const chemicalDrawing = await save("cdx");
+  await status.getByText(/ChemDraw receives MOL data labels as captions/).waitFor();
+  await open(chemicalDrawing);
+  await status.getByText("Opened " + chemicalDrawing.name, { exact: false }).waitFor();
+  await revised.waitFor();
+  await journal.waitFor();
+  assert.deepEqual((await save("smiles")).buffer, identity);
+});
+
 test("edit SDF data from a retained counterion and author a new record", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
@@ -33045,7 +33169,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
     await tools.locator("input[type=file]").setInputFiles(source);
   }
   async function edit(target) {
-    await target.click({ button: "right" });
+    await clickSvgGlyph(page, target, { button: "right" });
     await page.getByRole("menuitem", { name: "SDF data…", exact: true }).click();
     await data.waitFor();
   }

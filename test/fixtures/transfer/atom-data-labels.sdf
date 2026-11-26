@@ -1,0 +1,60 @@
+Ethyl acetate
+     RDKit          2D
+
+  6  5  0  1  0  0  0  0  0  0999 V2000
+   -2.8748   -0.2197    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -1.4825    0.3386    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.3029   -0.5880    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    1.0893   -0.0297    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2689   -0.9563    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.3020    1.4551    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+  3  4  1  0
+  4  5  1  0
+  4  6  2  0
+M  STY  1   1 DAT
+M  SAL   1  2   4   6
+M  SDT   1 Assignment                     T
+M  SDD   1     1.0500   -2.0000    DA    ALL  1       5
+M  SED   1 carbonyl resonance
+M  END
+>  <sample>
+ester
+
+$$$$
+Cyclohexanone
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 7 7 2 0 0
+M  V30 BEGIN ATOM
+M  V30 1 O 2.571429 0.000000 0.000000 0
+M  V30 2 C 1.071429 0.000000 0.000000 0
+M  V30 3 C 0.321429 1.299038 0.000000 0
+M  V30 4 C -1.178571 1.299038 0.000000 0
+M  V30 5 C -1.928571 0.000000 0.000000 0
+M  V30 6 C -1.178571 -1.299038 0.000000 0
+M  V30 7 C 0.321429 -1.299038 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 2 1 2
+M  V30 2 1 2 3
+M  V30 3 1 3 4
+M  V30 4 1 4 5
+M  V30 5 1 5 6
+M  V30 6 1 6 7
+M  V30 7 1 7 2
+M  V30 END BOND
+M  V30 BEGIN SGROUP
+M  V30 1 DAT 0 ATOMS=(2 1 2) FIELDNAME=Assignment FIELDDATA="ketone carbonyl"
+M  V30 2 DAT 0 ATOMS=(1 2) FIELDNAME="Assignment provenance and notes" -
+M  V30 FIELDDATA="assigned by comparison"
+M  V30 END SGROUP
+M  V30 END CTAB
+M  END
+>  <sample>
+ketone
+
+$$$$
