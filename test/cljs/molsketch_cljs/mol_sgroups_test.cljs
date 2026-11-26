@@ -56,6 +56,58 @@
       (is (= {"Assignment" 2 "Assignment provenance and notes" 1}
              (frequencies (map :data-field (:mol-sgroups (chemistry/mol-graph duplicated)))))))))
 
+(deftest data-labels-retain-bond-and-atom-memberships-independently
+  (let [[ester ketone] (mapv chemistry/display-mol
+                             (molfile/sdf-records (fs/readFileSync "test/fixtures/transfer/bond-data-labels.sdf" "utf8")))
+        [id caption] (first (:objects ester))
+        data (:mol-data caption)
+        bond (first (:bonds data))
+        combined (chemistry/combine-records [ester ketone])
+        parts (chemistry/sdf-documents (chemistry/mol-graph combined))
+        rebonded (-> m/blank (m/add-atom [0 0]) first (m/add-atom [14 0]) first (m/connect 1 2 {:order 2}))]
+    (is (= {:field "IR band" :atoms #{} :bonds #{11}} data))
+    (is (= #{:C :O} (into #{} (map #(get-in ester [:nodes % :elem])) (m/mol-data-atoms ester data))))
+    (is (= ["ester carbonyl" "ketone carbonyl" "verified separately"]
+           (map :text (concat (vals (:objects ester)) (map val (sort-by key (:objects ketone)))))))
+    (is (= [0 2 1] (map #(count (get-in % [:mol-data :atoms]))
+                       (concat [caption] (map val (sort-by key (:objects ketone)))))))
+    (is (every? #(= 1 (count (get-in % [:mol-data :bonds]))) (vals (:objects ketone))))
+    (is (empty? (:warnings combined)))
+    (is (= [1 2] (mapv #(count (:mol-sgroups %)) parts)))
+    (is (= data (get-in (-> ester svg/write svg/read) [:objects id :mol-data])))
+    (let [source (-> combined chemistry/mol-graph molfile/write-v3000
+                     (str/replace-first "    DA" "    AR"))
+          opened (chemistry/read-mol source)
+          warning (first (filter #(= :unsupported-mol (:kind %)) (:warnings opened)))]
+      (is (= #{"ketone carbonyl" "verified separately"} (set (map :text (vals (:objects opened))))))
+      (is (seq (:items warning)) "The unsupported bond-only label is scoped to its own molecule")
+      (is (= source (chemistry/write-mol opened))))
+    (doseq [write [molfile/write-v2000 molfile/write-v3000]]
+      (let [restored (-> ester chemistry/mol-graph write chemistry/read-mol)]
+        (is (= [data] (mapv :mol-data (vals (:objects restored)))))))
+    (let [selected (m/copy-document ester #{[:bonds bond]})
+          [added _ ids] (m/append-document rebonded selected [35 0])
+          [a b] (m/ends (get-in ester [:bonds bond]))
+          shared (ids [:bonds bond])
+          note (ids [:objects id])
+          joined (m/merge-atom-pairs added {(ids [:nodes a]) 1 (ids [:nodes b]) 2} {shared 3})
+          removed (m/delete-selection added #{[:bonds shared]})]
+      (is (= {:nodes #{a b} :bonds #{bond}}
+             {:nodes (set (keys (:nodes selected))) :bonds (set (keys (:bonds selected)))}))
+      (is (= #{shared} (get-in added [:objects note :mol-data :bonds])))
+      (is (= #{3} (get-in joined [:objects note :mol-data :bonds])))
+      (is (= "ester carbonyl" (get-in removed [:objects note :text])))
+      (is (nil? (get-in removed [:objects note :mol-data])))
+      (is (nil? (get-in (m/copy-document ester #{[:objects id]}) [:objects id :mol-data]))))
+    (let [graph (dissoc (chemistry/mol-graph combined) :records)
+          bonds (into #{} (mapcat :bonds) (:mol-sgroups graph))
+          pooled {:type "DAT" :atoms #{} :bonds bonds :data-field "Comparison" :data-lines ["two bands"]}
+          [only & other] (chemistry/sdf-documents (assoc graph :mol-sgroups [pooled]))]
+      (is (= 2 (count bonds)))
+      (is (empty? other))
+      (is (= [pooled] (:mol-sgroups only)))
+      (is (= 12 (count (:bonds only)))))))
+
 (deftest mixed-groups-keep-independent-abbreviations-and-the-original-file
   (doseq [[version label chloride field overlap] [["2000" "Boc" 14 "M  SAL   2  1  14" "M  SAL   2  1   1"]
                                                 ["3000" "OCH2CH2O" 7 "ATOMS=(1 7)" "ATOMS=(1 2)"]]

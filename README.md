@@ -366,6 +366,8 @@ Select several bonds and press **Enter** to edit their dimensions together. For 
 
 CDX, CDXML, MOL and SDF retain supported abbreviation labels, the full molecular graph and its occupied attachments. MOL and SDF recognise ordinary V2000 and V3000 SUP groups. Keep the molsketch drawing or editable SVG to reuse vacant attachment positions. SMILES exports the expanded chemistry. Labels without a chemical graph, such as R1, produce an explicit error during chemical export. Changing an imported nickname to an element replaces its old hidden graph. Explicit hydrogen counts are encoded in both MOL versions. Hydrogen display settings remain drawing properties in CDX/CDXML.
 
+Plain text data labels from MOL and SDF open as editable captions. Use **Text** to edit one or **Select** to move it. MOL, SDF and editable SVG keep the label’s atom and bond assignments. Copying its members includes the label. Deleting an assigned atom or bond leaves its text as a regular caption. ChemDraw receives the visible caption. [CTfile Formats](https://mdli.com/downloads/literature/ctfile.pdf)
+
 ## Code
 
 - model: immutable molecular and selection operations.

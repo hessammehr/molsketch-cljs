@@ -68,15 +68,15 @@
                            [bond [x (- y) (* z length)]]))))
             (abbreviations/external-bonds document id)))))
 
-(defn- display-mol-data [document {:keys [atoms data-field data-lines data-position]}]
-  (let [atoms (set atoms)
+(defn- display-mol-data [document {:keys [atoms bonds data-field data-lines data-position] :as group}]
+  (let [data (cond-> {:field data-field :atoms (set atoms)} (seq bonds) (assoc :bonds (set bonds)))
         scale (molfile/scale-factor document)
-        caption {:kind :text :text (str/join "\n" data-lines) :mol-data {:field data-field :atoms atoms}}
+        caption {:kind :text :text (str/join "\n" data-lines) :mol-data data}
         pos (if-let [[x y] data-position]
               [(* x scale) (* (- y) scale)]
-              (let [members (into #{} (mapcat (partial m/component document)) atoms)
-                    others (into #{} (keep (fn [[id object]]
-                                             (when (some members (get-in object [:mol-data :atoms])) id)))
+              (let [members (into #{} (mapcat (partial m/component document)) (sgroups/member-atoms document group))
+                    others (into #{} (keep (fn [[id {:keys [mol-data]}]]
+                                             (when (and mol-data (some members (m/mol-data-atoms document mol-data))) id)))
                                  (:objects document))
                     [left _ _ bottom] (drawing/bounds document members others)]
                 [left (+ bottom (get-in document [:style :font-size] 10))]))]
@@ -94,9 +94,10 @@
     (reduce-kv store-abbreviation-vectors displayed vectors)))
 
 (defn- mol-group-batches [document groups]
-  (let [parts (m/coalesce-components (m/components document) (map (comp set :atoms) groups))
+  (let [members (partial sgroups/member-atoms document)
+        parts (m/coalesce-components (m/components document) (map members groups))
         owner (into {} (mapcat (fn [part] (map #(vector % part) part))) parts)
-        component #(owner (first (:atoms %)))
+        component #(owner (first (members %)))
         grouped (group-by component groups)]
     (map #(vector % (grouped %)) (distinct (map component groups)))))
 
@@ -1114,10 +1115,11 @@
     (let [style (some #(when (m/import-style-mode %) (:style %)) documents)
           canvas (cond-> m/blank style (assoc :style style))
           reactions? (some (comp seq :schemes) documents)
-          artwork? (some (comp seq drawing/embedded-artwork-items) documents)
+          painted-bounds? (some #(or (seq (drawing/embedded-artwork-items %))
+                                     (some :mol-data (vals (:objects %)))) documents)
           [combined] (reduce (fn [[canvas cursor] document]
                                (let [positions (map :pos (vals (:nodes document)))
-                                     [left top right bottom] (if (or reactions? artwork?)
+                                     [left top right bottom] (if (or reactions? painted-bounds?)
                                                               (drawing/bounds document)
                                                               [(reduce min 0 (map first positions)) (reduce min 0 (map second positions))
                                                                (reduce max 0 (map first positions)) nil])
@@ -1133,7 +1135,7 @@
   (let [records (filterv #(map? (:properties %)) (m/drawing-records document))
         parts (m/coalesce-components (m/components document)
                                      (concat (map :nodes records) (m/correlated-stereo-groups document)
-                                             (map :atoms (:mol-sgroups document))))]
+                                             (map (partial sgroups/member-atoms document) (:mol-sgroups document))))]
     (mapv (fn [ids] [ids (filterv #(some ids (:nodes %)) records)])
           (sort-by #(apply min %) parts))))
 
@@ -1150,7 +1152,7 @@
                                :name title
                                :properties (apply merge (map :properties (rseq records)))))
               (seq (:mol-sgroups document))
-              (assoc :mol-sgroups (into [] (comp (filter #(set/subset? (:atoms %) ids))
+              (assoc :mol-sgroups (into [] (comp (filter #(set/subset? (sgroups/member-atoms document %) ids))
                                                 (map #(sgroups/rescale-coordinates % coordinate-ratio)))
                                          (:mol-sgroups document))))))
         (sdf-record-parts document)))
@@ -1210,15 +1212,17 @@
   (let [scale (molfile/scale-factor document)]
     (into []
           (keep (fn [[_ {:keys [mol-data pos] :as caption}]]
-                  (when-let [{:keys [field atoms]} mol-data]
+                  (when-let [{:keys [field atoms bonds]} mol-data]
                     (let [[x y] pos
                           lines (str/split (captions/text (captions/runs caption)) #"\n" -1)]
-                      (when-not (and (seq atoms) (every? (:nodes document) atoms))
-                        (throw (ex-info "Expand the atoms associated with the MOL data label before saving the connection table" {})))
+                      (when-not (and (or (seq atoms) (seq bonds)) (every? (:nodes document) atoms)
+                                     (every? (:bonds document) bonds))
+                        (throw (ex-info "Expand the atoms or bonds associated with the MOL data label before saving the connection table" {})))
                       (when-not (and (some (complement str/blank?) lines) (every? sgroups/data-text? lines))
                         (throw (ex-info "Enter plain text for the MOL data label" {})))
-                      {:type "DAT" :atoms atoms :data-field field :data-lines lines
-                       :data-position [(/ x scale) (/ (- y) scale)]}))))
+                      (cond-> {:type "DAT" :atoms atoms :data-field field :data-lines lines
+                               :data-position [(/ x scale) (/ (- y) scale)]}
+                        (seq bonds) (assoc :bonds bonds))))))
           (sort-by key (:objects document)))))
 
 (defn mol-graph [document]

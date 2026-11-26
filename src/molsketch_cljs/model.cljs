@@ -794,15 +794,22 @@
       (if (seq definitions) (assoc document :alternative-definitions (vec definitions))
         (dissoc document :alternative-definitions)))))
 
-(defn- remap-mol-data [object atom-id]
+(defn mol-data-atoms [document {:keys [atoms bonds]}]
+  (into (set atoms) (mapcat #(get-in document [:bonds % :nodes])) bonds))
+
+(defn- mol-data-in? [{:keys [atoms bonds]} node? bond?]
+  (and (or (seq atoms) (seq bonds)) (every? node? atoms) (every? bond? bonds)))
+
+(defn- remap-mol-data [object atom-id bond-id]
   (cond-> object
-    (:mol-data object) (update-in [:mol-data :atoms] #(into #{} (map atom-id) %))))
+    (:mol-data object) (update-in [:mol-data :atoms] #(into #{} (map atom-id) %))
+    (seq (get-in object [:mol-data :bonds])) (update-in [:mol-data :bonds] #(into #{} (map bond-id) %))))
 
 (defn- retain-mol-data [document]
   (update document :objects update-vals
           (fn [object]
-            (if-let [ids (get-in object [:mol-data :atoms])]
-              (if (every? (:nodes document) ids) object (dissoc object :mol-data))
+            (if-let [data (:mol-data object)]
+              (if (mol-data-in? data (:nodes document) (:bonds document)) object (dissoc object :mol-data))
               object))))
 
 (defn- selection-contents [document selection copy?]
@@ -819,8 +826,7 @@
                                     (into (set (keep (fn [[k id]] (when (= k :objects) id)) selection))
                                           (keep (fn [[id object]]
                                                   (when (or (:bracket-members object)
-                                                            (when-let [atoms (seq (get-in object [:mol-data :atoms]))]
-                                                              (every? ids atoms)))
+                                                            (mol-data-in? (:mol-data object) ids bonds))
                                                     id)))
                                           (:objects document))))
         (assoc :records (records-for-nodes document ids))
@@ -1204,13 +1210,13 @@
         (cond-> (some :anchors (vals (:objects document)))
           (update :objects update-vals #(map-arrow-anchors % move-anchor))
           (some :mol-data (vals (:objects document)))
-          (update :objects update-vals #(remap-mol-data % replace))
+          (update :objects update-vals #(remap-mol-data % replace (fn [id] (get shared-bonds id id))))
           (drawing-records document)
           (assoc :records (mapv (fn [record] (update record :nodes #(into #{} (map replace) %)))
                                 (drawing-records document)))
           (seq (:ring-fills document)) (update :ring-fills ring-fills/remap replace))
         (map-scheme-steps #(remap-step-items % replace identity))
-        retain-tetrahedral-orders retain-arrow-anchors retain-brackets synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
+        retain-tetrahedral-orders retain-arrow-anchors retain-brackets retain-mol-data synchronize-groups retain-warnings retain-aromatic ring-fills/retain reconcile-schemes)))
 
 (defn join-atoms [document from to]
   (if (= from to) document (merge-atom-pairs document {from to} {})))
@@ -1319,7 +1325,7 @@
                  (:tetrahedral-order entity) (update :tetrahedral-order #(mapv (fn [id] (if (zero? id) 0 (ids [:bonds id]))) %)))
         :objects (cond-> (transform-object entity translate)
                    (:mol-data entity)
-                   (remap-mol-data #(ids [:nodes %]))
+                   (remap-mol-data #(ids [:nodes %]) #(ids [:bonds %]))
                    (:anchors entity)
                    (map-arrow-anchors (fn [{[kind :as item] :item :as anchor}]
                                         (when-let [id (ids item)] (assoc anchor :item [kind id]))))

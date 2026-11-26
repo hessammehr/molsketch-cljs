@@ -116,7 +116,8 @@
                                (when groups
                                  (or (v2000-entry groups line)
                                      (when-let [id (v2000-unsupported-group line)]
-                                       (assoc-in groups [id :unsupported?] true))))) {} lines)]
+                                       (cond-> (assoc-in groups [id :unsupported?] true)
+                                         (str/starts-with? line "M  SBL") (assoc-in [id :unknown-bonds?] true)))))) {} lines)]
       (mapv (fn [[_ group]]
               (cond-> group
                 (:bonds group) (update :bonds #(mapv (partial + atom-count) %))
@@ -138,8 +139,9 @@
 (defn- v3000-group [id type attributes]
   (reduce (fn [group [_ key value]]
             (when group
-              (let [property ({"ATOMS" :atoms "XBONDS" :bonds "LABEL" :label "CONNECT" :connectivity
-                               "BRKTYP" :shape "XBHEAD" :head-bonds "XBCORR" :bond-pairs} key)
+              (let [property (if (and (= type "DAT") (= key "CBONDS")) :bonds
+                               ({"ATOMS" :atoms "XBONDS" :bonds "LABEL" :label "CONNECT" :connectivity
+                                 "BRKTYP" :shape "XBHEAD" :head-bonds "XBCORR" :bond-pairs} key))
                     list (when (str/starts-with? value "(") (tokens (subs value 1 (dec (count value)))))]
                 (cond
                   (and property (not (contains? group property)))
@@ -170,6 +172,13 @@
                   :else nil))))
           {:id id :type type} attributes))
 
+(defn- v3000-members [attributes tags]
+  (let [[[_ _ locator] & duplicates] (filter #(tags (second %)) attributes)]
+    (when (empty? duplicates)
+      (if-not locator []
+        (when (str/starts-with? locator "(")
+          (indices (counted 1 (tokens (subs locator 1 (dec (count locator)))))))))))
+
 (defn v3000-entry [line]
   (when-let [[_ id type fields] (re-matches #"([1-9]\d*)\s+([A-Z]+)\s+\d+\s+(.+)" (str/trim line))]
     (let [id (js/Number id)
@@ -177,12 +186,14 @@
           attributes (re-seq v3000-attribute fields)]
       (when (= fields (apply str (map first attributes)))
         (or (v3000-group id type attributes)
-            (let [[membership & duplicates] (filter #(= "ATOMS" (second %)) attributes)
-                  locator (nth membership 2 nil)
-                  hierarchy? (some #(#{"PARENT" "PATOMS" "CBONDS"} (second %)) attributes)
-                  atoms (when (and (not hierarchy?) (empty? duplicates) (some-> locator (str/starts-with? "(")))
-                          (indices (counted 1 (tokens (subs locator 1 (dec (count locator)))))))]
-              {:id id :type type :atoms atoms :unsupported? true}))))))
+            (let [dat? (= type "DAT")
+                  unscoped? (some #(or (#{"PARENT" "PATOMS"} (second %))
+                                       (and (not dat?) (= "CBONDS" (second %)))) attributes)
+                  atoms (v3000-members attributes #{"ATOMS"})
+                  bonds (when dat? (v3000-members attributes #{"CBONDS" "XBONDS"}))]
+              (cond-> {:id id :type type :unsupported? true}
+                (and (not unscoped?) (some? atoms) (or (not dat?) (some? bonds)))
+                (assoc :atoms atoms :bonds bonds))))))))
 
 (defn read-v3000 [records bond-ids]
   (let [records (map str/trim records)
@@ -213,11 +224,19 @@
 (defn data-text? [value]
   (and (string? value) (not (re-find #"[\x00-\x1f\x7f]" value))))
 
+(defn member-atoms [document group]
+  (if (= "DAT" (:type group)) (m/mol-data-atoms document group) (set (:atoms group))))
+
+(defn- known-members? [document {:keys [type atoms bonds unknown-bonds?] :as group}]
+  (and (seq (member-atoms document group)) (every? (:nodes document) atoms)
+       (or (not= "DAT" type) (and (not unknown-bonds?) (every? (:bonds document) bonds)))))
+
 (defn- supported-group? [document {:keys [type atoms bonds vectors label brackets connectivity shape head-bonds bond-pairs
-                                          data-field data-lines data-chunk unsupported?]}]
-  (let [ids (set atoms) crossing (crossing-bonds document ids)]
-    (and (not unsupported?) (seq ids) (= (count atoms) (count ids)) (every? (:nodes document) ids)
-         (or (nil? bonds) (and (= (count bonds) (count crossing)) (= (set bonds) crossing)))
+                                          data-field data-lines data-chunk unsupported?] :as group}]
+  (let [ids (set atoms) crossing (when-not (= "DAT" type) (crossing-bonds document ids))]
+    (and (not unsupported?) (known-members? document group) (= (count atoms) (count ids))
+         (or (nil? bonds) (and (= (count bonds) (count (set bonds)))
+                               (or (= "DAT" type) (= (set bonds) crossing))))
          (case type
            "SUP" (and (display-label? label) (every? crossing (keys vectors))
                       (not-any? some? [brackets connectivity shape head-bonds bond-pairs]))
@@ -229,27 +248,27 @@
                       (= (* 2 (count bond-pairs)) (count (set (mapcat identity bond-pairs)))))
            "DAT" (and (not (str/blank? data-field)) (data-text? data-field)
                       (some (complement str/blank?) data-lines) (every? data-text? data-lines)
-                      (not-any? some? [bonds vectors label brackets connectivity shape head-bonds bond-pairs data-chunk]))
+                      (not-any? some? [vectors label brackets connectivity shape head-bonds bond-pairs data-chunk]))
            false))))
 
 (defn supported-groups [document groups]
   (let [structural (remove #(= "DAT" (:type %)) groups)
         counts (frequencies (mapcat :atoms structural))
         condensed (into #{} (comp (filter #(= "SUP" (:type %))) (mapcat :atoms)) structural)
+        members (partial member-atoms document)
         independent? (fn [{:keys [type atoms] :as group}]
                        (and (supported-group? document group)
-                            (if (= "DAT" type) (not-any? condensed atoms)
+                            (if (= "DAT" type) (not-any? condensed (members group))
                                 (every? #(= 1 (counts %)) atoms))))
         {valid true invalid false} (group-by (comp boolean independent?) groups)
         unsupported? (or (nil? groups) (seq invalid))
-        scoped? (and unsupported? (seq invalid)
-                     (every? #(and (seq (:atoms %)) (every? (:nodes document) (:atoms %))) invalid))
+        scoped? (and unsupported? (seq invalid) (every? (partial known-members? document) invalid))
         affected (when scoped?
-                   (let [members (into #{} (mapcat :atoms) invalid)
-                         parts (m/coalesce-components (m/components document) (map (comp set :atoms) valid))]
-                     (into #{} cat (filter #(some members %) parts))))]
+                   (let [seeds (into #{} (mapcat members) invalid)
+                         parts (m/coalesce-components (m/components document) (map members valid))]
+                     (into #{} cat (filter #(some seeds %) parts))))]
     {:groups (cond (not unsupported?) valid
-                   scoped? (filterv #(not-any? affected (:atoms %)) valid))
+                   scoped? (filterv #(not-any? affected (members %)) valid))
      :unsupported? (boolean unsupported?) :affected affected}))
 
 (defn- v2000-coordinate [value]
@@ -342,8 +361,10 @@
                     (map-indexed
                      (fn [i {:keys [type atoms bonds label brackets connectivity shape head-bonds bond-pairs vectors
                                     data-field data-position data-lines] :or {type "SUP"}}]
-                       (str (inc i) " " type " 0 ATOMS=" (v3000-list (sort (map atom-ids atoms)))
-                            (when (seq bonds) (str " XBONDS=" (v3000-list (sort (map bond-ids bonds)))))
+                       (str (inc i) " " type " 0"
+                            (when (seq atoms) (str " ATOMS=" (v3000-list (sort (map atom-ids atoms)))))
+                            (when (seq bonds) (str (if (= "DAT" type) " CBONDS=" " XBONDS=")
+                                                    (v3000-list (sort (map bond-ids bonds)))))
                             (when connectivity (str " CONNECT=" (connection-values connectivity)))
                             (when label (str " LABEL=" (v3000-quoted label)))
                             (when data-field (str " FIELDNAME=" (v3000-quoted data-field)))

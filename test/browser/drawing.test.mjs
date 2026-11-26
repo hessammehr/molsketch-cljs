@@ -33228,6 +33228,118 @@ test("edit and copy atom data labels from mixed-version SDF records", async t =>
   assert.deepEqual((await save("smiles")).buffer, identity);
 });
 
+test("edit and copy SDF captions attached to bonds", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const caption = value => canvas.getByText(value, { exact: true });
+  const save = (format, name = "edited-bond-data-labels", selection = false) =>
+    saveChainFixture(page, tools, name, format, selection);
+  const records = async (name, selection = false) =>
+    (await save("sdf", name, selection)).buffer.toString().split(/\$\$\$\$/).filter(row => row.trim());
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+  };
+  const original = caption("ester carbonyl");
+  const revised = caption("ester C=O band");
+  const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const esterBond = /^M  SBL\s+1\s+1\s+5$/m;
+
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/bond-data-labels.sdf"));
+  await countBonds(12);
+  await original.waitFor();
+  await caption("ketone carbonyl").waitFor();
+  await caption("verified separately").waitFor();
+  const initialNote = await svgScreenBox(original);
+  const neighbour = await svgScreenBox(caption("verified separately"));
+  assert.ok(initialNote.x + initialNote.width < neighbour.x, "side-by-side records leave room for their captions");
+  const identity = (await save("smiles")).buffer;
+  await status.getByText(/MOL data labels require MOL, SDF or editable SVG/).waitFor();
+  const before = await records("initial-bond-data-labels");
+  assert.equal(before.length, 2);
+  assert.match(before[0], esterBond);
+  assert.doesNotMatch(before[0], /^M  SAL/m);
+  const ketone = before[1].replace(/-\nM  V30 /g, "");
+  assert.match(ketone, /ATOMS=\(2 1 2\) CBONDS=\(1 1\)/);
+  assert.match(ketone, /ATOMS=\(1 2\) CBONDS=\(1 1\)/);
+
+  await tool("Text");
+  await clickSvgGlyph(page, original);
+  await field.fill("ester C=O band\nverified twice");
+  await field.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await revised.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await original.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption("verified twice").waitFor();
+  await tool("Select");
+  const [x, y] = await svgGlyphPoint(revised);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 20, y + 122, { steps: 5 });
+  await page.mouse.up();
+  const movedCaption = await svgScreenBox(revised);
+  assert.ok(movedCaption.y > neighbour.y + neighbour.height, "the moved caption sits below the neighbouring record");
+  await canvas.press("Escape");
+  const updated = await records("edited-bond-assignments");
+  assert.match(updated[0], esterBond);
+  assert.match(updated[0], /verified twice/);
+  assert.equal(updated[1], before[1]);
+  assert.deepEqual((await save("smiles")).buffer, identity);
+  await screenshot(page, "bond-data-labels.png");
+
+  const svg = await save("svg");
+  await open(svg);
+  await status.getByText("Opened " + svg.name, { exact: false }).waitFor();
+  assert.deepEqual(await records("reopened-bond-assignments"), updated);
+  await tool("Select");
+  const bondPoint = () => canvas.locator("[data-bond]").nth(4).locator("line").first().evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...await bondPoint());
+  const part = await records("selected-bond-assignment", true);
+  assert.equal(part.length, 1);
+  assert.match(part[0], /^M  SBL\s+1\s+1\s+1$/m);
+  assert.match(part[0], /verified twice/);
+  assert.doesNotMatch(part[0], /^M  SAL/m);
+
+  await page.mouse.dblclick(...await bondPoint());
+  await canvas.press("ControlOrMeta+d");
+  await countBonds(17);
+  await revised.nth(1).waitFor();
+  const copies = await records("copied-bond-assignments");
+  assert.equal(copies.length, 3);
+  assert.equal(copies.filter(row => esterBond.test(row) && row.includes("verified twice")).length, 2);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  await canvas.press("Escape");
+
+  await page.mouse.click(...await bondPoint());
+  await canvas.press("Delete");
+  await countBonds(11);
+  await revised.waitFor();
+  const detached = await records("after-deleting-tagged-bond");
+  assert.doesNotMatch(detached[0], /^M  SBL/m);
+  assert.doesNotMatch(detached[0], /verified twice/);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.deepEqual(await records("restored-bond-assignments"), updated);
+
+  const cdx = await save("cdx");
+  await status.getByText(/ChemDraw receives MOL data labels as captions/).waitFor();
+  await open(cdx);
+  await status.getByText("Opened " + cdx.name, { exact: false }).waitFor();
+  await revised.waitFor();
+  await caption("verified twice").waitFor();
+  assert.deepEqual((await save("smiles")).buffer, identity);
+});
+
 test("edit SDF data from a retained counterion and author a new record", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
