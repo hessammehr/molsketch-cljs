@@ -1329,10 +1329,33 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
+async function changedSvgPixels(page, original, portable, size) {
+  return page.evaluate(async ({ original, portable, size: [width, height] }) => {
+    async function pixels(svg) {
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await image.decode();
+      const surface = document.createElement("canvas");
+      surface.width = width;
+      surface.height = height;
+      const ctx = surface.getContext("2d");
+      ctx.drawImage(image, 0, 0, width, height);
+      return ctx.getImageData(0, 0, width, height).data;
+    }
+    const [before, after] = await Promise.all([pixels(original), pixels(portable)]);
+    return before.reduce((count, value, index) => count + Number(value !== after[index]), 0);
+  }, { original, portable, size });
+}
+
 async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
-  minimumColours = 0, textRuns, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320] }) {
+  minimumColours = 0, textRuns, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320], pixelCheck }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
+  const reference = pixelCheck && await readFile(new URL(`../fixtures/transfer/${pixelCheck.reference}`, import.meta.url), "utf8");
+  // WebKit ignores a transform placed directly on a nested SVG viewport.
+  if (reference && browser.browserType().name() === "chromium") {
+    assert.equal(await changedSvgPixels(page, source, reference, pixelCheck.size), 0);
+  }
   await tool("Benzene");
   await click(290, 320);
   await countBonds(6);
@@ -1347,6 +1370,12 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
   const figure = canvas.locator("[data-svg-artwork]");
   await figure.locator(sourceSelector).first().waitFor({ state: "attached" });
+  async function checkAppearance() {
+    if (!pixelCheck) return;
+    const portable = await figure.locator("svg").first().evaluate(svg => new XMLSerializer().serializeToString(svg));
+    assert.equal(await changedSvgPixels(page, reference, portable, pixelCheck.size), 0);
+  }
+  await checkAppearance();
   assert.deepEqual(await lineGeometry(canvas), drawn);
   await click(950, 600);
   const file = tools.getByLabel("File", { exact: true });
@@ -1381,6 +1410,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   await tools.locator("input[type=file]").setInputFiles({ name: "clipped.svg", mimeType: "image/svg+xml", buffer });
   await countBonds(6);
   await figure.locator(sourceSelector).first().waitFor({ state: "attached" });
+  await checkAppearance();
 }
 
 test("export object-relative clipping as vectors beside editable chemistry", t => checkVectorClipExport(t, {
@@ -1876,6 +1906,47 @@ test("export fixed-width strokes under nonuniform SVG transforms", t => checkVec
   fillColours: [0x3f7721, 0x3535b1, 0x805639],
 }));
 
+test("retain the pivots and percentage offsets of a dropped SVG chart", t => checkVectorClipExport(t, {
+  fixture: "svg-transform-origins.svg", filename: "Benzene with a pivoted vector chart",
+  sourceSelector: "path[fill='#407d88']", clipCount: 2, fillColours: [0x887d40, 0x449cd8, 0xb65a83, 0x4e8364],
+  pixelCheck: { reference: "svg-transform-origins-reference.svg", size: [360, 288] },
+}));
+
+test("edit a bond through the space cleared by a pivoted SVG callout", async t => {
+  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([382, 332], [418, 332]);
+  await countBonds(1);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond]");
+  const at = fraction => bond.locator("line").first().evaluate((line, t) => {
+    const { x, y } = line.getPointAtLength(t * line.getTotalLength()).matrixTransform(line.getScreenCTM());
+    return [x, y];
+  }, fraction);
+  const [clientX, clientY] = await at(0.5);
+  const transfer = await page.evaluateHandle(() => {
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40">
+      <rect x="10" y="16" width="4" height="8" fill="#407d88"
+        style="transform-box:fill-box;transform-origin:center;transform:translateX(24px) rotate(90deg)"/>
+      </svg>`;
+    const data = new DataTransfer();
+    data.items.add(new File([source], "pivoted-callout.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  await canvas.locator("[data-svg-artwork] rect[transform]").waitFor({ state: "attached" });
+  await page.mouse.click(...await at(0.69), { button: "right" });
+  await page.getByRole("menu", { name: "Drawing object options", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(...await at(0.36), { button: "right" });
+  await page.getByRole("menu", { name: "Bond options", exact: true })
+    .getByRole("menuitem", { name: "Double", exact: true }).click();
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await bond.locator("line").nth(1).waitFor({ state: "detached" });
+});
+
 test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const name = "stylesheet-chart";
@@ -1896,22 +1967,7 @@ test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", a
   assert.equal(await artwork.locator("style, [class]").count(), 0);
   assert.equal(await artwork.locator("path[stroke='#21773f']").count(), 1);
   const portable = await artwork.evaluate(element => new XMLSerializer().serializeToString(element));
-  const changed = await page.evaluate(async ([source, portable]) => {
-    async function pixels(svg) {
-      const image = new Image();
-      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-      await image.decode();
-      const surface = document.createElement("canvas");
-      surface.width = 496;
-      surface.height = 288;
-      const ctx = surface.getContext("2d");
-      ctx.drawImage(image, 0, 0, surface.width, surface.height);
-      return ctx.getImageData(0, 0, surface.width, surface.height).data;
-    }
-    const [before, after] = await Promise.all([pixels(source), pixels(portable)]);
-    return before.reduce((count, value, index) => count + Number(value !== after[index]), 0);
-  }, [original, portable]);
-  assert.equal(changed, 0);
+  assert.equal(await changedSvgPixels(page, original, portable, [496, 288]), 0);
   await click(970, 580);
 
   const file = tools.getByLabel("File", { exact: true });

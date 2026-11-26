@@ -53,6 +53,73 @@
         resolved)
       (throw (ex-info "SVG lengths with unsupported units" {})))))
 
+(defn css-transform? [source]
+  (and (some? source) (not= "none" source)
+       (not (re-matches #"(?:(?:matrix|translate|scale|rotate|skewX|skewY)\s*\([0-9.eE+\s,-]+\)[\s,]*)+"
+                        (str/trim source)))))
+
+(defn- angle-degrees [source]
+  (when-let [[_ magnitude unit] (re-matches #"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(deg|rad|grad|turn)?" source)]
+    (* (js/Number magnitude) (case unit "rad" (/ 180 js/Math.PI) "grad" 0.9 "turn" 360 1))))
+
+(defn- unitless [source]
+  (when (re-matches #"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?" source)
+    (js/Number source)))
+
+(defn- css-scale [source]
+  (if (str/ends-with? source "%")
+    (some-> (unitless (subs source 0 (dec (count source)))) (/ 100))
+    (unitless source)))
+
+(defn- css-skew [source]
+  (some-> source angle-degrees (* (/ js/Math.PI 180)) js/Math.tan))
+
+(defn- css-transform-function [[_ operation source] [w h]]
+  (let [[x y z :as args] (str/split (str/trim source) #"[\s,]+")
+        n (count args)
+        [op values] (case (str/lower-case operation)
+                      "matrix" (when (= 6 n) ["matrix" (map unitless args)])
+                      "translate" (when (<= 1 n 2) ["translate" [(length-in x w) (length-in y h)]])
+                      "translatex" (when (= 1 n) ["translate" [(length-in x w) 0]])
+                      "translatey" (when (= 1 n) ["translate" [0 (length-in x h)]])
+                      "scale" (when (<= 1 n 2) ["scale" [(css-scale x) (css-scale (or y x))]])
+                      "scalex" (when (= 1 n) ["scale" [(css-scale x) 1]])
+                      "scaley" (when (= 1 n) ["scale" [1 (css-scale x)]])
+                      "rotate" (case n 1 ["rotate" [(angle-degrees x)]]
+                                       3 ["rotate" [(angle-degrees x) (unitless y) (unitless z)]] nil)
+                      "rotatez" (when (= 1 n) ["rotate" [(angle-degrees x)]])
+                      "skewx" (when (= 1 n) ["skewX" [(angle-degrees x)]])
+                      "skewy" (when (= 1 n) ["skewY" [(angle-degrees x)]])
+                      "skew" (when (<= 1 n 2) ["matrix" [1 (css-skew (or y "0")) (css-skew x) 1 0 0]])
+                      nil)]
+    (when (and op (every? js/Number.isFinite values))
+      (str op "(" (str/join " " values) ")"))))
+
+(defn- css-transform [source size]
+  (if (css-transform? source)
+    (let [function #"([a-zA-Z]+)\s*\(([^()]*)\)"
+          values (map #(css-transform-function % size) (re-seq function source))]
+      (when-not (and (str/blank? (str/replace source function "")) (seq values) (every? some? values))
+        (throw (ex-info "unsupported SVG CSS transforms" {})))
+      (transform (str/join " " values)))
+    (transform source)))
+
+(defn- resolve-transform-origin [source [l t w h]]
+  (let [[a b z :as parts] (str/split (or source "0 0") #"\s+")
+        vertical? #{"top" "bottom"}
+        horizontal? #{"left" "right"}
+        [x y] (cond
+                (and (nil? b) (vertical? a)) ["center" a]
+                (nil? b) [a "center"]
+                (or (vertical? a) (and (= "center" a) (horizontal? b))) [b a]
+                :else [a b])
+        offset (fn [token size start end]
+                 (length-in (cond (= start token) "0" (= end token) "100%" (= "center" token) "50%" :else token)
+                            size))]
+    (when (or (> (count parts) 3) (and z (not (zero? (length-in z 1)))))
+      (throw (ex-info "unsupported SVG transform origins" {})))
+    [(+ l (offset x w "left" "right")) (+ t (offset y h "top" "bottom"))]))
+
 (defn viewport-map [[width height] [x y w h] aspect]
   (let [[align fit] (str/split (str/replace (or aspect "xMidYMid meet") #"^defer\s+" "") #"\s+")
         sx (/ width w) sy (/ height h)
@@ -670,12 +737,15 @@
           (viewport-clip local w h items)
           items)))))
 
-(defn- geometry-box [items]
-  (let [points (mapcat (fn [{:keys [kind matrix segments size] :as item}]
-                         (case kind
-                           :path (some-> (path-bounds matrix segments) v/box-corners)
-                           :image (let [[w h] size] (map #(project matrix %) (v/box-corners [0 0 w h])))
-                           :text (map #(project matrix %) (v/box-corners (text-cell-box item)))))
+(defn- geometry-box [items & [stroke-box]]
+  (let [points (mapcat (fn [{:keys [kind matrix segments size stroke-bounds] :as item}]
+                         (concat
+                           (case kind
+                             :path (some-> (path-bounds matrix segments) v/box-corners)
+                             :image (let [[w h] size] (map #(project matrix %) (v/box-corners [0 0 w h])))
+                             :text (map #(project matrix %) (v/box-corners (text-cell-box item))))
+                           (when (and stroke-box stroke-bounds)
+                             (some-> (stroke-box (assoc item :style stroke-bounds)) v/box-corners))))
                        items)]
     (when (seq points) (v/points-box points))))
 
@@ -771,7 +841,7 @@
                    target)]
         (walk context node)))))
 
-(defn- shape-items [{:keys [style matrix measure? clip-shape?] :as context} attrs segments marked?]
+(defn- shape-items [{:keys [style matrix viewport measure? measure-stroke? clip-shape?] :as context} attrs segments marked?]
   (let [context (assoc context :paint-box (delay (path-bounds identity-matrix segments)))
         paint (when-not (or measure? clip-shape?) (path-style context attrs))
         path {:kind :path :matrix matrix :style paint :segments segments}
@@ -780,7 +850,13 @@
                                     (markers/vertices segments)))]
     (cond
       clip-shape? [(assoc path :rule (:clip-rule style))]
-      measure? [path]
+      measure? [(if-let [source (when measure-stroke? (:stroke style))]
+                  (let [width (length-in (:stroke-width style) (stroke-scale viewport))]
+                    (if (and (not= "none" source) (pos? width))
+                      (assoc path :stroke-bounds (stroke-style (update context :style dissoc :stroke-dasharray :stroke-dashoffset)
+                                                            (dissoc attrs :pathLength :vector-effect) true width))
+                      path))
+                  path)]
       (empty? symbols) (when painted? [path])
       (not painted?) symbols
       :else
@@ -812,19 +888,44 @@
             (when-let [segments (seq (geometry tag attrs viewport marked?))]
               (shape-items context attrs segments marked?)))))
 
-(defn- walk [{[w h] :viewport :keys [matrix style warn! measure? clip-shape?] :as context} node]
+(defn- transform-reference [{[w h] :viewport :keys [stroke-box] :as context} box-type render]
+  (case box-type
+    ("fill-box" "content-box" "stroke-box" "border-box")
+    (let [stroke? (#{"stroke-box" "border-box"} box-type)
+          options (assoc context :measure? true :measure-stroke? stroke? :matrix identity-matrix
+                                 :capture-transform! nil :clip-shape? false)
+          [l t r b] (or (geometry-box (render options) (when stroke? stroke-box)) [0 0 0 0])]
+      [l t (- r l) (- b t)])
+    ;; CSS percentages in SVG use the viewport dimensions, even with a nonzero viewBox minimum.
+    [0 0 w h]))
+
+(defn- element-transform [context attrs render]
+  (let [{:keys [transform-origin transform-box]} (:style attrs)
+        source (or (get-in attrs [:style :transform]) (:transform attrs))]
+    (if (or (nil? source) (= "none" source) (not (or transform-origin transform-box (css-transform? source))))
+      (transform source)
+      (let [[_ _ w h :as box] (transform-reference context transform-box render)
+            [x y] (resolve-transform-origin transform-origin box)]
+        (-> (translation x y)
+            (multiply (css-transform source [w h]))
+            (multiply (translation (- x) (- y))))))))
+
+(defn- walk [{[w h] :viewport :keys [matrix style warn! measure? clip-shape? capture-transform!] :as context} node]
   (when (vector? node)
     (let [[tag attrs children] (node-parts node)
           opacity (alpha (:opacity attrs))]
       (try
         (when (and (not= "none" (:display attrs)) (or measure? clip-shape? (pos? opacity)))
-          (let [local (multiply matrix (transform (:transform attrs)))
+          (let [element-attrs (if (= :text tag) (dissoc attrs :opacity) attrs)
+                render #(element-items % tag element-attrs children)
+                context (assoc context :style (inherit style attrs))
+                step (element-transform context attrs render)
+                _ (when capture-transform! (capture-transform! node step))
+                local (multiply matrix step)
                 local (if (= :use tag)
                         (multiply local (translation (length-in (:x attrs) w) (length-in (:y attrs) h)))
                         local)
-                context (assoc context :matrix local :style (inherit style attrs))
-                element-attrs (if (= :text tag) (dissoc attrs :opacity) attrs)
-                render #(element-items % tag element-attrs children)
+                context (assoc context :matrix local)
                 items (if (= :svg tag) (render context)
                         (with-paint-boundaries context attrs render))]
             (if (or measure? clip-shape? (= :image tag)) items
@@ -843,8 +944,9 @@
 (defn reference-index [node]
   (into {} (references {} node)))
 
-(defn scene [node warn! measure-text]
-  (walk {:matrix identity-matrix :viewport [300 150] :ids (reference-index node) :visiting #{} :clip-stack #{}
-         :pattern-stack #{} :mask-stack #{}
-         :warn! warn! :measure-text measure-text
-         :style default-style} node))
+(defn scene [node warn! measure-text & [options]]
+  (walk (merge {:matrix identity-matrix :viewport [300 150] :ids (reference-index node) :visiting #{} :clip-stack #{}
+                :pattern-stack #{} :mask-stack #{}
+                :warn! warn! :measure-text measure-text :style default-style}
+               options)
+        node))

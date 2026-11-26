@@ -325,6 +325,18 @@
     (is (empty? warnings))
     (is (= (vec (:bytes (output expected))) (vec bytes)))))
 
+(deftest svg-css-pivots-and-offsets-match-explicit-svg-matrices
+  (let [source (fs/readFileSync "test/fixtures/transfer/svg-transform-origins.svg" "utf8")
+        reference (fs/readFileSync "test/fixtures/transfer/svg-transform-origins-reference.svg" "utf8")
+        actual (emf/export (svg/read source))
+        expected (emf/export (svg/read reference))
+        [artwork omitted?] (svg-artwork/from-source source)
+        [comparison] (svg-artwork/from-source reference)]
+    (is (not omitted?))
+    (is (empty? (:warnings actual)))
+    (is (= (vec (:bytes expected)) (vec (:bytes actual))))
+    (is (= (svg-artwork/painted-outline comparison) (svg-artwork/painted-outline artwork)))))
+
 (deftest reuse-and-nested-clips-resolve-to-one-vector-silhouette
   (let [source (fs/readFileSync "test/fixtures/transfer/reused-clip.svg" "utf8")
         flattened (str/replace source #"<defs[\s\S]*?</defs>"

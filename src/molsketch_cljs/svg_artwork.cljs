@@ -29,7 +29,7 @@
           "clip-path" "mask" "mask-type" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
           "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-variant" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
-          "overflow" "transform" "white-space"}
+          "overflow" "transform" "transform-origin" "transform-box" "white-space"}
         (remove #{"viewBox" "pathLength" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
 
 (def ^:private reference-attributes #{"fill" "stroke" "clip-path" "mask" "marker-start" "marker-mid" "marker-end"})
@@ -178,7 +178,8 @@
 
 (defn- svg-node [{:keys [name attrs children] :as node} ids prefix]
   (if (string? node) node
-    (let [css (select-keys attrs ["font-kerning" "mask-type"])
+    (let [css (select-keys attrs (cond-> ["font-kerning" "mask-type" "transform-origin" "transform-box"]
+                                   (svg-geometry/css-transform? (attrs "transform")) (conj "transform")))
           attributes (into {}
                            (keep (fn [[key value]]
                                    (cond
@@ -204,20 +205,53 @@
                        attributes)]
       (into [(keyword name) attributes] (map #(svg-node % ids prefix)) children))))
 
+(def ^:private css-transform-properties [:transform :transform-origin :transform-box])
+
+(defn- portable-transforms [svg size]
+  (let [transforms (js/WeakMap.)
+        capture! (fn [[_ {:keys [style]} :as node] matrix]
+                   (when (and style (some style css-transform-properties) (not= "none" (:transform style)))
+                     ;; A reused definition can resolve to different matrices in different viewports.
+                     (let [prior (.get transforms node)]
+                       (.set transforms node (if (or (nil? prior) (= prior matrix)) matrix :multiple)))))]
+    (svg-geometry/scene svg (constantly nil) svg-geometry/measure-text
+                        {:viewport size :stroke-box clipping/stroke-box :capture-transform! capture!})
+    (letfn [(rewrite [[tag attrs & children :as node]]
+              (let [matrix (.get transforms node)
+                    attrs (if (vector? matrix)
+                            (let [css (apply dissoc (:style attrs) css-transform-properties)
+                                  coefficients (map #(if (< (js/Math.abs %) 1e-12) 0 %) matrix)]
+                              (cond-> (assoc attrs :transform (str "matrix(" (str/join " " coefficients) ")"))
+                                (seq css) (assoc :style css)
+                                (empty? css) (dissoc :style)))
+                            attrs)
+                    element (into [tag attrs] (map #(if (vector? %) (rewrite %) %)) children)]
+                ;; In SVG 1.1 the viewport needs an outer group to carry its transform.
+                (if (and (vector? matrix) (= :svg tag) (nil? (:id attrs)))
+                  [:g {:transform (:transform attrs)} (update element 1 dissoc :transform)]
+                  element)))]
+      (rewrite svg))))
+
 (defn render [object prefix]
   (let [{:keys [tree size]} (parse-artwork (:artwork object))
         [w h] size
+        all-nodes (tree-seq map? :children tree)
         ids (into {} (map-indexed (fn [index id] [id index]))
-                  (distinct (keep #(get-in % [:attrs "id"]) (tree-seq map? :children tree))))]
+                  (distinct (keep #(get-in % [:attrs "id"]) all-nodes)))
+        svg (update (svg-node tree ids prefix) 1 #(assoc % :x 0 :y 0 :width w :height h))
+        css-transforms? (some (fn [{:keys [attrs]}]
+                               (or (attrs "transform-origin") (attrs "transform-box")
+                                   (svg-geometry/css-transform? (attrs "transform"))))
+                             (filter map? all-nodes))]
     [:g {:transform (artwork/transform object size)}
-     (-> (svg-node tree ids prefix)
-         (update 1 #(assoc % :x 0 :y 0 :width w :height h)))]))
+     (if css-transforms? (portable-transforms svg size) svg)]))
 
 (defn- painted-polygons [object]
   (try
     (let [unsupported? (volatile! false)
           warn! (fn [message] (when-not (= "partial SVG opacity" message) (vreset! unsupported? true)))
-          items (svg-geometry/scene (render object "ink-") warn! svg-geometry/measure-text)]
+          items (svg-geometry/scene (render object "ink-") warn! svg-geometry/measure-text
+                                    {:stroke-box clipping/stroke-box})]
       (when-not @unsupported? (clipping/painted-polygons items)))
     (catch :default _ nil)))
 

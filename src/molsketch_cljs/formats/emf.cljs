@@ -236,7 +236,8 @@
                     [(record :restore-dc [-1])]))))
 
 (defn- svg-records [{:keys [warn!] :as frame} node]
-  (let [items (clipping/prepare (embedded-svg/scene node warn! embedded-svg/measure-text) warn! embedded-svg/measure-text
+  (let [items (clipping/prepare (embedded-svg/scene node warn! embedded-svg/measure-text {:stroke-box clipping/stroke-box})
+                                warn! embedded-svg/measure-text
                                 (select-keys frame [:outline-fonts :need-outlines!]))
         local-frame (assoc frame :page-project (:project frame) :project #(mapv units %) :transformed? true)]
     (when (seq items)

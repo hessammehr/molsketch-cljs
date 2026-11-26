@@ -1,0 +1,13 @@
+<svg height="120pt" viewBox="-6 -6 147 120" width="147pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="144" viewBox="10 20 90 72" width="180" x="0" y="0">
+
+  <g transform="matrix(0 1 -1 0 94 -6)">
+    <path d="M26 32H74V40H34V56H26Z" fill="#407d88"></path>
+  </g>
+  <rect fill="#d89c44" height="5" transform="matrix(1 0 0 1 12 -5)" width="12" x="31" y="62"></rect>
+  <rect fill="#835ab6" height="3" transform="matrix(0 1 -1 0 90 -90)" width="17" x="112" y="32"></rect>
+  <rect fill="none" height="5" stroke="#346288" stroke-width="4" transform="matrix(0 1 -1 0 147 -27)" width="10" x="75" y="53"></rect>
+  <g transform="matrix(0 1 -1 0 81 -9)"><svg height="12" viewBox="0 0 8 6" width="16" x="56" y="22">
+    <rect fill="#64834e" height="4" width="6" x="1" y="1"></rect>
+  </svg></g>
+  <path d="M18 80H90M18 23V80" fill="none" stroke="#789193" stroke-width="1"></path>
+</svg></g></g></svg>

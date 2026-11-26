@@ -399,6 +399,10 @@
     (into-array (map #(integer-path (map to-page (array-seq %)))
                      (array-seq polygons)))))
 
+(defn stroke-box [item]
+  (let [points (mapcat #(map point (array-seq %)) (array-seq (stroke-region item)))]
+    (when (seq points) (v/points-box points))))
+
 (declare mask-region mask-layers)
 
 (defn- soft-mask [description]
