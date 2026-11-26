@@ -82,12 +82,13 @@
         ratio (/ zoom next-zoom)]
     {:zoom next-zoom :x (+ px (* (- x px) ratio)) :y (+ py (* (- y py) ratio))}))
 
-(defn track-pointer [{:keys [view pointer-offset ring-preview-paused?] :as state} point modifiers]
+(defn track-pointer [{:keys [view pointer-offset ring-preview-paused? bond-preview-paused] :as state} point modifiers]
   (let [{:keys [x y zoom]} view
-        offset (v/scale (v/displacement [x y] point) zoom)]
+        offset (v/scale (v/displacement [x y] point) zoom)
+        moved? (or (nil? pointer-offset) (> (v/distance-squared pointer-offset offset) 1e-6))]
     (cond-> (assoc state :pointer-offset offset :pointer-modifiers modifiers)
-      (and ring-preview-paused? (or (nil? pointer-offset) (> (v/distance-squared pointer-offset offset) 1e-6)))
-      (dissoc :ring-preview-paused?))))
+      (and ring-preview-paused? moved?) (dissoc :ring-preview-paused?)
+      (and (= ::history bond-preview-paused) moved?) (dissoc :bond-preview-paused))))
 
 (defn pointer-position [{:keys [view size pointer-offset]}]
   (when (and pointer-offset (selection/inside-box? (into [0 0] size) pointer-offset))
@@ -3473,7 +3474,7 @@
     {:document document :bond bond :free? true}))
 
 (defn- bond-brush-hover [state base]
-  (when (= :bond (:tool state))
+  (when (and (= :bond (:tool state)) (not= ::history (:bond-preview-paused state)))
     (when-let [point (pointer-position state)]
       (let [[kind id :as target] (:hover state)
             alt? (get-in state [:pointer-modifiers :alt])
@@ -4344,9 +4345,12 @@
             (assoc state :cursor point :symbol-hover symbol
                    :ring-interior-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
-          :bond (let [hover (target state point)]
-                  (cond-> (assoc state :cursor point :hover hover :message nil)
-                    (not= hover (:bond-preview-paused state)) (dissoc :bond-preview-paused)))
+          :bond (let [hover (target state point)
+                      paused (:bond-preview-paused state)
+                      history? (= ::history paused)]
+                  (cond-> (assoc state :cursor point :hover hover)
+                    (not history?) (assoc :message nil)
+                    (and (not history?) (not= hover paused)) (dissoc :bond-preview-paused)))
           :text (assoc state :cursor point :hover (target state point true) :message nil)
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
@@ -5004,6 +5008,8 @@
     (cond-> next
       cancel-formula? (update :pending-imports #(filterv (complement :formula-draft) %))
       moved? (resume-history state (cond-> message cancel-formula? (str " · Pending formula cancelled")))
+      ;; Releasing the shortcut's modifiers can retarget a stationary brush.
+      (and moved? (= :bond (:tool state))) (assoc :bond-preview-paused ::history)
       (= :arrow (:tool state)) repoint
       (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true))))
 

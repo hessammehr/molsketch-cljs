@@ -8227,6 +8227,7 @@ test("draw and reverse a coordinate bond and preserve the donor through chemistr
   await drag(donor, acceptor);
   await countBonds(2);
   await amine.waitFor();
+  await page.getByRole("status").getByText("Drag from the donor atom to the acceptor", { exact: true }).waitFor();
   const head = canvas.locator("[data-bond] polygon");
   const vertices = () => head.evaluate(p => p.getAttribute("points").split(" ").map(v => v.split(",").map(Number)));
   const waitForDirection = right => page.waitForFunction(expected => {
@@ -34013,7 +34014,7 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   await deselect();
   assert.equal(await smiles(), nitrile);
 
-  await label("CN").click({button: "right"});
+  await clickSvgGlyph(page, label("CN"), { button: "right" });
   await menu.getByRole("menuitem", {name: "Rename abbreviation…", exact: true}).click();
   const nickname = page.getByRole("textbox", {name: "Abbreviation name", exact: true});
   await nickname.fill("Tail");
@@ -34023,7 +34024,7 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   assert.equal(await smiles(), nitrile);
 
   async function beginReplacement(text) {
-    await label(text).click({button: "right"});
+    await clickSvgGlyph(page, label(text), { button: "right" });
     await menu.getByRole("menuitem", {name: "Replace group…", exact: true}).click();
     await replacement.waitFor();
   }
@@ -34044,7 +34045,7 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   await canvas.press("Control+Shift+z");
   await label("N3").waitFor();
   await tool("Bond");
-  await label("N3").click();
+  await clickSvgGlyph(page, label("N3"));
   await status.getByText("Expand the abbreviation to add another attachment bond", {exact: true}).waitFor();
   await countBonds(9);
   await deselect();
@@ -35282,12 +35283,26 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const wedgePath = `path[data-stereo-junction~="${methyl.id}"]`;
   const original = await canvas.locator(wedgePath).getAttribute("d");
   const hint = page.getByText("Click to reverse the wedge direction");
+  const ghost = canvas.locator("[data-bond-hover-preview]");
+  const status = page.getByRole("status");
   await page.mouse.move(...methyl.hotspot);
   await hint.waitFor();
+  await ghost.first().waitFor();
   await page.mouse.click(...methyl.hotspot);
   await canvas.locator(`${wedgePath}:not([d="${original}"])`).waitFor();
-  await canvas.press("Control+z");
-  await canvas.locator(`${wedgePath}[d="${original}"]`).waitFor();
+  await ghost.first().waitFor({ state: "detached" });
+  const reversed = await canvas.locator(wedgePath).getAttribute("d");
+  for (const [shortcut, message, path] of [["ControlOrMeta+z", "Undone", original],
+    ["ControlOrMeta+Shift+z", "Redone", reversed], ["ControlOrMeta+z", "Undone", original]]) {
+    await canvas.press(shortcut);
+    await status.getByText(message, { exact: true }).waitFor();
+    await ghost.first().waitFor({ state: "detached" });
+    await canvas.locator(`${wedgePath}[d="${path}"]`).waitFor();
+  }
+  await page.mouse.move(...await point([800, 450]));
+  await page.mouse.move(...methyl.hotspot);
+  await hint.waitFor();
+  await ghost.first().waitFor();
 
   await tool("Select");
   for (const id of [1, 9, 11, 19, 24, 27, 31]) await key(atom(id), "o");
@@ -43505,10 +43520,13 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   });
   const moveHandle = async (index, rise) => {
     const [x, y] = await handlePosition(controls.nth(index));
+    const reshaping = canvas.and(page.locator(".reshaping-arrow"));
     await page.mouse.move(x, y);
     await page.mouse.down();
+    await reshaping.waitFor();
     await page.mouse.move(x, y + rise, { steps: 5 });
     await page.mouse.up();
+    await reshaping.waitFor({ state: "detached" });
   };
   await moveHandle(0, -128);
   const oneBent = await lengths();
@@ -48499,6 +48517,15 @@ test("preview the first bond and build a two-step cyclohexanone oxime route", as
   await countBonds(1);
   assert.deepEqual(await lineGeometry(canvas), [proposed]);
   await preview.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await preview.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(1);
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), [proposed]);
 
   const oxygen = await lineEnd(canvas, 0, 2);
   const origin = await lineEnd(canvas, 0, 1);

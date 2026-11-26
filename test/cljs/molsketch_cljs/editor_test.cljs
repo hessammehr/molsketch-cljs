@@ -662,11 +662,19 @@
           click #(-> % (e/pointer-down [7 0] {}) (e/pointer-up [7 0] {}))
           state (assoc (e/create base) :tool :bond :bond-properties properties)
           applied (click state)
-          flipped (click applied)]
+          flipped (click applied)
+          undone (-> flipped e/undo (e/refresh-modifiers {}))
+          redone (-> undone e/redo (e/refresh-modifiers {}))
+          repointed (e/pointer-move undone [8 0] {})]
       (is (= display (get-in (e/document applied) [:bonds 3 :display])))
       (is (= opposite (get-in (e/document flipped) [:bonds 3 :display])))
       (is (= (:nodes base) (:nodes (e/document flipped))))
-      (is (= (e/document applied) (e/document (click flipped)) (e/document (e/undo flipped))))
+      (is (= (e/document applied) (e/document (click flipped)) (e/document undone)))
+      (is (= (e/document flipped) (e/document redone)))
+      (is (nil? (e/bond-hover-preview undone)))
+      (is (nil? (e/bond-hover-preview redone)))
+      (is (= (e/document flipped) (:document (e/bond-hover-preview repointed))))
+      (is (= (e/document flipped) (e/document (click undone))))
       (let [shortcut (e/bond-shortcut (assoc flipped :hover [:bonds 3]) properties)]
         (is (= (e/document applied) (e/document shortcut)))))))
 
