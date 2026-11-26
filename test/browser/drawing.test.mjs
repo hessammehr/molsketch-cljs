@@ -25696,8 +25696,10 @@ test("browse template search results by arrow key and attach a heterocycle", asy
 
   const status = page.getByRole("status");
   const site = await canvas.locator("[data-bond] line:first-child").evaluateAll(lines =>
-    lines.flatMap(line => [1, 2].map(end => new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
-      .matrixTransform(line.getScreenCTM()))).sort((a, b) => b.x - a.x).map(({ x, y }) => [x, y])[0]);
+    lines.filter(line => !line.closest("[data-template-free-preview]"))
+      .flatMap(line => [1, 2].map(end => new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM())))
+      .sort((a, b) => b.x - a.x).map(({ x, y }) => [x, y])[0]);
   await page.mouse.move(...site);
   await status.getByText(/Click or press Enter to attach/).waitFor();
   await page.keyboard.press("Enter");
@@ -25721,6 +25723,72 @@ test("browse template search results by arrow key and attach a heterocycle", asy
     await countBonds(13);
     assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
   }
+});
+
+test("save and reuse selected artwork from the visible template controls in a short pane", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 320, height: 360 } });
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const search = library.getByRole("searchbox", { name: "Search templates" });
+  const name = library.getByRole("textbox", { name: "Template name" });
+  const results = library.locator(".template-library-results");
+  const saved = library.getByRole("button", { name: "Benzene control", exact: true });
+  const reachable = locator => locator.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+
+  const open = tools.getByRole("button", { name: "Templates…", exact: true });
+  if (!await open.isVisible()) await tools.getByLabel("Tools", { exact: true }).click();
+  await open.click();
+  await search.waitFor();
+  assert.equal(await name.count(), 0);
+  await search.press("Escape");
+  await tool("Benzene");
+  await click(80, 102);
+  await countBonds(6);
+  await tool("Select");
+  await click(80, 102);
+  const original = await lineGeometry(canvas);
+
+  await canvas.press("Shift+t");
+  await name.waitFor();
+  assert.ok(await reachable(name));
+  const field = await name.boundingBox();
+  assert.ok(await results.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop > 0;
+  }));
+  assert.deepEqual(await name.boundingBox(), field);
+  assert.ok(await reachable(name));
+  await screenshot(page, "template-save-controls.png");
+  await name.focus();
+  await page.keyboard.type("Benzene control");
+  assert.equal(await name.inputValue(), "Benzene control");
+  await library.getByRole("button", { name: "Save selection", exact: true }).click();
+  await library.getByRole("status").getByText("Saved Benzene control", { exact: true }).waitFor();
+  assert.equal(await search.inputValue(), "Benzene control");
+  assert.ok(await reachable(saved), "the saved template should be ready to pick immediately");
+  await saved.click();
+  await library.waitFor({ state: "detached" });
+  await click(237, 180);
+  await countBonds(12);
+  const placed = await lineGeometry(canvas);
+  assert.deepEqual(placed.slice(0, original.length), original);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), placed);
+
+  await page.reload();
+  await countBonds(12);
+  await canvas.press("Shift+t");
+  await saved.waitFor();
+  assert.equal(await library.locator(".template-shape").first().getByText("Benzene control", { exact: true }).count(), 1);
+  assert.ok(await reachable(saved), "saved templates should be reachable before browsing the catalogue");
+  await search.press("Escape");
+  const identity = (await saveChainFixture(page, tools, "saved-template-reuse", "smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccccc1.c1ccccc1");
 });
 
 test("find heterocycle templates and join quinoline through a written amine", async t => {
@@ -25763,21 +25831,27 @@ test("find heterocycle templates and join quinoline through a written amine", as
   const primary = canvas.locator("text").filter({ hasText: /^(NH2|H2N)$/ });
   await primary.waitFor();
   const original = await lineGeometry(canvas);
-  const labelCentre = async () => {
-    const { x, y, width, height } = await primary.boundingBox();
-    return [x + width / 2, y + height / 2];
-  };
+  const target = await primary.evaluate(label => {
+    const { x, y, width, height } = label.getExtentOfChar(label.textContent.indexOf("N"));
+    const screen = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(label.getScreenCTM());
+    return [screen.x, screen.y];
+  });
 
   await canvas.press("Shift+t");
+  await search.fill("quin");
+  await library.getByRole("button", { name: "Isoquinoline", exact: true }).waitFor();
+  await search.press("Enter");
+  assert.equal(await library.isVisible(), true, "a partial query with two results should keep the picker open");
   await search.fill("quinoline");
   await library.getByRole("button", { name: "Quinoline", exact: true }).waitFor();
   await library.getByRole("button", { name: "Indole", exact: true }).waitFor({ state: "detached" });
   assert.equal(await library.locator(".template-card").count(), 2);
-  await library.getByRole("button", { name: "Quinoline", exact: true }).press("Enter");
+  await search.press("Enter");
+  await library.waitFor({ state: "detached" });
   await choose.click();
   await picker.getByRole("button", { name: "C atom 9", exact: true }).press("Enter");
   await picker.waitFor({ state: "detached" });
-  await page.mouse.move(...await labelCentre());
+  await page.mouse.move(...target);
   await page.getByText("Click or press Enter to attach · Replaces 1 hydrogen", { exact: true }).waitFor();
   await countBonds(23);
   await primary.waitFor({ state: "detached" });
@@ -25792,7 +25866,6 @@ test("find heterocycle templates and join quinoline through a written amine", as
   await choose.click();
   await picker.getByRole("button", { name: "C atom 9", exact: true }).click();
   await picker.waitFor({ state: "detached" });
-  const target = await labelCentre();
   await page.mouse.move(...target);
   await page.getByText("Click or press Enter to attach · Replaces 1 hydrogen", { exact: true }).waitFor();
   await countBonds(23);
@@ -27013,10 +27086,15 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   const file = tools.getByLabel("File", { exact: true });
   const share = page.getByRole("button", { name: "Share atom", exact: true });
   const identity = "[H][C@@]12CC[C@]3(O)C[C@@H](O[C@@H]4O[C@@H](C)[C@H](O)[C@@H](O)[C@H]4O)C[C@@H](O)[C@]3(CO)[C@@]1([H])[C@H](O)C[C@]1(C)[C@@H](C3=CC(=O)OC3)CC[C@]21O";
-  const pick = async (query, label) => {
+  const pick = async (query, label, withEnter = false) => {
     await canvas.press("Shift+t");
-    await library.getByRole("searchbox").fill(query);
-    await library.getByRole("button", { name: label, exact: true }).click();
+    const search = library.getByRole("searchbox");
+    await search.fill(query);
+    const result = library.getByRole("button", { name: label, exact: true });
+    if (withEnter) {
+      await result.waitFor();
+      await search.press("Enter");
+    } else await result.click();
     await library.waitFor({ state: "detached" });
   };
   const hydroxyl = () => canvas.locator("text").evaluateAll(labels => {
@@ -27028,7 +27106,8 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
     return oxygen.reduce((left, point) => point[0] < left[0] ? point : left);
   });
 
-  const chooseSugar = () => pick("rhamnose", "α-L-Rhamnopyranose");
+  const chooseSugar = withEnter => pick(withEnter ? "alpha-L-rhamnopyranose" : "α–L–rhamnopyranose",
+    "α-L-Rhamnopyranose", withEnter);
   const checkIdentity = async () => {
     if (canReadClipboard) {
       await file.click();
@@ -27061,7 +27140,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
   await countBonds(37);
   assert.deepEqual(await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(b => b.outerHTML)), host);
 
-  await chooseSugar();
+  await chooseSugar(true);
   await page.mouse.click(...at);
   await status.getByText("Joined α-L-Rhamnopyranose", { exact: true }).waitFor();
   await countBonds(48);

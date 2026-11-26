@@ -410,11 +410,12 @@
 :where(.molsketch-editor) .join-site > :is(line, circle) { fill: transparent; stroke: transparent; }
 :where(.molsketch-editor) .join-site > circle { stroke: #367d80; stroke-opacity: 0.28; }
 :where(.molsketch-editor) .join-site:is(:hover, :focus-visible, [aria-pressed=true]) > :is(line, circle) { stroke: #367d80; stroke-opacity: 0.65; }
-:where(.molsketch-editor) .template-section-label { margin: 16px 0 7px; font-size: 12px; color: #536876; }
+:where(.molsketch-editor) .template-section-label { margin: 0 0 7px; font-size: 12px; color: #536876; }
+:where(.molsketch-editor) .template-grid + .template-grid { margin-top: 9px; }
 :where(.molsketch-editor) .template-remove { margin-top: 4px; padding: 3px 6px; background: transparent; border-color: transparent; color: #536876; }
-:where(.molsketch-editor) .template-save { display: flex; gap: 8px; margin-top: 16px; }
+:where(.molsketch-editor) .template-save { display: flex; flex: none; gap: 8px; margin-top: 8px; }
 :where(.molsketch-editor) .template-save input { font: inherit; font-size: 12px; min-width: 0; flex: 1; padding: 7px 9px; border: 1px solid #d5ded9; border-radius: 5px; }
-:where(.molsketch-editor) .template-message { margin-top: 8px; font-size: 12px; color: #536876; }
+:where(.molsketch-editor) .template-message { flex: none; margin-top: 8px; font-size: 12px; color: #536876; overflow-wrap: anywhere; }
 @container (max-width: 490px) { :where(.molsketch-editor) .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 :where(.molsketch-editor) .reaction-panel { padding: 5px 9px 6px; border-bottom: 1px solid #dce2de; }

@@ -18,13 +18,17 @@
                                      (catch :default _ nil)))) stored))
     (catch :default _ (sorted-map))))
 
-(defn persist! [{:keys [app-state library template-storage-key]} drawings message]
+(defn persist! [{:keys [app-state library template-storage-key]} drawings message & [query]]
   (try
     (when template-storage-key
       (.setItem js/localStorage template-storage-key (pr-str (update-vals drawings native/write))))
     (reset! library drawings)
-    (swap! app-state assoc :template-name "" :template-message message)
-    (catch :default _ (swap! app-state assoc :template-message "Could not save the template library in this browser."))))
+    (swap! app-state #(cond-> (assoc % :template-message message)
+                         query (assoc :template-query query :template-name "")))
+    true
+    (catch :default _
+      (swap! app-state assoc :template-message "Could not save the template library in this browser.")
+      false)))
 
 (defn open! [state]
   (swap! state #(-> % editor/cancel (assoc :template-panel true :template-query "" :template-name "" :template-message nil))))
@@ -37,14 +41,20 @@
   (swap! app-state #(-> % (dissoc :template-panel) (editor/arm-template template)))
   (some-> @svg-element .focus))
 
-(defn save-selection! [{:keys [app-state library] :as session}]
-  (let [{:keys [selection template-name] :as snapshot} @app-state
-        name (str/trim template-name)]
+(defn save-selection! [{:keys [app-state library] :as session} ^js event]
+  (.preventDefault event)
+  (let [form (.-currentTarget event)
+        field (.namedItem (.-elements form) "template-name")
+        name (str/trim (.-value field))
+        {:keys [selection] :as snapshot} @app-state]
     (cond
       (or (str/blank? name) (empty? selection)) nil
       (contains? @library name) (swap! app-state assoc :template-message "A saved template already has that name.")
       :else (let [fragment (m/copy-document (editor/document snapshot) selection)]
-              (persist! session (assoc @library name fragment) (str "Saved " name))))))
+              (when (persist! session (assoc @library name fragment) (str "Saved " name) name)
+                (.reset form)
+                (let [search (.querySelector (.closest form ".template-library-dialog") ".template-search")]
+                  (set! (.-value search) name)))))))
 
 (defn thumbnail [fragment & [attrs targets]]
   (let [{:keys [left top width height]} (drawing/export-frame fragment)]
@@ -109,17 +119,37 @@
                                :on-click #(persist! session (dissoc @library name) (str "Removed " name))}
       "Remove"])])
 
-(defn- matches [query library]
-  (let [query (str/lower-case (str/trim query))
-        terms (str/split query #"\s+")
-        matches? (fn [title] (every? #(str/includes? (str/lower-case title) %) terms))
-        built-ins (filter #(matches? (str (:name %) " " (name (:id %)))) templates/catalog)
-        saved (filter (comp matches? key) library)
-        rank (fn [label templates]
-               (sort-by #(let [title (str/lower-case (label %))]
-                           (cond (= title query) 0 (str/starts-with? title query) 1 :else 2))
-                        templates))]
-    (if (str/blank? query) [built-ins saved] [(rank :name built-ins) (rank key saved)])))
+(defn- search-key [text]
+  (-> (.normalize text "NFKC")
+      str/lower-case
+      (str/replace "α" "alpha")
+      (str/replace "β" "beta")
+      (str/replace #"[\s‐‑‒–—―−-]+" " ")
+      str/trim))
+
+(defn- match-rank [query terms titles]
+  (let [keys (mapv search-key titles)]
+    (cond
+      (some #{query} keys) 0
+      (some #(str/starts-with? % query) keys) 1
+      (let [haystack (str/join " " keys)]
+        (every? #(str/includes? haystack %) terms)) 2)))
+
+(defn- matches [source library]
+  (let [query (search-key source)
+        terms (str/split query #" ")
+        candidates (concat (map (fn [[name fragment]] {:name name :fragment fragment}) library)
+                           (map (fn [{:keys [name] :as definition}] {:name name :definition definition})
+                                templates/catalog))]
+    (->> candidates
+         (keep (fn [{:keys [definition] title :name :as candidate}]
+                 (let [titles (cond-> [title] definition (conj (name (:id definition))))]
+                   (when-some [rank (match-rank query terms titles)]
+                     (assoc candidate :rank rank)))))
+         (sort-by :rank))))
+
+(defn- template-result [{:keys [definition name fragment]} style]
+  (if definition (templates/catalog-entry definition style) {:name name :fragment fragment}))
 
 (defn- focus-result! [button]
   (.focus button #js {:preventScroll true})
@@ -136,14 +166,11 @@
                       (when-let [button (.querySelector (.closest input ".template-dialog") ".template-shape")]
                         (.preventDefault event)
                         (focus-result! button)))
-        "Enter" (let [[built-ins saved] (matches value @library)]
-                  (when (= 1 (+ (count built-ins) (count saved)))
+        "Enter" (let [[best next] (matches value @library)]
+                  (when (and best (or (nil? next) (and (zero? (:rank best)) (pos? (:rank next)))))
                     (.preventDefault event)
                     (.stopPropagation event)
-                    (select-template! session
-                      (if-let [definition (first built-ins)]
-                        (templates/catalog-entry definition (:style (editor/document @app-state)))
-                        (let [[name fragment] (first saved)] {:name name :fragment fragment})))))
+                    (select-template! session (template-result best (:style (editor/document @app-state))))))
         nil))))
 
 (defn- template-row-neighbour [dialog buttons target step]
@@ -180,7 +207,8 @@
 (defn panel [{:keys [app-state library] :as session}]
   (let [{:keys [selection template-name template-message template-query] :as snapshot} @app-state
         style (:style (editor/document snapshot))
-        [built-ins saved] (matches template-query @library)]
+        {:keys [built-ins saved]} (group-by #(if (:definition %) :built-ins :saved)
+                                            (matches template-query @library))]
     [:div.dialog-shade
      [:section.template-dialog.template-library-dialog
       {:role "dialog" :aria-modal true :aria-label "Drawing templates"
@@ -192,27 +220,27 @@
                           (navigate-templates! event))))}
       [:div.template-library-tools
        [:input.template-search {:type "search" :aria-label "Search templates" :placeholder "Search templates"
-                                :title "Down arrow moves to matching templates" :auto-focus true
+                                :title "Enter chooses an exact or only match · Down arrow browses" :auto-focus true
                                 :on-change #(swap! app-state assoc :template-query (.-value (.-target %)))
                                 :on-key-down #(search-keys! session %)}]
        [:button {:type "button" :aria-label "Close templates" :title "Close templates · Esc"
                  :on-click #(close! session)} (icons/icon :cancel)]]
       [:div.template-library-results
-       (when (seq built-ins)
-         [:div.template-grid
-          (for [{:keys [id] :as definition} built-ins]
-            ^{:key id} [card session (templates/catalog-entry definition style) false])])
        (when (seq saved)
          [:<> [:div.template-section-label "Saved"]
           [:div.template-grid
-           (for [[name fragment] saved]
-             ^{:key name} [card session {:name name :fragment fragment} true])]])
+           (for [{:keys [name] :as result} saved]
+             ^{:key name} [card session (template-result result style) true])]])
+       (when (seq built-ins)
+         [:div.template-grid
+          (for [{:keys [definition] :as result} built-ins]
+            ^{:key (:id definition)} [card session (template-result result style) false])])
        (when-not (or (seq built-ins) (seq saved))
-         [:p {:role "status"} "No matching templates"])
-       [:form.template-save {:on-submit #(do (.preventDefault %) (save-selection! session))}
-        [:input {:aria-label "Template name" :placeholder "Name for selected artwork"
-                 :value template-name :disabled (empty? selection) :max-length 80
+         [:p {:role "status"} "No matching templates"])]
+      (when (seq selection)
+       [:form.template-save {:on-submit #(save-selection! session %)}
+        [:input {:aria-label "Template name" :placeholder "Template name" :name "template-name"
+                 :max-length 80
                  :on-change #(swap! app-state assoc :template-name (.-value (.-target %)))}]
-        [:button {:type "submit" :disabled (or (empty? selection) (str/blank? template-name))}
-         "Save selection"]]
-       (when template-message [:div.template-message {:role "status"} template-message])]]]))
+        [:button {:type "submit" :disabled (str/blank? template-name)} "Save selection"]])
+      (when template-message [:div.template-message {:role "status"} template-message])]]))
