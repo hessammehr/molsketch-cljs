@@ -970,7 +970,7 @@
                                               (<= (:distance nearby) (+ (:distance nearby-shaft) (* 0.2 unit)))))
                                           competitors))]
                  (assoc condition :role (if (pos? (* (:outward nearby-shaft) (:above-side frame))) :above :below)
-                        :along (first along)))))))
+                        :along (first along) :distance (:distance nearby-shaft)))))))
 
 (defn- nearest-shaft-point [samples point limit]
   (reduce (fn [[nearest :as best] segment]

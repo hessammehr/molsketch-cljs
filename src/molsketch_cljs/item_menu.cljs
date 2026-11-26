@@ -222,6 +222,10 @@
        [:button {:type "button" :role "menuitem" :title "Enter over a selected arrow"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-selected-arrow-edit)) true)}
         "Edit selected arrows…"])
+     (when (and (nil? linked) (reaction-edit/linkable-arrow? document id))
+       [:button {:type "button" :role "menuitem" :title "Review suggested molecules and conditions"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-reaction true)) false)}
+        "Link reaction step…"])
      [reaction-selection-actions session document target]
      (when (seq endpoints)
        [:div.item-arrow-ends {:role "group" :aria-label "Reaction endpoints"}

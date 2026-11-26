@@ -64756,6 +64756,101 @@ test("open and drop a Ketcher scheme with clear editable reaction captions", asy
   await countBonds(7);
 });
 
+test("link a drawn curved arrow and its condition from the arrow menu", async t => {
+  const { page, tools, canvas, tool, click, drag, countBonds } = await drawing(t);
+  const left = [170, 310], middle = [470, 310], right = [850, 310];
+  for (const [brush, centre] of [["Benzene", left], ["Ring", middle], ["5-ring", right]]) {
+    await tool(brush);
+    await click(...centre);
+  }
+  await countBonds(17);
+  await arrowStyle(tools, "Straight arrow");
+  await drag(left, middle);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await page.keyboard.down("Control");
+  await drag([535, 310], [785, 310]);
+  await page.keyboard.up("Control");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const arc = shafts.nth(1);
+  const midpoint = () => arc.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [x, y] = await midpoint();
+  await tool("Text");
+  await page.keyboard.down("Alt");
+  await page.mouse.click(x - 12, y - 15);
+  await page.keyboard.up("Alt");
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.fill("Heat");
+  await caption.press("ControlOrMeta+Enter");
+  const heat = canvas.getByText("Heat", { exact: true });
+  await heat.waitFor();
+  await tool("Select");
+  const save = format => saveChainFixture(page, tools, "linked-free-curve", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const unlinked = "c1ccccc1>>C1CCCCC1\nC1CCCC1";
+  const linked = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal(await identity(), unlinked);
+  const ink = async () => ({
+    bonds: await lineGeometry(canvas),
+    arrows: await shafts.evaluateAll(lines => lines.map(line => line.getAttribute("d"))),
+    heat: await heat.evaluate(node => [node.getAttribute("x"), node.getAttribute("y")]),
+  });
+  const before = await ink();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const open = async () => {
+    await page.mouse.click(...await midpoint(), { button: "right" });
+    await screenshot(page, "linked-free-curve-menu.png");
+    await page.getByRole("menu", { name: "Arrow options" })
+      .getByRole("menuitem", { name: "Link reaction step…", exact: true }).click();
+    await scheme.waitFor();
+  };
+  await canvas.press("ControlOrMeta+a");
+  await open();
+  for (const role of ["Reactants", "Products", "Above arrow"]) {
+    assert.match(await scheme.getByRole("button", { name: role, exact: true }).getAttribute("title"), /1 assigned/);
+  }
+  assert.equal(await scheme.getByRole("combobox", { name: "Reaction step", exact: true }).inputValue(), "1");
+  await screenshot(page, "linked-free-curve-preview.png");
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), before);
+  assert.equal(await identity(), unlinked);
+  await open();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), before);
+  assert.equal(await identity(), linked);
+  await canvas.press("ControlOrMeta+z");
+  assert.equal(await identity(), unlinked);
+  assert.deepEqual(await ink(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await identity(), linked);
+
+  const cdx = await save("cdx"), cdxml = await save("cdxml"), svg = await save("svg");
+  const tree = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const allSchemes = [...tree.getElementsByTagName("scheme")];
+  assert.equal(allSchemes.length, 1);
+  const [first, second] = [...allSchemes[0].getElementsByTagName("step")];
+  assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+  assert.ok(second.getAttribute("ReactionStepObjectsAboveArrow"));
+  for (const file of [svg, cdx, cdxml]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await heat.waitFor();
+    assert.equal(await identity(), linked);
+    await page.mouse.click(...await midpoint(), { button: "right" });
+    const options = page.getByRole("menu", { name: "Arrow options" });
+    await options.getByRole("menuitem", { name: "Select reaction route", exact: true }).waitFor();
+    assert.equal(await options.getByRole("menuitem", { name: "Link reaction step…", exact: true }).count(), 0);
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("invert two pointer-selected centres while leaving the pointed centre alone", async t => {
   const { page, tools, canvas, tool, countBonds } = await drawing(t);
   const structure = "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F";

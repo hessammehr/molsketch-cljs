@@ -1418,6 +1418,21 @@
     (is (= "Choose a different participant at each arrow end"
            (:error (edit/preview-direct-link document context 8 arrow #{2 13} #{13}))))))
 
+(deftest suggested-conditions-follow-the-curved-shaft
+  (let [arrow (arrows/set-handle {:kind :arrow :from [60 90] :to [150 90]} :bend [105 114])
+        document (assoc m/blank
+                        :nodes {1 {:pos [40 90] :elem :O} 2 {:pos [170 90] :elem :N}}
+                        :objects {3 arrow
+                                  4 {:kind :text :pos [105 107] :text "Heat" :text-anchor "middle"}
+                                  5 {:kind :text :pos [105 133] :text "Cool" :text-anchor "middle"}
+                                  6 {:kind :text :pos [105 117] :text "Crosses the shaft" :text-anchor "middle"}})
+        propose (fn [doc scope] (first (suggestions/propose doc scope [{:arrows [3]}])))
+        expected {:reactants [[1]] :products [[2]] :pluses [] :above [{:object 4}] :below [{:object 5}]}]
+    (is (= expected (propose document (m/all-items document))))
+    (is (= (assoc expected :below [])
+           (propose document #{[:nodes 1] [:nodes 2] [:objects 3] [:objects 4]})))
+    (is (nil? (propose (assoc-in document [:objects 3 :anchors :from] {:item [:nodes 1]}) (m/all-items document))))))
+
 (deftest retrosynthetic-roles-follow-the-chevron-through-linking-and-layout
   (let [document (assoc-in suggestion-document [:objects 8 :arrow-type] :retrosynthetic)
         arrow (get-in document [:objects 8])

@@ -184,20 +184,47 @@
                                         (assoc entry :index index :role role)))]
           [key (:index (closest :cost unit claims))])))
 
+(defn- entry-value [{:keys [atoms object]}]
+  (if atoms {:atoms atoms} {:object object}))
+
 (defn condition-owners [readings unit participants]
   (->> (for [[index {:keys [conditions above-side]}] (map-indexed vector readings)
-             {:keys [atoms object across] :as entry} conditions
-             :when (not (participants atoms))]
-         (assoc entry :index index :role (if (pos? (* across above-side)) :above :below)
-                :value (if atoms {:atoms atoms} {:object object})))
-       (group-by :value) vals (keep (partial closest #(abs (:across %)) unit)) (group-by :index)))
+             {:keys [entry across role distance] :as condition} conditions
+             :let [value (or entry (entry-value condition))]
+             :when (not (participants (:atoms value)))]
+         (assoc condition :index index :value value :distance (or distance (abs across))
+                :role (or role (if (pos? (* across above-side)) :above :below))))
+       (group-by :value) vals (keep (partial closest :distance unit)) (group-by :index)))
+
+(defn- selected-curve-spans [document shafts steps]
+  (into {} (keep (fn [{[id & other] :arrows}]
+                   (let [arrow (get-in document [:objects id])]
+                     (when (and id (nil? other) (nil? (shafts id)) (empty? (:anchors arrow)))
+                       (when-let [span (reaction-span arrow)] [id span])))))
+        steps))
+
+(defn- curve-condition-context [document entries]
+  (let [scope (into #{} (map entry-value) entries)]
+    (update (geometry/new-arrow-condition-context document (geometry/participant-boxes document))
+            :conditions #(filter (comp scope :entry) %))))
+
+(defn- read-step [document shafts curves entries unit context step]
+  (let [id (first (:arrows step))]
+    (if-let [span (curves id)]
+      (let [reading (read-arrow step (assoc shafts id span) entries unit)
+            roles (update-vals (select-keys reading m/reaction-molecule-roles) #(mapv :atoms (:molecules %)))]
+        ;; Participant lanes follow the chord. Conditions follow the actual shaft.
+        (assoc reading :conditions (geometry/new-arrow-conditions document @context (get-in document [:objects id]) roles id)))
+      (read-arrow step shafts entries unit))))
 
 (defn propose [document scope steps]
   (let [scope (m/expand-selection document scope)
         unit (:bond-length (drawing/style document {}))
         shafts (arrow-shafts document)
         entries (artwork document scope)
-        readings (mapv #(read-arrow % shafts entries unit) steps)
+        curves (selected-curve-spans document shafts steps)
+        context (delay (curve-condition-context document entries))
+        readings (mapv (partial read-step document shafts curves entries unit context) steps)
         owners (participant-owners readings unit)
         conditions (condition-owners readings unit (into #{} (map second) (keys owners)))]
     (mapv (fn [index reading]
@@ -211,7 +238,8 @@
                         (reduce (fn [result [role atoms pluses]]
                                   (-> result (assoc role atoms) (update :pluses into pluses)))
                                 {:pluses [] :above [] :below []} sides)
-                        (sort-by (juxt :along #(or (:atoms %) [(:object %)])) (conditions index))))))
+                        (sort-by (juxt :along (fn [{:keys [value]}] (or (:atoms value) [(:object value)])))
+                                 (conditions index))))))
           (range) readings)))
 
 (defn sequence-order [steps]
