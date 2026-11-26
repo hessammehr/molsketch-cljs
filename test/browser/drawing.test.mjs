@@ -53103,6 +53103,98 @@ test("type and revise a condition beside the part of a curved shaft you point to
   }
 });
 
+test("keep local conditions inside a curved reaction arrow when turning the route", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const enable = async () => {
+    await file.click();
+    return tools.locator("input[type=file]");
+  };
+  const fixture = new URL("../fixtures/transfer/point-curved-condition.cdxml", import.meta.url);
+  await (await enable()).setInputFiles({ name: "typed-conditions.cdxml", mimeType: "application/xml", buffer: await readFile(fixture) });
+  await countBonds(17);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const pointAt = fraction => shafts.first().evaluate((path, requested) => {
+    const point = path.getPointAtLength(path.getTotalLength() * requested).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  }, fraction);
+  const captions = ["Heat in EtOH", "12 h"];
+  const layout = async () => {
+    const [start, bend, end, inner, outer] = await Promise.all([
+      pointAt(0), pointAt(0.5), pointAt(1), ...captions.map(text => svgScreenBox(canvas.getByText(text, { exact: true }))),
+    ]);
+    return { start, bend, end, inner, outer };
+  };
+  const centre = box => [box.x + box.width / 2, box.y + box.height / 2];
+  const fraction = ({ start, end }, box) => (centre(box)[0] - start[0]) / (end[0] - start[0]);
+  const original = await layout();
+  assert.ok(original.inner.y > original.bend[1] && original.inner.y + original.inner.height <= original.start[1] + 1);
+  await tool("Select");
+  await canvas.press("ControlOrMeta+a");
+  const transform = async () => {
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByRole("combobox", { name: "Arrange selection" }).selectOption("transform");
+  };
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const waitForDirection = leftwards => page.waitForFunction(expected => {
+    const shaft = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+    return shaft && (shaft.getPointAtLength(0).x > shaft.getPointAtLength(shaft.getTotalLength()).x) === expected;
+  }, leftwards);
+  const turn = async () => {
+    await transform();
+    await angle.fill("180");
+    await waitForDirection(true);
+    return layout();
+  };
+  const assertTurned = placed => {
+    assert.ok(placed.start[1] - 1 <= placed.inner.y && placed.inner.y + placed.inner.height < placed.bend[1], JSON.stringify(placed));
+    assert.ok(placed.outer.y > placed.start[1]);
+    for (const caption of ["inner", "outer"]) near(fraction(placed, placed[caption]), fraction(original, original[caption]), 0.015);
+  };
+  const grip = canvas.locator('[data-transform-handle="rotate"]');
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  const [cx, cy] = centre(await svgScreenBox(frame));
+  const [gx, gy] = centre(await svgScreenBox(grip));
+  await page.mouse.move(gx, gy);
+  await page.mouse.down();
+  await page.mouse.move(cx + cy - gy, cy, { steps: 5 });
+  await page.mouse.move(2 * cx - gx, 2 * cy - gy, { steps: 5 });
+  await waitForDirection(true);
+  assertTurned(await layout());
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForDirection(false);
+  assert.deepEqual(await layout(), original);
+  await canvas.press("ControlOrMeta+a");
+  assertTurned(await turn());
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await waitForDirection(false);
+  assert.deepEqual(await layout(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForDirection(true);
+  assertTurned(await layout());
+  await screenshot(page, "turned-local-curve-conditions.png");
+
+  const save = (format, name = "turned-local-curve-conditions") => saveChainFixture(page, tools, name, format);
+  const checkRoles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const names = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    const roles = Array.from(xml.getElementsByTagName("step"), step =>
+      ["Above", "Below"].map(side => names.get(step.getAttribute(`ReactionStepObjects${side}Arrow`))));
+    assert.deepEqual(roles, [captions, [undefined, undefined]]);
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const download = await save(format);
+    await (await enable()).setInputFiles(download);
+    await page.getByRole("status").getByText(`Opened ${download.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    checkRoles((await save("cdxml", `turned-local-curve-conditions-${format}`)).buffer);
+  }
+});
+
 test("place a reaction condition inside the clear space under a neighbouring arrow", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

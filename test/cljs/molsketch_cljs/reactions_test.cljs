@@ -1780,6 +1780,31 @@
     (is (> (second (bounds spanning)) 65))
     (is (not (intersects? (bounds spanning))))))
 
+(deftest transformation-keeps-conditions-on-the-local-side-of-a-curved-shaft
+  (let [pivot [88 65]
+        arrow (arrows/set-handle {:kind :arrow :from [24 65] :to [152 65]} :bend [88 23])
+        base (assoc m/blank :style m/reference-style :objects {1 arrow})
+        caption (geometry/place-condition base 1 :below {:kind :text :text "Heat in EtOH" :text-anchor "middle"} nil [88 23])
+        artwork (assoc-in base [:objects 2] caption)
+        [document scheme] (reactions/save-scheme artwork nil [{:arrows [1] :below [{:object 2}]}])
+        items (m/all-items document)
+        box #(drawing/bounds % [] [2])
+        ink (fn [doc] (drawing/arrow-paint-regions doc (get-in doc [:objects 1])))
+        touches? (fn [doc] (some #(drawing/ink-contact? % {:box (box doc)}) (ink doc)))
+        roles #(get-in % [:schemes scheme 0])
+        scaled (arrange/scale document items 0.65 pivot)
+        small (arrange/scale document items 0.25 pivot)
+        reflected (arrange/reflect document items :y)]
+    (is (not (touches? document)))
+    (is (< (nth (box scaled) 3) 65))
+    (is (not (touches? scaled)))
+    (is (= [{:object 2}] (:below (roles scaled))))
+    (is (> (second (box small)) 65))
+    (is (not (touches? small)))
+    (is (= [{:object 2}] (:above (roles reflected))))
+    (is (not (touches? reflected)))
+    (is (< (second (get-in reflected [:objects 1 :from])) (second (box reflected))))))
+
 (deftest completing-an-open-arrow-excludes-only-its-own-shaft-from-condition-competition
   (let [document (assoc m/blank
                         :nodes {1 {:pos [8 55]} 2 {:pos [150 55]}}
@@ -1800,10 +1825,7 @@
     (is (empty? (get-in blocked [:roles :above])))))
 
 (deftest chem-draw-resave-keeps-local-curve-condition-roles
-  (let [name "curved-local-condition-roles"
-        before (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
-        native (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)
-        labels (fn [document]
+  (let [labels (fn [document]
                  (mapv (fn [step]
                          (mapv (fn [side]
                                  (mapv (fn [{:keys [atoms object]}]
@@ -1816,11 +1838,15 @@
                     (into {} (keep (fn [[_ {:keys [text pos]}]] (when text [text pos])))
                           (:objects document)))
         atoms #(update-vals (:nodes %) (fn [node] (select-keys node [:pos :elem :label :charge])))]
-    (is (= [[["Heat" [:O]] []] [["Cool"] []]] (labels before) (labels native)))
-    (is (= (positions before) (positions native)))
-    (is (= (atoms before) (atoms native)))
-    (is (get-in native [:cdx-source :restored-reaction-roles?]))
-    (is (= 17 (count (:bonds before)) (count (:bonds native))))))
+    (doseq [[name expected] [["curved-local-condition-roles" [[["Heat" [:O]] []] [["Cool"] []]]]
+                             ["turned-local-curve-conditions" [[["Heat in EtOH"] ["12 h"]] [[] []]]]]
+            :let [before (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                  native (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)]]
+      (is (= expected (labels before) (labels native)) name)
+      (is (= (positions before) (positions native)) name)
+      (is (= (atoms before) (atoms native)) name)
+      (is (get-in native [:cdx-source :restored-reaction-roles?]) name)
+      (is (= 17 (count (:bonds before)) (count (:bonds native))) name))))
 
 (deftest keep-a-native-condition-change-when-the-caption-was-moved
   (let [arrow (arrows/set-handle {:kind :arrow :from [24 40] :to [144 40]} :bend [84 76])

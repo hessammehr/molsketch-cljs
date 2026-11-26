@@ -244,7 +244,7 @@
                     transformed)
         fitted (abbreviations/follow-linker-attachments document reflected atoms)
         followed (reaction-geometry/follow-participants document fitted (into selection stationary))]
-    (reaction-geometry/fit-transformed-conditions document followed selection)))
+    (reaction-geometry/fit-transformed-conditions document followed selection f reflected?)))
 
 (defn- single-caption [document selection]
   (when (= 1 (count selection))

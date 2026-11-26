@@ -531,22 +531,22 @@
                       (close-condition detailed style caption position offset)))))
             (assoc caption :pos (v/displacement (v/box-center box) (v/translate centre outward))))))))
 
-(defn- local-caption-row [document arrow-id role {:keys [frame box] :as row} unit]
-  (let [arrow (get-in document [:objects arrow-id])
-        {:keys [side inside]} (projected-box frame box)]
+(defn- local-curve-row [document arrow role {:keys [frame box] :as row} unit]
+  (let [{chord-side :side :keys [inside]} (projected-box frame box)]
     ;; Captions inside the curve's full extent already belong to a local row.
-    (when (and role (curved-path? arrow) (< inside (shaft-edge frame side)))
+    (when (and role (curved-path? arrow) (< inside (shaft-edge frame chord-side)))
       (let [{:keys [origin axis normal above-side]} frame
             center (v/box-center box)
             delta (v/displacement origin center)
             side (if (= role :above) above-side (- above-side))
             radius (box-radius box normal)
             outward (shaft-offset (shaft-slices arrow frame) (v/inner-product axis delta) (v/inner-product normal delta))]
-        (when (and outward (< radius (* side outward) (+ radius unit)))
+        (when (and outward (> (* side outward) radius)
+                   (or (not= side chord-side) (< (* side outward) (+ radius unit))))
           (let [contact (v/translate center (v/scale normal (- outward)))]
             (row-at-shaft document arrow (assoc row :side side) contact)))))))
 
-(defn- local-caption-offset [original-row {:keys [frame side obstacles box] :as row} style outward]
+(defn- local-condition-offset [original-row {:keys [frame side obstacles box] :as row} style outward]
   (let [chord (:frame original-row)
         fits? (fn [offset]
                 (let [{chord-side :side :keys [inside outside]} (projected-box chord (v/offset-box box offset))]
@@ -573,7 +573,7 @@
         old (drawing/bounds document [] [id])
         row {:frame frame :side (:side (projected-box frame old))
              :obstacles (condition-obstacles document #{arrow id}) :box old}
-        local (local-caption-row document arrow side row unit)
+        local (local-curve-row document (get-in document [:objects arrow]) side row unit)
         before (or local row)
         box (caption-box style caption (:pos caption))
         after (assoc before :box box)
@@ -588,7 +588,7 @@
         after (assoc after :box (v/offset-box box inward))]
     (if-let [outward (avoid-added-overlap before after gap)]
       (if local
-        (if-let [offset (local-caption-offset row after style outward)]
+        (if-let [offset (local-condition-offset row after style outward)]
           (update caption :pos v/translate offset)
           (place-condition document arrow side caption id))
         (let [offset (if (>= (v/len outward) unit)
@@ -630,8 +630,8 @@
         (when (and (nil? others) (condition-arrow? arrow))
           id))))
 
-(defn- project-condition [document frame {:keys [object atoms]}]
-  (projected-box frame (drawing/bounds document atoms (when object [object]))))
+(defn- condition-box [document {:keys [object atoms]}]
+  (drawing/bounds document atoms (when object [object])))
 
 (defn- projected-role [frame projection]
   (if (= (:above-side frame) (:side projection)) :above :below))
@@ -641,44 +641,72 @@
     (into {} (map (fn [{:keys [entry box]}]
                     [entry (projected-role frame (projected-box frame box))])) entries)))
 
-(defn- transformed-rows [before document old-frame frame step movable?]
+(defn- transformed-rows [before document {:keys [old-arrow arrow old-frame frame transform reflected?]} step movable?]
   (for [role m/reaction-condition-roles
         entry (get step role)
-        :let [old (project-condition before old-frame entry)
-              current (project-condition document frame entry)
+        :let [old-box (condition-box before entry)
+              box (condition-box document entry)
+              old (projected-box old-frame old-box)
+              current (projected-box frame box)
               move? (movable? entry)
-              destination (when (and move? (= role (projected-role old-frame old)))
-                            (projected-role frame current))]]
-    {:old old :current current :movable? move? :entry entry
+              style (drawing/style before (get-in before [:objects (:object entry)]))
+              local-before (when move?
+                             (local-curve-row before old-arrow role {:frame old-frame :box old-box} (:bond-length style)))
+              local-side (when local-before (* (:side local-before) (if reflected? -1 1)))
+              local (when local-before
+                      (row-at-shaft document arrow {:frame frame :side local-side :box box}
+                                    (transform (get-in local-before [:frame :origin]))))
+              destination (cond
+                            local (projected-role frame local)
+                            (and move? (= role (projected-role old-frame old))) (projected-role frame current))]]
+    {:old (assoc old :box old-box) :current (assoc current :box box)
+     :style style :movable? move? :entry entry :local-before local-before :local local
      :role (or destination role) :role-changed? (and destination (not= role destination))}))
 
-(defn- resolve-condition-rows [before document old-frame frame rows]
+(defn- transformed-local-offset [frame current before local style placed]
+  (let [add-rows (fn [row projection]
+                   (update row :obstacles into (map projection placed)))
+        old (add-rows before :old)
+        local (add-rows local :current)
+        gap (condition-gap style)]
+    (when-let [outward (avoid-added-overlap old local gap)]
+      (or (local-condition-offset (assoc current :frame frame) local style outward)
+          (let [box (:box current)]
+            (condition-offset frame (:side local) (map :current placed) box (v/box-center box) gap))))))
+
+(defn- transformed-row-offset [old-frame frame old {:keys [side inside] :as current} gap placed]
+  (let [old-gap (- (:inside old) (shaft-edge old-frame (:side old)))
+        near (+ (shaft-edge frame side) (min gap (max 0 old-gap)))
+        farther (for [{previous-old :old previous :current} placed
+                      :when (and (= side (:side previous)) (overlap-along? current previous))
+                      :let [previous-gap (if (overlap-along? old previous-old)
+                                           (min gap (max 0 (- (:inside old) (:outside previous-old))))
+                                           gap)]]
+                  (+ (:outside previous) previous-gap))]
+    (v/scale (:normal frame) (* side (max 0 (- (reduce max near farther) inside))))))
+
+(defn- resolve-condition-rows [document old-frame frame rows]
   ;; Captions keep their font sizes, so the geometric transform alone can compress their ink gaps.
   (reduce
-   (fn [{:keys [document placed] :as result} {:keys [movable? old current] {:keys [object atoms]} :entry}]
-     (let [{:keys [side inside]} current
-           gap (condition-gap (drawing/style before (get-in before [:objects object])))
-           old-gap (- (:inside old) (shaft-edge old-frame (:side old)))
-           near (+ (shaft-edge frame side) (min gap (max 0 old-gap)))
-           farther (for [{previous-old :old previous :current} placed
-                         :when (and (= side (:side previous)) (overlap-along? current previous))
-                         :let [previous-gap (if (overlap-along? old previous-old)
-                                              (min gap (max 0 (- (:inside old) (:outside previous-old))))
-                                              gap)]]
-                     (+ (:outside previous) previous-gap))
-           shift (if movable? (max 0 (- (reduce max near farther) inside)) 0)
-           offset (v/scale (:normal frame) (* side shift))
+   (fn [{:keys [document placed]} {:keys [movable? old current local-before local style] {:keys [object atoms]} :entry}]
+     (let [offset (when movable?
+                    (if local
+                      (transformed-local-offset frame current local-before local style placed)
+                      (transformed-row-offset old-frame frame old current (condition-gap style) placed)))
+           shifted? (and offset (pos? (v/len-squared offset)))
+           box (cond-> (:box current) shifted? (v/offset-box offset))
            translate #(v/translate % offset)]
-       (-> result
-           (assoc :document (cond
-                              (not (pos? shift)) document
-                              object (update-in document [:objects object] m/transform-object translate)
-                              :else (m/transform-selection document (m/molecular-items document (set atoms)) translate)))
-           (update :placed conj {:old old :current (-> current (update :inside + shift) (update :outside + shift))}))))
+       {:document (cond
+                    (not shifted?) document
+                    object (update-in document [:objects object] m/transform-object translate)
+                    :else (m/transform-selection document (m/molecular-items document (set atoms)) translate))
+        :placed (conj placed {:old old :current (assoc (projected-box frame box) :box box)})}))
    {:document document :placed []}
-   (sort-by (fn [{:keys [current]}] (+ (:inside current) (:outside current))) rows)))
+   (sort-by (fn [{:keys [current local]}]
+              (let [{:keys [inside outside]} (if local (projected-box (:frame local) (:box local)) current)]
+                (+ inside outside))) rows)))
 
-(defn fit-transformed-conditions [before document selection]
+(defn fit-transformed-conditions [before document selection transform reflected?]
   (let [steps (condition-steps before)
         uses (delay (frequencies (mapcat (comp reactions/step-item-claims second) steps)))
         selected (delay (into (set selection) (map #(vector :nodes %)) (m/selection-nodes before selection)))
@@ -696,11 +724,12 @@
            (let [old-frame (arrow-frame before original)
                  frame (arrow-frame document arrow)
                  rows (when (and old-frame frame)
-                        (transformed-rows before document old-frame frame step movable?))]
+                        (transformed-rows before document {:old-arrow original :arrow arrow :old-frame old-frame :frame frame
+                                                           :transform transform :reflected? reflected?} step movable?))]
              (if (and (seq rows)
                       (or (not= original arrow)
                           (some #(and (:movable? %) (not= (:old %) (:current %))) rows)))
-               (let [{:keys [document]} (resolve-condition-rows before document old-frame frame rows)]
+               (let [{:keys [document]} (resolve-condition-rows document old-frame frame rows)]
                  (if (some :role-changed? rows)
                    (reduce (fn [doc role]
                              (assoc-in doc (conj path role)
