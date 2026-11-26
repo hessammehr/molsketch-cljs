@@ -879,12 +879,24 @@
 (defn arm-template [state {:keys [fragment anchor branch] :as template}]
   (let [can-fuse? (and (not branch) (not= false (:snap? template))
                        (boolean (some #(templates/fusion-site? fragment %) (keys (:bonds fragment)))))
-        template (cond-> (assoc template :angle 0 :default-anchor anchor :can-fuse? can-fuse?)
+        template (cond-> (assoc template :angle 0 :default-anchor (:default-anchor template anchor) :can-fuse? can-fuse?)
                    (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
     (-> state cancel (dissoc :template-point :template-modifiers :reaction-edit)
         (assoc :template template :tool :template :hover nil
                :message (str (template-join-hint (template-join-mode template))
                              (when (repeatable-template? template) " · Shift repeats"))))))
+
+(defn arm-library-template [state {:keys [anchor] :as template}]
+  (let [preset (assoc template :default-anchor anchor)]
+    (arm-template (assoc state :template-preset preset) (assoc preset :library-preset? true))))
+
+(defn reuse-template [state]
+  (if-let [{:keys [catalog-id] :as preset} (:template-preset state)]
+    (let [template (if catalog-id
+                     (assoc preset :fragment (:fragment (templates/find-template catalog-id (:style (document state)))))
+                     preset)]
+      (arm-template state (assoc template :library-preset? true)))
+    state))
 
 (defn arm-branch-placement [state bond side move?]
   (let [template (templates/branch-template (document state) bond side)]
@@ -898,6 +910,10 @@
       (assoc :tool :select :hover nil :message (cond (get-in state [:template :relocate]) "Branch move cancelled"
                                                     (get-in state [:template :branch]) "Branch copying finished"
                                                     :else "Placement cancelled"))))
+
+(defn forget-library-template [{:keys [tool template] :as state}]
+  (cond-> (dissoc state :template-preset)
+    (and (= :template tool) (:library-preset? template)) disarm-template))
 
 (defn import-message [message fragment]
   (str message
@@ -975,15 +991,20 @@
     (cond-> (template-placement base template position target direction modifiers)
       (:drawn-ring? template) (update :document #(colour-new-items state base %)))))
 
+(def ^:private template-join-settings [:anchor :edge :join-kind :share-atom? :reverse-fusion?])
+
 (defn commit-template [state {:keys [document selection attachment fusion shared-atom position condition-drop removed-maps?]} {:keys [shift]}]
-  (let [{:keys [name import-source branch relocate]} (:template state)
-        repeat? (and shift (repeatable-template? (:template state)))
+  (let [{:keys [name import-source branch relocate library-preset?] :as template} (:template state)
+        repeat? (and shift (repeatable-template? template))
         selection (if-let [bond (and import-source (get-in document [:bonds (or attachment fusion)]))]
                     (m/expand-selection document (m/molecular-items document (m/component document (first (m/ends bond)))))
                     selection)
-        state (-> ((if import-source commit-import commit) state document)
-                  (dissoc :template-point :template-preview :template-modifiers)
-                  (assoc :selection selection :hover nil))]
+        state (cond-> (-> ((if import-source commit-import commit) state document)
+                          (dissoc :template-point :template-preview :template-modifiers)
+                          (assoc :selection selection :hover nil))
+                library-preset? (update :template-preset
+                                        #(merge (apply dissoc % template-join-settings)
+                                                (select-keys template template-join-settings))))]
     (cond
       relocate (assoc (dissoc state :template) :tool :select
                       :message (str "Branch moved" (when removed-maps? " · Removed incompatible atom maps")))

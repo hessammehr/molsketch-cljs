@@ -15271,6 +15271,63 @@ test("keep drawer tools ready from their toolbar buttons", async t => {
   await screenshot(page, "sticky-tools-and-bridge-options.png");
 });
 
+test("reuse a template directly after switching tools", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 360, height: 700 } });
+  const library = page.getByRole("dialog", { name: "Drawing templates", exact: true });
+  const browse = tools.getByRole("button", { name: "Templates…", exact: true });
+  const repeat = tools.getByRole("button", { name: "Use Decalin", exact: true });
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "repeat-template", format);
+  const toolbarHeight = (await tools.boundingBox()).height;
+
+  await browse.click();
+  await library.getByRole("searchbox").fill("Decalin");
+  await library.getByRole("button", { name: "Decalin", exact: true }).click();
+  await library.waitFor({ state: "detached" });
+  await click(100, 156);
+  await status.getByText("Placed Decalin", { exact: true }).waitFor();
+  await countBonds(11);
+  await tool("Ring");
+  await click(205, 333);
+  await countBonds(17);
+
+  await repeat.click({ timeout: 2500 });
+  await tools.getByRole("button", { name: "Use Decalin", exact: true, pressed: true }).waitFor();
+  assert.equal(await library.count(), 0);
+  assert.ok((await tools.boundingBox()).height <= toolbarHeight);
+  const seam = await canvas.locator("[data-bond]").nth(12).locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...seam);
+  await countBonds(27);
+  await page.mouse.click(...seam);
+  await status.getByText("Fused Decalin", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(27);
+  const identity = (await save("smiles")).buffer.toString().trim().split(".").sort();
+  assert.deepEqual(identity, ["C1CCC2CC3CCCCC3CC2C1", "C1CCC2CCCCC2C1"].sort());
+
+  await repeat.press("ArrowDown");
+  await library.getByRole("searchbox").waitFor();
+  await page.keyboard.press("Escape");
+  await library.waitFor({ state: "detached" });
+  await screenshot(page, "repeat-template.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(27);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), identity);
+    await repeat.waitFor();
+  }
+});
+
 test("place a horizontal arrow by clicking and override its angle snap during a drag", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
@@ -26017,6 +26074,13 @@ test("repeat the same template attachment at two sites with Shift", async t => {
   assert.equal(await spiroSite.getAttribute("aria-pressed"), "true");
   await sites.getByRole("button", { name: "Cancel", exact: true }).click();
   await sites.waitFor({ state: "detached" });
+  await tool("Select");
+  await tools.getByRole("button", { name: /^Use Spiro/ }).click();
+  await choose.click();
+  await sites.waitFor();
+  assert.equal(await spiroSite.getAttribute("aria-pressed"), "true");
+  await sites.getByRole("button", { name: "Cancel", exact: true }).click();
+  await sites.waitFor({ state: "detached" });
   await page.mouse.move(...second);
   await status.getByText(/Click or press Enter to attach/).waitFor();
   await page.mouse.click(...second);
@@ -26218,6 +26282,21 @@ test("save and reuse selected artwork from the visible template controls in a sh
   await search.press("Escape");
   const identity = (await saveChainFixture(page, tools, "saved-template-reuse", "smiles")).buffer.toString().trim();
   assert.equal(identity, "c1ccccc1.c1ccccc1");
+  await open.click();
+  await saved.click();
+  await library.waitFor({ state: "detached" });
+  await tools.getByRole("button", { name: "Use Benzene control", exact: true }).click({ button: "right" });
+  await library.waitFor();
+  await search.press("Escape");
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await open.click();
+  await library.getByRole("button", { name: "Remove Benzene control", exact: true }).click();
+  await library.getByRole("status").getByText("Removed Benzene control", { exact: true }).waitFor();
+  await search.press("Escape");
+  await library.waitFor({ state: "detached" });
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
+  await open.waitFor();
+  await countBonds(12);
 });
 
 test("find heterocycle templates and join quinoline through a written amine", async t => {

@@ -23,8 +23,11 @@
     (when template-storage-key
       (.setItem js/localStorage template-storage-key (pr-str (update-vals drawings native/write))))
     (reset! library drawings)
-    (swap! app-state #(cond-> (assoc % :template-message message)
-                         query (assoc :template-query query :template-name "")))
+    (swap! app-state (fn [{:keys [template-preset] :as state}]
+                       (cond-> (assoc state :template-message message)
+                         query (assoc :template-query query :template-name "")
+                         (and (:saved-template? template-preset) (not (contains? drawings (:name template-preset))))
+                         editor/forget-library-template)))
     true
     (catch :default _
       (swap! app-state assoc :template-message "Could not save the template library in this browser.")
@@ -38,7 +41,7 @@
   (some-> @svg-element .focus))
 
 (defn select-template! [{:keys [app-state svg-element]} template]
-  (swap! app-state #(-> % (dissoc :template-panel) (editor/arm-template template)))
+  (swap! app-state #(-> % (dissoc :template-panel) (editor/arm-library-template template)))
   (some-> @svg-element .focus))
 
 (defn save-selection! [{:keys [app-state library] :as session} ^js event]
@@ -149,7 +152,9 @@
          (sort-by :rank))))
 
 (defn- template-result [{:keys [definition name fragment]} style]
-  (if definition (templates/catalog-entry definition style) {:name name :fragment fragment}))
+  (if definition
+    (assoc (templates/catalog-entry definition style) :catalog-id (:id definition))
+    {:name name :fragment fragment :saved-template? true}))
 
 (defn- focus-result! [button]
   (.focus button #js {:preventScroll true})

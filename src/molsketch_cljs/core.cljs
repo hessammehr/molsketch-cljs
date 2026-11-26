@@ -4034,6 +4034,36 @@
       {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
+(defn- template-use-label [state]
+  (when-let [template (get-in state [:template-preset :name])]
+    (str "Use " template)))
+
+(defn- compact-template-tool? [{:keys [pane-size size]}]
+  (<= (first (or pane-size size)) 490))
+
+(defn- template-tool [{:keys [app-state svg-element]} state]
+  (let [use-label (template-use-label state)
+        open-library! #(template-panel/open! app-state)
+        active? (and (= :template (:tool state)) (get-in state [:template :library-preset?]))
+        compact? (compact-template-tool? state)
+        browse {:type "button" :aria-label "Templates…" :title "Templates (Shift+T)"
+                :aria-haspopup "dialog" :on-click open-library!}
+        reuse [:button {:type "button" :aria-label use-label :title (str use-label " · ↓ or right-click opens Templates")
+                        :class (when active? "active") :aria-pressed (boolean active?)
+                        :on-click #(do (swap! app-state editor/reuse-template) (some-> @svg-element .focus))
+                        :on-context-menu (fn [event] (.preventDefault event) (open-library!))
+                        :on-key-down (fn [event]
+                                       (when (= "ArrowDown" (.-key event))
+                                         (.preventDefault event)
+                                         (.stopPropagation event)
+                                         (open-library!)))}
+               [tool-icons/icon :templates]]]
+    (if use-label
+      (if compact? reuse
+        [:div.toolbox-split {:role "group" :aria-label "Template tool"}
+         reuse [:button (assoc browse :class "template-library-toggle")]])
+      [:button browse [tool-icons/icon :templates]])))
+
 (defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
   (let [arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
     [toolbox-menu [tool-icons/icon :more] "tools-menu"
@@ -4051,7 +4081,10 @@
          [:<>
           [menu-action session "Chain" #(swap! app-state select-tool :chain) {:title "Chain (J)"}]
           [menu-action session "Build bridge" #(swap! app-state editor/arm-bridge) {:title "Build bridge (Shift+B)"}]
-          [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}]])
+          (when-let [label (template-use-label state)]
+            [menu-action session label #(swap! app-state editor/reuse-template)])])
+       (when (or narrow-toolbar? (and (template-use-label state) (compact-template-tool? state)))
+         [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}])
        [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
         {:title "⌘/Ctrl-K" :dialog? true}]
        [:div.toolbox-rule]
@@ -4165,7 +4198,7 @@
                                          "PageUp" (- (.-scrollTop target) (.-clientHeight target))
                                          "PageDown" (+ (.-scrollTop target) (.-clientHeight target)))))))))}])))
 
-(defn toolbox [{:keys [app-state] :as session} {:keys [size pane-size selection] :as state} document inert? narrow-toolbar?]
+(defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar?]
   [:nav.toolbox {:aria-label "Drawing tools"
                  ;; React 18 and 19 treat the inert attribute differently.
                  :ref #(when % (set! (.-inert %) (boolean inert?)))
@@ -4201,9 +4234,7 @@
        [:<>
         [toolbar-button session [tool-icons/icon :bridge] nil (= :bridge (:tool state)) editor/arm-bridge
          {:description "Build bridge" :title "Build bridge (Shift+B)"}]
-        [:button {:type "button" :aria-label "Templates…" :title "Templates (Shift+T)"
-                  :on-click #(template-panel/open! app-state)}
-         [tool-icons/icon :templates]]])]
+        [template-tool session state]])]
     [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
      [arrow-tool session state]
      [shape-tool session state]

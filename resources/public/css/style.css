@@ -16,6 +16,8 @@
 :where(.molsketch-editor) .toolbox-split { position: relative; display: flex; align-items: center; border-radius: 4px; background: #eaf0ec; }
 :where(.molsketch-editor) .toolbox-split > button { border-radius: 4px 0 0 4px; }
 :where(.molsketch-editor) .toolbox-split > .toolbox-menu { position: static; }
+:where(.molsketch-editor) .toolbox-split > .template-library-toggle { min-width: 24px; padding-inline: 0; border-radius: 0 4px 4px 0; }
+:where(.molsketch-editor) .template-library-toggle::after { content: '\25be'; font-size: 10px; }
 :where(.molsketch-editor) .tool-variants > summary { justify-content: center; min-width: 24px; padding-inline: 5px; border-radius: 0 4px 4px 0; }
 :where(.molsketch-editor) .toolbox-menu { position: relative; }
 :where(.molsketch-editor) .toolbox-menu > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; }
