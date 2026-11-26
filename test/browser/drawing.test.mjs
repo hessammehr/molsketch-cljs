@@ -19554,6 +19554,79 @@ test("select and move a fused molecule from an unfilled ring interior", async t 
   }
 });
 
+test("drag only the selected lactone from inside its purple fill", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "selected-lactone-drag", format);
+  const atoms = [
+    [105, 150], [98, 162], [84, 162], [77, 150], [84, 138], [98, 138],
+    [121, 150], [128, 138], [141, 141, 8], [143, 154], [130, 162], [156, 160, 8],
+  ];
+  const bonds = [[1,2],[2,3],[3,4],[4,5],[5,6],[6,1],[1,7],[7,8],[8,9],[9,10],[10,11],[11,7],[10,12,2]];
+  const cdxml = '<CDXML><page><fragment id="20">' +
+    atoms.map(([x,y,element], i) => `<n id="${i+1}" p="${x} ${y}"${element ? ` Element="${element}"` : ""}/>`).join("") +
+    bonds.map(([a,b,order], i) => `<b id="${21+i}" B="${a}" E="${b}"${order ? ` Order="${order}"` : ""}/>`).join("") +
+    "</fragment></page></CDXML>";
+  const open = async payload => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+  };
+  await open({name: "lactone.cdxml", mimeType: "application/xml", buffer: Buffer.from(cdxml)});
+  const screen = pos => canvas.locator("[data-canvas-layer]").evaluate((layer,[x,y]) => {
+    const p = new DOMPoint(x,y).matrixTransform(layer.getScreenCTM());
+    return [p.x,p.y];
+  }, pos);
+  const drag = async (a,b) => {
+    await page.mouse.move(...a);
+    await page.mouse.down();
+    await page.mouse.move(...b, {steps:5});
+    await page.mouse.up();
+  };
+  const purple = "#EAE5F2";
+  await tool("Ring fill");
+  await fillColour(tools, purple);
+  const centre = await screen([133, 150]);
+  await page.mouse.click(...centre);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  const initialFill = await fill.getAttribute("points");
+  const geometry = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("n"), atom => atom.getAttribute("p"));
+  };
+  const initial = await geometry();
+  const identity = (await save("smiles")).buffer.toString().trim();
+  const before = (await save("cdx")).buffer;
+  await tool("Select");
+  await drag(await screen([115, 131]), await screen([163, 169]));
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(...centre);
+  await canvas.locator("[data-ring-interior-hover]").waitFor();
+  const target = await screen([133, 175]);
+  await drag(centre, target);
+  await page.waitForFunction(points =>
+    document.querySelector("svg.canvas [data-ring-fill]")?.getAttribute("points") !== points, initialFill);
+  const moved = await geometry();
+  assert.deepEqual(moved.slice(0, 6), initial.slice(0, 6), "Dragging the selected ring should hold the attached scaffold fixed");
+  assert.notDeepEqual(moved.slice(6), initial.slice(6));
+  await screenshot(page, "selected-lactone-moved-from-fill.png");
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.ok(before.equals((await save("cdx")).buffer));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    assert.equal((await fill.getAttribute("fill")).toUpperCase(), purple);
+    assert.deepEqual((await geometry()).slice(0, 6), initial.slice(0, 6));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("select and move a filled fused molecule from its painted interior", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350], pentagon = [400, 293], plain = [755, 365];

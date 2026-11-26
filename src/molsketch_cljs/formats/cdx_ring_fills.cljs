@@ -139,12 +139,12 @@
                                          (assoc 0xa08 (cdx/bytes (bit-or 1 (cdx/integer (get % 0xa08) false)) 2))))))]
       (apply-depth page))))
 
-(defn atom-pages [tree]
-  (letfn [(visit [object page ids]
-            (let [page (if (= 0x8001 (:tag object)) (:id object) page)
-                  ids (cond-> ids (= 0x8004 (:tag object)) (assoc (:id object) page))]
-              (reduce (fn [ids child] (visit child page ids)) ids (:children object))))]
-    (visit tree nil {})))
+(defn- tree-paths [tree]
+  (letfn [(visit [object path]
+            (cons [path object]
+                  (mapcat (fn [index child] (visit child (conj path :children index)))
+                          (range) (:children object))))]
+    (visit tree [])))
 
 (defn unchanged? [baseline {:keys [face points colour]}]
   (and (= (str/lower-case colour) (some-> (get-in baseline [:ring-fills face]) str/lower-case))
@@ -154,15 +154,19 @@
   (let [fills (ring-fills/layers document)
         layers (m/artwork-layers document)]
     (if (and (empty? fills) (empty? graphics) (empty? layers)) tree
-      (let [pages (atom-pages tree)
+      (let [paths (tree-paths tree)
+            ;; CDXML pages may omit their ID. Their paths still distinguish
+            ;; them from the root, from other pages and from groups.
+            pages (into {} (for [[path {:keys [tag id]}] paths :when (= tag 0x8004)]
+                             [id (page-path tree path)]))
+            group-paths (into {} (for [[path {:keys [tag id]}] paths :when (= tag 0x8002)] [id path]))
             parents (groups/parent-index (:groups document))
             owner (fn [face]
-                    (or (second (groups/common-parent parents (map #(vector :nodes %) face)))
+                    (or (group-paths (second (groups/common-parent parents (map #(vector :nodes %) face))))
                         (pages (first face))))
             old-ids (set (vals graphics))
-            sources (into {} (for [{parent :id children :children} (source/objects tree)
-                                    {id :id :as curve} children :when (old-ids id)]
-                                [id {:curve curve :parent parent}]))
+            sources (into {} (for [[path {id :id :as curve}] paths :when (old-ids id)]
+                                [id {:curve curve :parent (pop (pop path))}]))
             id (volatile! (source/maximum-id tree))
             kept (into #{} (keep (fn [{:keys [face] :as fill}]
                                   (let [id (get graphics face)]
@@ -177,14 +181,17 @@
                                        by-owner))) {} fills)
             active (into kept (map :id) (mapcat val replacements))
             filled-pages (into #{} (keep #(pages (first (:face %)))) fills)]
-        (letfn [(visit [object]
-                  (let [children (into (get replacements (:id object) [])
-                                       (comp (remove #(and (old-ids (:id %)) (not (kept (:id %))))) (map visit))
+        (letfn [(visit [object path]
+                  (let [children (into (get replacements path [])
+                                       (keep-indexed (fn [index child]
+                                                       (let [id (:id child)]
+                                                         (when-not (and (old-ids id) (not (kept id)))
+                                                           (visit child (conj path :children index))))))
                                        (:children object))]
                     (cond-> (assoc object :children children)
                       (and (= 0x8001 (:tag object))
-                           (or (filled-pages (:id object))
+                           (or (filled-pages path)
                                (and (seq layers) (some (comp layers :id) (source/objects object)))))
                       (layer-page active layers)
                       (layers (:id object)) (artwork-layers/write-layer (layers (:id object))))))]
-          (visit tree))))))
+          (visit tree []))))))

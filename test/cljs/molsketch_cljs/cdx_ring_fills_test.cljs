@@ -91,3 +91,24 @@
     (is (= source (cdxml/write document)))
     (is (empty? (:objects document)))
     (is (every? #(and (empty? (:ring-fills %)) (= 1 (count (:objects %)))) [patterned off-ring]))))
+
+(deftest fills-stay-on-their-own-pages-without-page-identifiers
+  (let [page (fn [offset]
+               (str "<page><fragment>"
+                    (apply str (map-indexed
+                                (fn [i [x y]] (str "<n id=\"" (+ offset i) "\" p=\"" x " " y "\"/>"))
+                                [[40 40] [54 40] [54 54] [40 54]]))
+                    (apply str (map-indexed
+                                (fn [i [a b]] (str "<b id=\"" (+ offset 4 i) "\" B=\"" (+ offset a)
+                                                   "\" E=\"" (+ offset b) "\"/>"))
+                                [[0 1] [1 2] [2 3] [3 0]]))
+                    "</fragment></page>"))
+        document (cdxml/read (str "<CDXML>" (page 1) (page 11) "</CDXML>"))
+        document (-> document (fills/set-fill [1 2 3 4] blue) (fills/set-fill [11 12 13 14] "#EAE5F2"))
+        tree (chemdraw/write document)
+        fill? #(= 0x8008 (:tag %))
+        pages (filter #(= 0x8001 (:tag %)) (:children tree))]
+    (is (not-any? fill? (:children tree)))
+    (is (= [1 1] (mapv #(count (filter fill? (:children %))) pages)))
+    (is (= {[1 2 3 4] "#e1ecf3" [11 12 13 14] "#eae5f2"}
+           (:ring-fills (xml-reopen document))))))

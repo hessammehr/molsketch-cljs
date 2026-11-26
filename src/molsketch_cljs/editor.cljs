@@ -1453,6 +1453,9 @@
                                                               (/ (get-in doc [:style :bond-length]) 6))))))
             shape))))))
 
+(defn ring-face-selected? [document selection face]
+  (and (seq selection) (every? (m/selection-nodes document selection) face)))
+
 (defn circle-face-at [state point [kind] ring-face]
   (let [doc (document state)]
     (when (seq (:aromatic doc))
@@ -2296,6 +2299,7 @@
                       :else (target state point))
         ring (when (and (= :select (:tool state)) (not (or grip handle (:pan modifiers))))
                (ring-interior-at state point pressed))
+        ring-selected? (and ring (ring-face-selected? doc (:selection state) (:face ring)))
         covered (when-not (or handle ring) (selected-overlap state doc pressed point modifiers))
         target (when-not ring (or covered pressed))
         arrow-body? (arrow-item? doc target)
@@ -2321,8 +2325,8 @@
         selection (cond (or (:pan modifiers) grip subtracting? (= :bridge (:tool state))) (:selection state)
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
                         (= :shape (:tool state)) #{}
+                        ring-selected? (:selection state)
                         (:shift modifiers) (into (:selection state) target-items)
-                        (and ring already-selected?) (:selection state)
                         (in-selection? doc (:selection state) target) (:selection state)
                         :else target-items)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
@@ -2363,7 +2367,9 @@
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   already-selected? (assoc :toggle-selection? true)
-                                  ring (assoc :ring-interior? true)
+                                  ring (assoc :ring-interior? (if ring-selected? :selection :molecule))
+                                  (and ring-selected? (:shift modifiers) (not already-selected?))
+                                  (assoc :click-selection (into selection target-items))
                                   covered (assoc :click-selection (m/expand-selection doc #{pressed}))
                                   (and (not covered) (not= selection target-items)
                                        (= :move mode) (= :bonds (first target))
@@ -3065,7 +3071,9 @@
                                  (:angle-snap? motion) "Reaction arrows snap to 15° · ⌘/Ctrl frees the angle"
                                  bond-only? "Moving both bond ends · Alt to duplicate"
                                  whole "Moving the molecule · Alt to reshape one atom"
-                                 ring-interior? "Moving the molecule · Alt to duplicate"
+                                 ring-interior? (if (= ring-interior? :selection)
+                                                  "Moving selection · Alt to duplicate"
+                                                  "Moving the molecule · Alt to duplicate")
                                  ring "Drag this edge onto another ring to fuse · Alt duplicates"
                                  separator (if (get-in separator [:link :transferred?])
                                              "Release to transfer the plus sign · Shift keeps its current step"

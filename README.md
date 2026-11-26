@@ -36,7 +36,7 @@ Click **Ring fill**, then click or drag through exposed ring interiors. **Alt-cl
 
 In the floating ring-fill palette, hover over a swatch or use the arrow keys to preview it. Press **Enter** on a swatch to apply it. Click a swatch or press **Space** to stage it for **Apply**. **Esc** cancels the edit.
 
-With **Select**, point inside a ring to see which face you can grab. Click to select the whole molecule or drag to move it. **Shift-click** toggles its selection and **Option/Alt-drag** makes a copy. With **Lasso**, start a freehand selection inside a ring to pick individual parts.
+With **Select**, point inside a ring to see which face you can grab. Click an unselected face to select the whole molecule or drag to move it. If the ring is already part of your selection, dragging from its interior moves that selection. **Shift-click** toggles molecule selection and **Option/Alt-drag** makes a copy. With **Lasso**, start a freehand selection inside a ring to pick individual parts.
 
 Open **Number atoms** from the chemical symbols drawer and click atoms in order. **Enter** applies the sequence as one edit. To enter a label such as `12a`, open the atom’s properties with **T** and edit **Atom number**.
 

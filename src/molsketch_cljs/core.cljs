@@ -5953,7 +5953,9 @@
                  "Typesetting formula…"
                  "Enter applies · Shift+Enter adds a line · Esc cancels"))
              (when (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
-               "Drag to move · Enter edits ring fill")
+               (if (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
+                 "Drag to move selection · Enter edits ring fill"
+                 "Drag to move molecule · Enter edits ring fill"))
              (tool-hint state))
         (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
           [:button.review-aromatic {:type "button"
