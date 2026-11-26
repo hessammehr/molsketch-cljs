@@ -29,14 +29,15 @@
         (throw (ex-info "Use captions or molecules for reaction conditions" {})))
       (object-items object))))
 
-(defn appearance [document primary companions]
+(defn appearance [document primary {:keys [companions reserve-width?]}]
   (let [primary-box (arrange/bounds document primary)
         attached (when (seq companions) (get companions (m/selection-nodes document primary)))
         items (into primary attached)
-        [l t r b :as box] (if (seq attached) (arrange/bounds document items) primary-box)
+        [_ t _ b :as box] (if (seq attached) (arrange/bounds document items) primary-box)
+        [left _ right] (if reserve-width? box primary-box)
         [_ y :as center] (arrange/center primary-box)]
     ;; Keep the molecule centred on the arrow while reserving room for the attached artwork.
-    {:primary primary :items items :box box :center center :width (- r l)
+    {:primary primary :items items :left left :center center :width (- right left)
      :height (if (seq attached) (* 2 (max (- y t) (- b y))) (- b t))}))
 
 (defn row [document items gap & [companions]]
@@ -61,8 +62,8 @@
 
 (defn place-row [document {:keys [elements gap]} x y]
   (first
-   (reduce (fn [[document cursor] {:keys [items box center width]}]
-             [(move-items document items [(- cursor (first box)) (- y (second center))])
+   (reduce (fn [[document cursor] {:keys [items left center width]}]
+             [(move-items document items [(- cursor left) (- y (second center))])
               (+ cursor width gap)])
            [document x] elements)))
 
@@ -159,7 +160,7 @@
         arrows (mapcat :arrows steps)
         _ (distinct-artwork! (concat lanes (mapcat vals conditions)) arrows)
         {:keys [from to]} (get-in document [:objects (first arrows)])
-        start (if-let [box (get-in lanes [0 :elements 0 :box])] (first box) (min (first from) (first to)))
+        start (or (get-in lanes [0 :elements 0 :left]) (min (first from) (first to)))
         first-shafts (map (:objects document) (:arrows (first steps)))
         y (/ (reduce + (mapcat (fn [{:keys [from to]}] [(second from) (second to)]) first-shafts))
              (* 2 (count first-shafts)))]
@@ -503,7 +504,7 @@
   (let [gap (* 0.22 unit)
         boxes (vec (for [row (concat (vals rows) (mapcat (comp vals :conditions) edges))
                          :when (seq (:elements row))]
-                     (arrange/bounds document (row-items row))))
+                     (arrange/bounds document (into #{} (mapcat :primary) (:elements row)))))
         ink (mapv (fn [{:keys [step]}] (into [] (mapcat #(drawing/object-ink-boxes document %)) (:arrows step))) edges)]
     (and (not-any? true? (for [i (range (count boxes)) j (range (inc i) (count boxes))]
                            (overlap? gap (boxes i) (boxes j))))
@@ -577,35 +578,35 @@
         placed (place-column-rows local blocks positions)]
     (place-external-steps placed rows external positions unit)))
 
-(defn arrange-route [document steps unit companions]
+(defn arrange-route [document steps unit companions clear?]
   (let [{:keys [rows edges] :as geometry} (route-geometry document steps unit companions)
         cycle (cycle-order edges)
         components (when-not cycle (strongly-connected (keys rows) edges))
         loops? (or cycle (some #(> (count %) 1) components))
         try-spacing (fn [positions options verify]
                       (some (fn [args] (let [drawing (apply positions args)]
-                                         (when (route-clear? drawing verify unit) drawing))) options))
+                                         (when (and (route-clear? drawing verify unit) (clear? drawing))
+                                           drawing))) options))
         spacings [1 1.25 1.6 2 2.6]]
-    (or (cond
-          cycle (let [geometry (cycle-geometry document geometry cycle)
-                      loop (cycle-layout geometry unit 0)]
-                  (try-spacing #(place-cycle document geometry loop unit %) (map vector spacings) geometry))
-          loops? (let [layout (connected-layout document geometry components)
-                       attempts (reduce max (map #(count (:orientations %)) (vals (:cycles layout))))]
-                   (try-spacing #(place-connected document geometry layout unit %1 %2)
-                                (for [spacing spacings candidate (range attempts)] [spacing candidate])
-                                (assoc geometry :cycle true)))
-          :else (let [columns (column-layout document geometry)
-                      orderings #(distinct [(fewer-crossings % unit) %])
-                      place #(place-route document %1 unit %2)]
-                  (or (try-spacing place (for [layout (orderings columns) spacing [1 1.25 1.6]] [layout spacing]) geometry)
-                      (when-let [{:keys [side] :as bypass} (route-bypass document columns)]
-                        ;; A direct step can span an otherwise centred intermediate.
-                        ;; Move the skipped columns to either side of the spanning shaft.
-                        (let [layouts (mapcat #(orderings (assoc columns :bypass (assoc bypass :side %))) [side (- side)])]
-                          (try-spacing place (for [spacing spacings layout layouts] [layout spacing])
-                                       (assoc geometry :separate-shafts? true)))))))
-        (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
+    (cond
+      cycle (let [geometry (cycle-geometry document geometry cycle)
+                  loop (cycle-layout geometry unit 0)]
+              (try-spacing #(place-cycle document geometry loop unit %) (map vector spacings) geometry))
+      loops? (let [layout (connected-layout document geometry components)
+                   attempts (reduce max (map #(count (:orientations %)) (vals (:cycles layout))))]
+               (try-spacing #(place-connected document geometry layout unit %1 %2)
+                            (for [spacing spacings candidate (range attempts)] [spacing candidate])
+                            (assoc geometry :cycle true)))
+      :else (let [columns (column-layout document geometry)
+                  orderings #(distinct [(fewer-crossings % unit) %])
+                  place #(place-route document %1 unit %2)]
+              (or (try-spacing place (for [layout (orderings columns) spacing [1 1.25 1.6]] [layout spacing]) geometry)
+                  (when-let [{:keys [side] :as bypass} (route-bypass document columns)]
+                    ;; A direct step can span an otherwise centred intermediate.
+                    ;; Move the skipped columns to either side of the spanning shaft.
+                    (let [layouts (mapcat #(orderings (assoc columns :bypass (assoc bypass :side %))) [side (- side)])]
+                      (try-spacing place (for [spacing spacings layout layouts] [layout spacing])
+                                   (assoc geometry :separate-shafts? true)))))))))
 
 (defn sequence? [steps]
   (let [members (fn [side] (set (map set side)))
@@ -618,7 +619,7 @@
   (and (= 1 (count contours))
        (= (set (first contours)) (set (v/box-corners box)))))
 
-(defn- stationary-object-ink [document [id {:keys [kind filled? dashed?] :as object}]]
+(defn- layout-object-ink [document [id {:keys [kind filled? dashed?] :as object}]]
   (when-not (m/background-artwork? document id)
     (let [regions (if (= :arrow kind) (drawing/arrow-paint-regions document object)
                     (drawing/object-ink-regions document id))]
@@ -662,7 +663,7 @@
                          (mapv #(drawing/bounds-with-bond-ink document % [] (bonds %) base) (molecules role)))]
     [(into (molecule-boxes :moving) (mapcat #(drawing/object-ink-boxes document (first %))) (:moving objects))
      (into (mapv #(hash-map :box %) (molecule-boxes :stationary))
-           (mapcat #(stationary-object-ink document %)) (:stationary objects))]))
+           (mapcat #(layout-object-ink document %)) (:stationary objects))]))
 
 (defn- collision-offsets [[l t r b] [x y xx yy] gap]
   [(- x r gap) (- y b gap) (+ (- xx l) gap) (+ (- yy t) gap)])
@@ -784,25 +785,56 @@
                     step m/reaction-condition-roles))
           steps)))
 
-(defn- grouped-artwork [{:keys [groups schemes] :as document} steps layout-steps]
+(defn- layout-participants [steps]
+  (into #{} (map set)
+        (concat (mapcat #(mapcat % m/reaction-molecule-roles) steps)
+                (keep :atoms (mapcat #(mapcat % m/reaction-condition-roles) steps)))))
+
+(defn- grouped-artwork [{:keys [groups schemes] :as document} steps participants]
   (when (seq groups)
-    (let [participants (into #{} (map set)
-                             (concat (mapcat #(mapcat % m/reaction-molecule-roles) layout-steps)
-                                     (keep :atoms (mapcat #(mapcat % m/reaction-condition-roles) layout-steps))))
-          assigned (into #{} (map #(vector :objects %))
+    (let [assigned (into #{} (map #(vector :objects %))
                          (mapcat m/step-objects (concat steps (mapcat val schemes))))]
       (reduce (fn [by-participant id]
                 (let [members (groups/leaves groups [:groups id])
                       atoms (m/selection-nodes document members)
-                      [owner & others] (filter #(some atoms %) participants)]
+                      [owner & others] (filter #(some atoms %) participants)
+                      artwork (filter (fn [[kind :as item]]
+                                        (and (= :objects kind) (m/layerable-artwork? (get-in document item))))
+                                      members)]
                   ;; Nested groups can carry their own captions even inside a group
                   ;; that spans several independently placed parts of the route.
-                  (if (and owner (empty? others) (every? owner atoms) (not-any? assigned members))
-                    (update by-participant owner (fnil into #{})
-                            (filter (fn [[kind :as item]]
-                                      (and (= :objects kind) (m/layerable-artwork? (get-in document item)))) members))
+                  (if (and owner (empty? others) (every? owner atoms) (not-any? assigned members) (seq artwork))
+                    (update by-participant owner (fnil into #{}) artwork)
                     by-participant)))
               {} (keys groups)))))
+
+(defn- grouped-ink-clear? [document participants route-objects companions unit]
+  (let [gap (* 0.22 unit)
+        artwork (into {} (for [[owner items] companions]
+                           [owner (vec (mapcat #(layout-object-ink document [(second %) (get-in document %)]) items))]))
+        chemistry (for [atoms participants]
+                    (let [box (arrange/bounds document (atom-items document atoms))]
+                      [atoms [{:box (mapv + box [(- gap) (- gap) gap gap])}]]))
+        obstacles (concat chemistry artwork [[nil (mapcat #(layout-object-ink document [% (get-in document [:objects %])])
+                                                          route-objects)]])]
+    (not-any? true?
+              (for [[owner regions] artwork
+                    [other ink] obstacles :when (not= owner other)
+                    region regions
+                    obstacle ink]
+                (drawing/ink-contact? region obstacle)))))
+
+(defn- arrange-steps [document steps unit companions clear?]
+  (let [place (if (sequence? steps)
+                (fn [options]
+                  (let [candidate (place-sequence document steps unit options)]
+                    (when (clear? candidate) candidate)))
+                #(arrange-route document steps unit % clear?))]
+    ;; Try chemical widths first. Captions outside the shafts can then use the
+    ;; gaps between molecules. Reserve their full width if painted regions meet.
+    (or (place {:companions companions})
+        (when (seq companions) (place {:companions companions :reserve-width? true}))
+        (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
 
 (defn preview-reaction [document steps & [scheme]]
   (let [steps (vec steps)]
@@ -820,12 +852,17 @@
                          (mapv #(assoc % :reactants (:products %) :products (:reactants %) :layout-left-role :products)
                                (rseq layout-steps))
                          layout-steps)
-          companions (grouped-artwork document steps layout-steps)
+          participants (layout-participants layout-steps)
+          companions (grouped-artwork document steps participants)
           route-arrows (into #{} (comp (mapcat :arrows) (map #(vector :objects %))) steps)
           {base :document with-attachments :restore} (mechanism-arrows/defer-anchored-arrows document route-arrows)
-          arranged (if (sequence? layout-steps)
-                     (place-sequence base layout-steps unit companions)
-                     (arrange-route base layout-steps unit companions))
+          route-objects (when (seq companions)
+                          (into #{} (keep (fn [[kind id]] (when (= :objects kind) id)))
+                                (reactions/scoped-items document layout-steps)))
+          clear? (if (seq companions)
+                   #(grouped-ink-clear? (with-attachments %) participants route-objects companions unit)
+                   (constantly true))
+          arranged (arrange-steps base layout-steps unit companions clear?)
           items (into (into #{} cat (vals companions)) (mapcat reactions/step-items) layout-steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
           positioned (with-attachments arranged)

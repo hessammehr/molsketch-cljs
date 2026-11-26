@@ -59522,17 +59522,13 @@ test("draw, arrange, and reopen a mapped three-step cycle", async t => {
   const steps = scheme.getByLabel("Reaction step", { exact: true });
   const oxygen = canvas.locator("text").filter({ hasText: /^O$/ });
   const alcohol = canvas.locator("text").filter({ hasText: /^(OH|HO)$/ });
-  const labelCentre = async locator => {
-    const { x, y, width, height } = await locator.boundingBox();
-    return [x + width / 2, y + height / 2];
-  };
   await open.click();
   await scheme.waitFor();
   assert.equal(await steps.locator("option").count(), 3);
   await steps.selectOption("0");
   await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
-  await page.mouse.click(...await labelCentre(oxygen));
-  await page.mouse.click(...await labelCentre(alcohol));
+  await page.mouse.click(...await svgGlyphPoint(oxygen));
+  await page.mouse.click(...await svgGlyphPoint(alcohol, (await alcohol.textContent()) === "HO"));
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
   await scheme.waitFor({ state: "detached" });
   const before = await geometry();
@@ -60718,6 +60714,12 @@ test("carry a grouped intermediate caption through reaction arrangement", async 
   const group = canvas.locator("[data-group-id]").filter({ hasText: label });
   await group.waitFor();
   assert.equal(await group.locator("[data-bond]").count(), 6);
+  const outgoingGap = async () => {
+    const right = await group.locator("[data-bond] line").evaluateAll(lines => Math.max(...lines.flatMap(
+      line => [line.x1.baseVal.value, line.x2.baseVal.value])));
+    const tail = await shafts.nth(1).evaluate(path => path.getPointAtLength(0).x);
+    return tail - right;
+  };
   const location = text => canvas.getByText(text, { exact: true }).evaluate(run => {
     const text = run.closest("text");
     return ["x", "y"].map(axis => Number(text.getAttribute(axis)));
@@ -60743,6 +60745,8 @@ test("carry a grouped intermediate caption through reaction arrangement", async 
   await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
   assert.notDeepEqual(await lineGeometry(canvas), originalBonds);
   await equalOffset(before);
+  const gap = await outgoingGap();
+  assert.ok(gap > 0 && gap < 14.4, `the arrow should start within one bond length of the ring, got ${gap} pt`);
   assert.deepEqual(await location(stationary), fixed);
   await screenshot(page, "grouped-intermediate-arrangement.png");
   await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -60756,6 +60760,7 @@ test("carry a grouped intermediate caption through reaction arrangement", async 
   await quick.waitFor({ state: "detached" });
   const arrangedBonds = await lineGeometry(canvas);
   await equalOffset(before);
+  near(await outgoingGap(), gap, 0.001);
   const status = page.getByRole("status");
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
@@ -60771,6 +60776,7 @@ test("carry a grouped intermediate caption through reaction arrangement", async 
     await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(17);
     await equalOffset(before, 0.02);
+    near(await outgoingGap(), gap, 0.02);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });

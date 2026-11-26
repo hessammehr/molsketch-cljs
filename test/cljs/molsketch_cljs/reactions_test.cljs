@@ -2338,6 +2338,43 @@
       (is (every? (:objects copied) [26 27]))
       (is (nil? (get-in copied [:objects 28]))))))
 
+(deftest the-route-reserves-width-only-when-grouped-artwork-blocks-the-layout
+  (let [steps [{:id 11 :arrows [4] :reactants [[1]] :products [[2]]}
+               {:id 12 :arrows [5] :reactants [[2]] :products [[3]] :below [{:object 6}]}]
+        source (assoc m/blank :nodes {1 {:elem :O :pos [35 104]}
+                                      2 {:elem :N :pos [160 158]}
+                                      3 {:elem :S :pos [280 110]}}
+                              :objects {4 {:kind :arrow :from [65 104] :to [143 153]}
+                                        5 {:kind :arrow :from [173 153] :to [251 110]}
+                                        6 {:kind :text :text "Heat" :pos [220 165]}}
+                              :schemes {10 steps})
+        nominal (layout/arrange-reaction source steps)
+        attachment #(get-in % [:nodes 2 :pos])
+        to-source (v/displacement (attachment nominal) (attachment source))
+        [x y] (get-in nominal [:objects 5 :from])
+        [label-x label-y] (get-in nominal [:objects 6 :pos])
+        arrange-panel (fn [from to]
+                        (let [panel (assoc (shapes/from-corners :rectangle (v/translate from to-source)
+                                                              (v/translate to to-source))
+                                           :filled? true)
+                              document (-> source
+                                           (assoc-in [:objects 7] panel)
+                                           (assoc :groups {15 #{[:nodes 2] [:objects 7]}}))]
+                          (layout/arrange-reaction document steps)))
+        clear (arrange-panel [(+ x 2) (+ y 30)] [(+ x 32) (+ y 39)])
+        behind-shaft (arrange-panel [(+ x 2) (- y 4)] [(+ x 32) (+ y 5)])
+        behind-condition (arrange-panel [(- label-x 2) (- label-y 7)] [(+ label-x 25) (+ label-y 2)])]
+    (is (= (get-in nominal [:objects 5]) (get-in clear [:objects 5])))
+    (is (= (:nodes nominal) (:nodes clear)))
+    (doseq [document [behind-shaft behind-condition]]
+      (let [panel (drawing/object-ink-regions document 7)]
+        (is (> (get-in document [:objects 5 :from 0]) (+ x 20)))
+        (is (not-any? true? (for [p panel
+                                  mark (concat (drawing/arrow-paint-regions document (get-in document [:objects 5]))
+                                               (drawing/object-ink-regions document 6))]
+                              (drawing/ink-contact? p mark))))
+        (is (= (:schemes clear) (:schemes document)))))))
+
 (deftest a-crowded-route-keeps-its-layout-and-mapping-through-native-saves
   (let [xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))
         original (xml "transfer/crowded-route-unarranged")
