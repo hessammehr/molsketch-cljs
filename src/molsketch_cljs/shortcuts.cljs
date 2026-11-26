@@ -15,6 +15,11 @@
 (defn atom-element [key shift?]
   (atom-keys (if shift? (str/upper-case key) (str/lower-case key))))
 
+(defn drawing-key [key code alt?]
+  ;; Option can replace a number's key value with a character on macOS.
+  (or (when alt? (second (re-matches #"(?:Digit|Numpad)([0-39])" (or code ""))))
+      key))
+
 (defn bond-properties [key shift?]
   (case (str/lower-case key)
     ("1" "2" "3") {:order (js/parseInt key) :display :solid}

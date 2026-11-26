@@ -1030,8 +1030,7 @@
                 (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state)
                 (:sdf-edit @app-state))
     (let [alt? (.-altKey event)
-          key (or (when alt? (second (re-matches #"(?:Digit|Numpad)([0-39])" (or (.-code event) ""))))
-                  (.-key event))
+          key (shortcuts/drawing-key (.-key event) (.-code event) alt?)
           lower (str/lower-case key) command (or (.-metaKey event) (.-ctrlKey event))
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
                        (when (or (.-altKey event) (.-shiftKey event))
@@ -1081,7 +1080,7 @@
             (and (= key "?") (not command))
             (open-shortcuts! session)
             (and (canvas-key? session event) (or (= key "ContextMenu") (and (= key "F10") (.-shiftKey event))))
-            (item-menu/open-keyboard! app-state)
+            (item-menu/open-keyboard! app-state alt?)
             nudge?
             (do (swap! app-state editor/nudge key (v/scale direction (if (.-shiftKey event) 10 1)) (.-repeat event)) true)
             (= key "Escape")
@@ -4765,12 +4764,12 @@
         (.stopPropagation event)))
     (when (:nudge @app-state) (swap! app-state editor/finish-nudge))))
 
-(defn- open-item-menu! [app-state point]
+(defn- open-item-menu! [app-state point & [allow-overlap?]]
   (when (some @app-state [:molecular-properties :sdf-edit])
     (swap! app-state dissoc :molecular-properties :sdf-edit))
   (if (:reaction-edit @app-state)
     (item-menu/open-reaction-caption! app-state point)
-    (item-menu/open! app-state (editor/targets-at @app-state point) point)))
+    (item-menu/open! app-state (editor/targets-at @app-state point) point allow-overlap?)))
 
 (defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id start]
   (js/setTimeout
@@ -4860,7 +4859,7 @@
                               (< (v/distance-squared client [(.-clientX event) (.-clientY event)]) 2))
                      (editor/pointer-position state))
                    (point session event))]
-        (when at (open-item-menu! app-state at))))))
+        (when at (open-item-menu! app-state at (.-altKey event)))))))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
   (let [state @app-state]

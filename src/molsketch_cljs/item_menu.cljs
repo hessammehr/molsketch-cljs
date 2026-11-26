@@ -52,7 +52,7 @@
                    (and (bonds over) (bonds under) (<= (v/distance at point) radius)))
                  (drawing/bond-crossings document))))))
 
-(defn open! [state targets point]
+(defn open! [state targets point & [allow-overlap?]]
   (when (and (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
                                :style-edit :text-edit :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
@@ -68,17 +68,18 @@
       (when (or target ring)
         (when-let [anchor (or point (target-position document target))]
           (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring :circle-face circle-face
+                                        :allow-overlap? allow-overlap?
                                         :crossings (when target (nearby-crossings document targets point (:view snapshot)))
                                         :anchor anchor :branch-preview-box (branch-preview-box document target)})
           true)))))
 
-(defn open-keyboard! [state]
+(defn open-keyboard! [state allow-overlap?]
   (let [snapshot @state
         target (keyboard-target snapshot)
         point (editor/pointer-position snapshot)]
     (if (and point (or (nil? target) (= target (:hover snapshot))))
-      (open! state (editor/targets-at snapshot point) point)
-      (when target (open! state [target] nil)))))
+      (open! state (editor/targets-at snapshot point) point allow-overlap?)
+      (when target (open! state [target] nil allow-overlap?)))))
 
 (defn open-reaction-caption! [state point]
   (when-not (some @state [:gesture :text-edit])
@@ -101,27 +102,29 @@
     (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :allow-overlap?] (.-altKey event)) %))))
 
 (defn- chemistry-shortcut [state event]
-  (when-not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event) (.-isComposing event))
-    (let [[kind id :as target] (get-in state [:item-menu :target])
-          key (.-key event)
-          shift? (.-shiftKey event)
-          element (when (= :nodes kind) (shortcuts/atom-element key shift?))
-          properties (shortcuts/bond-properties key shift?)
-          side (when-not shift? (shortcuts/double-side key))
-          charge (shortcuts/charge-delta key)
-          item (get-in (editor/document state) target)]
-      (case kind
-        :nodes (cond element [editor/set-atom-key-element target element]
-                     properties [editor/sprout-bond id properties]
-                     (= "0" key) [editor/sprout-bond id]
-                     (= "9" key) [editor/add-branches id]
-                     charge [editor/adjust-charge charge true]
-                     (= "." key) [editor/cycle-radical])
-        :bonds (cond properties [editor/set-bond properties [id]]
-                     (and (some? side) (m/positionable-double? item)) [editor/set-bond {:double-side side} [id]]
-                     (= "9" key) [editor/graft-ring 6 false false target])
-        :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
-        nil))))
+  (let [alt? (.-altKey event)
+        key (shortcuts/drawing-key (.-key event) (.-code event) alt?)]
+    (when-not (or (.-metaKey event) (.-ctrlKey event) (.-isComposing event)
+                  (and alt? (not (#{"0" "1" "2" "3" "9"} key))))
+      (let [[kind id :as target] (get-in state [:item-menu :target])
+            shift? (.-shiftKey event)
+            element (when (= :nodes kind) (shortcuts/atom-element key shift?))
+            properties (shortcuts/bond-properties key shift?)
+            side (when-not shift? (shortcuts/double-side key))
+            charge (shortcuts/charge-delta key)
+            item (get-in (editor/document state) target)]
+        (case kind
+          :nodes (cond element [editor/set-atom-key-element target element]
+                       properties [editor/sprout-bond id properties alt?]
+                       (= "0" key) [editor/sprout-bond id nil alt?]
+                       (= "9" key) [editor/add-branches id alt?]
+                       charge [editor/adjust-charge charge true]
+                       (= "." key) [editor/cycle-radical])
+          :bonds (cond properties [editor/set-bond properties [id]]
+                       (and (some? side) (m/positionable-double? item)) [editor/set-bond {:double-side side} [id]]
+                       (= "9" key) [editor/graft-ring 6 false alt? target])
+          :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
+          nil)))))
 
 (defn- stereo-shortcut-button [root ^js event]
   (when-not (or (.-metaKey event) (.-ctrlKey event) (some-> event .-nativeEvent .-isComposing))
@@ -264,7 +267,7 @@
                              (cond-> (assoc-in % [:item-menu :add-branches?] show?)
                                (some? alt?) (assoc-in [:item-menu :allow-overlap?] alt?))
                              %)))]
-    [:button {:type "button" :role "menuitem" :title "9 · Alt allows overlap"
+    [:button {:type "button" :role "menuitem" :title "9 · Hold Alt to allow overlap" :aria-keyshortcuts "9 Alt+9"
               :on-pointer-enter #(preview! true (.-altKey %)) :on-focus #(preview! true nil)
               :on-pointer-leave #(preview! false nil) :on-blur #(preview! false nil)
               :on-click (fn [event]

@@ -28406,7 +28406,7 @@ test("sprout a bond clear of a printed atom label from the pointer or keyboard",
 });
 
 test("block click and keyboard sprouts when both exits are covered", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");
   await click(400, 270);
   await tool("Bond");
@@ -28461,6 +28461,20 @@ test("block click and keyboard sprouts when both exits are covered", async t => 
   await countBonds(7);
 
   await tool("Select");
+  const menu = page.getByRole("menu", { name: "Atom options", exact: true });
+  for (const [key, code] of [["º", "Digit0"], ["¡", "Digit1"]]) {
+    await page.mouse.click(...atom, { button: "right" });
+    await menu.waitFor();
+    await page.mouse.move(...await point([755, 515]));
+    await menu.locator(":focus").dispatchEvent("keydown", { key, code, altKey: true });
+    await menu.waitFor({ state: "detached" });
+    await countBonds(8);
+    assert.deepEqual(await lineGeometry(canvas), expected);
+    assert.equal(await panel.getAttribute("transform"), position);
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(7);
+    assert.deepEqual(await lineGeometry(canvas), original);
+  }
   await page.mouse.click(...panelCentre, { button: "right" });
   await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
   await tool("Bond");
@@ -31290,7 +31304,7 @@ test("route an attached chain past a printed atom label and keep its first bond"
 });
 
 test("preview paired branches and keep the edit together when one exit is covered", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   await tool("Ring");
   await click(395, 280);
@@ -31355,10 +31369,37 @@ test("preview paired branches and keep the edit together when one exit is covere
   await canvas.dispatchEvent("keydown", { key: "ª", code: "Digit9", altKey: true });
   await countBonds(9);
   assert.deepEqual(await lineGeometry(canvas), expected);
+  const save = (format, name = "paired-branches-over-backdrop") => saveChainFixture(page, tools, name, format);
+  const canvasResult = await save("cdx", "paired-branches-keyboard");
   await canvas.press("ControlOrMeta+z");
   await countBonds(7);
 
-  const save = (format, name = "paired-branches-over-backdrop") => saveChainFixture(page, tools, name, format);
+  await openAtomMenu();
+  await add.focus();
+  await page.mouse.move(...await point([775, 575]));
+  await page.keyboard.down("Alt");
+  await ghost.nth(1).waitFor();
+  await page.keyboard.press("9");
+  await page.keyboard.up("Alt");
+  await add.waitFor({ state: "detached" });
+  await countBonds(9);
+  assert.deepEqual((await save("cdx", "paired-branches-menu")).buffer, canvasResult.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.keyboard.down("Alt");
+  await openAtomMenu();
+  await add.focus();
+  await ghost.nth(1).waitFor();
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await add.dispatchEvent("keydown", { key: "ª", code: "Digit9", altKey: true });
+  await countBonds(9);
+  assert.deepEqual(await lineGeometry(canvas), expected);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+
   await save("svg", "paired-branches-covered");
   await page.mouse.click(...panelCentre, { button: "right" });
   await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
@@ -31453,6 +31494,20 @@ test("press 9 to sprout a pair of bonds in one undo step", async t => {
   await countBonds(12);
   await branchAt(723, 220);
   await countBonds(17);
+  const ringSide = async () => Math.sign((await lineGeometry(canvas)).slice(12)
+    .reduce((sum, [, y1, , y2]) => sum + y1 + y2 - 2 * before[4][1], 0));
+  const defaultSide = await ringSide();
+  assert.notEqual(defaultSide, 0);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  await page.mouse.click(...await point([723, 220]), { button: "right" });
+  const bondMenu = page.getByRole("menu", { name: "Bond options", exact: true });
+  await bondMenu.waitFor();
+  await page.mouse.move(...await point([850, 520]));
+  await page.keyboard.press("Alt+9");
+  await bondMenu.waitFor({ state: "detached" });
+  await countBonds(17);
+  assert.equal(await ringSide(), -defaultSide);
   await branchAt(850, 520);
   assert.equal(await canvas.locator("[data-bond]").count(), 17);
 
