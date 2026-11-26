@@ -1,6 +1,7 @@
 (ns molsketch-cljs.annotations
   "Place chemical marks in the same drawing geometry used by the editor and command plans."
-  (:require [molsketch-cljs.atoms :as atoms]
+  (:require [clojure.set :as set]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.label-annotations :as label-annotations]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
@@ -130,27 +131,43 @@
                   (m/edit-atom document id (symbols/identify-lone-pairs (assoc node :chemical-symbols marks))))]
     (mechanism-arrows/reflow-edited-ink document updated {:require-mark-clearance? moving?})))
 
+(defn- rendered-pair [document id mark]
+  (when mark
+    (some (fn [[raw drawn]] (when (= raw mark) drawn))
+          (map vector (symbols/marks (get-in document [:nodes id])) (drawing/atom-symbols document id)))))
+
+(defn- pair-obstructions [document id {:keys [offset pos] :as pair}]
+  (if-let [centre (if offset (v/translate (get-in document [:nodes id :pos]) offset) pos)]
+    (let [radius (symbols/lone-pair-radius (symbols/lone-pair-separation pair))
+          dots (mapv (fn [point]
+                       (let [axis [point point]]
+                         {:axis axis :radius radius :box (v/segment-box axis radius)}))
+                     (symbols/dot-centres (assoc pair :pos centre)))
+          incident (keep (fn [[key bond]] (when (contains? (:nodes bond) id) key)) (:bonds document))]
+      (into (into #{} (map #(vector :nodes %)) (drawing/atom-label-contact document dots #{} [id]))
+            (map #(vector :bonds %)) (drawing/bond-ink-contact document dots #{} incident nil)))
+    #{}))
+
+(defn- check-pair-placement! [document id previous pair]
+  (when-let [contacts (not-empty (pair-obstructions document id pair))]
+    ;; Preserve overlaps already present in authored native artwork.
+    (when-let [blocked (not-empty (set/difference contacts (pair-obstructions document id previous)))]
+      (throw (ex-info (str "Lone pair would overlap " (mechanism-arrows/obstruction-description blocked))
+                      {:feature :annotation-clearance :obstacles blocked})))))
+
 (defn add-lone-pair [document id]
   (let [{:keys [pos chemical-symbols] :as node} (get-in document [:nodes id])
         occupied (map symbols/bounds (drawing/atom-symbols document id))
-        incident (for [bond (m/incident-bonds document id)
-                       :let [other (first (disj (:nodes bond) id))
-                             {:keys [line-width bold-width]} (drawing/style document bond)]]
-                   [(get-in document [:nodes other :pos])
-                    (/ (if (= :solid (:display bond :solid)) line-width bold-width) 2)])
         slot (fn [direction]
                (let [{:keys [offset separation] :as mark} (lone-pair-placement document id (v/translate pos direction) nil)
                      center (v/translate pos offset)
                      dots (symbols/dot-centres {:pos center :separation separation})
                      radius (symbols/lone-pair-radius separation)
-                     over-bond? (some (fn [[end width]]
-                                        (some #(<= (v/distance-line-section pos end %) (+ width radius)) dots))
-                                      incident)
                      over-mark? (some (fn [box]
                                         (let [[l t r b] (v/segment-box box radius)]
                                           (some (fn [[x y]] (and (<= l x r) (<= t y b))) dots)))
                                       occupied)]
-                 (when-not (or over-bond? over-mark?)
+                 (when-not (or over-mark? (seq (pair-obstructions document id mark)))
                    (assoc mark :symbol :lone-pair))))]
     (when-not (can-add-pair? document id)
       (throw (ex-info lone-pair-limit-message {:atom id})))
@@ -160,7 +177,7 @@
 
 (defn set-lone-pair
   "Place or remove a pair at a point, or edit an exact mark."
-  [document id point enabled & [moving]]
+  [document id point enabled & [moving {:keys [allow-overlap?]}]]
   (let [node (get-in document [:nodes id])
         {:keys [offset] :as placement} (when point (lone-pair-placement document id point moving))
         mark (assoc placement :symbol :lone-pair)
@@ -174,6 +191,8 @@
                   :else marks)]
     (when (and (> (count updated) (count marks)) (not (can-add-pair? document id)))
       (throw (ex-info lone-pair-limit-message {:atom id})))
+    (when (and (not= updated marks) (not (false? enabled)) (not allow-overlap?))
+      (check-pair-placement! document id (rendered-pair document id moving) mark))
     (save-pairs document id node updated (and moving (not (false? enabled))))))
 
 (defonce ^:private pick-cache (js/WeakMap.))
@@ -294,8 +313,9 @@
                node)]
     (m/edit-atom document id (charge-notation node circled?))))
 
-(defn- move-atom-mark [document {:keys [atom index run pos symbol] :as target} delta]
+(defn- move-atom-mark [document {:keys [atom index run pos symbol] :as target} delta allow-overlap?]
   (let [node (get-in document [:nodes atom])
+        pair (when (= :lone-pair symbol) (rendered-pair document atom (get (:chemical-symbols node) index)))
         offset (contain-offset document atom (v/displacement (:pos node) (v/translate pos delta)))
         offset (if (= :electron symbol) (drawing/owned-electron-offset document atom offset) offset)
         updated (cond
@@ -306,11 +326,13 @@
                                (fn [mark]
                                  (cond-> (assoc mark :offset offset)
                                    (= :lone-pair (:symbol mark))
-                                   (assoc :separation (pair-tangent offset (symbols/lone-pair-separation mark)))))))]
+                                   (assoc :separation (pair-tangent offset (symbols/lone-pair-separation (or pair mark))))))))]
+    (when (and pair (not allow-overlap?))
+      (check-pair-placement! document atom pair (get (:chemical-symbols updated) index)))
     (mechanism-arrows/reflow-edited-ink document (m/edit-atom document atom updated)
                                        {:require-mark-clearance? (#{:lone-pair :electron} symbol)})))
 
-(defn move-mark [document {:keys [bracket pos] :as target} delta]
+(defn move-mark [document {:keys [bracket pos] :as target} delta & [{:keys [allow-overlap?]}]]
   (if bracket
     (let [item [:objects bracket]
           object (get-in document item)
@@ -320,4 +342,4 @@
       (update-in document item assoc :annotation-pos
                  (v/translate anchor (if (> (v/len-squared displacement) (* limit limit))
                                        (v/normalize displacement limit) displacement))))
-    (move-atom-mark document target delta)))
+    (move-atom-mark document target delta allow-overlap?)))

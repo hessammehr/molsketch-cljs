@@ -36365,6 +36365,92 @@ test("drag existing chemical symbols without moving their atoms", async t => {
   }
 });
 
+test("keep a dragged lone pair clear of its own label and bond", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const carbon = [500, 285], oxygen = [536, 285];
+  await tool("Bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  const [ox, oy] = await point(oxygen);
+  await page.mouse.move(ox, oy);
+  await canvas.press("o");
+  await canvas.press("-");
+  const label = canvas.getByText("O", { exact: true });
+  await label.waitFor();
+  const bond = await lineGeometry(canvas);
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(oxygen, [oxygen[0], oxygen[1] - 42]);
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const pairBox = () => svgScreenBox(pair);
+  const center = box => [box.x + box.width / 2, box.y + box.height / 2];
+  await pair.waitFor();
+  await tool("Select");
+  const original = await pairBox();
+  const labelPoint = center(await svgScreenBox(label));
+  const bondPoint = await point([carbon[0] + 13, carbon[1] + 3]);
+  const clearPoint = [ox + 14, oy + 21];
+  const labelBlock = canvas.locator("[data-curve-label]");
+  const bondBlock = canvas.locator("[data-curve-bond]");
+  const begin = async () => {
+    await page.mouse.move(...center(original));
+    await page.mouse.down();
+  };
+  await begin();
+  await page.mouse.move(...labelPoint, { steps: 5 });
+  await labelBlock.waitFor();
+  assert.deepEqual(await pairBox(), original);
+  await page.getByRole("status").getByText(/Lone pair would overlap.*atom label/).waitFor();
+  await page.mouse.move(...bondPoint, { steps: 5 });
+  await bondBlock.waitFor({ state: "attached" });
+  assert.deepEqual(await pairBox(), original);
+  await screenshot(page, "lone-pair-over-bond-blocked.png");
+
+  await page.keyboard.down("Control");
+  await bondBlock.waitFor({ state: "detached" });
+  near(center(await pairBox())[0], bondPoint[0], 1);
+  await page.keyboard.up("Control");
+  await bondBlock.waitFor({ state: "attached" });
+  assert.deepEqual(await pairBox(), original);
+  await page.mouse.up();
+  assert.deepEqual(await pairBox(), original);
+
+  await begin();
+  await page.mouse.move(...labelPoint, { steps: 5 });
+  await labelBlock.waitFor();
+  await page.mouse.move(...clearPoint, { steps: 5 });
+  await labelBlock.waitFor({ state: "detached" });
+  const moved = await pairBox();
+  near(center(moved)[0], clearPoint[0], 1);
+  near(center(moved)[1], clearPoint[1], 1);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(y => document.querySelector('[data-chemical-symbol="lone-pair"]')?.getBoundingClientRect().y < y, oy - 5);
+  assert.deepEqual(await pairBox(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(y => document.querySelector('[data-chemical-symbol="lone-pair"]')?.getBoundingClientRect().y > y, oy + 5);
+  assert.deepEqual(await pairBox(), moved);
+  assert.deepEqual(await lineGeometry(canvas), bond);
+  await canvas.locator('[data-chemical-symbol="circle-minus"]').waitFor();
+  await screenshot(page, "lone-pair-ink-clearance.png");
+  const formats = ["svg", "cdx", "cdxml"];
+  const outputs = [];
+  for (const format of formats) outputs.push(await saveChainFixture(page, tools, "lone-pair-ink-clearance", format));
+  for (const [index, file] of outputs.entries()) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await label.waitFor();
+    const [px, py] = center(await pairBox());
+    const [lx, ly] = center(await svgScreenBox(label));
+    assert.ok(px > lx && py > ly);
+    await canvas.locator('[data-chemical-symbol="circle-minus"]').waitFor();
+    const smiles = await saveChainFixture(page, tools, `lone-pair-ink-clearance-${formats[index]}`, "smiles");
+    assert.equal(smiles.buffer.toString().trim(), "C[O-]");
+  }
+});
+
 test("drag a lone pair around an atom and continue with a command plan", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');

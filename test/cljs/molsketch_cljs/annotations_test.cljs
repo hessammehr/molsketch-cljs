@@ -25,6 +25,37 @@
 (defn- pairs [document]
   (filterv #(= :lone-pair (:symbol %)) (drawing/atom-symbols document 1)))
 
+(deftest move-a-pair-clear-of-own-ink-with-an-explicit-override
+  (let [base (site {:elem :O :charge -1} [1])
+        initial (annotations/add-lone-pair base 1)
+        position (fn [drawing] (:pos (first (pairs drawing))))
+        move (fn [drawing point options]
+               (let [target (annotations/at drawing (position drawing) 2.5)]
+                 (annotations/move-mark drawing target (v/displacement (:pos target) point) options)))
+        label (v/box-center (apply into (:box (drawing/label-layout initial 1))))
+        bond [51 61.2]
+        overlapped (move initial bond {:allow-overlap? true})
+        recovered (move initial [65 72] nil)]
+    (is (thrown-with-msg? js/Error #"overlap an atom label" (move initial label nil)))
+    (is (thrown-with-msg? js/Error #"overlap a bond" (move initial bond nil)))
+    (is (= bond (position overlapped)))
+    (is (= [50 61.2] (position (move overlapped [50 61.2] nil))))
+    (is (= [65 72] (position recovered)))
+    (is (= -1 (get-in recovered [:nodes 1 :charge])))
+    (is (= (:bonds initial) (:bonds recovered)))))
+
+(deftest the-native-resave-keeps-the-dragged-pair-and-circled-charge
+  (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/lone-pair-ink-clearance.cdxml" "utf8"))
+        after (-> (fs/readFileSync "test/fixtures/native/lone-pair-ink-clearance.cdx") cdx/read chemdraw/read)
+        marks #(drawing/atom-symbols % 2)
+        [source-charge source-pair] (marks before)
+        [native-charge native-pair] (marks after)]
+    (is (= -1 (get-in before [:nodes 2 :charge]) (get-in after [:nodes 2 :charge])))
+    (is (= [:circle-minus :lone-pair] (mapv :symbol (marks before)) (mapv :symbol (marks after))))
+    (is (= [1 2] (m/ends (get-in before [:bonds 3])) (m/ends (get-in after [:bonds 3]))))
+    (is (< (v/distance (:pos source-charge) (:pos native-charge)) 0.007))
+    (is (every? #(< % 0.007) (map v/distance (symbols/dot-centres source-pair) (symbols/dot-centres native-pair))))))
+
 (deftest remove-several-marks-picked-from-one-drawing
   (let [donor (-> (site {:elem :O :charge -1} [1])
                   (annotations/add-lone-pair 1)

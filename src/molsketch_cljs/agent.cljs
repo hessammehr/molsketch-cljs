@@ -374,7 +374,7 @@
    "format-bonds" [:items :bold :hollow-wedges :double-side]
    "adjust-charge" [:id :delta :circled] "set-bond" [:id :properties] "set-bonds" [:items :properties]
    "crossing-order" [:over :under]
-   "lone-pair" [:id :toward :enabled :pair] "move-electron" [:id :electron :at]
+   "lone-pair" [:id :toward :enabled :pair :allow-overlap] "move-electron" [:id :electron :at]
    "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
    "invert-stereocentres" [:items]
@@ -570,7 +570,7 @@
                                  mark))]
                     (require! (boolean? enabled) "enabled must be true or false")
                     (let [toward (when (or enabled (nil? pair)) (point (:toward command)))]
-                      (update context :document annotations/set-lone-pair atom-id toward enabled pair)))
+                      (update context :document annotations/set-lone-pair atom-id toward enabled pair (layout-options command))))
       "move-electron" (let [atom (reference context :nodes id)
                             document (update-in document [:nodes atom] symbols/identify-electrons)
                             target (when-let [electron (:electron command)]

@@ -522,7 +522,7 @@
                                       mark "Moving atom symbol · Esc cancels"
                                       :else "Moving selection · Esc cancels")))))
           (catch :default error
-            (if (= :mechanism-clearance (:feature (ex-data error)))
+            (if (#{:mechanism-clearance :annotation-clearance} (:feature (ex-data error)))
               (block-nudge state key error nil)
               (throw error)))))
       state)))
@@ -3954,10 +3954,12 @@
   (try
     (update state :gesture assoc :preview (edit) :clearance-error nil :drag-hint nil :curve-obstacles nil)
     (catch :default error
-      (if (= :mechanism-clearance (:feature (ex-data error)))
-        (update state :gesture assoc :preview nil :clearance-error (.-message error) :drag-hint (.-message error)
-                :curve-obstacles (:obstacles (ex-data error)))
-        (throw error)))))
+      (let [{:keys [feature obstacles]} (ex-data error)]
+        (if (#{:mechanism-clearance :annotation-clearance} feature)
+          (let [message (.-message error)]
+            (update state :gesture assoc :preview nil :clearance-error message :curve-obstacles obstacles
+                    :drag-hint (if (= :annotation-clearance feature) (str message " · ⌘/Ctrl allows overlap") message)))
+          (throw error))))))
 
 (defn begin-drag-pan [{:keys [gesture pointer-offset touch view] :as state}]
   (if (and gesture (not touch) (not= :pan (:mode gesture)) pointer-offset (nil? (:drag-pan gesture)))
@@ -3996,11 +3998,11 @@
         :shape (preview-shape state gesture point modifiers)
         :symbol-move (preview-mark-move state
                        #(when (> (* (get-in state [:view :zoom]) (v/distance start point)) 3)
-                          (annotations/move-mark base (:symbol-target gesture) delta)))
+                          (annotations/move-mark base (:symbol-target gesture) delta {:allow-overlap? (:align modifiers)})))
         :lone-pair (let [{:keys [atom mark dragged?]} gesture
                          away? (> (* (:zoom view) (v/distance start point)) 3)]
                      (preview-mark-move (assoc-in state [:gesture :dragged?] (or dragged? away?))
-                       #(when away? (annotations/set-lone-pair base atom point true mark))))
+                       #(when away? (annotations/set-lone-pair base atom point true mark {:allow-overlap? (:align modifiers)}))))
         :ring-fill (paint-rings state (swept-path last points))
         :erase (erase-at state (mapcat (fn [[from to]] (eraser-samples from to (:view state))) (swept-path last points)))
         :element (or (preview-element-stroke state gesture points) state)
@@ -4208,7 +4210,7 @@
       (and (= :ring-fill mode) (not= (:alt modifiers) (get-in state [:pointer-modifiers :alt])))
       (pointer-move state last (key-gesture-modifiers state modifiers))
 
-      (and (#{:move :symbol-move :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
+      (and (#{:move :symbol-move :lone-pair :transform :bond :chain :ring :shape :template :bridge :arrow :arrow-handle :box :lasso} mode)
            (or (not= start last) (#{:bond :ring :template :bridge :box :lasso} mode)))
       (pointer-move state last (key-gesture-modifiers state modifiers))
       mode state
