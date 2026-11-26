@@ -4833,6 +4833,7 @@
               (get-in state [:bond-hover-preview :existing?]) (str active-label " · Click to apply · Sweep to paint several")
               (= :bonds (first (:hover state))) "Click a bond, or sweep through its stroke and others"
               (m/dative-bond? properties) "Drag from the donor atom to the acceptor"
+              (get-in state [:bond-hover-preview :free?]) (str active-label " · Click to place, or drag to aim")
               :else (str (or label "Single") " bond · Click an atom or drag")))
     :element (let [{:keys [changed blocked]} (:gesture state)
                    n (count changed)

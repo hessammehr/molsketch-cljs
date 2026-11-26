@@ -4,6 +4,8 @@ cases.json describes the permanent synthetic corpus. Every case has a checked-in
 
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
+The cyclohexanone oxime fixture starts with one previewed bond on blank canvas. The walkthrough attaches the ring, copies the whole molecule twice, edits the products and links the arrows. Its expected render records the shared ketone and the two condition sides. The browser checks the 22 bonds and both reaction SMILES after editable SVG, CDX and CDXML reopens.
+
 The condition-only fixture comes from the narrow exact transform walkthrough. Both ChemDraw 18 re-saves assign the separate indane as a reactant and cyclohexane as a reagent. The imported drawing recovers the step with only its Heat caption and retains all 15 atoms, all 16 bonds, and the native arrow artwork. Focused controls preserve on-axis assignments, moved molecules, and atom maps.
 
 The independent-edited-schemes control combines that drawing with the fused-intermediate-caption route. It replays the inferred roles from ChemDraw 18's condition-only CDXML save, translates the second route's product by 6 pt right and 18 pt down, and adds one manual atom pair. The authoring tags predate the translation and map. The regression also joins both schemes in the native table to check that recovery treats the now-related drawings together.

@@ -30173,8 +30173,8 @@ test("cancel a returning bond drag and distinguish an existing connection from a
   await aim(from, outward);
   await countBonds(7);
   await page.mouse.move(from[0] + 1, from[1] + 1, { steps: 5 });
-  assert.equal(await canvas.locator("[data-bond]").count(), 6, "returning to the press cancels the proposed branch");
   await status.getByText(/Release to cancel/).waitFor();
+  assert.equal(await canvas.locator("[data-bond]").count(), 6, "returning to the press cancels the proposed branch");
   await page.mouse.up();
   assert.deepEqual(await lineGeometry(canvas), original);
 
@@ -30240,6 +30240,47 @@ test("cancel a returning bond drag and distinguish an existing connection from a
   }
 });
 
+test("preview a free wedge and its foreground obstruction before clicking", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t);
+  const start = [388, 310];
+  const panel = await dropTemplatePanel(page, canvas, await point([410, 323]), 5, 7, false);
+  const blocked = canvas.locator('[data-bond-preview="blocked"]');
+  const wedge = canvas.locator("[data-bond-hover-preview] polygon");
+  const status = page.getByRole("status");
+
+  await tool("Wedge bond");
+  await page.mouse.move(...await point(start));
+  await blocked.waitFor();
+  await status.getByText(/Bond would cross foreground artwork/).waitFor();
+  await blocked.locator("[data-bond-artwork]").waitFor();
+  await click(...start);
+  await countBonds(0);
+
+  await page.keyboard.down("Alt");
+  await wedge.waitFor();
+  await blocked.waitFor({ state: "detached" });
+  const proposed = (await wedge.getAttribute("points")).split(/[ ,]+/).map(Number);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await wedge.waitFor({ state: "detached" });
+  await page.keyboard.down("Alt");
+  await wedge.waitFor();
+  await click(...start);
+  await page.keyboard.up("Alt");
+  await countBonds(1);
+  const id = await canvas.locator("[data-bond]").getAttribute("data-bond");
+  const outline = await paintedBondOutline(canvas, id);
+  const placed = outline.split(/[ ,]+/).map(Number);
+  assert.equal(placed.length, proposed.length);
+  placed.forEach((coordinate, index) => near(coordinate, proposed[index], 1e-8));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await panel.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(1);
+  assert.equal(await paintedBondOutline(canvas, id), outline);
+});
+
 test("drag a new bond clear of unrelated atom labels and foreground artwork", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = context;
@@ -30261,8 +30302,8 @@ test("drag a new bond clear of unrelated atom labels and foreground artwork", as
   }
   await tool("Bond");
   await aim(acrossLabel);
-  assert.equal(await canvas.locator("[data-bond]").count(), 6, "the proposed stroke crosses the water label");
   await blocked.waitFor();
+  assert.equal(await canvas.locator("[data-bond]").count(), 6, "the proposed stroke crosses the water label");
   await status.getByText(/Bond would cross an atom label/).waitFor();
   await blocked.locator("[data-bond-label]").waitFor();
   await screenshot(page, "bond-drag-blocked-by-label.png");
@@ -48275,6 +48316,115 @@ test("keep a linked bend clear of a neighbouring molecule", async t => {
     await countBonds(22);
     assert.equal(await shafts.count(), 2);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("preview the first bond and build a two-step cyclohexanone oxime route", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const preview = canvas.locator("[data-bond-hover-preview] line");
+  const start = [169, 296];
+  const save = format => saveChainFixture(page, tools, "cyclohexanone-oxime-route", format);
+
+  await tool("Bond");
+  await page.mouse.move(...await point(start));
+  await preview.waitFor();
+  await status.getByText(/Click to place, or drag to aim/).waitFor();
+  await countBonds(0);
+  const proposed = await preview.evaluate(line =>
+    ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value));
+  await click(...start);
+  await countBonds(1);
+  assert.deepEqual(await lineGeometry(canvas), [proposed]);
+  await preview.waitFor({ state: "detached" });
+
+  const oxygen = await lineEnd(canvas, 0, 2);
+  const origin = await lineEnd(canvas, 0, 1);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...oxygen);
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+  await tool("Ring");
+  await page.mouse.click(...origin);
+  await countBonds(7);
+  const vertices = (await lineGeometry(canvas)).slice(1).map(line => line.slice(0, 2));
+  const bounds = vertices[0].map((_, axis) =>
+    (Math.min(...vertices.map(p => p[axis])) + Math.max(...vertices.map(p => p[axis]))) / 2);
+  const [a, b, c, d, tx, ty] = await canvasMatrix(canvas);
+  const [cx, cy] = bounds;
+  const centres = [0, 348, 696].map(offset => [a * cx + c * cy + tx + offset, b * cx + d * cy + ty]);
+  const shifted = ([x, y], copy) => [x + 348 * copy, y];
+  const bondMiddle = origin.map((v, axis) => (v + oxygen[axis]) / 2);
+  const move = (xy, steps = 1) => page.mouse.move(...xy, { steps });
+
+  await tool("Select");
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.dblclick(...centres[i]);
+    await move(centres[i]);
+    if (i === 0) await page.keyboard.down("Alt");
+    await page.mouse.down();
+    if (i === 1) {
+      await move(shifted(centres[i], 0.1));
+      await page.keyboard.down("Alt");
+    }
+    await move(centres[i + 1], 8);
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await countBonds(14 + 7 * i);
+    if (i === 0) {
+      await tool("Double bond");
+      await page.mouse.click(...shifted(bondMiddle, 1));
+      await canvas.locator("text").filter({ hasText: /^O$/ }).waitFor();
+      await tool("Select");
+    }
+  }
+  await tool("Nitrogen (N)");
+  await page.mouse.click(...shifted(oxygen, 2));
+  await canvas.getByText(/^(NH|HN)$/).waitFor();
+  await tool("Bond");
+  await page.mouse.click(...shifted(oxygen, 2));
+  await countBonds(22);
+  const tip = await lineEnd(canvas, (await lineGeometry(canvas)).length - 1, 2);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...tip);
+  await tool("Arrow");
+  for (let i = 0; i < 2; i++) {
+    await move(centres[i]);
+    await page.mouse.down();
+    await move(centres[i + 1], 8);
+    await status.getByText(/Release to link this reaction step/).waitFor();
+    await page.mouse.up();
+    await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  }
+
+  await tool("Text");
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  for (const [i, value, y] of [[0, "PCC", -16], [1, "NH2OH", 17]]) {
+    await page.mouse.click((centres[i][0] + centres[i + 1][0]) / 2, centres[i][1] + y);
+    await condition.waitFor();
+    await condition.fill(value);
+    await condition.press("Enter");
+    await condition.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const expectedSmiles = "OC1CCCCC1>>O=C1CCCCC1\nO=C1CCCCC1>>ON=C1CCCCC1";
+  const reactionSmiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await reactionSmiles(), expectedSmiles);
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("NH2OH", { exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("NH2OH", { exact: true }).waitFor();
+  await screenshot(page, "cyclohexanone-oxime-route.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const drawing = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText("Opened " + drawing.name, { exact: false }).waitFor();
+    await countBonds(22);
+    await canvas.getByText("PCC", { exact: true }).waitFor();
+    await canvas.getByText("NH2OH", { exact: true }).waitFor();
+    assert.equal(await reactionSmiles(), expectedSmiles);
   }
 });
 

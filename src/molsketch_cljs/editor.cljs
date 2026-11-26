@@ -3374,22 +3374,23 @@
         (cond-> properties
           at-end? (assoc :display (opposite-bond-brush display)))))))
 
-(defn- check-bond-clearance [base drafted document ids]
-  ;; Use the placed artwork when reaction layout moves a caption or reagent.
-  (let [source (if (and (identical? (:nodes drafted) (:nodes document))
-                        (identical? (:objects base) (:objects document))
-                        (identical? (:groups base) (:groups document)))
-                 base document)
-        obstacles (reduce #(merge-with set/union %1 (construction/bond-obstacles source document %2)) {} ids)]
+(defn- check-bond-clearance [source candidate ids]
+  (let [obstacles (reduce #(merge-with set/union %1 (construction/bond-obstacles source candidate %2)) {} ids)]
     (when-let [obstruction (arrange/branch-obstruction obstacles)]
       (throw (ex-info (str (if (next ids) "Branches" "Bond") " would cross " obstruction)
-                      {:bond-collision {:strokes (mapv #(drawing/bond document %) ids)
+                      {:bond-collision {:strokes (mapv #(drawing/bond candidate %) ids)
                                         :obstacles obstacles :document source}})))))
 
 (defn- construction-layout [base document check-bonds]
   (let [drafted (mechanism-arrows/reflow-edited-ink base document)
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base drafted)]
-    (when (seq check-bonds) (check-bond-clearance base drafted document check-bonds))
+    (when (seq check-bonds)
+      ;; Use the placed artwork when reaction layout moves a caption or reagent.
+      (let [source (if (and (identical? (:nodes drafted) (:nodes document))
+                            (identical? (:objects base) (:objects document))
+                            (identical? (:groups base) (:groups document)))
+                     base document)]
+        (check-bond-clearance source document check-bonds)))
     reflow))
 
 (defn build-branches [base atom {:keys [allow-overlap? colour]}]
@@ -3455,18 +3456,31 @@
        (when-not (identical? document painted)
          {:document (:document (prepare-edit document painted)) :bond id :existing? true}))))
 
+(defn- free-bond-hover [state base point properties alt?]
+  ;; A disconnected bond needs only the drawing's style. Check the existing
+  ;; artwork without rebuilding the drawing or reflowing its reaction steps.
+  (let [fragment (assoc m/blank :style (:style base) :last-id (dec (m/next-id base)))
+        [start atom] (m/add-atom fragment point)
+        {:keys [document bond check-bonds]} (sprout-candidate start atom properties alt?)
+        document (colour-new-items state fragment document)]
+    (when (seq check-bonds) (check-bond-clearance base document check-bonds))
+    {:document document :bond bond :free? true}))
+
 (defn- bond-brush-hover [state base]
   (when (= :bond (:tool state))
     (when-let [point (pointer-position state)]
       (let [[kind id :as target] (:hover state)
+            alt? (get-in state [:pointer-modifiers :alt])
             {:keys [display] :as properties} (:bond-properties state {:order 1 :display :solid})]
         (case kind
-          :nodes (let [alt? (get-in state [:pointer-modifiers :alt])]
-                   (cached-bond-preview base [:sprout id properties alt? (:drawing-colour state)]
-                                        #(sprout-preview state base id properties alt?)))
+          :nodes (cached-bond-preview base [:sprout id properties alt? (:drawing-colour state)]
+                                      #(sprout-preview state base id properties alt?))
           :bonds (when-not (and (= target (:bond-preview-paused state)) (brush-reversal base target display))
                    (changed-bond-preview base id (pointed-bond-properties base id point properties)))
-          nil)))))
+          (when-not (or (= ::free-bond (:bond-preview-paused state))
+                        (some state [:space :touch :agent-edit]))
+            (cached-bond-preview base [:free point properties alt? (:drawing-colour state) (raster-ink/revision)]
+                                 #(free-bond-hover state base point properties alt?))))))))
 
 (defn bond-hover-preview [state]
   (when-not (editing? state)
@@ -4501,7 +4515,7 @@
           (update :pointer-modifiers merge modifiers)
           (hover-template (:template-point state) modifiers))
       (= :bridge (:tool state)) (refresh-bridge state modifiers)
-      (and (= :bond (:tool state)) (= :nodes (first (:hover state))))
+      (= :bond (:tool state))
       (if-let [point (pointer-position state)] (pointer-move state point modifiers) state)
       (#{:ring :ring-fill :plus :text :arrow} (:tool state))
       (cond-> (update state :pointer-modifiers merge modifiers)
@@ -4574,7 +4588,7 @@
       (and error (not dragged?)) (assoc (repoint (cancel state)) :message error)
       (or error bond-target) (cancel state)
       :else
-      (let [state (commit state preview)]
+      (let [state (assoc (commit state preview) :bond-preview-paused ::free-bond)]
         (if (directional-brush? display)
           ;; A sweep can finish away from the bond at which it started.
           (hold-bond-direction (dissoc state :hover) base (target state point))
