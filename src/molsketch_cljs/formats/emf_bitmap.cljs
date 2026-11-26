@@ -18,6 +18,9 @@
 (defn- pack [b g r a]
   (bit-or b (bit-shift-left g 8) (bit-shift-left r 16) (bit-shift-left a 24)))
 
+(defn- channel [pixel shift]
+  (bit-and 255 (unsigned-bit-shift-right pixel shift)))
+
 (defn- bitmap-pixels [{:keys [width height rgba]} opacity]
   (let [count (* width height)
         pixels (js/Uint32Array. count)]
@@ -83,6 +86,11 @@
               {:bounds bounds :width width :height height :pixels pixels}
               (resample pixels width height placed window warn!))))))))
 
+(defn prepare-image [{:keys [source] :as item} images warn!]
+  (if-let [image (get images source)]
+    (prepare item image warn!)
+    (warn! (if (contains? images source) "embedded images that could not be decoded" "embedded raster images"))))
+
 (defn- scanline-edges [paths]
   (for [path (array-seq paths)
         [[ax ay :as a] [bx by :as b]] (v/polygon-edges (mapv polygon/point (array-seq path)))
@@ -97,20 +105,45 @@
       (aset coverage column (+ (aget coverage column)
                                (- (min right (inc column)) (max left column)))))))
 
-(defn prepare-paint [{{:keys [paths bounds]} :region :keys [sample effect]} warn!]
+(defn- paint-grid [bounds warning warn!]
   (let [[left top right bottom] bounds
         wanted-width (js/Math.ceil (* 4 (- right left)))
         wanted-height (js/Math.ceil (* 4 (- bottom top)))
-        [width height] (fit-bitmap wanted-width wanted-height)
-        x-step (/ (- right left) width)
-        y-step (/ (- bottom top) height)
-        edges (vec (scanline-edges paths))
-        coverage (js/Float32Array. width)
-        pixels (js/Uint32Array. (* width height))]
+        [width height] (fit-bitmap wanted-width wanted-height)]
     (when (or (< width wanted-width) (< height wanted-height))
-      (warn! (if (= effect :gradient) "the full resolution of large SVG gradients"
-                 "the full resolution of large areas of translucent SVG paint")))
-    (dotimes [row height]
+      (warn! warning))
+    {:bounds bounds :width width :height height :pixels (js/Uint32Array. (* width height))}))
+
+(defn- pixel-size [{[left top right bottom] :bounds :keys [width height]}]
+  [(/ (- right left) width) (/ (- bottom top) height)])
+
+(defn- pixel-window [{[left top] :bounds :keys [width height] :as bitmap} [l t r b]]
+  (let [[dx dy] (pixel-size bitmap)]
+    [(max 0 (js/Math.floor (/ (- l left) dx)))
+     (max 0 (js/Math.floor (/ (- t top) dy)))
+     (min width (js/Math.ceil (/ (- r left) dx)))
+     (min height (js/Math.ceil (/ (- b top) dy)))]))
+
+(defn- blend! [pixels index source]
+  (let [destination (aget pixels index)
+        alpha (channel source 24)]
+    (cond
+      (zero? alpha) nil
+      (or (zero? destination) (= alpha 255)) (aset pixels index source)
+      :else (let [uncovered (/ (- 255 alpha) 255)
+                  over (fn [shift] (+ (channel source shift)
+                                      (js/Math.round (* uncovered (channel destination shift)))))]
+              (aset pixels index (pack (over 0) (over 8) (over 16) (over 24)))))))
+
+(defn- paint-on-grid! [{[left top] :bounds :keys [width pixels] :as grid}
+                      {{:keys [paths bounds]} :region :keys [sample]}]
+  (let [[x-step y-step] (pixel-size grid)
+        [first-column first-row end-column end-row] (pixel-window grid bounds)
+        column-count (- end-column first-column)
+        row-left (+ left (* first-column x-step))
+        edges (vec (scanline-edges paths))
+        coverage (js/Float32Array. column-count)]
+    (doseq [row (range first-row end-row)]
       (.fill coverage 0)
       ;; Fractional spans on four subrows keep clipped edges and holes antialiased.
       (dotimes [subrow 4]
@@ -118,13 +151,82 @@
               crossings (sort (keep (fn [[x a b slope]] (when (and (<= a y) (< y b)) (+ x (* (- y a) slope))))
                                     edges))]
           (doseq [[a b] (partition 2 crossings)]
-            (span-coverage! coverage (/ (- a left) x-step) (/ (- b left) x-step)))))
+            (span-coverage! coverage (/ (- a row-left) x-step) (/ (- b row-left) x-step)))))
       (let [y (+ top (* (+ row 0.5) y-step))]
-        (dotimes [column width]
+        (dotimes [column column-count]
           (when (pos? (aget coverage column))
-            (let [[[r g b] opacity] (sample (+ left (* (+ column 0.5) x-step)) y)
+            (let [[[r g b] opacity] (sample (+ row-left (* (+ column 0.5) x-step)) y)
                   alpha (* opacity (/ (aget coverage column) 4))]
-              (aset pixels (+ (* row width) column)
-                    (pack (js/Math.round (* b alpha)) (js/Math.round (* g alpha))
-                          (js/Math.round (* r alpha)) (js/Math.round (* 255 alpha)))))))))
-    {:bounds bounds :width width :height height :pixels pixels}))
+              (blend! pixels (+ (* row width) first-column column)
+                      (pack (js/Math.round (* b alpha)) (js/Math.round (* g alpha))
+                            (js/Math.round (* r alpha)) (js/Math.round (* 255 alpha)))))))))))
+
+(defn prepare-paint [{{:keys [bounds]} :region :keys [effect] :as paint} warn!]
+  (let [warning (if (= effect :gradient) "the full resolution of large SVG gradients"
+                  "the full resolution of large areas of translucent SVG paint")
+        grid (paint-grid bounds warning warn!)]
+    (paint-on-grid! grid paint)
+    grid))
+
+(defn- pixel-opacity [pixel opacity]
+  (let [dim #(js/Math.round (* opacity (channel pixel %)))]
+    (pack (dim 0) (dim 8) (dim 16) (dim 24))))
+
+(defn- interval-coverage [start end center step]
+  (let [radius (* 0.5 step)]
+    (/ (max 0 (- (min end (+ center radius)) (max start (- center radius)))) step)))
+
+(defn- source-coordinate [coordinate origin step size]
+  (max 0 (min (dec size) (- (/ (- coordinate origin) step) 0.5))))
+
+(defn- place-on-grid! [{[left top] :bounds :keys [width pixels] :as grid}
+                       {[l t r b :as bounds] :bounds src-width :width src-height :height src :pixels :as image}]
+  (let [[dx dy] (pixel-size grid)
+        [sx sy] (pixel-size image)
+        [first-column first-row end-column end-row] (pixel-window grid bounds)]
+    (doseq [row (range first-row end-row)]
+      (let [y (+ top (* (+ row 0.5) dy))
+            vertical (interval-coverage t b y dy)
+            src-y (source-coordinate y t sy src-height)]
+        (doseq [column (range first-column end-column)]
+          (let [x (+ left (* (+ column 0.5) dx))
+                coverage (* vertical (interval-coverage l r x dx))
+                src-x (source-coordinate x l sx src-width)
+                pixel (interpolate src src-width src-height src-x src-y)]
+            (blend! pixels (+ (* row width) column)
+                    (if (< coverage 0.999999) (pixel-opacity pixel coverage) pixel))))))))
+
+(defn- apply-opacity! [pixels opacity]
+  (dotimes [index (.-length pixels)]
+    (aset pixels index (pixel-opacity (aget pixels index) opacity))))
+
+(defn- group-bounds [layers]
+  (v/points-box (mapcat (comp v/box-corners :bounds) layers)))
+
+(defn- group-layers [items images warn!]
+  (into [] (mapcat (fn [{:keys [kind items region] :as item}]
+                    (case kind
+                      ;; Clip preparation already intersected each leaf with these boundaries.
+                      :clip (group-layers items images warn!)
+                      :image (when-let [image (prepare-image item images warn!)] [image])
+                      :sampled-paint [(assoc item :bounds (:bounds region))]
+                      :opacity-group (let [layers (group-layers items images warn!)]
+                                       (when (seq layers)
+                                         [(assoc (dissoc item :items) :layers layers :bounds (group-bounds layers))])))))
+        items))
+
+(defn- render-group [{:keys [bounds layers opacity]} warn!]
+  (let [grid (paint-grid bounds "the full resolution of large SVG opacity groups" warn!)]
+    (doseq [layer layers]
+      (case (:kind layer)
+        :sampled-paint (paint-on-grid! grid layer)
+        :opacity-group (place-on-grid! grid (render-group layer warn!))
+        (place-on-grid! grid layer)))
+    ;; SVG opacity is applied to the finished group. Scale colour and alpha together.
+    (apply-opacity! (:pixels grid) opacity)
+    grid))
+
+(defn prepare-group [{:keys [items opacity]} images warn!]
+  (let [layers (group-layers items images warn!)]
+    (when (seq layers)
+      (render-group {:layers layers :opacity opacity :bounds (group-bounds layers)} warn!))))

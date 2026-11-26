@@ -1418,6 +1418,13 @@ test("export translucent SVG fills and strokes with vector chemistry and live la
   alphaImages: 3, textRuns: ["Translucent fill", "Translucent stroke"], dropAt: [750, 320],
 }));
 
+test("export isolated SVG group opacity with vector chemistry and live labels", t => checkVectorClipExport(t, {
+  fixture: "group-opacity-artwork.svg", filename: "Benzene with overlapping panels",
+  sourceSelector: "g[opacity='.5'][clip-path]", clipCount: 1, fillColours: [0xe6e9e0],
+  emfNotice: "EMF composited SVG opacity groups into transparent images. Save SVG to retain their vector artwork.",
+  alphaImages: 1, textRuns: ["Overlapping panels"], dropAt: [750, 320],
+}));
+
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,

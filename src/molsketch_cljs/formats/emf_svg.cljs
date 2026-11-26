@@ -555,6 +555,11 @@
 
 (declare walk with-clip with-paint-boundaries)
 
+(defn- opacity-items [items opacity]
+  (when (and (pos? opacity) (seq items))
+    (if (= 1 opacity) items
+      [{:kind :opacity-group :opacity opacity :items items}])))
+
 (defn- child-items [context children]
   (into [] (mapcat #(walk context %)) children))
 
@@ -609,11 +614,10 @@
                                    :style (merge default-style style) :visiting (conj visiting id)
                                    :context-paint context)
                     items (with-clip content (:clip-path attrs) #(child-items % children))]
-                (when (pos? (alpha (:opacity attrs)))
-                  (when (< (alpha (:opacity attrs)) 1) (warn! "partial SVG opacity"))
-                  (if (or (empty? items) (= "visible" (:overflow attrs)))
-                    items
-                    (viewport-clip local w h items))))))
+                (opacity-items (if (or (empty? items) (= "visible" (:overflow attrs)))
+                                 items
+                                 (viewport-clip local w h items))
+                               (alpha (:opacity attrs))))))
           (catch cljs.core.ExceptionInfo error
             (warn! (ex-message error))
             nil))))))
@@ -789,21 +793,21 @@
 
 (defn- walk [{[w h] :viewport :keys [matrix style warn! measure? clip-shape?] :as context} node]
   (when (vector? node)
-    (let [[tag attrs children] (node-parts node)]
+    (let [[tag attrs children] (node-parts node)
+          opacity (alpha (:opacity attrs))]
       (try
-        (when (and (not= "none" (:display attrs)) (or measure? clip-shape? (pos? (alpha (:opacity attrs)))))
+        (when (and (not= "none" (:display attrs)) (or measure? clip-shape? (pos? opacity)))
           (let [local (multiply matrix (transform (:transform attrs)))
                 local (if (= :use tag)
                         (multiply local (translation (length-in (:x attrs) w) (length-in (:y attrs) h)))
                         local)
                 context (assoc context :matrix local :style (inherit style attrs))
-                render #(element-items % tag attrs children)]
-            (when (and (not (or measure? clip-shape?)) (< (alpha (:opacity attrs)) 1)
-                       (not (#{:defs :symbol :image} tag)))
-              (warn! "partial SVG opacity"))
-            (if (= :svg tag)
-              (render context)
-              (with-paint-boundaries context attrs render))))
+                element-attrs (if (= :text tag) (dissoc attrs :opacity) attrs)
+                render #(element-items % tag element-attrs children)
+                items (if (= :svg tag) (render context)
+                        (with-paint-boundaries context attrs render))]
+            (if (or measure? clip-shape? (= :image tag)) items
+              (opacity-items items opacity))))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error)))))))
 

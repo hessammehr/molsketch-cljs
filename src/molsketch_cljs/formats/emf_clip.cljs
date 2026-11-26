@@ -333,17 +333,22 @@
   (when (seq polygons)
     [{:kind :sampled-paint :region (region polygons) :sample sample :effect effect}]))
 
+(defn- sample-gradient [polygons gradient]
+  (when (seq polygons)
+    (when-not (svg/inverse (:matrix gradient))
+      (throw (ex-info "singular SVG gradient transforms" {})))
+    (when-let [sample (svg/gradient-sample gradient)]
+      (sampled-ink polygons sample :gradient))))
+
 (defn- gradient-ink [polygons gradient matrix]
   (let [gradient (update gradient :matrix #(svg/multiply matrix %))]
     (cond
-      (:alpha-stops gradient)
-      (when (seq polygons)
-        (when-not (svg/inverse (:matrix gradient))
-          (throw (ex-info "singular SVG gradient transforms" {})))
-        (when-let [sample (svg/gradient-sample gradient)]
-          (sampled-ink polygons sample :gradient)))
+      (:alpha-stops gradient) (sample-gradient polygons gradient)
       (:circles gradient) (radial-region polygons gradient)
       :else (linear-region polygons gradient))))
+
+(defn- gradient-alpha-stops [{:keys [alpha-stops stops]}]
+  (or alpha-stops (mapv (fn [[offset rgb]] [offset (or rgb [0 0 0]) (if rgb 1 0)]) stops)))
 
 (def ^:private pattern-tile-limit 4096)
 
@@ -351,6 +356,7 @@
   (let [transform (partial transform-item matrix)
         transform-all #(mapv transform %)]
     (case kind
+      :opacity-group (update item :items transform-all)
       :clip (-> item (update :paths transform-all) (update :items transform-all))
       :mask (-> item (update :area transform) (update :mask-items transform-all) (update :items transform-all))
       (update item :matrix #(svg/multiply matrix %)))))
@@ -457,6 +463,7 @@
     :text (if outline-mask-text
             (when-let [path (outline-mask-text item)] (mask-path-layers path type options))
             (throw (ex-info "SVG text masks require font outlines" {})))
+    :opacity-group (throw (ex-info "SVG masks with partly transparent groups" {}))
     (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-mask-text) (mask-region item options))]
                     (for [child items
                           [operation polygons] (mask-layers child type options)]
@@ -469,16 +476,27 @@
 
 (declare clip-items)
 
+(defn- solid-sample [polygons colour]
+  (let [packed (js/parseInt (subs colour 1) 16)
+        rgb (mapv #(bit-and 255 (unsigned-bit-shift-right packed %)) [16 8 0])]
+    (mapv #(assoc % :solid-colour colour) (sampled-ink polygons (constantly [rgb 1]) :solid))))
+
 (defn- join-layer-ink [items]
-  (let [colour (get-in (first items) [:style :fill])]
+  (let [colour (get-in (first items) [:style :fill])
+        sampled-colour (:solid-colour (first items))]
     ;; One fill across abutting tiles prevents translucent antialias seams.
-    (if (and colour (next items)
-             (every? #(and (= :path (:kind %)) (= colour (get-in % [:style :fill]))
-                           (nil? (get-in % [:style :stroke]))) items))
+    (cond
+      (and sampled-colour (next items) (every? #(= sampled-colour (:solid-colour %)) items))
+      (solid-sample (combine (.. clipper -ClipType -ctUnion)
+                             (into-array (mapcat (comp array-seq :paths :region) items)) nil nil)
+                    sampled-colour)
+      (and colour (next items)
+           (every? #(and (= :path (:kind %)) (= colour (get-in % [:style :fill]))
+                         (nil? (get-in % [:style :stroke]))) items))
       (let [polygons (into-array (mapcat #(array-seq (region-paths (assoc % :rule (get-in % [:style :fill-rule])))) items))
             joined (combine (.. clipper -ClipType -ctUnion) polygons nil nil)]
         (when-let [ink (polygon-ink joined colour)] [ink]))
-      items)))
+      :else items)))
 
 (defn- pattern-ink [polygons pattern matrix options]
   (let [tiles (mapv (fn [[local visible]] [local (region visible)])
@@ -490,17 +508,21 @@
                                                                     (assoc options :pattern-tile? true)))) tiles))))
           (:items pattern))))
 
-(defn- paint-items [polygons matrix colour gradient pattern options]
+(defn- paint-items [polygons matrix colour gradient pattern {:keys [sample-paints?] :as options}]
   (cond
     pattern (pattern-ink polygons pattern matrix options)
+    (and gradient sample-paints?)
+    (when-let [stops (seq (gradient-alpha-stops gradient))]
+      (sample-gradient polygons (assoc gradient :alpha-stops (vec stops) :matrix (svg/multiply matrix (:matrix gradient)))))
     gradient (gradient-ink polygons gradient matrix)
     (map? colour) (sampled-ink polygons (constantly [(:rgb colour) (:opacity colour)]) :solid)
+    (and colour sample-paints?) (solid-sample polygons colour)
     :else (when-let [ink (polygon-ink polygons colour)] [ink])))
 
-(defn- fill-items [{:keys [style matrix] :as item} clip {:keys [warn!] :as options}]
+(defn- fill-items [{:keys [style matrix] :as item} clip {:keys [warn! sample-paints?] :as options}]
   (let [{:keys [fill fill-gradient fill-pattern fill-rule]} style]
     (cond
-      (or fill-gradient fill-pattern (map? fill) (and fill clip))
+      (or fill-gradient fill-pattern (map? fill) (and fill (or clip sample-paints?)))
       (try
         (let [polygons (clipped-region (region-paths (assoc item :rule fill-rule)) clip)]
           (paint-items polygons matrix fill fill-gradient fill-pattern options))
@@ -524,11 +546,11 @@
         (warn! (ex-message error))
         nil))))
 
-(defn- path-items [{:keys [style] :as item} clip options]
+(defn- path-items [{:keys [style] :as item} clip {:keys [sample-paints?] :as options}]
   (when-let [bounds (path-ink-bounds item)]
     (when (or (nil? clip) (v/boxes-intersect? (:bounds clip) bounds))
       (let [clip (when (and clip (not (covers? clip bounds))) clip)
-            outline-stroke? (or (:non-scaling-stroke? style) (vector-dashes? style))]
+            outline-stroke? (or sample-paints? (:non-scaling-stroke? style) (vector-dashes? style))]
         (if (or clip outline-stroke? (map? (:fill style)) (map? (:stroke style))
                 (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
           (let [fills (fill-items item clip options)
@@ -592,24 +614,25 @@
               :else (warn! description))
             nil)))))
 
-(defn- outline-or-live [item measurement clip outlined? {:keys [outline-fonts need-outlines! warn! pattern-tile?] :as options}]
+(defn- outline-or-live [item measurement clip outlined?
+                        {:keys [outline-fonts need-outlines! warn! pattern-tile? sample-paints?] :as options}]
   (let [style (:style item)]
     (or (when-let [path (outline-text item measurement outline-fonts)]
           (into [] (path-items path clip options)))
         (do
           (if (and (nil? outline-fonts) need-outlines!) (need-outlines!)
             (warn! (str (if outlined? "outlined" "clipped") " SVG text in fonts or scripts without vector outlines")))
-          (when (string? (:fill style))
+          (when (and (not sample-paints?) (string? (:fill style)))
             ;; A live-text fallback needs the native clip even in a pattern tile.
             (if (and clip pattern-tile?) [{:kind :clip :paths (polygon-clip-path (:paths clip)) :items [item]}]
               [item]))))))
 
 (defn- text-ink [{:keys [matrix style text] :as item} clip
-                 {:keys [measure-text] :as options}]
+                 {:keys [measure-text sample-paints?] :as options}]
   (let [{ink :box :as measurement} (measure-text style text)]
     (when ink
       (let [{:keys [x y]} style
-            outlined? (or (map? (:fill style))
+            outlined? (or sample-paints? (map? (:fill style))
                           (some style [:stroke :fill-gradient :stroke-gradient :fill-pattern :stroke-pattern]))
             bounds (v/points-box (map #(svg/project matrix (v/translate [x y] %))
                                       (v/box-corners (into (vec (first ink)) (second ink)))))]
@@ -621,6 +644,8 @@
 
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
+    :opacity-group (let [children (clip-items items clip (assoc options :sample-paints? true))]
+                     (when (seq children) [(assoc item :items children)]))
     :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
     :mask (let [mask (mask-region item (assoc options :outline-mask-text #(outline-clip-text % options true)))]
             (clip-group items mask nil clip options))
@@ -661,6 +686,7 @@
 
 (defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
+    :opacity-group (array-seq (painted-region items pattern-budget))
     :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths nil) nil))
     :mask (array-seq (intersection (painted-region items pattern-budget)
                                   (mask-region item {:pattern-budget pattern-budget}) nil))

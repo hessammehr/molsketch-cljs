@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="112" viewBox="0 0 240 112">
+  <defs>
+    <clipPath id="panels">
+      <path d="M8 8H232V88H8Z M109 32H130V48H109Z" clip-rule="evenodd"/>
+    </clipPath>
+    <linearGradient id="ramp">
+      <stop stop-color="#e35c50"/>
+      <stop offset="1" stop-color="#7444ae"/>
+    </linearGradient>
+  </defs>
+  <path d="M8 8H232V88H8Z" fill="#e0e9e6"/>
+  <g opacity=".5" clip-path="url(#panels)">
+    <rect x="12" y="12" width="83" height="52" fill="#da4843"/>
+    <rect x="57" y="20" width="94" height="51" fill="#2764ab"/>
+    <g opacity=".5" transform="translate(10 0)">
+      <rect x="70" y="43" width="99" height="40" fill="#308d63"/>
+      <rect x="153" y="25" width="67" height="47" fill="url(#ramp)"/>
+    </g>
+    <text x="19" y="55" font-family="Arial" font-size="14" fill="#162642">A</text>
+  </g>
+  <path d="M8 8H232V88H8Z" fill="none" stroke="#424c55"/>
+  <text x="8" y="105" font-family="Arial" font-size="12" fill="#263333">Overlapping panels</text>
+</svg>

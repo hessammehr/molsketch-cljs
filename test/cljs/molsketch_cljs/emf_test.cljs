@@ -36,6 +36,55 @@
     (apply str (for [i (range count)]
                  (js/String.fromCharCode (.getUint16 view (+ offset (* i 2)) true))))))
 
+(defn- pixel-at [{[left top right bottom] :bounds :keys [width height pixels]} [x y]]
+  (let [column (js/Math.floor (* width (/ (- x left) (- right left))))
+        row (js/Math.floor (* height (/ (- y top) (- bottom top))))
+        pixel (aget pixels (+ (* row width) column))]
+    (mapv #(bit-and 255 (unsigned-bit-shift-right pixel %)) [16 8 0 24])))
+
+(deftest svg-group-opacity-composites-children-once-in-paint-order
+  (let [source [:svg {:width 88 :height 28 :overflow "visible"}
+                [:defs
+                 [:clipPath {:id "frame"}
+                  [:path {:d "M0 0H88V28H0Z M12 8H16V16H12Z" :clip-rule "evenodd"}]]
+                 [:linearGradient {:id "ramp"}
+                  [:stop {:offset 0 :stop-color "#ff0000"}]
+                  [:stop {:offset 1 :stop-color "#0000ff"}]]]
+                [:g {:opacity "50%" :clip-path "url(#frame)"}
+                 [:rect {:width 24 :height 28 :fill "#ff0000"}]
+                 [:rect {:x 16 :width 24 :height 28 :fill "#0000ff"}]
+                 [:g {:opacity ".5" :transform "translate(32 0)"}
+                  [:rect {:width 24 :height 28 :fill "#00ff00"}]]
+                 [:rect {:x 58 :width 16 :height 28 :fill "url(#ramp)" :fill-opacity ".5"}]
+                 [:image {:href "test-image" :x 80 :y 0 :width 8 :height 28 :preserveAspectRatio "none"}]
+                 [:rect {:x 74 :width 6 :height 28 :opacity 0}]]]
+        reject! (fn [message] (throw (js/Error. message)))
+        scene (emf-svg/scene source reject! (constantly {}))
+        [group :as ink] (emf-clip/prepare scene reject! (constantly {}))
+        image {:width 1 :height 1 :rgba (js/Uint8ClampedArray. #js [255 255 0 128])}
+        sample (partial pixel-at (emf-bitmap/prepare-group group {"test-image" image} reject!))
+        edges (mapcat v/polygon-edges (emf-clip/painted-polygons scene))]
+    (is (= [:opacity-group] (mapv :kind ink)))
+    (is (= [128 0 0 128] (sample [8 10])))
+    (is (= [0 0 128 128] (sample [20 10]) (sample [29 10])))
+    (is (= [0 64 64 128] (sample [36 10])))
+    (is (= [0 64 0 64] (sample [50 10])))
+    (is (= [32 0 33 64] (sample [66 10])))
+    (is (= [64 64 0 64] (sample [84 14])))
+    (is (= [0 0 0 0] (sample [14 10]) (sample [77 10])))
+    (is (v/inside-polygon? edges [20 10]))
+    (is (not-any? #(v/inside-polygon? edges %) [[14 10] [77 10]]))))
+
+(deftest svg-element-opacity-composites-a-stroke-with-its-fill
+  (let [source [:svg {:width 40 :height 40 :overflow "visible"}
+                [:rect {:x 5 :y 5 :width 30 :height 30 :fill "#ff0000"
+                        :stroke "#0000ff" :stroke-width 6 :opacity ".5"}]]
+        reject! (fn [message] (throw (js/Error. message)))
+        [group] (emf-clip/prepare (emf-svg/scene source reject! (constantly {})) reject! (constantly {}))
+        sample (partial pixel-at (emf-bitmap/prepare-group group {} reject!))]
+    (is (= [0 0 128 128] (sample [4 20]) (sample [6 20])))
+    (is (= [128 0 0 128] (sample [10 20])))))
+
 (deftest an-underlined-caption-keeps-live-text-and-a-vector-underline
   (let [caption {:kind :text :pos [20 30] :text "Heat"
                  :runs [{:text "Heat" :font "Times New Roman" :size 10 :color "#407d88" :face 4}]}
@@ -589,7 +638,7 @@
         {:keys [bytes warnings]} (emf/export (svg/read source))
         types (map first (records bytes))]
     (is (= 1 (count warnings)))
-    (doseq [reason ["intermediate colours" "partial SVG opacity" "partly transparent solid paint" "circular SVG mask references"]]
+    (doseq [reason ["intermediate colours" "partly transparent groups" "partly transparent solid paint" "circular SVG mask references"]]
       (is (some #(str/includes? % reason) warnings) reason))
     (is (= 1 (count (filter #{(emf/record-types :fill-path)} types))))))
 

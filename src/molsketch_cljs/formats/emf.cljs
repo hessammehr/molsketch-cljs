@@ -198,12 +198,12 @@
                   (aset bytes (+ 2 offset) (bit-and (unsigned-bit-shift-right pixel 16) 255))))))))
     bytes))
 
-(defn- image-records [{:keys [images page-project warn!]} {:keys [source] :as item}]
-  (if-let [image (get images source)]
-    (when-let [placed (bitmap/prepare item image warn!)] [(bitmap-record page-project placed)])
-    (warn! (if (contains? images source) "embedded images that could not be decoded" "embedded raster images"))))
+(defn- bitmap-records [{:keys [page-project] :as frame} bitmap]
+  (let [identity embedded-svg/identity-matrix]
+    [(transform-record (assoc frame :origin identity) identity)
+     (bitmap-record page-project bitmap)]))
 
-(defn- embedded-records [{:keys [page-project sampled-paint! warn!] :as frame}
+(defn- embedded-records [{:keys [page-project images sampled-paint! warn!] :as frame}
                          {:keys [kind matrix style segments text paths items] :as item}]
   (case kind
     :path (let [evenodd? (= "evenodd" (:fill-rule style))
@@ -216,11 +216,13 @@
                     (when custom-miter? [(record :miter-limit [4])])
                     (when evenodd? [(record :fill-mode [2])])))
     :text (cons (transform-record frame matrix) (text-records frame style text))
-    :image (concat [(transform-record (assoc frame :origin embedded-svg/identity-matrix) embedded-svg/identity-matrix)]
-                   (image-records frame item))
+    :image (when-let [placed (bitmap/prepare-image item images warn!)]
+             (bitmap-records frame placed))
     :sampled-paint (do (sampled-paint! (:effect item))
-                       [(transform-record (assoc frame :origin embedded-svg/identity-matrix) embedded-svg/identity-matrix)
-                        (bitmap-record page-project (bitmap/prepare-paint item warn!))])
+                       (bitmap-records frame (bitmap/prepare-paint item warn!)))
+    :opacity-group (when-let [placed (bitmap/prepare-group item images warn!)]
+                     (sampled-paint! :group)
+                     (bitmap-records frame placed))
     :clip (let [identity embedded-svg/identity-matrix
                 untransformed (transform-record (assoc frame :origin identity) identity)
                 contours (mapcat (fn [{:keys [matrix segments]}]
@@ -291,6 +293,7 @@
              :warnings (cond-> []
                          (@sampled-paints :gradient) (conj "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients.")
                          (@sampled-paints :solid) (conj "EMF sampled partly transparent SVG solid paint into transparent images. Save SVG to retain the vector artwork.")
+                         (@sampled-paints :group) (conj "EMF composited SVG opacity groups into transparent images. Save SVG to retain their vector artwork.")
                          (seq @omitted) (conj (str "EMF could not fully preserve " (str/join ", " (sort @omitted))
                                                    ". Save SVG for the complete artwork.")))}
       @needs-outlines (assoc :needs-outlines? true))))
