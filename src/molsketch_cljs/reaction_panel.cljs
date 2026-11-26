@@ -77,6 +77,109 @@
   (let [{:keys [elem isotope] :or {elem :C}} (get-in document [:nodes id])]
     (str isotope (name elem))))
 
+(defn- action-items [menu]
+  (vec (array-seq (.querySelectorAll menu "button[role=menuitem]:not(:disabled)"))))
+
+(defn- open-actions! [menu last?]
+  (set! (.-open menu) true)
+  (some-> ((if last? peek first) (action-items menu)) .focus))
+
+(defn- action-menu-key! [picker-key! close-menu! ^js event]
+  (let [menu (.-currentTarget event)
+        key (.-key event)
+        arrow ({"ArrowDown" 1 "ArrowUp" -1} key)]
+    (if (.-open menu)
+      (do
+        (.stopPropagation event)
+        (cond
+          (= key "Escape") (do (.preventDefault event) (close-menu! menu))
+          (= key "Tab") (close-menu! menu)
+          (or arrow (#{"Home" "End"} key))
+          (let [items (action-items menu)
+                index (.indexOf (to-array items) (.-target event))]
+            (.preventDefault event)
+            (when (seq items)
+              (let [to (case key "Home" 0 "End" (dec (count items))
+                             (if (neg? index)
+                               (if (pos? arrow) 0 (dec (count items)))
+                               (mod (+ index arrow) (count items))))]
+                (.focus (items to)))))))
+      (if arrow
+        (do (.preventDefault event) (.stopPropagation event) (open-actions! menu (neg? arrow)))
+        (picker-key! event)))))
+
+(defn- action-menu
+  [{:keys [base steps active role bond-review layout-error copy-feedback merge-schemes] :as draft}
+   {:keys [change! finish! fit! undo! redo! picker-key! review! focus! copy! help!
+           close-menu! focus-pressed! menu-height]}]
+  (let [step (edit/current-step draft)
+        pairs (when step (reactions/mapped-pairs step))
+        route? (> (count steps) 1)
+        copy-disabled? (or (not step) layout-error (:pending? copy-feedback))
+        action (fn [label run disabled?]
+                 [:button {:type "button" :role "menuitem" :tab-index -1 :disabled (boolean disabled?)
+                           :on-click (fn [event]
+                                       (close-menu! (.closest (.-currentTarget event) "details"))
+                                       (run))}
+                  label])]
+    [:details.toolbox-menu.scheme-action-menu
+     {:on-key-down #(action-menu-key! picker-key! close-menu! %)
+      :on-toggle (fn [event]
+                   (let [menu (.-currentTarget event)]
+                     (.setAttribute (.querySelector menu "summary") "aria-expanded" (str (.-open menu)))))
+      :on-blur (fn [event]
+                 (let [menu (.-currentTarget event)
+                       target (.-relatedTarget event)]
+                   (when-not (and (instance? js/Node target) (.contains menu target))
+                     (set! (.-open menu) false))))}
+     [:summary {:role "button" :aria-label "Reaction step actions" :title "Reaction step actions"
+                :aria-haspopup "menu" :aria-expanded false
+                :on-click (fn [event]
+                            (.preventDefault event)
+                            (let [menu (.-parentElement (.-currentTarget event))]
+                              (if (.-open menu) (close-menu! menu) (open-actions! menu false))))}
+      [icons/icon :more]]
+     [:div.toolbox-popover.scheme-action-list
+      {:role "menu" :aria-label "Reaction step actions" :style {"--toolbox-room" (str menu-height "px")}
+       :on-mouse-down focus-pressed!}
+      (action "Undo draft edit" undo! (not (edit/undo-available? draft)))
+      (action "Redo draft edit" redo! (not (edit/redo-available? draft)))
+      (when step
+        [:<>
+         (action "Move earlier" #(change! edit/move-step -1) (zero? active))
+         (action "Move later" #(change! edit/move-step 1) (= active (dec (count steps))))
+         (when (edit/reversible-route? draft)
+           (action "Reverse route" #(change! edit/reverse-route) false))
+         (action "Remove step" #(change! edit/remove-step) false)
+         (action "Group fragments (Shift-G)" #(do (change! edit/start-fragment-edit :group) (focus!))
+                 (not (edit/member-roles role)))
+         (action "Separate fragments (Shift-U)" #(do (change! edit/start-fragment-edit :split) (focus!))
+                 (not (edit/member-roles role)))
+         (action "Suggest atom maps (M)" #(change! edit/suggest-maps) (not (edit/mappable? step)))])
+      (when route?
+        [:<>
+         (action "Suggest maps for all steps (Shift-M)" #(change! edit/suggest-all-maps) (not-any? edit/mappable? steps))
+         (action "Review bond changes for all steps" #(review! :scheme) (not-any? edit/reviewable? steps))])
+      (when (and (= role :atom-map) (seq pairs))
+        [:div.scheme-action-section {:role "group" :aria-label "Remove atom map"}
+         [:h3 {:aria-hidden true} "Remove atom map"]
+         (for [[index [a b :as pair]] (map-indexed vector pairs)]
+           ^{:key pair}
+           (action (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))
+                   #(change! edit/remove-map pair) false))])
+      (when route? (action "Fit route" #(fit! :route) false))
+      (when merge-schemes (action "Keep schemes separate" #(finish! true nil :separate) layout-error))
+      (action "Fit drawing" #(fit! :drawing) false)
+      [:div.scheme-action-section {:role "group" :aria-label "Copy draft"}
+       [:h3 {:aria-hidden true} "Copy draft"]
+       (action "Copy step artwork" #(copy! :step :svg) copy-disabled?)
+       (action "Copy step for ChemDraw" #(copy! :step :cdxml) copy-disabled?)
+       (when route?
+         [:<>
+          (action "Copy route artwork" #(copy! :route :svg) copy-disabled?)
+          (action "Copy route for ChemDraw" #(copy! :route :cdxml) copy-disabled?)])]
+      (action "Keyboard shortcuts…" help! false)]]))
+
 (defn- step-change-message [{:keys [changes compared unchecked]}]
   (let [counts (frequencies (map :kind changes))
         descriptions (keep (fn [[kind label]]
@@ -135,9 +238,9 @@
          (case slot :reactants "reactant" :products "product" :arrows "arrow" :pluses "plus sign" "condition"))
     nil))
 
-(defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
+(defn panel [{:keys [steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback fragment-edit merge-schemes choose-scheme?] :as draft}
-             gesture {:keys [change! finish! fit! undo! redo! picker-key! review! focus! copy! caption! help! guide]}]
+             gesture {:keys [change! finish! fit! picker-key! review! focus! caption! guide] :as controls}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
         pairs (when step (reactions/mapped-pairs step))
@@ -201,68 +304,7 @@
        [tool-button :add-reaction-step "Add step" "Add step · Click its arrow"
         (act #(change! edit/choose-role :new-step)) (pressed (= role :new-step))]
        (when (or step (edit/undo-available? draft) (edit/redo-available? draft))
-         [:div.scheme-action-menu
-          [icons/icon :more]
-          [:select {:aria-label "Reaction step actions" :title "Reaction step actions" :value "" :on-key-down picker-key!
-                   :on-change (fn [event]
-                                (let [action (.-value (.-target event))]
-                                  (case action
-                                    "undo-draft" (undo!)
-                                    "redo-draft" (redo!)
-                                    "earlier" (change! edit/move-step -1)
-                                    "later" (change! edit/move-step 1)
-                                    "remove" (change! edit/remove-step)
-                                    "group-fragments" (do (change! edit/start-fragment-edit :group) (focus!))
-                                    "separate-fragments" (do (change! edit/start-fragment-edit :split) (focus!))
-                                    "reverse-route" (change! edit/reverse-route)
-                                    "maps" (change! edit/suggest-maps)
-                                    "all-maps" (change! edit/suggest-all-maps)
-                                    "all-bond-changes" (review! :scheme)
-                                    "copy-step-svg" (copy! :step :svg)
-                                    "copy-step-cdxml" (copy! :step :cdxml)
-                                    "copy-route-svg" (copy! :route :svg)
-                                    "copy-route-cdxml" (copy! :route :cdxml)
-                                    "keep-separate" (finish! true nil :separate)
-                                    "fit-route" (fit! :route)
-                                    "fit" (fit! :drawing)
-                                    "help" (help!)
-                                    (when-let [[_ index] (re-matches #"remove-map-(\d+)" action)]
-                                      (when-let [pair (get pairs (js/parseInt index 10))]
-                                        (change! edit/remove-map pair))))))}
-          [:option {:value ""} "Actions…"]
-          [:option {:value "undo-draft" :disabled (not (edit/undo-available? draft))} "Undo draft edit"]
-          [:option {:value "redo-draft" :disabled (not (edit/redo-available? draft))} "Redo draft edit"]
-          (when step
-            [:<>
-             [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
-             [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
-             (when (edit/reversible-route? draft)
-               [:option {:value "reverse-route"} "Reverse route"])
-             [:option {:value "remove"} "Remove step"]
-             [:option {:value "group-fragments" :disabled (not (edit/member-roles role))} "Group fragments (Shift-G)"]
-             [:option {:value "separate-fragments" :disabled (not (edit/member-roles role))} "Separate fragments (Shift-U)"]
-             [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]])
-          (when (> (count steps) 1)
-            [:<>
-             [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"]
-             [:option {:value "all-bond-changes" :disabled (not-any? edit/reviewable? steps)} "Review bond changes for all steps"]])
-          (when (and (= role :atom-map) (seq pairs))
-            [:optgroup {:label "Remove atom map"}
-             (for [[index [a b :as pair]] (map-indexed vector pairs)]
-               ^{:key pair} [:option {:value (str "remove-map-" index)}
-                             (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))])])
-          (when (> (count steps) 1) [:option {:value "fit-route"} "Fit route"])
-          (when merge-schemes
-            [:option {:value "keep-separate" :disabled (boolean layout-error)} "Keep schemes separate"])
-          [:option {:value "fit"} "Fit drawing"]
-          [:optgroup {:label "Copy draft" :disabled (or (not step) (some? layout-error) (:pending? copy-feedback))}
-           [:option {:value "copy-step-svg"} "Copy step artwork"]
-           [:option {:value "copy-step-cdxml"} "Copy step for ChemDraw"]
-           (when (> (count steps) 1)
-             [:<>
-              [:option {:value "copy-route-svg"} "Copy route artwork"]
-              [:option {:value "copy-route-cdxml"} "Copy route for ChemDraw"]])]
-          [:option {:value "help"} "Keyboard shortcuts…"]]])
+         [action-menu draft controls])
        (when step
          [:<>
           (if (= role :atom-map)

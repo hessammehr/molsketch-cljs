@@ -948,7 +948,7 @@
   (let [state @app-state
         key (.-key event)
         command (or (.-metaKey event) (.-ctrlKey event))]
-    ;; Enter and Space open the native picker. Leave its navigation to the browser.
+    ;; The focused control owns Enter, Space and its navigation keys.
     (when (and (:reaction-edit state)
                (not (or (.-defaultPrevented event) (.. event -nativeEvent -isComposing)
                         (#{"Enter" " "} key) (and (.-altKey event) (not command))))
@@ -5606,6 +5606,8 @@
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :undo! #(history! session editor/undo) :redo! #(history! session editor/redo)
          :picker-key! (partial reaction-picker-key! session)
+         :close-menu! close-menu! :focus-pressed! focus-pressed-button!
+         :menu-height (max 0 (- (second (:size state)) 8))
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
         :help! #(open-shortcuts! session)
