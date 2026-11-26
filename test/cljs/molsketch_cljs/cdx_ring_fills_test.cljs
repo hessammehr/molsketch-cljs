@@ -1,6 +1,7 @@
 (ns molsketch-cljs.cdx-ring-fills-test
   (:require [cljs.test :refer-macros [deftest is]]
             [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -23,6 +24,26 @@
 
 (defn depth [object]
   (some-> (get-in object [:properties 0xa]) (cdx/integer true)))
+
+(deftest fills-survive-condensation-and-native-expansion
+  (let [native-condensed (-> (fs/readFileSync "test/fixtures/native/condensed-ring-fills.cdx")
+                             cdx/read chemdraw/read)
+        native-expanded (cdxml/read (fs/readFileSync "test/fixtures/native/expanded-ring-fills.cdxml" "utf8"))
+        source (cdxml/read (fs/readFileSync "test/fixtures/transfer/expanded-ring-fills.cdxml" "utf8"))
+        expected (into {} (map (juxt (comp count :face) (comp str/lower-case :colour))) (fills/layers native-expanded))
+        inner-atoms (into #{} cat (keys (:ring-fills source)))
+        [condensed] (abbreviations/condense source (m/molecular-items source inner-atoms) "Ind" nil)]
+    (is (= {6 "#e1ecf3" 5 "#f5edd6"} expected))
+    (doseq [drawing [condensed (native/read (native/write condensed))
+                     (binary-reopen condensed) (xml-reopen condensed) native-condensed]]
+      (let [root (ffirst (filter (comp :abbreviation val) (:nodes drawing)))
+            expanded (abbreviations/expand drawing root)
+            actual (into {} (map (juxt (comp count :face) (comp str/lower-case :colour))) (fills/layers expanded))]
+        (is (empty? (:ring-fills drawing)))
+        (is (= 1 (count (:bonds drawing))))
+        (is (= 11 (count (:bonds expanded))))
+        (is (= expected actual))
+        (is (empty? (:objects expanded)))))))
 
 (deftest authored-fills-survive-cdx-and-cdxml-edits
   (let [face [1 2 3 4]

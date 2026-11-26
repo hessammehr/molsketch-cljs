@@ -19687,6 +19687,71 @@ test("preview a ring’s replacement fill and clearing beneath its bonds", async
   }
 });
 
+test("restore both painted faces after expanding a condensed fused ring", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "condensed-ring-fills") => saveChainFixture(page, tools, name, format);
+  const labels = canvas.getByText("Ind", { exact: true });
+  const fills = canvas.locator("[data-ring-fill]");
+  const colours = () => fills.evaluateAll(shapes => shapes.map(shape => shape.getAttribute("fill").toUpperCase()).sort());
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  const blue = "#E1ECF3", straw = "#F5EDD6";
+  await tool("Benzene");
+  await click(400, 350);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  await tool("Bond");
+  await drag([436, 350], [472, 350]);
+  await countBonds(11);
+  await fillColour(tools, blue);
+  await click(400, 350);
+  await fillColour(tools, straw);
+  await click(420, 304);
+  await tool("Select");
+  assert.deepEqual(await colours(), [blue, straw]);
+  const identity = "Cc1cccc2c1CCC2";
+  assert.equal(await smiles(), identity);
+
+  await drag([339, 254], [447, 405]);
+  await tools.getByLabel("Edit", { exact: true }).click();
+  await tool("Condense fragment…");
+  const dialog = page.getByRole("dialog", { name: "Condense fragment", exact: true });
+  await dialog.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Ind");
+  await dialog.getByRole("button", { name: "Condense", exact: true }).click();
+  await labels.waitFor();
+  await countBonds(1);
+  assert.deepEqual(await colours(), []);
+  assert.equal(await smiles(), identity);
+  const condensed = [];
+  for (const format of ["svg", "cdx", "cdxml"]) condensed.push(await save(format));
+  const expand = async () => {
+    await labels.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await countBonds(11);
+    assert.deepEqual(await colours(), [blue, straw]);
+    assert.equal(await smiles(), identity);
+  };
+  await expand();
+  await screenshot(page, "expanded-ring-fills.png");
+  await canvas.press("ControlOrMeta+z");
+  await labels.waitFor();
+  assert.deepEqual(await colours(), []);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(11);
+  assert.deepEqual(await colours(), [blue, straw]);
+  for (const copy of condensed) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await labels.waitFor();
+    await expand();
+  }
+  assert.deepEqual(await colours(), [blue, straw]);
+  await save("cdxml", "expanded-ring-fills");
+});
+
 test("recolour one fused ring from the floating toolbar", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
   const benzene = [146, 179], pentagon = [166, 133];
@@ -33966,12 +34031,20 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   await drag([394, 288], [394, 324]);
   await countBonds(7);
   await tool("Chain");
-  await drag([320, 440], [382, 440]);
+  const chainStart = [320, 440];
+  await drag(chainStart, [382, 440]);
   await countBonds(9);
-  const tail = await lineEnd(canvas, 7, 1);
+  const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+  const screen = (x, y) => [a * x + c * y + e, b * x + d * y + f];
+  const [sx, sy] = await point(chainStart);
+  const tail = (await lineGeometry(canvas)).find(([x, y]) => {
+    const [px, py] = screen(x, y);
+    return Math.hypot(px - sx, py - sy) < 2;
+  });
+  assert.ok(tail, "the second chain has a bond at the drag start");
   await tool("Select");
   for (const [position, key] of [[positions[0], "f"], [positions[2], "o"], [positions[4], "n"],
-    [positions[6], "Shift+c"], [tail, "o"]]) await assign(position, key);
+    [positions[6], "Shift+c"], [screen(tail[2], tail[3]), "o"]]) await assign(position, key);
   await click(604, 324);
   await assign([positions[3][0], positions[3][1] + 36], "b");
   await label("Br").waitFor();

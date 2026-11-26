@@ -191,20 +191,24 @@
     (let [n (cdx/integer (subvec data 0 2) false)]
       (mapv #(cdx/read-point (subvec data (+ 2 (* % 8)) (+ 10 (* % 8)))) (range n)))))
 
-(defn read-curve [object document-style]
+(defn- curve-geometry [object]
   (let [points (curve-points object)
         n (count points)
         padded? (and (>= n 6) (zero? (mod n 3)))
         segments (mapv vec (partition 4 3 (if padded? (subvec points 1 (dec n)) points)))]
     (when (seq segments)
       (let [from (ffirst segments)
-            to (peek (peek segments))
-            flags (number-prop object 0xa08 0)]
-        (cond-> (assoc (read-arrow object document-style) :from from :to to :beziers segments
-                       :outer-controls (if padded? {:from (first points) :to (peek points)} {:from from :to to}))
-          (nil? (prop object 0xa01))
-          (assoc :line-type (cond (pos? (bit-and flags 2)) :dash
-                                  (pos? (bit-and flags 4)) :bold :else :solid)))))))
+            to (peek (peek segments))]
+        {:from from :to to :beziers segments
+         :outer-controls (if padded? {:from (first points) :to (peek points)} {:from from :to to})}))))
+
+(defn read-curve [object document-style]
+  (when-let [geometry (curve-geometry object)]
+    (let [flags (number-prop object 0xa08 0)]
+      (cond-> (merge (read-arrow object document-style) geometry)
+        (nil? (prop object 0xa01))
+        (assoc :line-type (cond (pos? (bit-and flags 2)) :dash
+                                (pos? (bit-and flags 4)) :bold :else :solid))))))
 
 (defn font-table [tree]
   (text/read-fonts (prop tree 0x100)))
@@ -429,6 +433,18 @@
       {:atom attached :pos (some-> (prop port 0x200) cdx/read-point) :connector (:id connector)
        :display (port-display (read-bond-data connector) attached)})))
 
+(defn- read-abbreviation-fills [children nodes bonds colors]
+  (when-let [paint (seq (keep (fn [child]
+                              (when-let [colour (fills/fill-colour child colors)]
+                                [child colour]))
+                            children))]
+    (let [faces (set (ring-fills/faces {:nodes nodes :bonds bonds}))]
+      (into {} (keep (fn [[curve colour]]
+                         (when-let [vertices (fills/curve-polygon (:beziers (curve-geometry curve)))]
+                         (when-let [face (fills/matching-face vertices nodes faces)]
+                           [face colour]))))
+            paint))))
+
 (defn read-abbreviation [object length colors external stereo-groups symbol-attachments]
   (when (#{4 5} (number-prop object 0x400 0))
     (let [[fragment & extra] (filter #(= 0x8003 (:tag %)) (:children object))
@@ -460,6 +476,9 @@
           internal (into {} (for [bond bonds :when (not (connectors (:id bond)))
                                   :let [data (read-bond-data bond) style (object-style bond colors)]]
                               [(:id bond) (cond-> data style (assoc :style style))]))
+          valid-graph? (and (every? :pos (vals nodes))
+                            (every? #(and (= 2 (count (:nodes %))) (every? nodes (:ends %))) (vals internal)))
+          ring-fills (when valid-graph? (read-abbreviation-fills children nodes internal colors))
           explicit-centers (into #{} (keep m/wedged-atom) (vals internal))]
       (when (and fragment (not (seq extra)) (seq port-ids) origin root (pos? length)
                  (= (count ports) (count port-ids) (count connectors) (count (distinct port-ids)))
@@ -473,12 +492,12 @@
                         (or (= :solid (:display (first ordered)))
                             (and (= 1 (count external))
                                  (= (:display (first ordered)) (port-display (read-bond-data (first external)) (:id object)))))))
-                 (every? :pos (vals nodes))
+                 valid-graph?
                  (every? (fn [{:keys [pos atom]}]
                            (and pos (nodes atom) (> (v/distance pos (get-in nodes [atom :pos])) 1e-8))) ordered)
                  (not-any? #(pos? (number-prop fragment % 0)) [0x500 0x502])
                  (or (zero? (number-prop fragment 0x501 0)) (seq explicit-centers))
-                 (= (count children) (+ (count atoms) (count bonds) (count marks)))
+                 (= (count children) (+ (count atoms) (count bonds) (count marks) (count ring-fills)))
                  (not-any? #(ports (:atom %)) (vals marks))
                  (every? (fn [atom]
                            (and (or (#{0 1 12} (number-prop atom 0x400 0)) (native-r-group? atom))
@@ -494,13 +513,13 @@
                                 (every? #(= 0x8006 (:tag %)) (:children atom)))) atoms)
                  (every? #(and (bond-orders (number-prop % 0x600 1)) (displays (number-prop % 0x601 0))
                                (< (number-prop % 0x60a 0) 2) (not-any? (fn [tag] (prop % tag)) [0x606 0x607])) bonds)
-                 (every? #(and (= 2 (count (:nodes %))) (every? nodes (:ends %))) (vals internal))
                  (= (set (keys nodes)) (m/component {:bonds internal} attachment)))
         (let [local #(v/scale (v/displacement origin %) (/ 1 length))
               direction (if multi? [1 0] (v/displacement (:pos (first ordered)) root))]
           {:port-ids port-ids :bond-order (when multi? order)
            :fragment (cond-> {:attachment attachment :direction direction :bonds internal
                              :nodes (update-vals nodes #(m/transform-node % local))}
+                       (seq ring-fills) (assoc :ring-fills ring-fills)
                        multi? (assoc :ports (mapv #(-> % (select-keys [:atom :pos]) (update :pos local)) ordered)))})))))
 
 (defn bracketed-items [tree]
@@ -961,7 +980,8 @@
                                                   (map #(get-in % [:style :color]) all-entities) (map :color runs)
                                                   (map (comp :color :circle-style)
                                                        (mapcat :systems (m/current-aromatic document)))
-                                                  (map str/lower-case (vals (:ring-fills document)))))]
+                                                  (map (comp str/lower-case val)
+                                                       (mapcat :ring-fills (cons document hidden)))))]
     {:fonts fonts :colors colors :tree (cond-> tree
                                         (not= fonts (font-table tree)) (assoc-in [:properties 0x100] (text/write-fonts fonts))
                                         (not= colors original-colors) (source/append-colors (drop (count original-colors) colors)))}))
@@ -1179,8 +1199,12 @@
                 (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond)))))
         connectors (for [{:keys [id atom display]} ports]
                      (bond-tree resources (fresh-id) {:ends [id (ids atom)] :display display}))
+        paint (mapv (fn [{:keys [points colour]}]
+                      (fills/fill-curve (fresh-id) points (color-id resources (str/lower-case colour)) nil))
+                    (ring-fills/layers (assoc abbreviation :nodes placed-atoms)))
         child {:tag 0x8003 :id fragment-id :properties (when (> (count ports) 1) {0x505 (vec (mapcat #(cdx/bytes (:id %) 4) ports))})
-               :children (vec (concat atoms stubs bonds connectors marks))}
+               :children (vec (concat atoms stubs bonds connectors marks paint))}
+        child (if (seq paint) (fills/layer-page child (set (map :id paint)) nil) child)
         child (stereo/write-fragment child (into {} (map (fn [[key group]] [(ids key) group]))
                                                 (for [[key node] nodes :when (:stereo-group node)] [key (:stereo-group node)])))]
     (-> object

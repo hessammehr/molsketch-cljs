@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.util :as v]))
 
 (defn fragment
@@ -465,9 +466,11 @@
             multi? (> (count cuts) 1)
             length (get-in document [:style :bond-length])
             local #(v/scale (v/rotate-degrees (v/displacement origin %) (- (v/angle direction))) (/ 1 length))
+            fills (ring-fills/remap (:ring-fills document) ids)
             graph (cond-> {:attachment root :direction [1 0]
                            :nodes (update-vals nodes #(-> % (dissoc :cdx-path :replace-source-atom?) (m/transform-node local)))
                            :bonds (update-vals bonds #(dissoc % :cdx-path))}
+                    (seq fills) (assoc :ring-fills fills)
                     multi? (assoc :ports (mapv (fn [{:keys [atom outside]}] {:atom atom :pos (local outside)}) cuts)))
             removed (into (set (map #(vector :nodes %) hidden)) (map #(vector :bonds %) (keys bonds)))
             ;; Rewire first, so removing hidden atoms never drops a crossing bond.
@@ -612,6 +615,8 @@
                                              (assoc entity :ends ends :nodes (set ends))))))
                             document connections)]
     [(cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
+       (seq (:ring-fills abbreviation))
+       (update :ring-fills merge (ring-fills/remap (:ring-fills abbreviation) ids))
        (m/drawing-records document)
        (assoc :records (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %)
                              (m/drawing-records document))))
