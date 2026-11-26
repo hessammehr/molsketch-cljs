@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="164" viewBox="0 0 360 164">
+  <defs>
+    <linearGradient id="paint" stop-color="#205d8a">
+      <stop offset="0" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#c27b43"/>
+    </linearGradient>
+    <linearGradient id="shared" href="#paint" gradientTransform="rotate(6 .5 .5)"/>
+    <mask id="user" mask-type="alpha" maskUnits="userSpaceOnUse" x="16" y="33" width="91" height="65">
+      <rect x="12" y="29" width="102" height="76" rx="9" fill="url(#shared)"/>
+    </mask>
+    <g id="lobes" fill="currentColor">
+      <circle cx=".32" cy=".5" r=".29"/>
+      <circle cx=".68" cy=".5" r=".29" fill-opacity=".6"/>
+    </g>
+    <mask id="relative" mask-type="alpha" maskContentUnits="objectBoundingBox" x="16%" y="14%" width="68%" height="71%">
+      <use href="#lobes" color="#454d8e" opacity=".7"/>
+    </mask>
+    <linearGradient id="nested-paint">
+      <stop offset="0" stop-color="#5d346c" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#5d346c"/>
+    </linearGradient>
+    <mask id="nested" mask-type="alpha" maskUnits="userSpaceOnUse" x="11" y="17" width="100" height="60">
+      <rect x="11" y="17" width="100" height="60" fill="url(#nested-paint)"/>
+    </mask>
+    <pattern id="bars" width="16" height="10" patternUnits="userSpaceOnUse">
+      <rect width="12" height="10" fill="#213548"/>
+    </pattern>
+    <mask id="mixed" mask-type="alpha" x="22%" y="19%" width="58%" height="62%">
+      <rect x="10" y="16" width="94" height="64" fill="url(#bars)" mask="url(#nested)"/>
+    </mask>
+    <clipPath id="corner">
+      <path d="M10 16H95L104 31V80H10Z"/>
+    </clipPath>
+  </defs>
+  <rect x="5" y="6" width="350" height="151" rx="6" fill="#e8eae3"/>
+  <g font-family="Arial" font-size="11" fill="#2b3738">
+    <text x="16" y="23">User-space fade</text>
+    <text x="132" y="23">Object-relative lobes</text>
+    <text x="246" y="23">Rotated stencil</text>
+    <text x="16" y="119">Shared gradient kept in colour</text>
+  </g>
+  <g mask="url(#user)">
+    <rect x="11" y="28" width="106" height="79" fill="#266f7a"/>
+    <path d="M11 79 L53 52 L116 70 V108 H11Z" fill="#775791"/>
+    <path d="M11 79 L53 52 L116 70" fill="none" stroke="white" stroke-width="2.5"/>
+  </g>
+  <rect x="130" y="31" width="99" height="69" fill="#b6803d" mask="url(#relative)"/>
+  <g transform="translate(236 16) rotate(9 53 49)" clip-path="url(#corner)" mask="url(#mixed)">
+    <rect x="10" y="16" width="94" height="64" fill="#246e7b"/>
+    <path d="M10 79L104 17" stroke="white" stroke-width="3"/>
+  </g>
+  <rect x="16" y="125" width="326" height="19" rx="3" fill="url(#shared)"/>
+</svg>

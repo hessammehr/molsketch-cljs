@@ -6,6 +6,7 @@
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg-masks :as masks]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.raster-artwork :as raster]
@@ -123,7 +124,11 @@
 (defn artwork [document {:keys [left top width height]}]
   (let [embedded? (seq (drawing/embedded-artwork-items document))
         structure (drawing/structure document)
-        [defs structure] (if embedded? (portable-paints (portable-image-clips structure)) [nil structure])]
+        [defs structure] (if embedded?
+                           (let [[masks structure] (masks/portable (portable-image-clips structure))
+                                 [paints [masks structure]] (portable-paints [masks structure])]
+                             [(when (or masks paints) (into [:defs] (mapcat #(drop 1 %) [masks paints]))) structure])
+                           [nil structure])]
     (cond-> [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
                            :width (str width "pt") :height (str height "pt")
                            :viewBox (str left " " top " " width " " height)}

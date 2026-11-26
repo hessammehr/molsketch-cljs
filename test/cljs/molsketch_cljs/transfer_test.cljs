@@ -224,6 +224,50 @@
     (is (= 1 (.-length (.getElementsByTagName parsed "path"))))
     (is (= document (svg/read output)))))
 
+(deftest portable-svg-keeps-alpha-mask-resources-independent-of-visible-paint
+  (let [document (svg/read (fs/readFileSync "test/fixtures/transfer/portable-alpha-masks.svg" "utf8"))
+        output (svg/write document)
+        root (xml/element-tree (.-documentElement (xml/parse output)))
+        nodes (filter map? (tree-seq map? :children root))
+        ids (keep #(get-in % [:attrs "id"]) nodes)
+        links (mapcat #(map second (re-seq #"(?:url\()?#([^\s()\"]+)" %))
+                      (keep (fn [[key value]]
+                              (when (or (#{"href" "xlink:href"} key) (str/starts-with? value "url(")) value))
+                            (mapcat :attrs nodes)))
+        extent (fn [coordinates]
+                 (some #(and (= "clipPath" (:name %))
+                             (= coordinates (get-in % [:children 0 :attrs]))) nodes))]
+    (is (= document (svg/read output)))
+    (is (= (count ids) (count (set ids))))
+    (is (every? (set ids) links))
+    (is (not-any? #(= "filter" (:name %)) nodes))
+    (is (extent {"x" "0.16" "y" "0.14" "width" "0.68" "height" "0.71"}))
+    (is (extent {"x" "0.22" "y" "0.19" "width" "0.58" "height" "0.62"}))
+    (is (some #(= {"offset" "0" "stop-color" "#ffffff" "stop-opacity" ".15"} (:attrs %)) nodes))
+    (is (some #(= "#c27b43" (get-in % [:attrs "stop-color"])) nodes))))
+
+(deftest portable-svg-whitens-only-the-image-used-as-an-alpha-mask
+  (let [asset (:artwork (raster-artwork/from-bytes (fs/readFileSync "test/fixtures/transfer/transparent-artwork.png")))
+        url (raster-artwork/data-url asset)
+        source (str "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'><defs>"
+                    "<mask id='photo' mask-type='alpha' maskUnits='userSpaceOnUse' x='0' y='0' width='40' height='40'>"
+                    "<image width='40' height='40' href='" url "'/></mask></defs>"
+                    "<rect width='40' height='40' fill='#233554' mask='url(#photo)'/>"
+                    "<image x='60' width='40' height='40' href='" url "'/></svg>")
+        document (svg/read source)
+        output (svg/write document)
+        tree (xml/parse output)
+        images (.getElementsByTagName tree "image")
+        filters (.getElementsByTagName tree "filter")
+        generated (.item images 0)
+        visible (.item images 2)]
+    (is (= document (svg/read output)))
+    (is (= 1 (.-length filters)))
+    (is (= 3 (.-length images)))
+    (is (= "url(#molsketch-mask-image-white)" (.getAttribute generated "filter")))
+    (is (not (.hasAttribute visible "filter")))
+    (is (= url (.getAttribute generated "xlink:href") (.getAttribute visible "xlink:href")))))
+
 (deftest portable-svg-encodes-literal-alpha-without-changing-the-source
   (let [source (fs/readFileSync "test/fixtures/transfer/transparent-vector-artwork.svg" "utf8")
         document (svg/read source)

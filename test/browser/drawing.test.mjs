@@ -1451,6 +1451,74 @@ test("export soft SVG masks with vector chemistry and live labels", t => checkVe
   alphaImages: 2, textRuns: ["Alpha mask", "Luminance mask"], dropAt: [750, 320],
 }));
 
+test("export portable vector alpha masks alongside editable benzene", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const source = await readFile(new URL("../fixtures/transfer/portable-alpha-masks.svg", import.meta.url), "utf8");
+  await tool("Benzene");
+  await click(290, 320);
+  await countBonds(6);
+  await tool("Select");
+  const transfer = await page.evaluateHandle(source => {
+    const data = new DataTransfer();
+    data.items.add(new File([source], "alpha-mask-chart.svg", { type: "image/svg+xml" }));
+    return data;
+  }, source);
+  const [clientX, clientY] = await point([740, 320]);
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const chart = canvas.locator("[data-svg-artwork] svg");
+  await chart.locator("mask").nth(3).waitFor({ state: "attached" });
+  const original = await chart.evaluate(svg => new XMLSerializer().serializeToString(svg));
+  await click(1000, 580);
+  const saved = await saveChainFixture(page, tools, "portable-alpha-masks-alongside-benzene", "svg");
+  const downloaded = saved.buffer.toString();
+  const pixels = await page.evaluate(async ({ original, downloaded }) => {
+    const source = new DOMParser().parseFromString(downloaded, "image/svg+xml").documentElement;
+    const chart = source.querySelector("[data-svg-artwork] svg").cloneNode(true);
+    for (const defs of Array.from(source.children).filter(node => node.localName === "defs")) {
+      chart.prepend(defs.cloneNode(true));
+    }
+    const emitted = new XMLSerializer().serializeToString(chart);
+    const svgPixels = async markup => {
+      const url = URL.createObjectURL(new Blob([markup], { type: "image/svg+xml" }));
+      try {
+        const picture = new Image();
+        picture.src = url;
+        await picture.decode();
+        const bitmap = document.createElement("canvas");
+        bitmap.width = 1440;
+        bitmap.height = 656;
+        const context = bitmap.getContext("2d");
+        context.drawImage(picture, 0, 0, bitmap.width, bitmap.height);
+        return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    const [before, after] = await Promise.all([svgPixels(original), svgPixels(emitted)]);
+    const probes = [[14,60], [20,45], [49,40], [91,45], [104,75], [110,75], [70,96], [70,100], [73,31],
+      [144,63], [158,65], [175,66], [190,65], [204,65], [215,61], [217,61],
+      [250,59], [267,58], [274,54], [281,52], [290,53], [305,45], [310,56], [324,59], [336,62],
+      [27,136], [112,137], [196,135], [283,132], [334,135]];
+    const differences = probes.map(([x,y]) => {
+      const index = 4 * (x * 4 + y * 4 * 1440);
+      return Math.max(...[0,1,2,3].map(channel => Math.abs(before[index+channel] - after[index+channel])));
+    });
+    return { differences, filters: chart.querySelectorAll("filter").length,
+      crops: chart.querySelectorAll('clipPath[id^="molsketch-mask-"]').length };
+  }, { original, downloaded });
+  assert.equal(pixels.filters, 0);
+  assert.equal(pixels.crops, 4);
+  assert.ok(pixels.differences.every(value => value <= 2), JSON.stringify(pixels.differences));
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  await chart.locator("mask").nth(3).waitFor({ state: "attached" });
+  assert.equal((await saveChainFixture(page, tools, "portable-mask-benzene", "smiles")).buffer.toString().trim(), "c1ccccc1");
+});
+
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,
