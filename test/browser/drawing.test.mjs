@@ -15754,6 +15754,94 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   assert.deepEqual((await readFile(await smiles.path(), "utf8")).trim().split(/[.\r\n]+/), ["CC", "CC"]);
 });
 
+test("take a diagonal pointer path to copy and save a selected reaction route", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  await tool("Ring");
+  await click(200, 520);
+  await countBonds(23);
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+
+  const file = tools.getByLabel("File", { exact: true });
+  const whole = tools.getByLabel("Save", { exact: true });
+  const selected = tools.getByLabel("Save selection", { exact: true });
+  const svg = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
+  const open = summary => summary.evaluate(node => node.parentElement.open);
+  const centre = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  const diagonalPath = async (branch, sibling, action) => {
+    await file.click();
+    await branch.hover();
+    await action.waitFor();
+    const start = await centre(branch);
+    const finish = await centre(action);
+    const row = await sibling.boundingBox();
+    const fraction = (row.y + row.height / 2 - start[1]) / (finish[1] - start[1]);
+    const crossing = start.map((value, i) => value + fraction * (finish[i] - value));
+    assert.ok(fraction > 0 && fraction < 1 && crossing[0] > row.x && crossing[0] < row.x + row.width,
+      "The direct pointer path to the action crosses the adjacent heading.");
+    return { start, crossing, finish };
+  };
+
+  const { start, crossing, finish } = await diagonalPath(selected, whole, svg);
+  const [filePanel, formatsPanel] = await Promise.all([
+    tools.locator(".file-popover").boundingBox(),
+    tools.locator(".file-submenu[open] .file-submenu-actions").boundingBox(),
+  ]);
+  assert.ok(formatsPanel.x + formatsPanel.width - filePanel.x <= 350, "Both menu panels fit within 350 px.");
+  await page.mouse.move(...crossing, { steps: 4 });
+  assert.equal(await open(selected), true, "Save selection must stay open as the pointer crosses a sibling.");
+  await page.mouse.move(...finish, { steps: 8 });
+  assert.equal(await svg.evaluate(button => button.matches(":hover")), true);
+  await screenshot(page, "file-save-selection-diagonal.png");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.mouse.click(...finish)]);
+  const saved = { name: "selected-route.svg", mimeType: "image/svg+xml", buffer: await readFile(await download.path()) };
+  assert.equal(saved.buffer.toString().match(/data-bond=/g)?.length, 17);
+
+  await file.click();
+  await selected.hover();
+  await page.mouse.move(...crossing, { steps: 4 });
+  await tools.getByRole("button", { name: "Save SVG", exact: true }).waitFor();
+  assert.equal(await open(whole), true, "Resting on the sibling still opens it without a click.");
+  await page.mouse.move(...start);
+  await svg.waitFor();
+  assert.equal(await open(whole), false);
+  await file.press("Escape");
+
+  const copy = tools.getByLabel("Copy selection", { exact: true });
+  const chemDraw = tools.getByRole("button", { name: "ChemDraw", exact: true });
+  const copyPath = await diagonalPath(copy, tools.getByLabel("Copy", { exact: true }), chemDraw);
+  const permissions = process.env.MOLSKETCH_BROWSER_ENGINE === "webkit"
+    ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(permissions);
+  await page.mouse.move(...copyPath.finish, { steps: 12 });
+  assert.equal(await chemDraw.evaluate(button => button.matches(":hover")), true);
+  await page.mouse.click(...copyPath.finish);
+  await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  const xml = new DOMParser().parseFromString(clipboard, "application/xml");
+  assert.equal(xml.getElementsByTagName("b").length, 17);
+  const labels = new Map([...xml.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent]));
+  assert.deepEqual([...xml.getElementsByTagName("step")].map(step =>
+    labels.get(step.getAttribute("ReactionStepObjectsAboveArrow"))), ["Pd/C", "Heat"]);
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await countBonds(17);
+  await caption("Pd/C").waitFor();
+  await caption("Heat").waitFor();
+  assert.equal((await saveChainFixture(page, tools, "selected-route", "smiles")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+});
+
 test("open the atom, bond and linked arrow editors directly from their short-pane menus", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 280 } });
   const status = page.getByRole("status");

@@ -3339,6 +3339,41 @@
     (set! (.-open branch) false))
   (set! (.-open menu) true))
 
+(defn- clear-file-hover! [hover]
+  (when-let [timer (:timer @hover)] (js/clearTimeout timer))
+  (vreset! hover nil))
+
+(defn- aiming-at-file-actions? [panel previous [x y]]
+  (when-let [[px py] previous]
+    (when (> x px)
+      (when-let [actions (.querySelector panel ".file-submenu[open] .file-submenu-actions")]
+        (let [bounds (.getBoundingClientRect actions)
+              edge (.-left bounds)
+              panel-edge (.-right (.getBoundingClientRect panel))
+              arrival (+ y (* (- edge x) (/ (- y py) (- x px))))]
+          (and (>= edge (- panel-edge 2)) (< x edge)
+               (<= (- (.-top bounds) 6) arrival (+ (.-bottom bounds) 6))))))))
+
+(defn- hover-file-submenu! [hover event]
+  (when (= "mouse" (.-pointerType event))
+    (let [previous (:point @hover)
+          point [(.-clientX event) (.-clientY event)]
+          panel (.-currentTarget event)
+          summary (.closest (.-target event) ".file-submenu > summary")
+          branch (some-> summary .-parentElement)]
+      (clear-file-hover! hover)
+      (vreset! hover {:point point})
+      (when (and branch (not (.-open branch)))
+        (if (aiming-at-file-actions? panel previous point)
+          ;; Let the pointer cross sibling rows en route to the side panel.
+          ;; A pause over a sibling still opens it.
+          (vswap! hover assoc :timer
+                  (js/setTimeout #(when (and (.matches summary ":hover")
+                                             (.closest branch "details.file-menu[open]"))
+                                    (open-file-submenu! branch))
+                                 240))
+          (open-file-submenu! branch))))))
+
 (defn- file-submenu [label content]
   [:details.file-submenu
    {:on-key-down (fn [event]
@@ -3349,10 +3384,6 @@
                        (.stopPropagation event)
                        (close-menu! menu))))}
    [:summary {:aria-label label
-              :on-pointer-move (fn [event]
-                                 (let [menu (.-parentElement (.-currentTarget event))]
-                                   (when (and (= "mouse" (.-pointerType event)) (not (.-open menu)))
-                                     (open-file-submenu! menu))))
               :on-click (fn [event]
                           (.preventDefault event)
                           (open-file-submenu! (.-parentElement (.-currentTarget event))))
@@ -3392,8 +3423,11 @@
         {:aria-label action :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}])]))
 
 (defn file-menu [{:keys [app-state svg-element] :as session}]
-  [toolbox-menu [tool-icons/icon :file] "file-menu"
+  (r/with-let [hover (volatile! nil)]
+    [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover.file-popover
+      {:on-pointer-move #(hover-file-submenu! hover %)
+       :on-pointer-leave #(clear-file-hover! hover)}
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
       [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
@@ -3420,11 +3454,15 @@
       (when (seq (:selection @app-state)) [save-submenu session true])]
      {:aria-label "File" :title "File"
       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
-     {:on-toggle (fn [event]
+     {:on-pointer-down-capture #(clear-file-hover! hover)
+      :on-key-down-capture #(clear-file-hover! hover)
+      :on-toggle (fn [event]
                    (let [menu (.-currentTarget event)]
                      (when-not (.-open menu)
+                       (clear-file-hover! hover)
                        (doseq [branch (array-seq (.querySelectorAll menu ".file-submenu[open]"))]
-                         (set! (.-open branch) false)))))}])
+                         (set! (.-open branch) false)))))}]
+    (finally (clear-file-hover! hover))))
 
 (defn- edit-actions [{:keys [app-state svg-element] :as session} state document]
   (let [selected? (seq (:selection state))
