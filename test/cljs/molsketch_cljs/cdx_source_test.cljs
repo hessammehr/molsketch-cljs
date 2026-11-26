@@ -96,6 +96,42 @@
     (is (= #{:from} (set (keys anchors))))
     (is (= [:nodes 15] (get-in anchors [:from :item])))))
 
+(deftest recover-arrow-clearance-after-a-native-partial-expansion-and-restyle
+  (let [fixture "test/fixtures/native/mechanism-expanded-acceptor-restyled-donor"
+        read-binary #(-> % cdx/read chemdraw/read)]
+    (doseq [[extension encoding read write]
+            [[".cdx" nil read-binary chemdraw/write-binary]
+             [".cdxml" "utf8" cdxml/read cdxml/write]]]
+      (let [document (read (fs/readFileSync (str fixture extension) encoding))
+            baseline (get-in document [:cdx-source :baseline])
+            id 43
+            original (get-in baseline [:objects id])
+            arrow (get-in document [:objects id])
+            from (get-in arrow [:anchors :from])
+            reopened (read (write document))
+            saved (get-in reopened [:objects id])]
+        (is (= [:nodes 2] (:item from)))
+        (is (some? (get-in from [:fragment-site :pair-id])))
+        (is (= 24 (:size (first (drawing/atom-runs document 2)))))
+        (is (drawing/arrow-overlaps-label? document original 2))
+        (is (not (drawing/arrow-overlaps-label? document arrow 2)))
+        (is (< 3 (- (second (:from original)) (second (:from arrow)))))
+        (is (= (get-in original [:arc :angle]) (get-in arrow [:arc :angle])))
+        (is (= [:bonds 22] (get-in arrow [:anchors :to :item])))
+        (is (< (abs (- 0.5000542593597398 (get-in arrow [:anchors :to :fraction]))) 1e-6))
+        (is (empty? (:schemes reopened)))
+        (is (= (select-keys baseline [:nodes :bonds]) (select-keys document [:nodes :bonds])))
+        (is (= (update-vals (:nodes document) :pos) (update-vals (:nodes reopened) :pos)))
+        (is (= (:item from) (get-in saved [:anchors :from :item])))
+        (is (some? (get-in saved [:anchors :from :fragment-site :pair-id])))
+        (doseq [end [:from :to]]
+          (is (< (v/distance (arrow end) (saved end)) 0.005)))))
+    (let [document (read-binary (fs/readFileSync "test/fixtures/native/mechanism-expanded-acceptor.cdx"))
+          [id arrow] (first (:objects document))]
+      (is (= 1 (count (:objects document))))
+      (is (= [:bonds 22] (get-in arrow [:anchors :to :item])))
+      (is (= (:from arrow) (get-in document [:cdx-source :baseline :objects id :from]))))))
+
 (deftest a-mechanism-cannot-collapse-both-ends-to-the-same-label
   (let [document (-> (assoc m/blank :nodes {1 {:pos [40 90]} 2 {:pos [60 90]}})
                      (m/connect 1 2)

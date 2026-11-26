@@ -41118,6 +41118,69 @@ test("edit a mechanism after expanding both labels in ChemDraw", async t => {
   }
 });
 
+test("expand a restyled ChemDraw label after recovering the other end of a mechanism", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const menu = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const label = canvas.getByText("Don", { exact: true });
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const path = () => shaft.getAttribute("d");
+  const save = format => saveChainFixture(page, tools, "restyled-mechanism", format);
+  const open = async file => {
+    await menu.click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await label.waitFor();
+  };
+  const xml = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+  const tail = source => source.getElementsByTagName("arrow")[0].getAttribute("Tail3D").split(" ").slice(0, 2).map(Number);
+  const checkChemistry = async expanded => {
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC=O.CO");
+    const source = xml(await save("cdxml"));
+    const tags = Array.from(source.getElementsByTagName("objecttag"));
+    const donor = tags.find(tag => tag.getAttribute("Name").startsWith("/molsketch/arrow-anchor/from/") &&
+      tag.parentNode.tagName === (expanded ? "graphic" : "n"));
+    assert.ok(donor);
+    assert.ok(tags.some(tag => tag.parentNode.getAttribute("Order") === "2" &&
+      tag.getAttribute("Name").startsWith("/molsketch/arrow-anchor/to/")));
+    assert.equal(source.getElementsByTagName("step").length, 0);
+    return source;
+  };
+  const expand = async () => {
+    await label.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await label.waitFor({ state: "detached" });
+    await pair.waitFor();
+    await checkChemistry(true);
+  };
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `mechanism-expanded-acceptor-restyled-donor.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    await open({ name, buffer, mimeType: "application/octet-stream" });
+    const repaired = await checkChemistry(false);
+    if (format === "cdxml") assert.ok(tail(repaired)[1] < tail(xml({ buffer }))[1] - 3);
+  }
+  await screenshot(page, "restyled-mechanism-clearance.png");
+  const partial = await path();
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  await expand();
+  const expanded = await path();
+  assert.notEqual(expanded, partial);
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor();
+  assert.equal(await path(), partial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await pair.waitFor();
+  assert.equal(await path(), expanded);
+  for (const file of files) {
+    await open(file);
+    await expand();
+  }
+});
+
 test("attach a mechanism arrow to one lone pair and move it with the dots", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];

@@ -2167,6 +2167,10 @@
         (.set arrow-ink-cache arrow {:style s :regions regions})
         regions))))
 
+(defn arrow-overlaps-label? [document arrow atom]
+  (overlaps-label? (mapcat :contours (arrow-paint-regions document arrow))
+                   (label-glyphs document atom nil)))
+
 (defonce ^:private shape-ink-cache (js/WeakMap.))
 
 (defn shape-paint-regions [document shape]

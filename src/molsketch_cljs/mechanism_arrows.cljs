@@ -659,15 +659,26 @@
       arc (into (for [fraction [0.5 -0.5 0.6 -0.6]]
                   (arrows/set-handle arrow :bend (arrows/bend-point arrow (* fraction length))))))))
 
+(defn- crosses-site-ink? [document arrow {:keys [anchor]}]
+  (when-let [atom (contact-atom anchor)]
+    (drawing/arrow-overlaps-label? document arrow atom)))
+
 (defn refit-recovered-ends [document id ends]
   (let [arrow (get-in document [:objects id])
-        contacts (select-keys (appearance-contacts document arrow) ends)
+        sites (appearance-contacts document arrow)
+        ;; A native edit can also change the ink at the end that stayed attached.
+        ends (into ends (keep (fn [[end site]]
+                                (when (and (not (ends end)) (crosses-site-ink? document arrow site))
+                                  end)))
+                   sites)
+        contacts (select-keys sites ends)
         fit (fn [pose]
               (when-let [fitted (fit-ends document pose contacts)]
-                (let [candidate (if (= 1 (count ends))
-                                  (clear-fixed-end document arrow fitted (first ends))
-                                  fitted)]
-                  (when (and candidate (empty? (new-obstructions document document id candidate)))
+                (when-let [candidate (if (= 1 (count ends))
+                                       (clear-fixed-end document arrow fitted (first ends))
+                                       fitted)]
+                  (when (and (not-any? #(crosses-site-ink? document candidate %) (vals contacts))
+                             (empty? (new-obstructions document document id candidate)))
                     candidate))))
         fitted (when (= (count ends) (count contacts))
                  (some fit (distinct (alternate-mark-curves arrow))))]
