@@ -3000,7 +3000,7 @@
                                       (not (covering-object document pos [:nodes id])))
                            :let [reachable? (terminal-join-reachable? terminal pos)]
                            :let [can-fit? (and @fit? (not (@component id))
-                                               (templates/skeletal-carbon-site? document id))]
+                                               (templates/fitted-join-target? document anchor id))]
                            :when (or reachable? can-fit?)]
                        [distance id reachable? can-fit?])
           [_ target reachable? can-fit?] (first (sort candidates))]

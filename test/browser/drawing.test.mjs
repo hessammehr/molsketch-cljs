@@ -3735,10 +3735,12 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   assert.deepEqual(await lineGeometry(canvas), original);
 });
 
-test("fit the terminal carbon of a hand-drawn substituent at a fused-ring vertex", async t => {
+async function checkTerminalCarbonDrop(t, scaffold) {
+  const benzene = scaffold === "naphthalene";
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
-  const save = format => saveChainFixture(page, tools, "aminomethyl-decalin", format);
+  const prefix = `aminomethyl-${scaffold}`;
+  const save = format => saveChainFixture(page, tools, prefix, format);
   const xml = async () => new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
   const position = n => n.getAttribute("p").split(" ").map(Number);
   const sites = table => Array.from(table.getElementsByTagName("n"));
@@ -3748,7 +3750,7 @@ test("fit the terminal carbon of a hand-drawn substituent at a fused-ring vertex
     return [a * x + c * y + e, b * x + d * y + f];
   };
 
-  await tool("Ring");
+  await tool(benzene ? "Benzene" : "Ring");
   await click(520, 258);
   await countBonds(6);
   const seam = (await lineGeometry(canvas)).map(([x1, y1, x2, y2]) => [(x1 + x2) / 2, (y1 + y2) / 2])
@@ -3775,7 +3777,11 @@ test("fit the terminal carbon of a hand-drawn substituent at a fused-ring vertex
   await page.mouse.move(...await screen(position(amine)));
   await canvas.press("n");
   await canvas.locator("text").filter({ hasText: /N/ }).waitFor();
-  const before = await lineGeometry(canvas);
+  const separated = await lineGeometry(canvas);
+  const circles = canvas.locator("[data-delocalized] circle");
+  const circleInk = () => circles.evaluateAll(nodes => nodes.map(node =>
+    ["cx", "cy", "r", "stroke", "stroke-width"].map(attribute => node.getAttribute(attribute)))
+    .sort((a, b) => Number(a[0]) - Number(b[0])));
   const join = canvas.locator('[data-atom-join="ready"]');
   const aim = async () => {
     await page.mouse.move(...start);
@@ -3789,20 +3795,46 @@ test("fit the terminal carbon of a hand-drawn substituent at a fused-ring vertex
   await canvas.press("Escape");
   await join.waitFor({ state: "detached" });
   await page.mouse.up();
-  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual(await lineGeometry(canvas), separated);
+  if (benzene) {
+    await page.mouse.move(...await point([520, 258]));
+    await canvas.press("m");
+    await circles.nth(1).waitFor();
+
+    await canvas.press("Shift+Enter");
+    const circle = page.getByRole("dialog", { name: "Edit delocalisation circle" });
+    await circle.getByRole("button", { name: "Circle stroke colour", exact: true }).click();
+    await circle.getByRole("button", { name: "#E54438", exact: true }).click();
+    await circle.getByRole("button", { name: "Apply", exact: true }).click();
+    await circle.waitFor({ state: "detached" });
+    await canvas.locator('[data-delocalized] circle[stroke="#E54438" i]').waitFor();
+  }
+  const before = await lineGeometry(canvas);
+  const hostCircles = await circleInk();
   await page.mouse.dblclick(...start);
   await canvas.locator("[data-transform-frame]").waitFor();
   await aim();
   const preview = await lineGeometry(canvas);
-  await screenshot(page, "aminomethyl-decalin-fit-preview.png");
+  assert.deepEqual(await circleInk(), hostCircles);
+  await screenshot(page, `${prefix}-fit-preview.png`);
   await page.mouse.up();
   await status.getByText("Atoms joined", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(await circleInk(), hostCircles);
   const [combined] = (await xml()).getElementsByTagName("fragment");
   assert.equal(sites(combined).length, 12);
   assert.equal(bonds(combined).length, 13);
   const key = p => p.join(",");
   assert.ok(originalRing.every(p => sites(combined).some(n => key(position(n)) === key(p))));
+  const ringOrders = table => {
+    const coordinates = new Map(sites(table).map(n => [n.getAttribute("id"), key(position(n))]));
+    const ring = new Set(originalRing.map(key));
+    return Array.from(table.getElementsByTagName("b"), b => {
+      const ends = [coordinates.get(b.getAttribute("B")), coordinates.get(b.getAttribute("E"))].sort();
+      return [ends, b.getAttribute("Order") || "1"];
+    }).filter(([ends]) => ends.every(p => ring.has(p))).sort();
+  };
+  assert.deepEqual(ringOrders(combined), ringOrders(host));
   const nitrogen = sites(combined).find(n => n.getAttribute("Element") === "7");
   const anchor = sites(combined).find(n => key(position(n)) === key(position(destination)));
   const connected = (a, b) => bonds(combined).some(ends => [a, b].every(n => ends.includes(n.getAttribute("id"))));
@@ -3820,21 +3852,38 @@ test("fit the terminal carbon of a hand-drawn substituent at a fused-ring vertex
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual(await circleInk(), hostCircles);
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), preview);
   const identity = (await save("smiles")).buffer.toString().trim();
-  assert.ok(!identity.includes("."));
+  assert.equal(identity, benzene ? "NCc1ccc2ccccc2c1" : "NCC1CCC2CCCCC2C1");
   const file = tools.getByLabel("File", { exact: true });
-  for (const format of ["svg", "cdx", "cdxml"]) {
-    const saved = await save(format);
+  const exported = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const saved of exported) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText("Opened " + saved.name, { exact: false }).waitFor();
     await countBonds(13);
+    if (benzene) await circles.nth(1).waitFor();
+    const restored = await circleInk();
+    assert.equal(restored.length, hostCircles.length);
+    restored.forEach(([x, y, r, colour, width], i) => {
+      const [rx, ry, rr, rc, rw] = hostCircles[i];
+      near(Number(x), Number(rx), 0.02);
+      near(Number(y), Number(ry), 0.02);
+      near(Number(r), Number(rr), 0.02);
+      near(Number(width), Number(rw), 0.02);
+      assert.equal(colour.toUpperCase(), rc.toUpperCase());
+    });
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
-});
+}
+
+for (const scaffold of ["decalin", "naphthalene"]) {
+  test(`fit the terminal carbon of a hand-drawn substituent at a ${scaffold} vertex`,
+    t => checkTerminalCarbonDrop(t, scaffold));
+}
 
 test("bond drawing leaves shortcuts aimed at the next hovered item", async t => {
   const { page, canvas, tool, point, drag, countBonds } = await drawing(t);

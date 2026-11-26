@@ -486,15 +486,28 @@
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
        :replaced-hydrogens replaced})))
 
-(defn skeletal-carbon-site? [document id]
-  (let [node (get-in document [:nodes id])
-        bonds (m/incident-bonds document id)]
+(defn- plain-carbon-vertex? [document id]
+  (let [node (get-in document [:nodes id])]
     (and (m/skeletal-carbon? node)
          (empty? (:chemical-symbols node))
          (not-any? node [:ring-bond-count :unsaturation :substitution-count])
-         (seq bonds)
-         (every? m/plain-single-bond? bonds)
          (branch-junction? document id))))
+
+(defn- cyclic-pi-bond? [document id bond]
+  (and (#{1.5 2} (:order bond))
+       (#{:solid :bold} (:display bond :solid))
+       (nil? (:query-order bond))
+       (m/ring-path document id (first (disj (:nodes bond) id)))))
+
+(defn fitted-join-target? [document source target]
+  (let [bonds (m/incident-bonds document target)
+        retaining-carbon? (= :C (get-in document [:nodes source :elem] :C))]
+    (and (seq bonds)
+         (plain-carbon-vertex? document target)
+         ;; Retaining the receiving carbon can substitute an aromatic hydrogen
+         ;; without changing the ring's bond orders or its delocalisation.
+         (every? #(or (m/plain-single-bond? %)
+                      (and retaining-carbon? (cyclic-pi-bond? document target %))) bonds))))
 
 (defn- fit-shared-vertex [document atoms source target]
   (let [items (m/molecular-items document atoms)
@@ -512,7 +525,8 @@
 (defn fitted-join-anchor? [document id]
   (let [node (get-in document [:nodes id])]
     (if (= :C (:elem node :C))
-      (and (= 1 (count (m/neighbours document id))) (skeletal-carbon-site? document id))
+      (let [[bond & more] (m/incident-bonds document id)]
+        (and bond (empty? more) (m/plain-single-bond? bond) (plain-carbon-vertex? document id)))
       (branch-junction? document id))))
 
 (defn join-at-skeletal-carbon
@@ -521,7 +535,7 @@
   (let [atoms (m/component document source)
         added-order (m/bond-order document target)]
     (when (and (not (atoms target))
-               (skeletal-carbon-site? document target)
+               (fitted-join-target? document source target)
                (fitted-join-anchor? document source)
                (>= (construction/substitutable-bond-room document source) added-order))
       (let [moved (fit-shared-vertex document atoms source target)]
