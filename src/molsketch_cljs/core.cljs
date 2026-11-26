@@ -4288,13 +4288,17 @@
                  :disabled (or (nil? preview) (and rotate? (zero? angle)))}
         (tool-icons/icon :apply)]]]]))
 
-(defn- extension-controls [{:keys [app-state] :as session}
-                           {:keys [base target operation side sides source center direction shared? scope across-route?] :as placement}]
+(defn- extension-controls [{:keys [app-state svg-element] :as session}
+                           {:keys [base target operation side sides source center direction shared? scope across-route?
+                                   source-options] :as placement}]
   (let [choices? (> (count sides) 1)
+        choosing-source? (editor/replacement-source-pending? placement)
+        change-source? (and (seq source-options) (not choosing-source?))
         targets (if target [[:objects (:id target)]] (map #(vector :nodes %) source))
         state @app-state
         comparison (get-in placement [:last-pick :preview :document])
-        style (artwork-formatting-style state base targets (cond choices? 134 shared? 102 :else 70) 38 38
+        width (+ 70 (if choices? 64 0) (if shared? 32 0) (if change-source? 32 0))
+        style (artwork-formatting-style state base targets width 38 38
                                        {:avoid (when-not target (aiming-area state center direction))
                                         :comparison comparison :top-positioned? true
                                         :ink (delay (into (formatting-ink base)
@@ -4303,7 +4307,8 @@
                          :insert-intermediate ["Insert reaction intermediate" "Insert intermediate"]
                          :unlink-participant ["Unlink reaction participant" "Unlink participant"]
                          :connect-participant (let [name (str "Connect " (name (:side target)))] [name name])
-                         :replace-participant (let [label (str "Replace " (name (:side target)))] [label label])
+                         :replace-participant (let [role (name (:side target)) label (str "Replace " role)]
+                                                [label (if choosing-source? (str "Choose " role) label)])
                          ["Extend reaction" "Place step"])
         hold! (fn [_] (swap! app-state editor/hold-extension-preview))
         finish! (partial finish-extension! session)]
@@ -4322,6 +4327,14 @@
           [:button {:type "button" :aria-label name :title (str "Add " (str/lower-case name))
                     :aria-pressed (= choice side) :on-click #(swap! app-state editor/choose-extension-side choice)}
            (tool-icons/icon icon)]))
+      (when change-source?
+        (let [label (str "Choose another " (name (:side target)))]
+          [:button {:type "button" :aria-label label :title label
+                    :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %))
+                    :on-click #(do (.stopPropagation %)
+                                   (swap! app-state editor/reset-replacement-source)
+                                   (some-> @svg-element .focus))}
+           (tool-icons/icon :previous)]))
       (when shared?
         [:button {:type "button" :aria-label "Replace across the route" :title "Replace across the route · ⌘/Ctrl"
                   :aria-pressed (boolean (or across-route? (= :route scope)))
@@ -5517,6 +5530,12 @@
                   ^{:key (pr-str item)} [item-highlight document item zoom false])]])
             placement
             [:<>
+             (when (editor/replacement-source-pending? placement)
+               (for [[atoms box] (:source-options placement)]
+                 ^{:key (apply min atoms)}
+                 [:g {:data-replacement-choice true :stroke "#367d80" :stroke-width (/ 1.5 zoom)
+                      :opacity 0.6 :pointer-events "none" :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}
+                  (text-highlight box zoom nil "#367d80")]))
              (when-let [box (:original-box placement)]
                [:g {:data-replacement-source true :stroke "#A86B00" :stroke-width (/ 1.5 zoom)
                     :pointer-events "none" :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}

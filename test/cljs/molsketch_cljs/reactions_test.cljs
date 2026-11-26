@@ -1594,7 +1594,12 @@
                           {:arrows [11] :reactants [[2] [5]] :products [[3]]
                            :above [{:object 13}] :pluses [12] :atom-map [[5 3]]}])
         {changed :document :keys [route-count error]} (geometry/retarget-end base (geometry/reaction-end base 10 :to) #{4} :route)
-        second-step (get-in changed [:schemes scheme 1])]
+        second-step (get-in changed [:schemes scheme 1])
+        outgoing (geometry/reaction-end base 11 :from)
+        co-reactant (geometry/replacement-target base outgoing #{2})
+        from-co-reactant (geometry/retarget-end base co-reactant #{4} :route)
+        local (geometry/retarget-end base co-reactant #{4})
+        same (geometry/retarget-end base co-reactant #{2})]
     (is (nil? error))
     (is (= 2 route-count))
     (is (= [[4] [5]] (:reactants second-step)))
@@ -1602,7 +1607,15 @@
     (is (= [12] (:pluses second-step)))
     (is (= (get-in base [:objects 11]) (get-in changed [:objects 11])))
     (is (= (get-in base [:objects 13]) (get-in changed [:objects 13])))
-    (is (> (get-in changed [:objects 12 :pos 1]) 90))))
+    (is (> (get-in changed [:objects 12 :pos 1]) 90))
+    (is (= #{#{2} #{5}} (set (keys (geometry/replacement-sources outgoing)))))
+    (is (nil? (geometry/replacement-target base outgoing #{3})))
+    (is (= changed (:document from-co-reactant)))
+    (is (= #{#{4} #{5}} (into #{} (map :item) (filter #(= :reactant (:kind %)) (:highlights local)))))
+    (is (= second-step (get-in (:document local) [:schemes scheme 1])))
+    (is (= (get-in base [:schemes scheme 0]) (get-in (:document local) [:schemes scheme 0])))
+    (is (:unchanged? same))
+    (is (identical? base (:document same)))))
 
 (deftest native-resaves-keep-the-chemical-order-of-a-retrosynthetic-route
   (async done

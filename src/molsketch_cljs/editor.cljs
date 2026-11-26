@@ -570,6 +570,21 @@
 
 (declare movement reaction-target commit-reaction-arrow)
 
+(defn replacement-source-pending? [{:keys [source-options target]}]
+  (and (seq source-options) (nil? (:participant target))))
+
+(defn- choose-replacement-source [placement target]
+  (let [participant (:participant target)]
+    (-> placement
+        (dissoc :preview :last-pick :point :across-route? :scope :modifiers)
+        (assoc :target target
+               :original-box (get (:source-options placement) participant)
+               :shared? (and participant (boolean (next @(:participant-steps target))))))))
+
+(defn reset-replacement-source [state]
+  (update state :reaction-extension
+          #(choose-replacement-source % (dissoc (:target %) :participant))))
+
 (defn- preview-step-pick [base {:keys [id end context side] :as target} operation molecule scope]
   (case operation
     :connect-participant
@@ -595,7 +610,14 @@
                   (when-let [molecule (some->> (when point (reaction-target base point (get-in state [:view :zoom])))
                                                (reaction-geometry/participant base))]
                     (if (= [molecule scope] ((juxt :molecule :scope) preview)) preview
-                      (assoc (preview-step-pick base target operation molecule scope) :molecule molecule :scope scope))))
+                      (let [pick (if (replacement-source-pending? plan)
+                                   (let [source (reaction-geometry/replacement-target base target molecule)]
+                                     (if-let [box (get (:source-options plan) (:participant source))]
+                                       {:source-target source :molecule-box box}
+                                       {:error (str "Choose a " (name (:side target)) " in this step")
+                                        :molecule-box (drawing/bounds base molecule [])}))
+                                   (preview-step-pick base target operation molecule scope))]
+                        (assoc pick :molecule molecule :scope scope)))))
         retain-pick? (and (:molecule preview)
                           (or (= :replace-participant operation) (and (:document preview) (not (:error preview)))))]
     (cond-> (-> state (assoc :cursor point)
@@ -662,11 +684,14 @@
                          (select-keys (:boxes @(:layout target))
                                       (keys (reaction-geometry/removable-participants (:step target)))))
             replacement? (= :replace-participant operation)
-            original-box (when replacement?
+            sources (when replacement? (reaction-geometry/replacement-sources target))
+            choose-source? (< 1 (count sources))
+            original-box (when (and replacement? (not choose-source?))
                            (let [{:keys [ends boxes]} @(:layout target)]
                              (boxes (get ends (:index target)))))
-            shared? (and replacement? (boolean (next @(:participant-steps target))))]
+            shared? (and replacement? (not choose-source?) (boolean (next @(:participant-steps target))))]
         (assoc state :reaction-extension {:base base :target target :operation operation :candidates candidates
+                                         :source-options (when choose-source? sources)
                                          :original-box original-box :shared? shared?}
                :tool :select :hover nil :message nil))
       (catch :default error
@@ -675,10 +700,14 @@
 (defn choose-extension-side [state side]
   (prepare-extension state (get-in state [:reaction-extension :selection]) side))
 
-(defn extension-ready? [{:keys [target preview error]}]
-  (and (not (or error (:error preview))) (if target (:document preview) (extension/placeable? preview))))
+(defn extension-ready? [{:keys [target preview error] :as placement}]
+  (and (not (or error (:error preview)))
+       (cond
+         (replacement-source-pending? placement) (:source-target preview)
+         target (:document preview)
+         :else (extension/placeable? preview))))
 
-(defn extension-status [{:keys [target side preview error operation snap-angle? shared? scope]}]
+(defn extension-status [{:keys [target side preview error operation snap-angle? shared? scope] :as placement}]
   (or error (:error preview)
       (cond
         (= :unlink-participant operation)
@@ -690,6 +719,11 @@
         (= :connect-participant operation)
         (str (if preview "Click or press Enter to connect the " "Point at a molecule to connect as the ")
              (name (:side target)) " · Esc cancels")
+        (replacement-source-pending? placement)
+        (let [role (name (:side target))]
+          (str (if preview (str "Click or press Enter to choose this " role)
+                   (str "Point at the " role " to replace"))
+               " · Esc cancels"))
         (= :replace-participant operation)
         (str (cond
                (:route-count preview) (str "Click or press Enter to replace the molecule in " (:route-count preview) " steps")
@@ -708,20 +742,23 @@
                      (if snap-angle? " · 15° stops · ⌘/Ctrl frees the angle" " · Free angle") " · Esc cancels")
         :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
 
-(defn- replacement-message [{:keys [route-count]}]
-  (if route-count
-    (str "Molecule replaced in " route-count " reaction steps")
-    "Reaction endpoint reconnected"))
+(defn- replacement-message [{:keys [participant side]} {:keys [route-count]}]
+  (cond
+    route-count (str "Molecule replaced in " route-count " reaction steps")
+    participant (str (str/capitalize (name side)) " replaced")
+    :else "Reaction endpoint reconnected"))
 
 (defn place-extension [state]
   (let [{:keys [base target preview operation] :as plan} (:reaction-extension state)]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
+      (and (replacement-source-pending? plan) (extension-ready? plan))
+      (update state :reaction-extension choose-replacement-source (:source-target preview))
       (and (= :connect-participant operation) (extension-ready? plan))
       (commit-reaction-arrow state (:document preview) (:id target) preview)
       (and (= :replace-participant operation) (extension-ready? plan))
-      (assoc (commit state (:document preview)) :message (replacement-message preview))
+      (assoc (commit state (:document preview)) :message (replacement-message target preview))
       (extension-ready? plan)
       (let [{:keys [document selection]} (if target preview (extension/place plan preview))]
         (-> state (commit document)
@@ -4302,7 +4339,7 @@
                         error (assoc (cancel state) :message error)
                         (and moved? (:endpoints link)) (commit-reaction-arrow state doc id link)
                         (and moved? link (not (:unchanged? link)))
-                        (assoc (commit state doc) :message (replacement-message link))
+                        (assoc (commit state doc) :message (replacement-message nil link))
                         (and (or moved? fine-bend?)
                              (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)

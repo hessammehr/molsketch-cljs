@@ -1300,7 +1300,7 @@
                    (seq (get step role)))
           (let [layout (delay (let [boxes (step-participant-boxes document step (participant-boxes document))]
                                 {:boxes boxes :ends (end-molecules boxes step arrow)}))]
-            {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
+            {:id id :index index :arrow arrow :step step :role role :path [:schemes scheme active]
              :side (if (= role :reactants) :reactant :product)
              :layout layout
              :participant-steps (delay (participant-step-paths document scheme (get (:ends @layout) index)))}))))))
@@ -1347,13 +1347,24 @@
                                 [(set atoms) role]))]
     (if (< 1 (count participants)) participants {})))
 
+(defn- participant-in [participants picked]
+  (or (some #{picked} participants)
+      (when (seq picked)
+        (let [[owner other] (filter #(set/subset? picked %) participants)]
+          (when-not other owner)))))
+
+(defn replacement-sources [{:keys [step role layout]}]
+  (select-keys (:boxes @layout) (reactions/molecule-sets step role)))
+
+(defn replacement-target [document {:keys [step role path] :as target} picked]
+  (when-let [participant (participant-in (reactions/molecule-sets step role) picked)]
+    (assoc target :participant participant
+           :participant-steps (delay (participant-step-paths document (second path) participant)))))
+
 (defn unlink-participant [document {:keys [arrow step path layout] :as target} picked]
   (let [{:keys [boxes ends]} @layout
         participants (removable-participants step)
-        molecule (or (when (participants picked) picked)
-                     (when (seq picked)
-                       (let [[owner other] (filter #(set/subset? picked %) (keys participants))]
-                         (when-not other owner))))
+        molecule (participant-in (keys participants) picked)
         box (boxes molecule)
         role (participants molecule)]
     (if-not (and box role)
@@ -1444,11 +1455,19 @@
     (let [{:keys [boxes ends]} @layout]
       (fit-reaction-step document target boxes ends))))
 
+(defn- participant-highlight [boxes role atoms]
+  (when-let [box (boxes atoms)]
+    {:kind ({:reactants :reactant :products :product} role) :item atoms :box box}))
+
 (defn- participant-highlights [boxes arrow ends]
-  (into [] (keep (fn [[role atoms]]
-                  (when-let [box (boxes atoms)]
-                    {:kind ({:reactants :reactant :products :product} role) :item atoms :box box})))
+  (into [] (keep (fn [[role atoms]] (participant-highlight boxes role atoms)))
         (map vector (reactions/endpoint-roles arrow) ends)))
+
+(defn- replacement-highlights [boxes arrow ends role replacement]
+  (let [highlights (participant-highlights boxes arrow ends)]
+    (if-let [extra (when-not (some #{replacement} ends) (participant-highlight boxes role replacement))]
+      (conj highlights extra)
+      highlights)))
 
 (defn- replace-step-participant [step previous replacement]
   (let [replace (fn [atoms] (if (= previous (set atoms)) (vec (sort replacement)) atoms))
@@ -1480,9 +1499,11 @@
             (if-let [artwork (seq (:separator-artwork shifted))]
               {:error "Foreground artwork blocks the linked plus sign" :artwork artwork}
               {:error "Leave more space for the linked plus sign"})
-            {:document (:document shifted updated)
-             :cleared-pairs (- (count (reactions/mapped-pairs step)) (count (reactions/mapped-pairs next-step)))
-             :highlights (participant-highlights boxes arrow next-ends)}))))))
+            (let [role (some #(when (contains? (reactions/molecule-sets next-step %) replacement) %)
+                             m/reaction-molecule-roles)]
+              {:document (:document shifted updated)
+               :cleared-pairs (- (count (reactions/mapped-pairs step)) (count (reactions/mapped-pairs next-step)))
+               :highlights (replacement-highlights boxes arrow next-ends role replacement)})))))))
 
 (defn- reconnect-route [document paths previous replacement]
   (let [arrow-uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
@@ -1507,22 +1528,23 @@
   (when (and count (pos? count))
     (str count (if (= count 1) " atom pair will be cleared" " atom pairs will be cleared"))))
 
-(defn retarget-end [document {:keys [index arrow step path layout participant-steps] :as target} picked & [scope]]
+(defn retarget-end [document {:keys [index arrow step role path layout participant participant-steps] :as target} picked & [scope]]
   (let [{:keys [boxes ends]} @layout
-        previous (ends index)
+        endpoint? (or (nil? participant) (= participant (ends index)))
+        previous (or participant (ends index))
         replacement (if (and (seq picked) (set/subset? picked previous))
                       previous
                       (reactions/participant-for-pick document picked (get-in document (pop path))))
         boxes (with-participant-boxes document boxes [replacement])
-        next-ends (assoc ends index replacement)
+        next-ends (if endpoint? (assoc ends index replacement) ends)
         paths (when (= scope :route) @participant-steps)
-        result {:document document :highlights (participant-highlights boxes arrow next-ends)}]
+        result {:document document :highlights (replacement-highlights boxes arrow next-ends role replacement)}]
     (cond
       (not (and (boxes previous) (boxes replacement)))
       (assoc result :error "Choose a molecule to reconnect the arrow")
 
       (= previous replacement)
-      (if (:follow-participants? step)
+      (if (or (not endpoint?) (:follow-participants? step))
         (assoc result :unchanged? true)
         (merge result (fit-reaction-step document target boxes ends) {:rejoining? true}))
 

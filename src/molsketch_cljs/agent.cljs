@@ -398,7 +398,7 @@
    "attach-arrow" [:id :end :atom :bond :pair :electron :fraction :allow-overlap]
    "link-arrow" [:arrow :reactant :product :scheme]
    "unlink-reaction-step" [:arrow]
-   "retarget-reaction-end" [:id :end :atom :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
+   "retarget-reaction-end" [:id :end :atom :participant :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing :allow-overlap]
    "translate" [:items :delta :follow-conditions :allow-overlap :snap-angle] "rotate" [:items :center :angle :allow-overlap]
    "scale" [:items :center :factor :allow-overlap]
@@ -890,6 +890,11 @@
                                     atom (reference context :nodes (:atom command))
                                     target (reaction-geometry/reaction-end document id end)
                                     _ (require! target "Choose a step with one reaction arrow")
+                                    target (if (contains? command :participant)
+                                             (let [source (reference context :nodes (:participant command))]
+                                               (reaction-geometry/replacement-target document target (m/component document source)))
+                                             target)
+                                    _ (require! target "Choose an existing participant on that side of the step")
                                     scope (choice (:scope command "step") #{:step :route} "reaction replacement scope")
                                     {:keys [document error cleared-pairs]}
                                     (reaction-geometry/retarget-end document target (m/component document atom) scope)
