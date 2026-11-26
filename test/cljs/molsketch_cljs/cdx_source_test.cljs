@@ -49,6 +49,53 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(def ^:private native-mechanism "test/fixtures/native/mechanism-expanded-in-chemdraw")
+
+(deftest restore-mechanism-attachments-after-native-label-expansion
+  (let [read-binary #(-> % cdx/read chemdraw/read)
+        fixture (mapv (fn [[extension encoding read write]]
+                        (let [bytes (fs/readFileSync (str native-mechanism extension) encoding)]
+                          [(read bytes) read write]))
+                      [[".cdx" nil read-binary chemdraw/write-binary]
+                       [".cdxml" "utf8" cdxml/read cdxml/write]])
+        check-sites (fn [document]
+                      (let [{:keys [anchors] :as arrow} (get-in document [:objects 40])]
+                        (is (= 1 (count (:objects document))))
+                        (is (empty? (:schemes document)))
+                        (is (= {:from [:nodes 15] :to [:bonds 22]} (update-vals anchors :item)))
+                        (is (some? (get-in anchors [:from :pair-id])))
+                        (is (< (abs (- 0.5000542593597398 (get-in anchors [:to :fraction]))) 1e-5))
+                        (is (= 2 (get-in document [:bonds 22 :order])))
+                        (is (< (abs (+ 87.2 (get-in arrow [:arc :angle]))) 1e-5))
+                        (doseq [[end anchor] anchors]
+                          (let [endpoint (arrow end)
+                                site (mechanism-arrows/attached-contact document endpoint anchor)]
+                            (is (< 0.5 (v/distance endpoint (:point site)) 4.5))))
+                        (is (empty? (mechanism-arrows/obstructions document arrow {:arrow-id 40})))))]
+    (doseq [[document read write] fixture]
+      (check-sites document)
+      (let [baseline (get-in document [:cdx-source :baseline])
+            reopened (read (write document))]
+        (check-sites reopened)
+        (is (= (select-keys baseline [:nodes :bonds]) (select-keys document [:nodes :bonds])))
+        (is (= (update-vals (:nodes document) :pos) (update-vals (:nodes reopened) :pos)))
+        (doseq [end [:from :to]]
+          (let [point #(get-in % [:objects 40 end])]
+            (is (< 12 (v/distance (point baseline) (point document))))
+            (is (< (v/distance (point document) (point reopened)) 0.005))))))
+    (let [[binary xml] (map first fixture)]
+      (doseq [end [:from :to]]
+        (is (< (v/distance (get-in binary [:objects 40 end]) (get-in xml [:objects 40 end])) 0.005))))))
+
+(deftest ambiguous-expanded-mechanism-sites-are-not-guessed
+  (let [xml (fs/readFileSync (str native-mechanism ".cdxml") "utf8")
+        ambiguous (str/replace-first xml #"BS=\"N\"\s*/>"
+                                    "BS=\"N\"><objecttag TagType=\"String\" Name=\"/molsketch/arrow-anchor/fragment/to/9/0.5\"/></b>")
+        document (cdxml/read ambiguous)
+        anchors (get-in document [:objects 40 :anchors])]
+    (is (= #{:from} (set (keys anchors))))
+    (is (= [:nodes 15] (get-in anchors [:from :item])))))
+
 (deftest a-mechanism-cannot-collapse-both-ends-to-the-same-label
   (let [document (-> (assoc m/blank :nodes {1 {:pos [40 90]} 2 {:pos [60 90]}})
                      (m/connect 1 2)

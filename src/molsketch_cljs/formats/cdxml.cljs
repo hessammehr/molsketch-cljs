@@ -181,8 +181,11 @@
     (when-not (= "CDXML" (:name root)) (throw (ex-info "This is not a CDXML document" {})))
     (let [{:keys [tree warnings]} (project root source)
           tree (assoc tree :xml-surrounding (xml/surrounding-nodes parsed) :xml-losses warnings)
-          document (cond-> (molfile/validate (chemdraw/read tree)) (seq warnings) (update :warnings #(vec (concat % warnings))))]
-      (assoc-in document [:cdx-source :baseline] (dissoc document :cdx-source)))))
+          document (molfile/validate (chemdraw/read tree))
+          add-warnings #(into (vec %) warnings)]
+      (cond-> document
+        (seq warnings) (update :warnings add-warnings)
+        (seq warnings) (update-in [:cdx-source :baseline :warnings] add-warnings)))))
 
 (defn tag-name [object]
   (if (and (#{0x8021 0x8027} (:tag object)) (get-in object [:properties 0x207])) "arrow"

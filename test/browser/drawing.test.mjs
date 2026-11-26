@@ -41049,6 +41049,75 @@ test("keep a mechanism connected when abbreviating its donor and carbonyl", asyn
   await save("cdxml", "expanded-abbreviated-mechanism");
 });
 
+test("edit a mechanism after expanding both labels in ChemDraw", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const menu = tools.getByLabel("File", { exact: true });
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const path = () => shaft.getAttribute("d");
+  const save = format => saveChainFixture(page, tools, "recovered-mechanism", format);
+  const open = async file => {
+    await menu.click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await pair.waitFor();
+    await shaft.waitFor();
+  };
+  const centre = () => pair.evaluate(group => {
+    const [a, b] = [...group.querySelectorAll("circle")];
+    const average = key => (a[key].baseVal.value + b[key].baseVal.value) / 2;
+    const transform = group.getScreenCTM();
+    const { x, y } = new DOMPoint(average("cx"), average("cy")).matrixTransform(transform);
+    return { x, y, scale: transform.a };
+  });
+  const checkChemistry = async () => {
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC=O.CO");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const tags = Array.from(xml.getElementsByTagName("objecttag"));
+    assert.ok(tags.some(tag => tag.parentNode.getAttribute("SymbolType") === "LonePair" &&
+      tag.getAttribute("Name").startsWith("/molsketch/arrow-anchor/from/")));
+    assert.ok(tags.some(tag => tag.parentNode.getAttribute("Order") === "2" &&
+      tag.getAttribute("Name").startsWith("/molsketch/arrow-anchor/to/")));
+    assert.equal(xml.getElementsByTagName("step").length, 0);
+  };
+
+  for (const format of ["cdxml", "cdx"]) {
+    const name = `mechanism-expanded-in-chemdraw.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    await open({ name, buffer, mimeType: "application/octet-stream" });
+    await checkChemistry();
+  }
+  await tool("Select");
+  const original = await path();
+  const bonds = await lineGeometry(canvas);
+  const picked = await centre();
+  await page.mouse.click(picked.x, picked.y);
+  await canvas.locator("[data-symbol-selected]").waitFor();
+  await page.mouse.move(picked.x, picked.y);
+  await page.mouse.down();
+  await page.mouse.move(picked.x + picked.scale * 5, picked.y - picked.scale * 6, { steps: 6 });
+  await page.mouse.up();
+  const moved = await path();
+  assert.notEqual(moved, original);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await path(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await path(), moved);
+  await canvas.press("Escape");
+  await screenshot(page, "recovered-mechanism-edited.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    await checkChemistry();
+    assert.notEqual(await path(), original);
+  }
+});
+
 test("attach a mechanism arrow to one lone pair and move it with the dots", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const donor = [376, 268], acceptor = [570, 278];

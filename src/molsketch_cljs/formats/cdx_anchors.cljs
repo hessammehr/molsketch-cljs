@@ -86,6 +86,14 @@
                nil)
       nil)))
 
+(defn- add-anchor [arrow end site]
+  (let [{:keys [arrow-type head tail no-go]} arrow]
+    (cond-> (assoc-in arrow [:anchors end] site)
+      ;; An electron attachment distinguishes a fishhook from a native half head.
+      (and (or (:electron-id site) (:electron-id (:fragment-site site))) (= :normal arrow-type)
+           (#{:half-left :half-right} head) (= :none tail) (nil? no-go))
+      (assoc :arrow-type :fishhook))))
+
 (defn restore [tree document symbol-attachments]
   (let [objects (source/objects tree)
         sites (reduce (fn [index object]
@@ -98,34 +106,39 @@
                                           (update index name (fnil conj #{}) (cond-> site (some? fraction) (assoc :fraction fraction))))
                                         index (fragment-tokens object))
                                 index)) {} objects)]
-    (if (empty? sites) document
+    (if (and (empty? sites) (empty? inner-sites)) {:document document}
       (let [arrows (reduce-kv (fn [index id {:keys [kind cdx-path]}]
                                 ;; ChemDraw can write a legacy graphic alongside the modern arrow.
                                 (if (= :arrow kind)
                                   (reduce #(update %1 %2 (fnil conj #{}) id) index (tokens (get-in tree cdx-path)))
                                   index)) {} (:objects document))]
-        (reduce-kv (fn [doc token candidates]
-                     (let [targets (sites token)]
-                       (if (and (= 1 (count candidates)) (= 1 (count targets)))
-                         (let [id (first candidates)
-                               end (if (str/starts-with? token "from/") :from :to)
-                               {[kind target :as item] :item :as site} (first targets)
-                               fraction (when (= kind :bonds) (bond-fraction doc target (get-in doc [:objects id end])))
-                               inner (when (= 1 (count (inner-sites token))) (first (inner-sites token)))
-                               compound (assoc site :fragment-site inner)
-                               site (cond-> site
-                                      (and inner (m/arrow-anchor? doc compound)) (assoc :fragment-site inner)
-                                      fraction (assoc :fraction fraction))]
-                           (if (and (get-in doc item) (or (= :nodes kind) (some? fraction)))
-                             (update-in doc [:objects id]
-                                        (fn [{:keys [arrow-type head tail no-go] :as arrow}]
-                                          (cond-> (assoc-in arrow [:anchors end] site)
-                                            ;; The electron attachment disambiguates a native half head.
-                                            (and (or (:electron-id site) (:electron-id (:fragment-site site))) (= :normal arrow-type)
-                                                 (#{:half-left :half-right} head) (= :none tail) (nil? no-go))
-                                            (assoc :arrow-type :fishhook))))
-                             doc))
-                         doc))) document arrows)))))
+        (reduce-kv (fn [result token candidates]
+                     (if (= 1 (count candidates))
+                       (let [id (first candidates)
+                             end (if (str/starts-with? token "from/") :from :to)
+                             targets (sites token)
+                             inside (inner-sites token)
+                             inner (when (= 1 (count inside)) (first inside))
+                             {[kind target] :item :as site} (when (= 1 (count targets)) (first targets))
+                             fraction (when (= kind :bonds)
+                                        (bond-fraction document target (get-in document [:objects id end])))
+                             compound (assoc site :fragment-site inner)
+                             site (cond-> site
+                                    (and inner (m/arrow-anchor? document compound)) (assoc :fragment-site inner)
+                                    (some? fraction) (assoc :fraction fraction))]
+                         (cond
+                           (m/arrow-anchor? document site)
+                           (update-in result [:document :objects id] add-anchor end site)
+
+                           ;; Expand Label removes the proxy tag and exposes the original site.
+                           (and (empty? targets) (m/arrow-anchor? document inner))
+                           (-> result
+                               (update-in [:document :objects id] add-anchor end inner)
+                               (update-in [:expanded-ends id] (fnil conj #{}) end))
+
+                           :else result))
+                       result))
+                   {:document document} arrows)))))
 
 (defn- tag-tree [token]
   {:tag 0x8011 :id 0 :children []

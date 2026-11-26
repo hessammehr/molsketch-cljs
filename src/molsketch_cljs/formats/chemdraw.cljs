@@ -34,6 +34,7 @@
             [molsketch-cljs.formats.cdx-symbols :as decorations]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.groups :as groups]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.reactions :as reaction]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.symbols :as symbols]
@@ -883,9 +884,10 @@
                        order-warning (update :warnings (fnil conj []) order-warning))
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
-            document (anchors/restore tree (attach-brackets document tree fonts) symbol-attachments)
+            document (attach-brackets document tree fonts)
             document (labels/restore tree document)
             document (decorations/restore-radicals tree document symbol-attachments)
+            {:keys [document expanded-ends]} (anchors/restore tree document symbol-attachments)
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             document (double-position/restore tree document)
@@ -926,15 +928,19 @@
                        (update :warnings (fnil conj [])
                                {:kind :restored-free-captions
                                 :items (into #{} (map #(vector :objects %)) free-captions)
-                                :message "Kept saved captions separate after ChemDraw added them to a reaction step."}))]
-        (assoc document :cdx-source (cond-> {:tree tree :baseline document}
-                                      (or merged-routes? legacy-retro-roles? (seq corrected-arrows) (seq restored-captions)
-                                          restored-condition-sides? (seq restored-reagent-atoms) (seq free-captions))
-                                      (assoc :restored-reaction-roles? true)
-                                      reoriented-maps? (assoc :reoriented-reaction-maps? true)
-                                      (seq ignored-reaction-steps) (assoc :ignored-reaction-steps ignored-reaction-steps)
-                                      (seq graphics) (assoc :aromatic-graphics graphics)
-                                      (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics)))))))
+                                :message "Kept saved captions separate after ChemDraw added them to a reaction step."}))
+            native-source (cond-> {:tree tree :baseline document}
+                            (or merged-routes? legacy-retro-roles? (seq corrected-arrows) (seq restored-captions)
+                                restored-condition-sides? (seq restored-reagent-atoms) (seq free-captions))
+                            (assoc :restored-reaction-roles? true)
+                            reoriented-maps? (assoc :reoriented-reaction-maps? true)
+                            (seq ignored-reaction-steps) (assoc :ignored-reaction-steps ignored-reaction-steps)
+                            (seq graphics) (assoc :aromatic-graphics graphics)
+                            (seq fill-graphics) (assoc :ring-fill-graphics fill-graphics))]
+        ;; Compare the repaired pose with the native pose when writing the file back.
+        (reduce-kv mechanism-arrows/refit-recovered-ends
+                   (assoc document :cdx-source native-source)
+                   expanded-ends)))))
 
 (def label-keys [:elem :element-list :label :mol-alias :generic-nickname :label-runs :label-face :label-visibility :label-alignment :hide-hydrogens?
                  :style :charge :isotope :radical :hydrogen-count :attachment-point])

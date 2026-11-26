@@ -659,6 +659,25 @@
       arc (into (for [fraction [0.5 -0.5 0.6 -0.6]]
                   (arrows/set-handle arrow :bend (arrows/bend-point arrow (* fraction length))))))))
 
+(defn refit-recovered-ends [document id ends]
+  (let [arrow (get-in document [:objects id])
+        contacts (select-keys (appearance-contacts document arrow) ends)
+        fit (fn [pose]
+              (when-let [fitted (fit-ends document pose contacts)]
+                (let [candidate (if (= 1 (count ends))
+                                  (clear-fixed-end document arrow fitted (first ends))
+                                  fitted)]
+                  (when (and candidate (empty? (new-obstructions document document id candidate)))
+                    candidate))))
+        fitted (when (= (count ends) (count contacts))
+                 (some fit (distinct (alternate-mark-curves arrow))))]
+    (if fitted
+      (assoc-in document [:objects id] fitted)
+      (update document :warnings (fnil conj [])
+              {:kind :recovered-mechanism-clearance
+               :items #{[:objects id]}
+               :message "A recovered mechanism arrow needs more room around its attachments."}))))
+
 (defn- refit-moved-marks [before after id original arrow contacts moved]
   (let [direct (remove (comp electron-anchor? :anchor) (vals contacts))
         moved-atoms (into #{} (keep (comp contact-atom :anchor)) (vals moved))
