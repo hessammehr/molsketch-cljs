@@ -60781,6 +60781,180 @@ test("carry a grouped intermediate caption through reaction arrangement", async 
   }
 });
 
+test("arrange a grouped SVG around artwork in its transparent opening", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[155, 215], [485, 365], [810, 288]];
+  for (const [i, ring] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(ring);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  await tool("Select");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shafts = layer.locator('path[fill="none"][stroke-width]');
+  const screen = coords => layer.evaluate((el, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(el.getScreenCTM());
+    return [point.x, point.y];
+  }, coords);
+  const intermediate = await layer.locator("[data-bond]").evaluateAll(nodes =>
+    nodes.slice(6, 12).map(item => item.getAttribute("data-bond")));
+  const midpoint = lines => [0, 1].map(axis => {
+    const values = lines.flatMap(line => [line[axis], line[axis + 2]]);
+    return (Math.min(...values) + Math.max(...values)) / 2;
+  });
+  const centre = async () => midpoint(await lineGeometry(canvas, intermediate));
+  const geometry = () => layer.locator("[data-bond] line").evaluateAll(lines => lines.map(line =>
+    [Number(line.parentElement.getAttribute("data-bond")),
+      ...["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value)]).sort((a, b) => a[0] - b[0]));
+
+  const preview = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  const arrange = async () => {
+    const point = await shafts.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...point);
+    await canvas.press("Shift+l");
+    await preview.getByRole("button", { name: "Apply layout", exact: true }).waitFor();
+  };
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await preview.waitFor({ state: "detached" });
+  };
+  const original = await geometry();
+  const [sourceX, sourceY] = await centre();
+  await arrange();
+  const [nominalX, nominalY] = await centre();
+  const nominal = await geometry();
+  await cancel();
+
+  const [clientX, clientY] = await screen([sourceX, sourceY + 77]);
+  const transfer = await page.evaluateHandle(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="112pt" height="54pt" viewBox="0 0 112 54">' +
+      '<path fill="#3B7E88" fill-rule="evenodd" d="M1 1H111V53H1Z M3 3V51H109V3Z"/></svg>';
+    const data = new DataTransfer();
+    data.items.add(new File([svg], "grouped-frame.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const frame = layer.locator("[data-svg-artwork]");
+  await frame.waitFor();
+  await tool("Select");
+  await page.mouse.move(...await screen([sourceX - 61, sourceY - 18]));
+  await page.mouse.down();
+  await page.mouse.move(...await screen([sourceX + 61, sourceY + 108]), { steps: 4 });
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+g");
+  const group = layer.locator("[data-group-id]").filter({ has: page.locator("[data-svg-artwork]") });
+  await group.waitFor();
+  assert.equal(await group.locator("[data-bond]").count(), 6);
+
+  const label = "Independent note";
+  await tool("Text");
+  await page.keyboard.down("Alt");
+  await page.mouse.click(...await screen([nominalX - 39, nominalY + 76]));
+  await page.keyboard.up("Alt");
+  const edit = page.getByRole("dialog", { name: "Place caption" });
+  await edit.getByRole("textbox", { name: "Caption", exact: true }).fill(label);
+  await edit.getByRole("button", { name: "Place", exact: true }).click();
+  const note = layer.getByText(label, { exact: true });
+  await note.waitFor();
+  const notePosition = () => note.evaluate(mark => {
+    const node = mark.closest("text");
+    return [Number(node.getAttribute("x")), Number(node.getAttribute("y"))];
+  });
+  const fixed = await notePosition();
+  assert.equal(await group.getByText(label, { exact: true }).count(), 0);
+  const frameOffset = async () => {
+    const origin = await frame.evaluate(el => {
+      const { e, f } = el.transform.baseVal.getItem(0).matrix;
+      return [e, f];
+    });
+    return origin.map((value, i) => value - (i === 0 ? sourceX : sourceY));
+  };
+  const startFrame = await frameOffset();
+  const save = (format, name = "arranged-grouped-svg-opening") => saveChainFixture(page, tools, name, format);
+  const status = page.getByRole("status");
+  const before = await save("cdx", "before-grouped-svg-opening");
+  await save("svg", "before-grouped-svg-opening");
+  const identity = (await save("smiles")).buffer.toString();
+  await tool("Select");
+  await arrange();
+  const [x, y] = await centre();
+  const shift = Math.hypot(x - nominalX, y - nominalY);
+  assert.ok(shift < 0.001, `the transparent opening should allow the nominal layout, shifted ${shift} pt`);
+  assert.deepEqual(await geometry(), nominal);
+  assert.deepEqual(await notePosition(), fixed);
+  (await frameOffset()).forEach((value, i) => near(value, startFrame[i] + [x - sourceX, y - sourceY][i], 0.001));
+  const openingRight = await frame.locator("path").evaluate(path => new DOMPoint(109, 27)
+    .matrixTransform(path.getScreenCTM())
+    .matrixTransform(path.closest("[data-canvas-layer]").getScreenCTM().inverse()).x);
+  await screenshot(page, "arranged-grouped-svg-opening.png");
+  await cancel();
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual((await save("cdx", "cancelled-grouped-svg-opening")).buffer, before.buffer);
+
+  const noteRight = await note.evaluate(mark => {
+    const { x, width } = mark.getBBox();
+    return x + width;
+  });
+  const [px, py] = await svgGlyphPoint(note);
+  const [scale] = await canvasMatrix(canvas);
+  const distance = openingRight - noteRight + 3;
+  await page.mouse.move(px, py);
+  await page.mouse.down();
+  await page.mouse.move(px + distance * scale, py, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(({ label, x }) => {
+    const mark = [...document.querySelectorAll("[data-canvas-layer] text")].find(node => node.textContent === label);
+    return mark && Math.abs(Number(mark.getAttribute("x")) - x) < 0.6;
+  }, { label, x: fixed[0] + distance });
+  const moved = await notePosition();
+  assert.ok(moved[0] > fixed[0]);
+  await arrange();
+  const [clearedX, clearedY] = await centre();
+  assert.ok(clearedX > nominalX + 4 && clearedX < nominalX + 10, `clear the painted rim, moved ${clearedX - nominalX} pt`);
+  near(clearedY, nominalY, 0.001);
+  assert.deepEqual(await notePosition(), moved);
+  await screenshot(page, "arranged-grouped-svg-rim-clearance.png");
+  await cancel();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await notePosition(), fixed);
+
+  await arrange();
+  await preview.getByRole("button", { name: "Apply layout", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), nominal);
+  const exports = [await save("svg"), await save("cdx"), await save("cdxml")];
+  await status.getByText(/embedded artwork as dashed frames/).waitFor();
+  for (const exported of exports) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const svg = exported.name.endsWith(".svg");
+    const contents = svg ? "[data-svg-artwork]" : "[data-shape][stroke-dasharray]";
+    if (!svg) assert.equal(await frame.count(), 0);
+    const savedGroup = layer.locator("[data-group-id]").filter({ has: page.locator(contents) });
+    assert.equal(await savedGroup.locator("[data-bond]").count(), 6);
+    const groupIds = await savedGroup.locator("[data-bond]").evaluateAll(bonds =>
+      bonds.map(el => el.getAttribute("data-bond")));
+    const origin = midpoint(await lineGeometry(canvas, groupIds));
+    (await notePosition()).forEach((value, i) => near(value - origin[i], fixed[i] - [nominalX, nominalY][i], 0.006));
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+  }
+});
+
 test("arrange a two-step route with a shared caption and a step-specific condition", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[155, 220], [475, 365], [805, 310]];
@@ -61543,10 +61717,15 @@ test("arrange a reaction through a stationary dashed arrow's clear gap", async t
     const p = path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   }));
+  const guideEnd = await guide.evaluate(path => path.getPointAtLength(0).y + 42);
   await page.mouse.move(...from);
   await page.mouse.down();
   await page.mouse.move(...to, { steps: 6 });
   await page.mouse.up();
+  await page.waitForFunction(y => {
+    const path = document.querySelector('svg.canvas path[stroke-dasharray="42 42"]');
+    return Math.abs(path.getPointAtLength(0).y - y) < 0.6;
+  }, guideEnd);
   const movedGuide = await guide.getAttribute("d");
   assert.notEqual(movedGuide, guidePath);
   await arrange();
@@ -61647,11 +61826,21 @@ test("arrange a route in an SVG window and move only to clear its painted rim", 
   await cancel();
   assert.deepEqual(await lineGeometry(canvas), original);
 
-  const { x, y, height: screenHeight } = await frame.locator("rect").boundingBox();
-  await page.mouse.move(x, y + screenHeight / 2);
+  const [x, y, destination] = await frame.locator("rect").evaluate(rect => {
+    const point = new DOMPoint(rect.x.baseVal.value, rect.y.baseVal.value + rect.height.baseVal.value / 2)
+      .matrixTransform(rect.getScreenCTM());
+    const artwork = rect.closest("[data-svg-artwork]");
+    const scale = artwork.closest("[data-canvas-layer]").getScreenCTM().a;
+    return [point.x, point.y, artwork.transform.baseVal.getItem(0).matrix.f + 52 / scale];
+  });
+  await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x, y + screenHeight / 2 + 52, { steps: 4 });
+  await page.mouse.move(x, y + 52, { steps: 4 });
   await page.mouse.up();
+  await page.waitForFunction(y => {
+    const origin = document.querySelector("[data-svg-artwork]").transform.baseVal.getItem(0).matrix.f;
+    return Math.abs(origin - y) < 0.6;
+  }, destination);
   const movedFrame = await frame.getAttribute("transform");
   assert.notEqual(movedFrame, originalFrame);
   await open();
@@ -61756,10 +61945,19 @@ test("arrange a route up to the painted edge of a filled circle", async t => {
 
   const x = firstPosition.x + firstPosition.width / 2;
   const y = firstPosition.y + firstPosition.height / 2;
+  const destination = await circle.evaluate(path => {
+    const { x, y } = path.getBBox();
+    const distance = 35 / path.getScreenCTM().a;
+    return [x - distance, y - distance];
+  });
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 35, y - 35, { steps: 4 });
   await page.mouse.up();
+  await page.waitForFunction(([x, y]) => {
+    const box = document.querySelector("svg.canvas [data-shape]").getBBox();
+    return Math.hypot(box.x - x, box.y - y) < 0.6;
+  }, destination);
   const moved = await circle.getAttribute("d");
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "route-before-circle-arrangement", "svg");
   await preview();

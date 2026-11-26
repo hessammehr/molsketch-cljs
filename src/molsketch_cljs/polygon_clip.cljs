@@ -57,11 +57,41 @@
 (defn- expanded-contours [[contours box]]
   ;; One translated fill preserves the original winding. Solid sweeps of
   ;; its edges grow the paint and shrink transparent holes.
-  (let [corners (v/box-corners box)
+  (let [contours (union contours)
+        corners (v/box-corners box)
         translated (map #(integer-path (map (partial v/translate (first corners)) %)) contours)
         boundaries (mapcat v/polygon-edges contours)
         sweeps (map (partial swept-box corners) boundaries)]
     (array-seq (combine (.. clipper -ClipType -ctUnion) (into-array (concat translated sweeps)) nil nil))))
+
+(defn- clearance-box [padding] [(- padding) (- padding) padding padding])
+
+(defn padded-overlap? [contours other padding]
+  (let [expanded (into-array (expanded-contours [contours (clearance-box padding)]))]
+    (pos? (alength (intersection expanded (into-array (map integer-path other)) nil)))))
+
+(defn- edge-sum [[a b] [c d]]
+  (let [[x y] (v/displacement a b)
+        [u w] (v/displacement c d)
+        area (- (* x w) (* y u))]
+    (when (not (zero? area))
+      (let [points [(v/translate a c) (v/translate b c) (v/translate b d) (v/translate a d)]]
+        (integer-path (if (pos? area) points (rseq points)))))))
+
+(defn- translated-paths [contours positions]
+  (for [position positions contour contours]
+    (integer-path (map #(v/translate % position) contour))))
+
+(defn- outline-offsets [[stationary reflected padding]]
+  (let [a (union stationary)
+        b (mapv #(mapv point (array-seq %)) (expanded-contours [reflected (clearance-box padding)]))]
+    ;; At a blocked offset, two boundaries meet or one outline contains a
+    ;; vertex of the other. Sweeps and translated fills cover those cases.
+    (concat (translated-paths a (mapcat identity b))
+            (translated-paths b (mapcat identity a))
+            (for [edge (mapcat v/polygon-edges a) other (mapcat v/polygon-edges b)
+                  :let [path (edge-sum edge other)] :when path]
+              path))))
 
 (defn offset-ranges-along
   "Find the occupied intervals along a unit direction after expanding painted contours by a box."
@@ -76,9 +106,11 @@
     (partition 2 (sort cuts))))
 
 (defn nearest-clear-offset
-  "Find the shortest offset outside forbidden rectangles and box-expanded outlines."
-  [rectangles outlines]
-  (let [regions (into (mapv (comp integer-path v/box-corners) rectangles) (mapcat expanded-contours) outlines)
+  "Find the shortest offset outside the regions occupied by the moving artwork."
+  [rectangles outlines & [outline-pairs]]
+  (let [regions (concat (map (comp integer-path v/box-corners) rectangles)
+                        (mapcat expanded-contours outlines)
+                        (mapcat outline-offsets outline-pairs))
         polygons (combine (.. clipper -ClipType -ctUnion) (into-array regions) nil nil)
         edges (into [] (mapcat (comp v/polygon-edges #(mapv point (array-seq %)))) (array-seq polygons))
         origin [0 0]]

@@ -2439,6 +2439,21 @@
     (is (= [7 8] (polygon/nearest-clear-offset [[4 7 7 10]] [window])))
     (is (< (v/distance [-6.5 6.5] (polygon/nearest-clear-offset [] [[[triangle] moving]])) 1e-4))))
 
+(deftest route-clearance-between-two-outlines-preserves-the-moving-window
+  (let [window [(v/box-corners [-12 -14 12 14])
+                (vec (reverse (v/box-corners [-5 -8 5 8])))]
+        note [[[-2 -2] [3 0] [-2 2] [-3 0]]]
+        shifted (mapv #(mapv (fn [p] (v/translate p [4 0])) %) note)
+        reflected (mapv #(mapv (fn [p] (v/scale p -1)) %) window)]
+    (is (not (polygon/padded-overlap? window note 1)))
+    (is (polygon/padded-overlap? window shifted 1))
+    (is (= [0 0] (polygon/nearest-clear-offset [] [] [[note reflected 1]])))
+    (is (= [3 0] (polygon/nearest-clear-offset [] [] [[shifted reflected 1]])))
+    (is (= [3 0] (polygon/nearest-clear-offset [] [] [[shifted (mapv reverse reflected) 1]])))
+    (let [[x y] (polygon/nearest-clear-offset [[2 -1 4 1]] [] [[shifted reflected 1]])]
+      (is (= 3 x))
+      (is (= 1 (abs y))))))
+
 (deftest a-caption-can-stay-in-an-oblique-slice-through-an-svg-opening
   (let [outer (v/box-corners [-4 -4 4 4])
         hole (vec (reverse (v/box-corners [-3 -3 3 3])))

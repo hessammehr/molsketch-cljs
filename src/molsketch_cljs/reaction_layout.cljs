@@ -641,7 +641,14 @@
                  region))
              regions)
 
-        :else regions))))
+        :else (map #(if (rectangular-ink? %) (select-keys % [:box]) %) regions)))))
+
+(defn- moving-object-ink [document [id object :as entry]]
+  ;; Shafts already have short stroke boxes. Reuse these when fitting the
+  ;; full route so a long curve does not need polygon sweeps at every offset.
+  (if (= :arrow (:kind object))
+    (map #(hash-map :box %) (drawing/object-ink-boxes document id))
+    (layout-object-ink document entry)))
 
 (defn- placement-ink [document base items]
   (let [atoms (m/selection-nodes document items)
@@ -661,9 +668,10 @@
                          {} (:bonds document))
         molecule-boxes (fn [role]
                          (mapv #(drawing/bounds-with-bond-ink document % [] (bonds %) base) (molecules role)))]
-    [(into (molecule-boxes :moving) (mapcat #(drawing/object-ink-boxes document (first %))) (:moving objects))
-     (into (mapv #(hash-map :box %) (molecule-boxes :stationary))
-           (mapcat #(layout-object-ink document %)) (:stationary objects))]))
+    (mapv (fn [[role ink]]
+            (into (mapv #(hash-map :box %) (molecule-boxes role))
+                  (mapcat #(ink document %)) (objects role)))
+          [[:moving moving-object-ink] [:stationary layout-object-ink]])))
 
 (defn- collision-offsets [[l t r b] [x y xx yy] gap]
   [(- x r gap) (- y b gap) (+ (- xx l) gap) (+ (- yy t) gap)])
@@ -729,34 +737,58 @@
                              (keep #(clear-offset-on-ray blockers (v/normalize % 1) limit) directions)))]
     (refine-clear-offset blockers seed)))
 
+(defn- pad-box [box padding]
+  (mapv + box [(- padding) (- padding) padding padding]))
+
+(defn- reflect-box [[l t r b]] [(- r) (- b) (- l) (- t)])
+
+(defn- translate-contours [contours offset]
+  (mapv #(mapv (partial v/translate offset) %) contours))
+
+(defn- offset-collides? [[moving stationary] offset padding]
+  (let [{moving-box :box moving-ink :contours} moving
+        {fixed-box :box fixed-ink :contours} stationary
+        projected (v/offset-box moving-box offset)]
+    (when (overlap? padding projected fixed-box)
+      (cond
+        (and moving-ink fixed-ink)
+        (polygon/padded-overlap? (translate-contours moving-ink offset) fixed-ink padding)
+
+        fixed-ink (drawing/ink-contact? {:box (pad-box projected padding)} stationary)
+        moving-ink (let [local (v/offset-box fixed-box (v/scale offset -1))]
+                     (drawing/ink-contact? moving {:box (pad-box local padding)}))
+        :else true))))
+
+(defn- forbidden-offset [[{a :box a-ink :contours} {b :box b-ink :contours}] padding]
+  (if a-ink
+    (let [reflected (mapv #(mapv (fn [p] (v/scale p -1)) %) a-ink)]
+      (if b-ink [:paint [b-ink reflected padding]]
+        [:outline [reflected (pad-box b padding)]]))
+    [:outline [b-ink (reflect-box (pad-box a padding))]]))
+
 (defn- nearby-clear-offset [moving stationary unit]
   (let [gap (* 0.32 unit)
-        touches-ink? (fn [box region clearance]
-                       (drawing/ink-contact? {:box (mapv + box [(- clearance) (- clearance) clearance clearance])}
-                                             region))
-        overlaps (fn [box]
-                   (some (fn [region]
-                           (if (:contours region) (touches-ink? box region gap)
-                             (overlap? gap box (:box region))))
-                         stationary))]
-    (if-not (some overlaps moving) [0 0]
-      (let [[l t r b] (v/points-box (mapcat v/box-corners moving))
+        pairs (for [m moving s stationary] [m s])]
+    (if-not (some #(offset-collides? % [0 0] gap) pairs) [0 0]
+      (let [[l t r b] (v/points-box (mapcat (comp v/box-corners :box) moving))
             [x y xx yy] (v/points-box (mapcat (comp v/box-corners :box) stationary))
             ;; At least one cardinal direction can clear the full stationary envelope.
             limit (+ unit gap (min (- xx l) (- r x) (- yy t) (- b y)))
             ;; A fraction of a point protects the gap on rounded native exports.
             padding (+ gap 0.01)
-            pairs (for [box moving region stationary :when (overlap? (+ padding limit) box (:box region))]
-                    [box region])
-            {outlined true rectangular false} (group-by (comp boolean :contours second) pairs)
-            blockers (mapv (fn [[box region]] (collision-offsets box (:box region) padding)) rectangular)
-            offset (if (seq blockers) (box-clear-offset blockers limit) [0 0])]
+            relevant (filter (fn [[m s]] (overlap? (+ padding limit) (:box m) (:box s))) pairs)
+            {outlined true rectangular false} (group-by (fn [pair] (boolean (some :contours pair))) relevant)
+            bounds (fn [[m s]] (collision-offsets (:box m) (:box s) padding))
+            rectangles (mapv bounds rectangular)
+            offset (if (seq rectangles) (box-clear-offset rectangles limit) [0 0])]
         ;; Preserve the exact rectangular solution when it also clears the painted contours.
-        (if (some (fn [[box region]] (touches-ink? (v/offset-box box offset) region padding)) outlined)
-          (polygon/nearest-clear-offset blockers
-            (map (fn [[[l t r b] {:keys [contours]}]]
-                   [contours [(- (+ r padding)) (- (+ b padding)) (- padding l) (- padding t)]])
-                 outlined))
+        (if (some #(offset-collides? % offset padding) outlined)
+          (let [outer (into rectangles (map bounds) outlined)
+                ;; A clear move computed from boxes bounds the polygon search.
+                radius (+ 0.01 (v/len (box-clear-offset outer limit)))
+                near (filter (fn [[m s]] (overlap? (+ padding radius) (:box m) (:box s))) outlined)
+                blockers (group-by first (map #(forbidden-offset % padding) near))]
+            (polygon/nearest-clear-offset rectangles (map second (:outline blockers)) (map second (:paint blockers))))
           offset)))))
 
 (defn- retain-arrow-endpoints [before after steps]
