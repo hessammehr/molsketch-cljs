@@ -790,14 +790,40 @@
     (when (and source destination (#{:above :below} side))
       (place-linked-condition document source destination side))))
 
+(defn- copied-condition-source [{:keys [entry entries]} ids]
+  (let [copied (:above (m/remap-step-items {:above (or entries [entry])}
+                                          #(ids [:nodes %]) #(ids [:objects %])))]
+    {:entries copied
+     :entry (if (:object entry)
+              (first copied)
+              {:objects (into [] (keep :object) copied) :atoms (into #{} (mapcat :atoms) copied)})}))
+
+(defn copy-conditions [document entry arrow side]
+  (let [source (movable-condition document (condition-steps document) entry)
+        destination (first (filter #(= arrow (:arrow %)) (condition-destinations document (caption-drop? entry))))]
+    (when (and (:path source) destination (#{:above :below} side))
+      (let [{:keys [object objects atoms]} (:entry source)
+            items (condition-artwork document (if object [object] objects) atoms)
+            [drawing _ ids] (m/append-document document (m/copy-document document items) [0 0])]
+        (place-linked-condition drawing (copied-condition-source source ids) destination side)))))
+
+(defn- condition-placement [document source]
+  (memoize (fn [target role] (place-linked-condition document source target role))))
+
 (defn condition-drag [document {:keys [object objects atoms] :as entry}]
   (let [steps (condition-steps document)
         captions? (caption-drop? entry)]
     (when-let [source (when (or (seq steps) (and captions? (some condition-arrow? (vals (:objects document)))))
                         (movable-condition document steps entry))]
       {:source source :center (v/box-center (drawing/bounds document atoms (if object [object] objects)))
-       :place (memoize (fn [target role] (place-linked-condition document source target role)))
+       :place (condition-placement document source)
        :destinations (delay (condition-destinations document captions?))})))
+
+(defn condition-copy-drag [document {:keys [source center destinations]} ids]
+  (when (:path source)
+    (let [copied (copied-condition-source source ids)]
+      {:source copied :center center :destinations destinations :copy? true
+       :place (condition-placement document copied)})))
 
 (defn- condition-at-point [point {:keys [frame slices] :as target} unit]
   (let [{:keys [origin length axis normal above-side]} frame
@@ -897,7 +923,7 @@
                                          (max (:separation target) (:separation other)))))
       (select-keys target [:path :arrow :role :contact]))))
 
-(defn condition-drop [document {:keys [source center destinations place]} offset pointer radius]
+(defn condition-drop [document {:keys [source center destinations place copy?]} offset pointer radius]
   (let [link? (nil? (:path source))
         {:keys [object objects atoms]} (:entry source)
         moving-ids (if object [object] objects)
@@ -906,7 +932,8 @@
                                         {:pointer-radius radius :new-row-radius (* 2.6 radius)})
         ;; A new row needs a deliberate pointer aim. Its moving centre can refine the side.
         centered-targets (filter #(or (:path %) (= (:arrow %) (:arrow aimed))) targets)
-        centered (condition-destination-at document centered-targets (v/translate center offset) moving-ids {:linked? (not link?)})
+        centered (condition-destination-at document centered-targets (v/translate center offset) moving-ids
+                                           {:linked? (or copy? (not link?))})
         {:keys [path role arrow contact] :as target}
         (cond
           (nil? aimed) centered
@@ -914,7 +941,7 @@
           (= (:arrow aimed) (:arrow centered)) (assoc aimed :role (:role centered))
           :else aimed)]
     (when (and target (not= [path role] ((juxt :path :role) source)))
-      {:arrow arrow :role role :contact contact :link? link? :reagent? (boolean (seq atoms))
+      {:arrow arrow :role role :contact contact :link? link? :copy? copy? :reagent? (boolean (seq atoms))
        :multiple? (> (count (:entries source)) 1)
        :document (place (select-keys target [:path :arrow]) role)})))
 

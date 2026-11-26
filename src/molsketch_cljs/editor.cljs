@@ -2219,6 +2219,7 @@
                                       (or (seq objects) ring (#{:nodes :bonds} (first target)))
                                       {:objects objects :atoms (m/selection-nodes doc items)})]
                       (when entry (reaction-geometry/condition-drag doc entry))))
+        condition-copy-items (when (get-in condition [:source :path]) (or (:molecule atom) selection))
         branch (when (and (= mode :move) (not atom) (not bond-only?))
                  (arrange/selected-branch doc moving))
         arrow-type (:arrow-style state :normal)
@@ -2259,9 +2260,10 @@
                                   branch (assoc :branch-side branch)
                                   condition (assoc :condition-drag condition)
                                   plus-drag (assoc :plus-drag plus-drag)
-                                  (and (= mode :move) (not atom))
-                                  (assoc :duplicate (delay (let [[drawing items] (arrange/duplicate doc selection [0 0])]
+                                  (and (= mode :move) (or (not atom) condition-copy-items))
+                                  (assoc :duplicate (delay (let [[drawing items ids] (arrange/duplicate doc (or condition-copy-items selection) [0 0])]
                                                              {:document drawing :selection items
+                                                              :condition-drag (reaction-geometry/condition-copy-drag drawing condition ids)
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
@@ -2881,12 +2883,14 @@
         join (when-not (or (:align modifiers) free?)
                (if ring (preview-ring-join base ring start delta zoom join-preview)
                  (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
-        drop? (and (or condition-drag plus-drag)
-                   (not (or free? (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
+        condition-drag (if free? (:condition-drag copy) condition-drag)
+        drop? (and (or condition-drag (and plus-drag (not free?)))
+                   (not (or (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))
         drop (when (and drop? condition-drag (not (:target join)))
-               (reaction-geometry/condition-drop base condition-drag delta
+               (reaction-geometry/condition-drop working condition-drag delta
                                                  (v/translate start delta) (pointer-radius (:view state))))
-        separator (when (and drop? plus-drag) (separator-drop base plus-drag delta (v/translate start delta)))
+        separator (when (and drop? plus-drag (not free?))
+                    (separator-drop base plus-drag delta (v/translate start delta)))
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
         placement (when (and (not (or drop separator join terminal)) (> (* zoom (v/len delta)) 3))
@@ -2919,7 +2923,11 @@
                              (str (.-message error) " · ⌘/Ctrl allows overlap"))
                            (when spacing
                              (if (:angle-snap? motion) (str spacing " · ⌘/Ctrl frees the arrow angle") spacing))
-                           (cond copy "Duplicating artwork · Release Alt to move the original"
+                           (cond (and copy drop) (str "Release to copy "
+                                                       (cond (:multiple? drop) "conditions " (:reagent? drop) "reagent "
+                                                             :else "condition ")
+                                                       (name (:role drop)) " the highlighted arrow · Shift bypasses")
+                                 copy "Duplicating artwork · Release Alt to move the original"
                                  (:spacing guided) "Equal gaps · Release ⌘/Ctrl for free placement"
                                  (and free? atom-drag) "Moving atom freely"
                                  (:limited? pivot) "Rotation limited by stereochemistry · Alt to reshape"
@@ -2941,7 +2949,7 @@
                                              "Drag between molecules to link the plus sign · Alt duplicates")
                                  condition-drag
                                  (cond (< 1 (count (get-in condition-drag [:source :entries])))
-                                       "Drag near a reaction arrow to place the conditions · Shift bypasses"
+                                       "Drag near a reaction arrow to place the conditions · Alt copies · Shift bypasses"
                                        (get-in condition-drag [:source :entry :atoms])
                                        "Drag near a reaction arrow to place the reagent · Shift bypasses"
                                        (get-in condition-drag [:source :path])
@@ -4307,7 +4315,9 @@
                                                              (cond (:multiple? condition-drop) "conditions"
                                                                    (:reagent? condition-drop) "reagent"
                                                                    :else "condition")
-                                                             (if (:link? condition-drop) " linked" " moved")))
+                                                             (cond (:copy? condition-drop) " copied"
+                                                                   (:link? condition-drop) " linked"
+                                                                   :else " moved")))
                          plus-drop (assoc :message (separator-message plus-drop))
                          selection-preview (assoc :selection selection-preview))
                 :else (cond-> (cancel state)

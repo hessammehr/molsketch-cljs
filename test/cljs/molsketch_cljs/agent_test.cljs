@@ -1179,6 +1179,45 @@
     (doseq [atoms [[4] [4 5 2] [4 5 6]]]
       (is (thrown-with-msg? js/Error #"condition artwork" (agent/execute context (assoc command :atoms atoms)))))))
 
+(deftest copy-a-condition-row-with-its-grouped-reagent
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [20 80]} 2 {:pos [120 80]} 3 {:pos [250 80]}
+                                4 {:pos [48 48] :elem :Na :charge 1}
+                                5 {:pos [74 47] :elem :Cl :charge -1}}
+                        :objects {6 {:kind :arrow :from [35 80] :to [105 80]}
+                                  7 {:kind :arrow :from [138 80] :to [232 80]}
+                                  8 {:kind :text :text "Salt" :pos [45 34]}
+                                  9 {:kind :text :text "Heat" :pos [170 98]}}
+                        :schemes {10 [{:id 11 :arrows [6] :reactants [[1]] :products [[2]]
+                                       :above [{:object 8} {:atoms [4 5]}]}
+                                      {:id 12 :arrows [7] :reactants [[2]] :products [[3]]
+                                       :below [{:object 9}] :manual-map [[2 3]]}]})
+        [document selection] (m/group-items document #{[:objects 8] [:nodes 4] [:nodes 5]})
+        context {:document document :selection selection :ids {"salt" [:objects 8] "chloride" [:nodes 5]}}
+        command {:op "copy-reaction-conditions" :captions ["salt"] :atoms [4 "chloride"] :arrow 7 :side "below"}
+        {copied :document} (agent/execute context command)
+        [source destination] (get-in copied [:schemes 10])
+        [_ caption reagent] (:below destination)
+        atoms (:atoms reagent)
+        text-id (:object caption)
+        items (into #{[:objects text-id]} (map #(vector :nodes %)) atoms)
+        displacement (mapv #(v/displacement (get-in document [:nodes %1 :pos]) (get-in copied [:nodes %2 :pos])) [4 5] atoms)
+        text-offset (v/displacement (get-in document [:objects 8 :pos]) (get-in copied [:objects text-id :pos]))]
+    (is (= (get-in document [:schemes 10 0]) source))
+    (is (= (:objects document) (select-keys (:objects copied) (keys (:objects document)))))
+    (is (= (:nodes document) (select-keys (:nodes copied) (keys (:nodes document)))))
+    (is (= [{:object 9} caption reagent] (:below destination)))
+    (is (= [[2 3]] (:manual-map destination)))
+    (is (= [:Na :Cl] (mapv #(get-in copied [:nodes % :elem]) atoms)))
+    (is (= "Salt" (get-in copied [:objects text-id :text])))
+    (is (> (second text-offset) 60))
+    (is (every? #(< (v/distance % text-offset) 1e-8) displacement))
+    (is (= items (m/expand-selection copied #{[:objects text-id]})))
+    (is (thrown-with-msg? js/Error #"one condition row"
+          (agent/execute context (update command :captions conj 9))))
+    (is (thrown-with-msg? js/Error #"one condition row"
+          (agent/execute context (assoc command :atoms [4]))))))
+
 (deftest author-disconnected-reaction-roles-by-atom-reference
   (let [document (-> (assoc m/blank
                             :nodes {1 {:pos [15 80]} 2 {:pos [29 80]}

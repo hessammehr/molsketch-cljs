@@ -399,6 +399,7 @@
    "link-arrow" [:arrow :reactant :product :scheme]
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :participant :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
+   "copy-reaction-conditions" [:captions :atoms :arrow :side]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing :allow-overlap]
    "translate" [:items :delta :follow-conditions :allow-overlap :snap-angle] "rotate" [:items :center :angle :allow-overlap]
    "scale" [:items :center :factor :allow-overlap]
@@ -920,6 +921,17 @@
                                        moved (reaction-geometry/move-condition document entry arrow side)]
                                    (require! moved "Choose a destination arrow and condition artwork that is free or belongs to one condition row")
                                    (assoc context :document moved))
+      "copy-reaction-conditions" (let [captions (:captions command [])
+                                        seeds (:atoms command [])
+                                        _ (require! (and (vector? captions) (vector? seeds) (or (seq captions) (seq seeds)))
+                                                    "Supply caption ids, reagent atoms, or both")
+                                        entry {:objects (vec (distinct (map #(reference context :objects %) captions)))
+                                               :atoms (into #{} (mapcat #(m/component document (reference context :nodes %))) seeds)}
+                                        arrow (reference context :objects (:arrow command))
+                                        side (choice (:side command) #{:above :below} "condition side")
+                                        copied (reaction-geometry/copy-conditions document entry arrow side)]
+                                    (require! copied "Choose a destination arrow and artwork assigned to one condition row")
+                                    (assoc context :document copied))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)
                         allow-overlap? (:allow-overlap command false)

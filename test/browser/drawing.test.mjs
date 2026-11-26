@@ -52796,6 +52796,137 @@ test("place a reaction condition inside the clear space under a neighbouring arr
   }
 });
 
+test("copy reaction conditions onto another step with Option-drag", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 178], ["Ring", 506], ["5-ring", 834]]) {
+    await tool(name);
+    await click(x, 303);
+  }
+  await countBonds(17);
+  await arrowStyle(tools, "Straight arrow");
+  await drag([178, 303], [506, 303]);
+  await drag([506, 303], [834, 303]);
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const midpoints = await shafts.evaluateAll(paths => paths.map(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+  });
+  const route = await geometry();
+  await tool("Text");
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const input = dialog.getByRole("textbox", { name: "Reaction condition" });
+  for (const [step, text] of [[0, "Light"], [1, "H2O"], [1, "Heat"]]) {
+    await page.mouse.click(...midpoints[step]);
+    await input.fill(text);
+    await input.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  const labels = ["H2O", "Heat"].map(text => canvas.getByText(text, { exact: true }));
+  const positions = await Promise.all(labels.map(label => label.boundingBox()));
+  const grips = await Promise.all(labels.map(label => svgGlyphPoint(label)));
+  await page.mouse.click(...grips[0]);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...grips[1]);
+  await page.keyboard.up("Shift");
+  const origin = grips.reduce((a, b) => a[1] > b[1] ? a : b);
+  const destination = [midpoints[0][0], midpoints[0][1] - 22];
+  const marker = canvas.locator('[data-condition-drop="above"]');
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "copied-reaction-conditions", format);
+  const before = await saveChainFixture(page, tools, "copied-reaction-conditions-before", "cdx");
+  async function start() {
+    await page.mouse.move(...origin);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 8 });
+    await marker.waitFor();
+  }
+
+  await page.keyboard.down("Alt");
+  await start();
+  await status.getByText(/Release to copy conditions above the highlighted arrow/).waitFor();
+  assert.deepEqual(await Promise.all(labels.map(async label => {
+    const boxes = await Promise.all((await label.all()).map(item => item.boundingBox()));
+    assert.equal(boxes.length, 2);
+    return boxes.sort((a, b) => b.x - a.x)[0];
+  })), positions);
+  await page.keyboard.up("Alt");
+  await status.getByText(/Release to place conditions above the highlighted arrow/).waitFor();
+  assert.equal(await labels[0].count(), 1);
+  await page.keyboard.down("Alt");
+  await status.getByText(/Release to copy conditions/).waitFor();
+  await page.keyboard.down("Shift");
+  await marker.waitFor({ state: "detached" });
+  await page.keyboard.up("Shift");
+  await marker.waitFor();
+  await screenshot(page, "copy-reaction-conditions-preview.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await marker.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await start();
+  await page.keyboard.down("Alt");
+  await status.getByText(/Release to copy conditions/).waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await status.getByText("Reaction conditions copied", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), route);
+  const copied = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual((await save("cdx")).buffer, copied.buffer);
+
+  async function linkedCaptionRows() {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"), t => [t.getAttribute("id"), t]));
+    return Array.from(xml.getElementsByTagName("step"), step =>
+      step.getAttribute("ReactionStepObjectsAboveArrow").split(/\s+/).filter(Boolean)
+        .map(id => captions.get(id).textContent));
+  }
+  const rows = [["Light", "H2O", "Heat"], ["H2O", "Heat"]];
+  assert.deepEqual(await linkedCaptionRows(), rows);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const [left, right] = snapshot.schemes[0].steps;
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "copy-reaction-conditions", captions: right.above.map(ref => ref.object),
+      arrow: left.arrows[0], side: "above" }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, copied.buffer);
+
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.deepEqual(await linkedCaptionRows(), rows);
+  }
+  const native = "copied-reaction-conditions-resaved.cdx";
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native", native));
+  await status.getByText(`Opened ${native}`, { exact: false }).waitFor();
+  await countBonds(17);
+  assert.deepEqual(await linkedCaptionRows(), rows);
+});
+
 test("move a selection of conditions between reaction steps in one drag", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Benzene", 180], ["Ring", 500], ["5-ring", 820]]) {
@@ -53731,6 +53862,23 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
   await panel.getByRole("button", { name: "Close drawing commands" }).click();
   assert.deepEqual(await smiles(), aboveFirst);
   await canvas.press("Control+z");
+  assert.deepEqual(await smiles(), belowSecond);
+
+  // A complete linked reagent can be copied by its atom label in one drag.
+  await click(1040, 500);
+  const label = await svgGlyphPoint(canvas.getByText("N", { exact: true }));
+  const [x, y] = await middle(0);
+  await page.keyboard.down("Alt");
+  await page.mouse.move(...label);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 22, { steps: 8 });
+  await page.getByRole("status").getByText(/Release to copy reagent above/).waitFor();
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await countBonds(29);
+  assert.deepEqual(await smiles(), [aboveFirst[0], belowSecond[1]]);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(23);
   assert.deepEqual(await smiles(), belowSecond);
 });
 
