@@ -352,6 +352,63 @@
     (is (= [:objects 1] (hit curved (at 10))))
     (is (nil? (hit curved (at 14))))))
 
+(deftest dashed-shafts-start-with-ink-at-the-head-in-either-direction
+  (doseq [arrow-type [:normal :fishhook :equilibrium]
+          bend [nil [52 72] [52 89]]
+          :let [from [42 80] to [61 80]
+                arrow (assoc (editor/arrow-draft arrow-type from to) :line-type :dash)
+                arrow (cond-> arrow bend (assoc :arc (arrows/arc-through from bend to)))
+                document (assoc m/blank :objects {1 arrow})
+                style (drawing/style document arrow)]
+          {:keys [path dash-length]} (filter :dash-length (arrows/ink-paths arrow style))]
+    (let [lengths (curves/cumulative-lengths path)
+          at #(curves/point path (curves/length-parameter lengths %))]
+      (is (= [:objects 1] (editor/hit document (at (* 0.5 dash-length)) 0.06)))
+      (is (nil? (editor/hit document (at (* 1.5 dash-length)) 0.06))))))
+
+(deftest dashed-arrow-phase-survives-native-curve-group-transfer
+  (let [arrow (assoc (editor/arrow-draft :normal [40 60] [72 60]) :line-type :dash)
+        fixtures [(assoc arrow :arc (arrows/arc-through (:from arrow) [56 69] (:to arrow)))
+                  (assoc arrow :head :none :tail :full)
+                  (assoc arrow :head :none :tail :full
+                         :arc (arrows/arc-through (:from arrow) [56 51] (:to arrow)))
+                  (assoc arrow :control [57 35] :control2 [65 75])]]
+    (doseq [arrow fixtures
+            :let [document (assoc m/blank :objects {1 arrow})
+                  painted-start #(-> (filter :dash-length (arrows/ink-paths % (drawing/style document %)))
+                                     first :path ffirst)
+                  tree (chemdraw/write-for-transfer document)
+                  [part] (:children (first (filter arrow-curves/group? (source/objects tree))))
+                  written (arrow-curves/unpacked-path part)]]
+      (is (near-point? (painted-start arrow) (ffirst written)))
+      (doseq [reopened [(cdxml/read (cdxml/write-for-transfer document))
+                        (chemdraw/read (cdx/read (chemdraw/write-binary document)))]]
+        (let [reopened (get-in reopened [:objects 1])]
+          (is (= [:arrow :dash (arrows/head-shape arrow) (arrows/tail-shape arrow)]
+                 ((juxt :kind :line-type arrows/head-shape arrows/tail-shape) reopened)))
+          (is (< (v/distance (painted-start arrow) (painted-start reopened)) 0.01)))))))
+
+(deftest dashed-arrow-phase-follows-the-head-across-native-path-orders
+  (let [name "dashed-arrow-phase"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        native-shafts (filter #(.hasAttribute % "stroke-dasharray") (array-seq (.getElementsByTagName native "path")))
+        native-start (fn [shaft]
+                       (mapv #(* 0.05 (js/Number %))
+                             (take 2 (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute shaft "d")))))
+        controls (map val (sort-by key (:objects document)))
+        anchors (mapcat (fn [{:keys [from to arrow-type] :as arrow}]
+                          (if (= :equilibrium arrow-type)
+                            [[to from] [from to]]
+                            [(if (= :none (arrows/head-shape arrow)) [from to] [to from])]))
+                        controls)
+        shafts (mapcat (fn [arrow] (filter :dash-length (arrows/ink-paths arrow (drawing/style document arrow)))) controls)
+        starts-at-head? (fn [[head tail] start] (< (v/distance head start) (v/distance tail start)))]
+    (is (= 12 (count shafts) (count anchors) (count native-shafts)))
+    (is (= [true true true false false true false true true true true false]
+           (mapv starts-at-head? anchors (map native-start native-shafts))))
+    (is (every? true? (map starts-at-head? anchors (map (comp ffirst :path) shafts))))))
+
 (deftest arrowheads-and-equilibrium-shafts-have-real-bounds
   (let [object {:kind :arrow :from [0 0] :to [50 0] :arrow-type :equilibrium
                 :head :half-left :tail :half-left :shaft-spacing 3 :equilibrium-ratio 3}

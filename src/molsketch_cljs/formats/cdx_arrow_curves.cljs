@@ -95,14 +95,15 @@
       (and forward (not-any? #(tagged? % forward-bytes) children))
       (update-in [:children forward :children] conj (object-tag forward-bytes)))))
 
-(defn- ink [{:keys [line-width bold-width color] :as style} arrow]
+(defn- ink [{:keys [line-width bold-width color] :as style} arrow painted-dashes?]
   (let [{:keys [shafts heads decoration]} (arrows/layout arrow style)
         color (str/lower-case color)]
     (into []
           (filter (comp seq :path))
           (concat
-           (for [{:keys [path line-type stroke-width]} shafts]
-             {:path path :color color :width (or stroke-width (if (= :bold line-type) bold-width line-width))
+           (for [{:keys [path line-type stroke-width] :as shaft} shafts]
+             {:path (if painted-dashes? (arrows/painted-shaft-path shaft) path)
+              :color color :width (or stroke-width (if (= :bold line-type) bold-width line-width))
               :flags (if (= :dash line-type) 2 0)})
            (mapcat (fn [{:keys [contour type]}]
                      (case type
@@ -138,13 +139,15 @@
    :line-type :shaft-spacing :equilibrium-ratio :reflected-shafts? :no-go :no-go-size])
 
 (defn project [source arrow style color-id fresh-id]
-  (let [parts (ink style arrow)
+  (let [painted-dashes? (= :dash (:line-type arrow))
+        parts (ink style arrow painted-dashes?)
         origin (select-keys arrow arrow-fields)
         style (-> style
                   (select-keys [:color :line-width :bold-width :hash-spacing :head-length :head-center :head-width])
                   (update :color str/lower-case))
         prefix (if (curve-pair? arrow) equilibrium-prefix bezier-prefix)
-        tag (object-tag (text/utf8 (str prefix (pr-str (assoc origin :style style)))))]
+        payload (cond-> (assoc origin :style style) painted-dashes? (assoc :painted-dashes? true))
+        tag (object-tag (text/utf8 (str prefix (pr-str payload))))]
     (if (empty? parts) source
       (cond-> {:tag 0x8002 :id (:id source)
                :properties (select-keys (:properties source) [0xa])
@@ -166,8 +169,9 @@
 (defn restore [group colors inherited-width]
   (when-let [payload (marker group)]
     (try
-      (let [arrow (reader/read-string (apply str (map char payload)))
-            expected (ink (:style arrow) arrow)
+      (let [{:keys [painted-dashes?] :as payload} (reader/read-string (apply str (map char payload)))
+            arrow (dissoc payload :painted-dashes?)
+            expected (ink (:style arrow) arrow painted-dashes?)
             shapes (remove #(or (= 0x8011 (:tag %)) (carrier? %)) (:children group))
             actual (mapv unpacked-path shapes)
             original-points (vec (mapcat identity (:path (first expected))))
@@ -181,7 +185,7 @@
             move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
         ;; Collapse the group only if every visible curve still agrees with a
         ;; single transform. Independent native edits keep their own geometry.
-        (when (and (= :arrow (:kind arrow)) (or (:arc arrow) (curve-pair? arrow) (bezier? arrow))
+        (when (and (= :arrow (:kind arrow)) (or (:arc arrow) (curve-pair? arrow) (bezier? arrow) painted-dashes?)
                    (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
                    (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
                    (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)

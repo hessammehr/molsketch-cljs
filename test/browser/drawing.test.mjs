@@ -45435,6 +45435,82 @@ test("erase an exposed bond through the dash gap of a foreground frame", async t
   }
 });
 
+test("keep a short dashed shaft connected to its head through a bend and native export", async t => {
+  const { page, canvas, tool, tools, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(210, 270);
+  await countBonds(6);
+  const ring = await lineGeometry(canvas);
+  await tool("Arrow");
+  await drag([350, 270], [397, 270]);
+  await canvas.press("Enter");
+  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await selectFormatOption(editor, "Shaft style", "Shaft styles", "Dashed");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+
+  const dashed = canvas.locator("[data-canvas-layer] path[stroke-dasharray]").first();
+  const verify = async (reopened = false) => {
+    const state = await dashed.evaluate(shaft => {
+      const tip = shaft.nextElementSibling.getPointAtLength(0);
+      const distanceToTip = d => { const p = shaft.getPointAtLength(d); return Math.hypot(p.x - tip.x, p.y - tip.y); };
+      const dash = Number.parseFloat(shaft.getAttribute("stroke-dasharray"));
+      const first = shaft.getPointAtLength(dash / 2);
+      const point = first.matrixTransform(shaft.getScreenCTM());
+      return { joined: distanceToTip(0) < distanceToTip(shaft.getTotalLength()),
+        dashPainted: shaft.isPointInStroke(first), gapClear: !shaft.isPointInStroke(shaft.getPointAtLength(1.5 * dash)),
+        screen: [point.x, point.y], length: shaft.getTotalLength() };
+    });
+    assert.ok(state.joined && state.dashPainted && state.gapClear, JSON.stringify(state));
+    const bonds = await lineGeometry(canvas);
+    if (reopened) {
+      assert.equal(bonds.length, ring.length);
+      bonds.forEach((line, i) => line.forEach((value, j) => near(value, ring[i][j], 0.02)));
+    } else {
+      assert.deepEqual(bonds, ring);
+    }
+    return state;
+  };
+  const straight = await dashed.getAttribute("d");
+  const a = await verify();
+  await canvas.press("Escape");
+  await page.mouse.click(...a.screen, { button: "right" });
+  const arrowMenu = page.getByRole("menu", { name: "Arrow options", exact: true });
+  await arrowMenu.getByRole("menuitem", { name: "Edit arrow…", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(...a.screen);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  await bend.waitFor();
+  const b = await bend.boundingBox();
+  const middle = [b.x + b.width / 2, b.y + b.height / 2];
+  await page.mouse.move(...middle);
+  await page.mouse.down();
+  await page.mouse.move(middle[0], middle[1] + 16, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(length =>
+    document.querySelector("[data-canvas-layer] path[stroke-dasharray]")?.getTotalLength() > length, a.length + 1);
+  const curved = await dashed.getAttribute("d");
+  const c = await verify();
+  assert.ok(c.length > a.length + 1);
+  const waitForDash = d => page.waitForFunction(
+    d => document.querySelector("[data-canvas-layer] path[stroke-dasharray]")?.getAttribute("d") === d, d);
+  await canvas.press("ControlOrMeta+z");
+  await waitForDash(straight);
+  near((await verify()).length, a.length, 0.02);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForDash(curved);
+  await screenshot(page, "dash-attached-to-curved-head.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "dashed-arrow-join", format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    near((await verify(true)).length, c.length, 0.025);
+  }
+});
+
 test("pick arrowhead fill and target a bond through a dashed shaft", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

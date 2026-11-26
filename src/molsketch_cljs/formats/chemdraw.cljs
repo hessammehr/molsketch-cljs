@@ -1425,6 +1425,17 @@
 (defn- arc-needs-curve? [arrow]
   (and (some-> arrow :arc :angle abs pos?) (nil? (arc/native-arc arrow))))
 
+(defn- dash-phase-needs-curves? [{:keys [line-type arc arrow-type] :as arrow}]
+  ;; ChemDraw starts positive arcs at the tail and other shafts at the
+  ;; forward endpoint. Its curved equilibrium return shaft has its own order.
+  (and (= :dash line-type)
+       (let [head (arrows/head-shape arrow) tail (arrows/tail-shape arrow)
+             starts-at-tail? (some-> arc :angle pos?)]
+         (or (and arc (= :equilibrium arrow-type) (not= :none tail))
+             (if starts-at-tail?
+               (not= :none head)
+               (and (= :none head) (not= :none tail)))))))
+
 (defn- transferable-arrow-curves [document]
   (let [{:keys [baseline tree]} (:cdx-source document)]
     (into {} (filter (fn [[id arrow]]
@@ -1436,6 +1447,7 @@
                         (or (arc-needs-curve? arrow)
                             (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
                             (and (or (arrow-curves/custom-bezier? arrow) (arrow-curves/curved-retrosynthetic? arrow)
+                                     (dash-phase-needs-curves? arrow)
                                      (and pair? (or (not= 1 (:equilibrium-ratio arrow 1))
                                                     (arrow-curves/elliptical-pair? arrow))))
                                  (edited?))))))
@@ -1456,6 +1468,8 @@
       (conj "Bézier arrows with custom artwork open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (some arrow-curves/curved-retrosynthetic? curved)
       (conj "Curved retrosynthesis arrows open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
+      (some dash-phase-needs-curves? curved)
+      (conj "Some dashed arrows open in ChemDraw as editable curve groups to keep the dashes aligned with their heads.")
       (seq pairs)
       (conj (if (some (linked-arrows document) pairs)
               "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."

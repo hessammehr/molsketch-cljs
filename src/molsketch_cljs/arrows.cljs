@@ -181,6 +181,10 @@
         factor (min 1 (/ length (max 1e-10 (* (max 1 head-count) (:head-length style)))))]
     (reduce #(update %1 %2 * factor) style [:head-length :head-center :head-width])))
 
+(defn- arrow-shaft [path line-type head]
+  (cond-> {:path path :line-type line-type}
+    (and (= :dash line-type) (not= :none head)) (assoc :dash-from-head? true)))
+
 (defn spline-layout [object style]
   (let [path (path object) length (curves/length path) head (head-shape object) tail (tail-shape object)
         style (fit-heads style length head tail)
@@ -195,7 +199,7 @@
                         (when-not (= tail :none)
                           [{:contour (head-contour (curves/point path 0) (curves/point path tail-end) tail style)
                             :type (:head-type object :solid)}])))]
-    {:shafts [{:path (curves/trim-path path tail-end shaft-end) :line-type (:line-type object :solid)}]
+    {:shafts [(arrow-shaft (curves/trim-path path tail-end shaft-end) (:line-type object :solid) head)]
      :heads (vec heads)}))
 
 (defn legacy-curve-head [path outer shape width]
@@ -308,7 +312,7 @@
                     (if rounded?
                       (curves/reverse-path (arc-shaft frame (:angle b) (:angle a) (:point b) (:point a)))
                       (arc-shaft frame (:angle a) (:angle b) (:point a) (:point b))))]
-        {:shafts [{:path shaft :line-type (or line-type :solid)}]
+        {:shafts [(arrow-shaft shaft (or line-type :solid) head)]
          :heads (vec (keep :head [b a]))}))))
 
 (defn- half-head-overlap [[leading rear] origin tangent side width]
@@ -524,7 +528,7 @@
             wing (fn [shaft] (v/translate to (v/scale (v/displacement to (peek (peek shaft))) (/ reach half-gap))))
             [a b] (mapv wing sides)
             width ((if (= :bold line-type) :bold-width :line-width) style)]
-        {:shafts (conj (mapv #(hash-map :path % :line-type line-type) sides)
+        {:shafts (conj (mapv #(arrow-shaft % line-type :full) sides)
                        {:path [(curves/line a to) (curves/line to b)] :stroke-width (/ width (js/Math.sqrt 2))})}))))
 
 (defn wave-intervals [length amplitude fit-tail?]
@@ -646,6 +650,10 @@
               ;; Trace the flat edge through to the tip and meet the other shaft edge on the barb's curve.
               [(curves/line flat tip) leading curved-base (curves/line join outer)])))))))
 
+(defn painted-shaft-path [{:keys [path dash-from-head?]}]
+  ;; Align the first painted dash with the head without reversing editable endpoints.
+  (if (and dash-from-head? (seq path)) (curves/reverse-path path) path))
+
 (defn ink-paths
   "Paths and paint shared by the renderer and pointer hit testing."
   [object style]
@@ -658,9 +666,9 @@
      (if outline
        [{:key "outline" :path outline :closed? true :attrs {:fill (:color style) :stroke "none"}}]
        (concat
-        (for [[i {:keys [path line-type stroke-width]}] (map-indexed vector shafts)
+        (for [[i {:keys [line-type stroke-width] :as shaft}] (map-indexed vector shafts)
               :let [dash-length (when (= line-type :dash) (:hash-spacing style))]]
-          {:key (str "s" i) :path path :dash-length dash-length
+          {:key (str "s" i) :path (painted-shaft-path shaft) :dash-length dash-length
            :attrs (cond-> attrs
                     (= line-type :bold) (assoc :stroke-width (:bold-width style))
                     stroke-width (assoc :stroke-width stroke-width)
