@@ -25,6 +25,22 @@
 (defn- pairs [document]
   (filterv #(= :lone-pair (:symbol %)) (drawing/atom-symbols document 1)))
 
+(deftest an-automatic-charge-makes-room-for-positioned-marks
+  (let [base (-> (site {:elem :O :charge -1} [1]) (annotations/adjust-charge 1 0 true))
+        marks #(drawing/atom-symbols % 1)
+        charge (first (marks base))
+        offset (v/displacement (get-in base [:nodes 1 :pos]) (:pos charge))
+        pair {:symbol :lone-pair :offset offset :separation [1.2 2.6]}
+        nearby (update-in base [:nodes 1 :chemical-symbols] conj pair)
+        [cleared pair] (marks nearby)
+        pinned (assoc-in nearby [:nodes 1 :chemical-symbols 0 :offset] offset)]
+    (is (= (:pos charge) (:pos pair)))
+    (is (not= (:pos charge) (:pos cleared)))
+    (is (not (v/boxes-intersect? (v/points-box (symbols/bounds cleared))
+                                (v/points-box (symbols/bounds pair)))))
+    (is (= (:pos charge) (:pos (first (marks pinned)))))
+    (is (= -1 (get-in nearby [:nodes 1 :charge])))))
+
 (deftest move-a-pair-clear-of-own-ink-with-an-explicit-override
   (let [base (site {:elem :O :charge -1} [1])
         initial (annotations/add-lone-pair base 1)
@@ -45,16 +61,18 @@
     (is (= (:bonds initial) (:bonds recovered)))))
 
 (deftest the-native-resave-keeps-the-dragged-pair-and-circled-charge
-  (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/lone-pair-ink-clearance.cdxml" "utf8"))
-        after (-> (fs/readFileSync "test/fixtures/native/lone-pair-ink-clearance.cdx") cdx/read chemdraw/read)
-        marks #(drawing/atom-symbols % 2)
-        [source-charge source-pair] (marks before)
-        [native-charge native-pair] (marks after)]
-    (is (= -1 (get-in before [:nodes 2 :charge]) (get-in after [:nodes 2 :charge])))
-    (is (= [:circle-minus :lone-pair] (mapv :symbol (marks before)) (mapv :symbol (marks after))))
-    (is (= [1 2] (m/ends (get-in before [:bonds 3])) (m/ends (get-in after [:bonds 3]))))
-    (is (< (v/distance (:pos source-charge) (:pos native-charge)) 0.007))
-    (is (every? #(< % 0.007) (map v/distance (symbols/dot-centres source-pair) (symbols/dot-centres native-pair))))))
+  (doseq [fixture ["lone-pair-ink-clearance" "charge-next-to-lone-pair"]]
+    (testing fixture
+      (let [before (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" fixture ".cdxml") "utf8"))
+            after (-> (fs/readFileSync (str "test/fixtures/native/" fixture ".cdx")) cdx/read chemdraw/read)
+            marks #(drawing/atom-symbols % 2)
+            [source-charge source-pair] (marks before)
+            [native-charge native-pair] (marks after)]
+        (is (= -1 (get-in before [:nodes 2 :charge]) (get-in after [:nodes 2 :charge])))
+        (is (= [:circle-minus :lone-pair] (mapv :symbol (marks before)) (mapv :symbol (marks after))))
+        (is (= [1 2] (m/ends (get-in before [:bonds 3])) (m/ends (get-in after [:bonds 3]))))
+        (is (< (v/distance (:pos source-charge) (:pos native-charge)) 0.007))
+        (is (every? #(< % 0.007) (map v/distance (symbols/dot-centres source-pair) (symbols/dot-centres native-pair))))))))
 
 (deftest remove-several-marks-picked-from-one-drawing
   (let [donor (-> (site {:elem :O :charge -1} [1])

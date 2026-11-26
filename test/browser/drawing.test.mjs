@@ -36451,6 +36451,81 @@ test("keep a dragged lone pair clear of its own label and bond", async t => {
   }
 });
 
+test("make room for a lone pair without covering an automatic formal charge", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const oxygen = [536, 285];
+  await tool("Bond");
+  await drag([500, 285], oxygen);
+  await countBonds(1);
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  await canvas.press("-");
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(oxygen, [oxygen[0], oxygen[1] - 42]);
+  await tool("Select");
+
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const charge = canvas.locator('[data-chemical-symbol="circle-minus"]');
+  const center = box => [box.x + box.width / 2, box.y + box.height / 2];
+  const boxes = () => Promise.all([svgScreenBox(pair), svgScreenBox(charge)]);
+  const separate = ([a, b]) => Math.max(b.x - a.x - a.width, a.x - b.x - b.width,
+    b.y - a.y - a.height, a.y - b.y - b.height) > 0.5;
+  const original = await boxes();
+  assert.ok(separate(original));
+  const bonds = await lineGeometry(canvas);
+  const destination = center(original[1]);
+  const waitForPairX = x => page.waitForFunction(want => {
+    const mark = document.querySelector('svg.canvas [data-chemical-symbol="lone-pair"]');
+    if (!mark) return false;
+    const b = mark.getBBox();
+    const p = new DOMPoint(b.x + b.width / 2, b.y + b.height / 2).matrixTransform(mark.getScreenCTM());
+    return Math.abs(p.x - want) < 0.5;
+  }, x);
+  const tryMove = async () => {
+    await page.mouse.move(...center(original[0]));
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 7 });
+    await waitForPairX(destination[0]);
+    const preview = await boxes();
+    near(center(preview[0])[0], destination[0], 1);
+    near(center(preview[0])[1], destination[1], 1);
+    assert.ok(separate(preview), JSON.stringify({ original, preview }));
+    return preview;
+  };
+  await tryMove();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForPairX(center(original[0])[0]);
+  assert.deepEqual(await boxes(), original);
+  const preview = await tryMove();
+  await page.mouse.up();
+  assert.deepEqual(await boxes(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPairX(center(original[0])[0]);
+  assert.deepEqual(await boxes(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPairX(center(preview[0])[0]);
+  assert.deepEqual(await boxes(), preview);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "charge-next-to-repositioned-lone-pair.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  const outputs = [];
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    outputs.push(await saveChainFixture(page, tools, "charge-next-to-lone-pair", format));
+  }
+  for (const output of outputs) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await page.getByRole("status").getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    assert.ok(separate(await boxes()));
+  }
+  const smiles = await saveChainFixture(page, tools, "charge-next-to-lone-pair", "smiles");
+  assert.equal(smiles.buffer.toString().trim(), "C[O-]");
+});
+
 test("drag a lone pair around an atom and continue with a command plan", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');

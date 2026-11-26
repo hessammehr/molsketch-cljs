@@ -416,6 +416,34 @@
     (or (some #(when (every? clear? %) %) candidates)
         (mapv #(v/translate origin (clamp %)) (second candidates)))))
 
+(defn- automatic-charge? [{:keys [symbol offset]}]
+  (and (symbols/charge-signs symbol) (nil? offset)))
+
+(defn- symbol-ink-box [document {:keys [symbol pos span] :as mark}]
+  (let [style (style document mark)]
+    (case symbol
+      :lone-pair (v/points-box (symbols/bounds mark))
+      :electron (v/segment-box [pos pos] (symbols/electron-radius style))
+      (let [[rx ry] (v/scale span 0.5)
+            ry (if (= :minus symbol) 0 ry)]
+        (v/segment-box [(v/translate pos [(- rx) (- ry)]) (v/translate pos [rx ry])]
+                       (* 0.395 (:line-width style)))))))
+
+(defn- clear-charge [document origin {:keys [pos] :as charge} occupied]
+  (let [[x y] pos
+        [l t r b] (symbol-ink-box document (assoc charge :pos [0 0]))
+        gap (* 0.8 (:line-width (style document charge)))
+        forbidden (mapv #(mapv + (symbol-ink-box document %) [(- (+ r gap)) (- (+ b gap)) (- gap l) (- gap t)])
+                        occupied)
+        clear? (fn [[px py]] (and (<= x px) (not-any? #(v/boxes-intersect? [px py px py] %) forbidden)))]
+    (if (clear? pos)
+      charge
+      ;; Stay near the atom so ChemDraw keeps the sign attached on re-save.
+      (let [pad 1e-6
+            positions (mapcat (fn [[_ top right]] [[(+ right pad) y] [x (- top pad)]]) forbidden)
+            target (first (sort-by #(v/distance-squared origin %) (filter clear? positions)))]
+        (assoc charge :pos target)))))
+
 (defn atom-symbols [document id]
   (let [node (get-in document [:nodes id])
         marks (seq (symbols/marks node))]
@@ -426,18 +454,22 @@
             electrons (filter #(= :electron (:symbol %)) marks)
             defaults (when (some (comp nil? :offset) electrons)
                        (electron-defaults document id box s (count electrons)))
-            electron-index (volatile! -1)]
-        (mapv (fn [{:keys [offset span symbol] :as mark}]
-                (let [circled? (symbols/circled-charges symbol)
-                      diameter (if circled? (* symbols/circled-charge-scale size) size)
-                      span (or span [diameter diameter])
-                      width (if circled? (first span) size)
-                      electron (when (= symbol :electron) (vswap! electron-index inc))]
-                  (assoc mark :pos (cond
-                                     offset (v/translate (:pos node) offset)
-                                     electron (defaults electron)
-                                     :else [(+ right (/ (+ size width) 2)) (- top (* 0.12 size))])
-                              :span span))) marks)))))
+            electron-index (volatile! -1)
+            placed (mapv (fn [{:keys [offset span symbol] :as mark}]
+                           (let [circled? (symbols/circled-charges symbol)
+                                 diameter (if circled? (* symbols/circled-charge-scale size) size)
+                                 span (or span [diameter diameter])
+                                 width (if circled? (first span) size)
+                                 electron (when (= symbol :electron) (vswap! electron-index inc))]
+                             (assoc mark :pos (cond
+                                                offset (v/translate (:pos node) offset)
+                                                electron (defaults electron)
+                                                :else [(+ right (/ (+ size width) 2)) (- top (* 0.12 size))])
+                                         :span span))) marks)]
+        (if (and (next placed) (some automatic-charge? placed))
+          (let [occupied (remove automatic-charge? placed)]
+            (mapv #(if (automatic-charge? %) (clear-charge document (:pos node) % occupied) %) placed))
+          placed)))))
 
 (defn rich-text [document entity runs [x y]]
   (typography/text (style document entity) entity runs [x y]))
