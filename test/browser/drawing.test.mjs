@@ -34295,6 +34295,7 @@ test("condense a positioned radical and recover the same dot in editable formats
   await page.mouse.down();
   await page.mouse.move(sites[2][0] + 22, sites[2][1] - 18, { steps: 5 });
   await page.mouse.up();
+  await canvas.locator("[data-symbol-selected]").waitFor();
   const centre = () => dot.evaluate(node => [node.cx.baseVal.value, node.cy.baseVal.value]);
   const authored = await centre();
   await click(850, 460);
@@ -40919,6 +40920,133 @@ test("keep a stationary mechanism attachment clear when moving the other end", a
     assert.match(xml, /molsketch\/arrow-anchor\/from\//);
     assert.equal((await save("smiles")).buffer.toString().trim(), "CO");
   }
+});
+
+test("keep a mechanism connected when abbreviating its donor and carbonyl", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "abbreviated-mechanism") => saveChainFixture(page, tools, name, format);
+  const donor = [376, 268], carbon = [586, 278], oxygen = [586, 242];
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await drag([622, 278], carbon);
+  await countBonds(2);
+  await page.mouse.move(...await point(donor));
+  await canvas.press("o");
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(3);
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tools.getByRole("button", { name: "Add a lone pair on atom", exact: true }).click();
+  await drag(donor, [376, 224]);
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const dot = () => pair.locator("circle").first().evaluate(circle => {
+    const p = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...await dot());
+  await canvas.locator('[data-curve-start="lone-pair"]').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point([586, 260]), { steps: 8 });
+  await canvas.locator("[data-curve-contact]").nth(1).waitFor();
+  await page.mouse.up();
+  await tool("Select");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const path = () => shaft.getAttribute("d");
+  const initialPath = await path();
+  const initial = (await save("cdx", "before-abbreviated-mechanism")).buffer;
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await smiles(), "CC=O.CO");
+  const condense = async (from, to, name) => {
+    await drag(from, to);
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tool("Condense fragment…");
+    const dialog = page.getByRole("dialog", { name: "Condense fragment", exact: true });
+    await dialog.getByRole("textbox", { name: "Abbreviation", exact: true }).fill(name);
+    await dialog.getByRole("button", { name: "Condense", exact: true }).click();
+    await canvas.getByText(name, { exact: true }).waitFor();
+  };
+  const xml = async () => new DOMParser().parseFromString((await save("cdxml", "checked-abbreviated-mechanism")).buffer.toString(), "application/xml");
+  const checkAnchors = async hidden => {
+    const source = await xml();
+    const arrow = source.getElementsByTagName("arrow")[0];
+    const tags = Array.from(arrow.getElementsByTagName("objecttag"), tag => tag.getAttribute("Name"));
+    for (const end of ["from", "to"]) {
+      const token = tags.find(name => name.startsWith(`/molsketch/arrow-anchor/${end}/`));
+      assert.ok(token, `${end} remains attached`);
+      const site = Array.from(source.getElementsByTagName("objecttag")).find(tag =>
+        tag.getAttribute("Name") === token && tag.parentNode !== arrow);
+      assert.equal(site?.parentNode.tagName, hidden ? "n" : end === "from" ? "graphic" : "b");
+      const inner = token.replace("arrow-anchor/", "arrow-anchor/fragment/");
+      const hiddenSite = Array.from(source.getElementsByTagName("objecttag")).find(tag =>
+        tag.getAttribute("Name") === inner || tag.getAttribute("Name").startsWith(inner + "/"));
+      assert.equal(hiddenSite?.parentNode.tagName, hidden ? end === "from" ? "graphic" : "b" : undefined);
+    }
+  };
+  await condense([361, 254], [388, 288], "Don");
+  await condense([562, 226], [600, 295], "Acc");
+  await countBonds(2);
+  assert.notEqual(await path(), initialPath);
+  await checkAnchors(true);
+  await screenshot(page, "condensed-mechanism-preview.png");
+  assert.equal(await smiles(), "CC=O.CO");
+  const compact = await path();
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("Acc", { exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await pair.waitFor();
+  assert.equal(await path(), initialPath);
+  assert.deepEqual((await save("cdx", "undone-abbreviated-mechanism")).buffer, initial);
+  for (const name of ["Don", "Acc"]) {
+    await canvas.press("ControlOrMeta+Shift+z");
+    await canvas.getByText(name, { exact: true }).waitFor();
+  }
+  assert.equal(await path(), compact);
+  const donorBox = await canvas.getByText("Don", { exact: true }).boundingBox();
+  const start = [donorBox.x + donorBox.width / 2, donorBox.y + donorBox.height / 2];
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(start[0] - 48, start[1] + 14, { steps: 6 });
+  await page.mouse.up();
+  assert.notEqual(await path(), compact);
+  await checkAnchors(true);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await path(), compact);
+  const copies = [];
+  for (const format of ["svg", "cdx", "cdxml"]) copies.push(await save(format));
+
+  const expand = async name => {
+    await canvas.getByText(name, { exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await canvas.getByText(name, { exact: true }).waitFor({ state: "detached" });
+  };
+  await expand("Acc");
+  await expand("Don");
+  await countBonds(3);
+  await checkAnchors(false);
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("Don", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await pair.waitFor();
+  for (const copy of copies) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await checkAnchors(true);
+    await expand("Don");
+    await expand("Acc");
+    await checkAnchors(false);
+    assert.equal(await smiles(), "CC=O.CO");
+  }
+  await click(780, 440);
+  await screenshot(page, "expanded-abbreviated-mechanism.png");
+  await save("cdxml", "expanded-abbreviated-mechanism");
 });
 
 test("attach a mechanism arrow to one lone pair and move it with the dots", async t => {

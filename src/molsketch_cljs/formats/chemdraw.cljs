@@ -1187,17 +1187,22 @@
                              (assoc-in [:bonds id] {:nodes #{id atom} :order 1})))
                        (assoc document :nodes placed-atoms :bonds bonds) ports)
         atoms (for [[key node] (sort-by key placed-atoms)]
-                (if (or (abbreviations/r-group? node) (seq (symbols/marks node)))
-                  (assoc (node-tree placed resources key node) :id (ids key))
-                  {:tag 0x8004 :id (ids key) :children [] :properties (node-properties placed resources key node)}))
+                (assoc (if (or (abbreviations/r-group? node) (seq (symbols/marks node)))
+                         (assoc (node-tree placed resources key node) :id (ids key))
+                         {:tag 0x8004 :id (ids key) :children [] :properties (node-properties placed resources key node)})
+                       :anchor-site [:fragment id [:nodes key]]))
         marks (for [key (sort (keys placed-atoms))
-                    mark (drawing/atom-symbols placed key)]
-                (decorations/graphic placed #(color-id resources %) (fresh-id) (ids key) mark))
+                    mark (drawing/atom-symbols placed key)
+                    :let [graphic (decorations/graphic placed #(color-id resources %) (fresh-id) (ids key) mark)]]
+                (if-let [[kind _ mark-id] (:anchor-site graphic)]
+                  (assoc graphic :anchor-site [:fragment id [kind key mark-id]])
+                  graphic))
         stubs (for [{:keys [id pos]} ports]
                 {:tag 0x8004 :id id :properties {0x200 (cdx/point pos) 0x400 (cdx/bytes 12 2)} :children []})
         aromatic (circular/abbreviation-markers abbreviation)
         bonds (for [[key bond] (sort-by key bonds)]
-                (cond-> (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond))))
+                (cond-> (assoc (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond))))
+                               :anchor-site [:fragment id [:bonds key]])
                   (aromatic key) (update :children into (aromatic key))))
         connectors (for [{:keys [id atom display]} ports]
                      (bond-tree resources (fresh-id) {:ends [id (ids atom)] :display display}))
@@ -1247,7 +1252,9 @@
 (defn write-abbreviations [document resources tree]
   (if (some :abbreviation (vals (:nodes document)))
     (let [last-id (atom (max (source/maximum-id tree) (m/next-id document)))
-          fresh-id #(swap! last-id inc)]
+          fresh-id #(swap! last-id inc)
+          attached (into #{} (comp (mapcat (comp vals :anchors)) (filter :fragment-site) (map (comp second :item)))
+                         (vals (:objects document)))]
       (letfn [(visit [object]
                 (cond
                   (nil? object) nil
@@ -1255,7 +1262,8 @@
                   (let [abbreviation (get-in document [:nodes (:id object) :abbreviation])]
                     (cond
                       (nil? abbreviation) object
-                      (refresh-abbreviation? document object abbreviation) (write-abbreviation document resources fresh-id object)
+                      (or (attached (:id object)) (refresh-abbreviation? document object abbreviation))
+                      (write-abbreviation document resources fresh-id object)
                       (nil? (:ports abbreviation)) (sync-attachment-display document object)
                       :else object))
                   :else (update object :children #(mapv visit %))))]

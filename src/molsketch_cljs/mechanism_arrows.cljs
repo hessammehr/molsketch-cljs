@@ -120,13 +120,14 @@
               doc))
           document (vals (:anchors arrow))))
 
-(defn attached-contact [document point {:keys [item fraction pair-id electron-id]}]
+(defn attached-contact [document point {:keys [item fraction pair-id electron-id fragment-site] :as anchor}]
   (let [[kind id] item]
     (case kind
       :nodes (if-let [key (cond pair-id :pair-id electron-id :electron-id)]
                (when-let [mark (some #(when (= (or pair-id electron-id) (key %)) %) (drawing/atom-symbols document id))]
                  (mark-contact document id mark))
-               (atom-contact document item))
+               (when-let [contact (atom-contact document item)]
+                 (cond-> contact fragment-site (assoc :anchor anchor))))
       :bonds (let [[a b :as ends] (bond-ends document id)]
                (when (and a b (not= a b) (number? fraction))
                  (bond-contact document item ends fraction point)))
@@ -491,7 +492,11 @@
 
 (defn attach-end [document arrow end contact]
   (let [opposite (if (= end :from) :to :from)
-        other (attached-contact document (arrow opposite) (get-in arrow [:anchors opposite]))]
+        other (attached-contact document (arrow opposite) (get-in arrow [:anchors opposite]))
+        original (get-in arrow [:anchors end])
+        contact (cond-> contact
+                  (and (:fragment-site original) (= (:anchor contact) (select-keys original [:item])))
+                  (assoc :anchor original))]
     (when (and (:point contact)
                (or (nil? other) (> (v/distance (:point contact) (:point other))
                                     (:line-width (drawing/style document arrow)))))
@@ -700,42 +705,71 @@
                (= arrow (m/with-arrow-anchors original anchors)))
       arrow)))
 
-(defn reflow-edited-ink [before after & [{:keys [require-mark-clearance? require-bond-clearance?]}]]
+(defn- refit-fragment-ends [before after id original arrow]
+  (let [changed (filter (fn [end]
+                          (let [old (get-in original [:anchors end])
+                                new (get-in arrow [:anchors end])]
+                            (and new (not= old new) (or (:fragment-site old) (:fragment-site new)))))
+                        [:from :to])]
+    (when (seq changed)
+      (let [all-contacts (appearance-contacts after arrow)
+            contacts (select-keys all-contacts changed)
+            distinct-sites? (or (< (count all-contacts) 2)
+                                (not= (get-in all-contacts [:from :point]) (get-in all-contacts [:to :point])))
+            fitted (when (and distinct-sites? (= (count changed) (count contacts)))
+                     (when-let [fitted (fit-ends after arrow contacts)]
+                       (if (= 1 (count changed))
+                         (clear-fixed-end after original fitted (first changed))
+                         fitted)))]
+        (when-not fitted
+          (throw (clearance-error id "Leave room between the mechanism arrow's attachments when editing the abbreviation")))
+        (when-let [blocked (new-obstructions before after id fitted)]
+          (throw (ex-info (str "The mechanism arrow would cross " (obstruction-description blocked))
+                          {:feature :mechanism-clearance :arrow id :obstacles blocked})))
+        fitted))))
+
+(defn- reflow-retained-ink [before after id original {:keys [from to] :as arrow}
+                           {:keys [require-mark-clearance? require-bond-clearance?]}]
+  (let [style (drawing/style after arrow)
+        previous (appearance-contacts before original)
+        current (appearance-contacts after arrow)
+        moved-marks (when require-mark-clearance? (moved-mark-contacts previous current))
+        _ (when (and (seq moved-marks)
+                     (<= (v/distance (get-in current [:from :point] from)
+                                     (get-in current [:to :point] to))
+                         (:line-width (clearance-style after arrow))))
+            (throw (clearance-error id)))
+        start (or (reclip-end before after arrow :from (previous :from) (current :from)) from)
+        end (or (reclip-end before after arrow :to (previous :to) (current :to)) to)
+        reclipped (cond
+                    (= [from to] [start end]) arrow
+                    (clear-span? from to start end (:line-width style)) (m/fit-arrow-ends arrow [start end])
+                    (seq moved-marks) (or (fit-ends after arrow moved-marks) (throw (clearance-error id)))
+                    :else arrow)
+        covered (covered-bond-ends after previous current)
+        exposed (into (array-map)
+                      (keep (fn [[end anchor]]
+                              (when-let [contact (nearest-bond-contact after (arrow end) anchor)]
+                                [end contact])))
+                      covered)
+        adjusted (refit-edited-heads before after reclipped style previous current)
+        fitted (when (seq exposed) (fit-ends after adjusted exposed))
+        adjusted (or fitted adjusted)
+        adjusted (if (seq moved-marks)
+                   (refit-moved-marks before after id arrow adjusted current moved-marks)
+                   adjusted)]
+    (when (and require-bond-clearance? (seq covered) (or (not= (count covered) (count exposed)) (nil? fitted)))
+      (throw (clearance-error id "Leave some visible bond for the attached mechanism arrow")))
+    adjusted))
+
+(defn reflow-edited-ink [before after & [options]]
   (if (every? #(identical? (before %) (after %)) [:nodes :bonds :style])
     after
     (reduce-kv
      (fn [result id original]
-       (if-let [{:keys [from to] :as arrow} (retained-arrow-pose original (get-in after [:objects id]))]
-         (let [style (drawing/style after arrow)
-               previous (appearance-contacts before original)
-               current (appearance-contacts after arrow)
-               moved-marks (when require-mark-clearance? (moved-mark-contacts previous current))
-               _ (when (and (seq moved-marks)
-                            (<= (v/distance (get-in current [:from :point] from)
-                                            (get-in current [:to :point] to))
-                                (:line-width (clearance-style after arrow))))
-                   (throw (clearance-error id)))
-               start (or (reclip-end before after arrow :from (previous :from) (current :from)) from)
-               end (or (reclip-end before after arrow :to (previous :to) (current :to)) to)
-               reclipped (cond
-                           (= [from to] [start end]) arrow
-                           (clear-span? from to start end (:line-width style)) (m/fit-arrow-ends arrow [start end])
-                           (seq moved-marks) (or (fit-ends after arrow moved-marks) (throw (clearance-error id)))
-                           :else arrow)
-               covered (covered-bond-ends after previous current)
-               exposed (into (array-map)
-                             (keep (fn [[end anchor]]
-                                     (when-let [contact (nearest-bond-contact after (arrow end) anchor)]
-                                       [end contact])))
-                             covered)
-               adjusted (refit-edited-heads before after reclipped style previous current)
-               fitted (when (seq exposed) (fit-ends after adjusted exposed))
-               adjusted (or fitted adjusted)
-               adjusted (if (seq moved-marks)
-                          (refit-moved-marks before after id arrow adjusted current moved-marks)
-                          adjusted)]
-           (when (and require-bond-clearance? (seq covered) (or (not= (count covered) (count exposed)) (nil? fitted)))
-             (throw (clearance-error id "Leave some visible bond for the attached mechanism arrow")))
-           (if (= adjusted arrow) result (assoc-in result [:objects id] adjusted)))
-         result))
+       (let [arrow (get-in after [:objects id])
+             adjusted (or (refit-fragment-ends before after id original arrow)
+                          (when (retained-arrow-pose original arrow)
+                            (reflow-retained-ink before after id original arrow options)))]
+         (if (and adjusted (not= adjusted arrow)) (assoc-in result [:objects id] adjusted) result)))
      after (:objects before))))

@@ -1,6 +1,7 @@
 (ns molsketch-cljs.cdx-source-test
   (:require [clojure.string :as str]
             [cljs.test :refer-macros [async deftest is]]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdx-source :as source]
@@ -13,11 +14,49 @@
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.emf-test :refer [records record-text]]
+            [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             [molsketch-cljs.visual-fixtures :as visual]
             ["fs" :as fs]))
+
+(deftest native-abbreviation-saves-restore-the-original-mechanism-sites
+  (async done
+    (let [fixture "test/fixtures/native/abbreviated-mechanism"
+          binary (-> (fs/readFileSync (str fixture ".cdx")) cdx/read chemdraw/read)
+          xml (cdxml/read (fs/readFileSync (str fixture ".cdxml") "utf8"))
+          arrow (fn [document] (first (filter (comp :anchors val) (:objects document))))
+          expanded (mapv (fn [document]
+                           (let [[id curve] (arrow document)
+                                 from (get-in curve [:anchors :from :fragment-site])
+                                 to (get-in curve [:anchors :to :fragment-site])
+                                 draft (abbreviations/expand-all document)
+                                 result (mechanism-arrows/reflow-edited-ink document draft)
+                                 {{new-from :from new-to :to} :anchors} (get-in result [:objects id])]
+                             (is (some? (:pair-id from)))
+                             (is (= (:pair-id from) (:pair-id new-from)))
+                             (is (= (:fraction to) (:fraction new-to)))
+                             (is (= 2 (get-in result (conj (:item new-to) :order))))
+                             (is (empty? (:schemes result)))
+                             result))
+                         [binary xml])]
+      (doseq [end [:from :to]]
+        (is (< (apply v/distance (map #(get (second (arrow %)) end) expanded)) 0.005)))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles expanded)))
+          (.then (fn [values]
+                   (is (= ["CC=O.CO" "CC=O.CO"] (vec values)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest a-mechanism-cannot-collapse-both-ends-to-the-same-label
+  (let [document (-> (assoc m/blank :nodes {1 {:pos [40 90]} 2 {:pos [60 90]}})
+                     (m/connect 1 2)
+                     (assoc-in [:objects 8] {:kind :arrow :from [40 86] :to [60 86] :head :full
+                                           :anchors {:from {:item [:nodes 1]} :to {:item [:nodes 2]}}}))
+        [hidden] (abbreviations/condense document (m/molecular-items document #{1 2}) "Et" nil)]
+    (is (thrown-with-msg? js/Error #"Leave room between the mechanism arrow"
+                          (mechanism-arrows/reflow-edited-ink document hidden)))))
 
 (def complex-source
   (str "<CDXML BondLength='20' LineWidth='0.8' LabelFont='8' LabelSize='11'>"

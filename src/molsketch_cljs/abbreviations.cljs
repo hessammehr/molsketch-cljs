@@ -451,6 +451,11 @@
         (seq style) (update :style merge style)
         (some? face) (assoc :label-face (bit-and face 31))))))
 
+(defn- redirect-anchors [document redirect]
+  (if (some :anchors (vals (:objects document)))
+    (update document :objects update-vals #(m/map-arrow-anchors % redirect))
+    document))
+
 (defn condense
   "Store a selected connected fragment behind its label, preserving its attachment bonds."
   [document selection label requested-root]
@@ -483,8 +488,13 @@
                                            (m/set-bond-port (assoc entity :ends ends :nodes (set ends)) root index)))))
                           document (if multi? (map-indexed vector cuts) []))
             shell (assoc (select-keys node [:elem :style :cdx-path]) :pos origin :label label :abbreviation graph
-                         :abbreviation-axis (v/translate origin (v/normalize direction length)) :replace-source-atom? true)]
-        [(cond-> (-> (m/delete-selection wired removed) (assoc-in [:nodes root] shell) m/retain-aromatic)
+                         :abbreviation-axis (v/translate origin (v/normalize direction length)) :replace-source-atom? true)
+            redirected (redirect-anchors wired
+                         (fn [{:keys [item] :as anchor}]
+                           (if (and (get-in graph item) (m/arrow-anchor? document anchor))
+                             {:item [:nodes root] :fragment-site anchor}
+                             anchor)))]
+        [(cond-> (-> redirected (assoc-in [:nodes root] shell) (m/delete-selection removed) m/retain-aromatic)
            (m/drawing-records document)
            (assoc :records (mapv (fn [record]
                                    (if (some (:nodes record) hidden)
@@ -617,7 +627,12 @@
                                                  ends (mapv #(if (= id %) (ids atom) %) (m/ends entity))]
                                              (assoc entity :ends ends :nodes (set ends))))))
                             document connections)]
-    [(cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
+    [(cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds)
+                 (redirect-anchors (fn [{:keys [item fragment-site] :as anchor}]
+                                     (if (and (= item [:nodes id]) fragment-site)
+                                       (update fragment-site :item (fn [[kind key]]
+                                                                    [kind ((if (= kind :nodes) ids bond-ids) key)]))
+                                       anchor))))
        (seq (:ring-fills abbreviation))
        (update :ring-fills merge (ring-fills/remap (:ring-fills abbreviation) ids))
        (seq (:aromatic abbreviation))

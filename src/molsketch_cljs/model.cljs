@@ -736,7 +736,7 @@
 (defn with-arrow-anchors [arrow anchors]
   (if (seq anchors) (assoc arrow :anchors anchors) (dissoc arrow :anchors)))
 
-(defn- map-arrow-anchors [arrow f]
+(defn map-arrow-anchors [arrow f]
   (if (contains? arrow :anchors)
     (with-arrow-anchors arrow
       (when (and (= :arrow (:kind arrow)) (map? (:anchors arrow)))
@@ -746,19 +746,23 @@
               (:anchors arrow))))
     arrow))
 
+(defn arrow-anchor? [document {:keys [item fraction pair-id electron-id fragment-site]}]
+  (when (and (vector? item) (= 2 (count item)))
+    (let [[kind] item
+          entity (get-in document item)]
+      (and (#{:nodes :bonds} kind) entity
+           (or (nil? pair-id) (and (= :nodes kind) (symbols/pair-by-id entity pair-id)))
+           (or (nil? electron-id) (and (= :nodes kind) (symbols/electron-by-id entity electron-id)))
+           (or (= :nodes kind) (and (number? fraction) (<= 0 fraction 1)))
+           (or (nil? fragment-site)
+               (and (= :nodes kind) (nil? pair-id) (nil? electron-id) (nil? (:fragment-site fragment-site))
+                    (arrow-anchor? (:abbreviation entity) fragment-site)))))))
+
 (defn retain-arrow-anchors [document]
   (let [objects (:objects document)]
     (if (some #(contains? % :anchors) (vals objects))
       (update document :objects update-vals
-              #(map-arrow-anchors % (fn [{:keys [item fraction pair-id electron-id] :as anchor}]
-                                    (when (and (vector? item) (= 2 (count item))
-                                               (#{:nodes :bonds} (first item)) (get-in document item)
-                                               (or (nil? pair-id)
-                                                   (and (= :nodes (first item)) (symbols/pair-by-id (get-in document item) pair-id)))
-                                               (or (nil? electron-id)
-                                                   (and (= :nodes (first item)) (symbols/electron-by-id (get-in document item) electron-id)))
-                                               (or (= :nodes (first item)) (and (number? fraction) (<= 0 fraction 1))))
-                                      anchor))))
+              #(map-arrow-anchors % (fn [anchor] (when (arrow-anchor? document anchor) anchor))))
       document)))
 
 (defn- with-alternative-definitions [document selection]

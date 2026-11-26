@@ -27,12 +27,19 @@
   (into #{} (keep #(some->> (token %) (re-matches #"(?:from|to)/[1-9][0-9]{0,9}")))
         (:children object)))
 
+(defn- fragment-tokens [object]
+  (into #{} (keep (fn [child]
+                   (when-let [[_ name fraction] (some->> (token child)
+                                                       (re-matches #"fragment/((?:from|to)/[1-9][0-9]{0,9})(?:/([0-9.e+-]+))?"))]
+                     [name (some-> fraction js/Number)])))
+        (:children object)))
+
 (defn- electron-tokens [object]
   (into #{} (keep #(some->> (token %) (re-matches #"electron/[1-9][0-9]{0,9}/[1-9][0-9]{0,9}")))
         (:children object)))
 
 (defn tagged-electron? [object]
-  (or (seq (tokens object)) (seq (electron-tokens object))))
+  (or (seq (tokens object)) (seq (electron-tokens object)) (seq (fragment-tokens object))))
 
 (defn electron-owners [tree]
   (let [objects (source/objects tree)
@@ -80,10 +87,17 @@
       nil)))
 
 (defn restore [tree document symbol-attachments]
-  (let [sites (reduce (fn [index object]
+  (let [objects (source/objects tree)
+        sites (reduce (fn [index object]
                         (if-let [site (target-site object symbol-attachments)]
                           (reduce #(update %1 %2 (fnil conj #{}) site) index (tokens object))
-                          index)) {} (source/objects tree))]
+                          index)) {} objects)
+        inner-sites (reduce (fn [index object]
+                              (if-let [site (target-site object symbol-attachments)]
+                                (reduce (fn [index [name fraction]]
+                                          (update index name (fnil conj #{}) (cond-> site (some? fraction) (assoc :fraction fraction))))
+                                        index (fragment-tokens object))
+                                index)) {} objects)]
     (if (empty? sites) document
       (let [arrows (reduce-kv (fn [index id {:keys [kind cdx-path]}]
                                 ;; ChemDraw can write a legacy graphic alongside the modern arrow.
@@ -96,13 +110,18 @@
                          (let [id (first candidates)
                                end (if (str/starts-with? token "from/") :from :to)
                                {[kind target :as item] :item :as site} (first targets)
-                               fraction (when (= kind :bonds) (bond-fraction doc target (get-in doc [:objects id end])))]
+                               fraction (when (= kind :bonds) (bond-fraction doc target (get-in doc [:objects id end])))
+                               inner (when (= 1 (count (inner-sites token))) (first (inner-sites token)))
+                               compound (assoc site :fragment-site inner)
+                               site (cond-> site
+                                      (and inner (m/arrow-anchor? doc compound)) (assoc :fragment-site inner)
+                                      fraction (assoc :fraction fraction))]
                            (if (and (get-in doc item) (or (= :nodes kind) (some? fraction)))
                              (update-in doc [:objects id]
                                         (fn [{:keys [arrow-type head tail no-go] :as arrow}]
-                                          (cond-> (assoc-in arrow [:anchors end] (cond-> site fraction (assoc :fraction fraction)))
+                                          (cond-> (assoc-in arrow [:anchors end] site)
                                             ;; The electron attachment disambiguates a native half head.
-                                            (and (:electron-id site) (= :normal arrow-type)
+                                            (and (or (:electron-id site) (:electron-id (:fragment-site site))) (= :normal arrow-type)
                                                  (#{:half-left :half-right} head) (= :none tail) (nil? no-go))
                                             (assoc :arrow-type :fishhook))))
                              doc))
@@ -113,6 +132,12 @@
    :properties {0x8 (text/utf8 (str tag-prefix token)) 0xd00 [3 0] 0xd04 [1]}})
 
 (def entity-kinds {0x8004 :nodes 0x8005 :bonds 0x8008 :objects 0x8021 :objects 0x8027 :objects})
+
+(defn- anchor-target [{:keys [item pair-id electron-id]}]
+  (cond
+    pair-id [:pairs (second item) pair-id]
+    electron-id [:electrons (second item) electron-id]
+    :else item))
 
 (defn write-tags [tree document baseline]
   (let [electron-tags (for [[atom node] (sort-by key (:nodes document))
@@ -131,13 +156,14 @@
                                          standalone? (update [:objects id] (fnil conj []) "standalone")
                                          (and standalone? (= 1 (count anchors)))
                                          (update [:objects id] conj (placement-token arrow)))]
-                             (reduce (fn [index [end {:keys [item pair-id electron-id]}]]
-                                       (let [token (str (name end) "/" id)
-                                             target (cond pair-id [:pairs (second item) pair-id]
-                                                          electron-id [:electrons (second item) electron-id]
-                                                          :else item)]
-                                         (-> index (update [:objects id] (fnil conj []) token)
-                                             (update target (fnil conj []) token))))
+                             (reduce (fn [index [end {:keys [item fragment-site] :as anchor}]]
+                                       (let [token (str (name end) "/" id)]
+                                         (cond-> (-> index (update [:objects id] (fnil conj []) token)
+                                                     (update (anchor-target anchor) (fnil conj []) token))
+                                           fragment-site
+                                           (update [:fragment (second item) (anchor-target fragment-site)] (fnil conj [])
+                                                   (str "fragment/" token
+                                                        (when-let [fraction (:fraction fragment-site)] (str "/" fraction)))))))
                                      index (sort-by key anchors))))
                          sites (sort-by key (:objects (m/retain-arrow-anchors document))))]
         (letfn [(visit [{:keys [tag id children anchor-site] :as object}]
