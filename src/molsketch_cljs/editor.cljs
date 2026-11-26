@@ -98,7 +98,7 @@
           (cond-> preview inspecting? (assoc :aromatic inspection-aromatic))))
       (get-in state [:branch-edit :preview])
       (get-in state [:atom-edit :preview]) (get-in state [:arrow-edit :preview]) (get-in state [:bond-edit :preview])
-      (get-in state [:style-edit :preview]) (get-in state [:math-edit :preview])
+      (get-in state [:style-edit :preview]) (get-in state [:math-edit :preview]) (get-in state [:caption-format :preview])
       (get-in state [:repeat-edit :preview])
       (get-in state [:number-edit :preview])
       (get-in state [:transform-edit :preview]) (get-in state [:reaction-edit :layout-preview])
@@ -146,7 +146,7 @@
         updated (h/commit history document)]
     (-> state (assoc :history updated)
         (assoc :reaction-spacing-message spacing-message)
-        (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+        (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
                 :structure-search :bond-preview-paused)
@@ -212,7 +212,7 @@
       (update edit dissoc :frame-bounds :framed-view :previous-view)))
 
 (defn cancel [state]
-  (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :repeat-edit
+  (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
                   :paste-placement? :bond-preview-paused :import-drop)
@@ -238,14 +238,14 @@
 (defn nudge-ready? [state]
   (and (or (seq (:selection state)) (:symbol-selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
-                        :condense-edit :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit
+                        :condense-edit :text-edit :caption-format :math-edit :repeat-edit :transform-edit :alignment :branch-edit
                         :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search])))
 
 (defn editing? [state]
   (boolean
    (or (and (= :bridge (:tool state)) (get-in state [:bridge :start]))
        (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
-                    :text-edit :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
+                    :text-edit :caption-format :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
                     :template-panel :template-preview :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
                     :sdf-edit :structure-search]))))
 
@@ -1491,17 +1491,65 @@
              (captions/body-size style runs))
     nil))
 
-(defn match-caption-size [document ids size]
+(defn format-captions [document ids changes]
   (reduce (fn [document id]
             (let [caption (get-in document [:objects id])
-                  sized (captions/match-size caption (drawing/style document caption) size)]
-              (if (= sized caption) document
+                  formatted (captions/format-appearance caption (drawing/style document caption) changes)]
+              (if (= formatted caption) document
                 (if-let [definition (m/alternative-definition document [:objects id])]
-                  (alternatives/update-title document definition sized)
+                  (alternatives/update-title document definition formatted)
                   (let [condition (reaction-geometry/editable-condition document id)]
                     (reactions/replace-caption document id
-                      (if condition (reaction-geometry/refit-caption document id sized condition) sized)))))))
+                      (if condition (reaction-geometry/refit-caption document id formatted condition) formatted)))))))
           document ids))
+
+(defn match-caption-size [document ids size]
+  (format-captions document ids {:size size}))
+
+(defn caption-format-values [document ids]
+  (let [items (map #(get-in document [:objects %]) ids)
+        runs (mapcat (fn [caption]
+                       (map #(assoc % :font (or (:font %) (get-in caption [:style :font])))
+                            (remove #(str/blank? (:text %)) (captions/runs caption)))) items)
+        shared (fn [values] (let [[value & others] (distinct values)] (if (seq others) :mixed value)))
+        faces (into {} (map (fn [[key bit]]
+                             [key (shared (map #(not (zero? (bit-and bit (:face % 0)))) runs))]))
+                    captions/emphasis)]
+    (merge faces {:font (shared (map :font runs))
+                  :size (shared (map #(captions/body-size (drawing/style document %) (captions/runs %)) items))
+                  :text-anchor (shared (map #(:text-anchor % "start") items))})))
+
+(defn begin-caption-format [state]
+  (let [base (document state)
+        ids (caption-size-targets base (:selection state))]
+    (if (next ids)
+      (assoc (cancel state) :hover nil :message nil
+             :caption-format {:base base :ids ids :changes {}})
+      state)))
+
+(defn preview-caption-format [state field value]
+  (let [{:keys [base ids changes size-input] :as draft} (:caption-format state)
+        size-input (if (= field :size) value (if (contains? draft :size-input) size-input ""))
+        size (if (some? size-input) (js/Number size-input) js/NaN)
+        sizing? (not= size-input "")
+        error (when (and sizing? (not (captions/point-size? size)))
+                "Enter a text size from 1 to 3276.75 pt")
+        changes (cond-> (dissoc changes :size)
+                  (not= field :size) (assoc field value)
+                  (and sizing? (not error)) (assoc :size size))
+        preview (when-not error (format-captions base ids changes))]
+    (assoc state :caption-format
+           (cond-> (assoc draft :changes changes :preview preview :error error)
+             (= field :size) (assoc :size-input value)))))
+
+(defn apply-caption-format [state]
+  (let [{:keys [base preview error]} (:caption-format state)]
+    (cond
+      (not= base (get-in state [:history :present]))
+      (assoc (cancel state) :message "The drawing changed. Select the captions again.")
+      error state
+      (or (nil? preview) (= preview base)) (cancel state)
+      :else (assoc (commit state preview) :message "Captions formatted"))))
 
 (defn- match-label-size [document id size]
   (let [node (get-in document [:nodes id])
@@ -5883,7 +5931,8 @@
                        :message (if ids "Selected bonds updated" "Bond updated"))))))
 
 (def item-edit-appliers
-  {:atom-edit apply-atom-edit :text-edit apply-caption :bond-edit apply-bond-edit :arrow-edit apply-arrow
+  {:atom-edit apply-atom-edit :text-edit apply-caption :caption-format apply-caption-format
+   :bond-edit apply-bond-edit :arrow-edit apply-arrow
    :math-edit apply-math :condense-edit apply-condensation :repeat-edit apply-repeat})
 
 (defn item-edit-key [state]

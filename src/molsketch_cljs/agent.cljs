@@ -386,6 +386,7 @@
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :arrow :side :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width :side]
+   "format-captions" [:items :properties]
    "match-caption-size" [:items :sample] "match-text-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
    "plus" [:id :pos :style]
@@ -719,6 +720,17 @@
                                  (alternatives/update-title document definition caption)
                                  (reactions/replace-caption document object-id
                                    (if condition (reaction-geometry/refit-caption document object-id caption condition) caption))))))
+      "format-captions"
+      (let [ids (editor/caption-size-targets document (targets context command))]
+        (require! (seq ids) "Select at least one caption to format")
+        (known-keys! properties (into [:font :size :text-anchor] (keys captions/emphasis)))
+        (doseq [[field value] properties]
+          (case field
+            :font (require! (or (nil? value) (and (string? value) (not (str/blank? value)))) "Font must be a name or null")
+            :size (require! (captions/point-size? value) "Caption size must be from 1 to 3276.75 pt")
+            :text-anchor (require! (#{"start" "middle" "end"} value) "Caption alignment must be start, middle, or end")
+            (require! (boolean? value) (str (name field) " must be true or false"))))
+        (assoc context :document (editor/format-captions document ids properties)))
       ("match-caption-size" "match-text-size")
       (let [sample (:sample command)
             _ (require! (and (vector? sample) (= 2 (count sample))) "Sample must be [kind, id]")

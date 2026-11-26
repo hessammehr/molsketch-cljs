@@ -191,3 +191,32 @@
   (cond-> (assoc caption :text (text edited))
     (not= edited (runs caption)) (dissoc :wrap-breaks)
     (or (:runs caption) (some #(seq (dissoc % :text)) edited)) (assoc :runs (vec edited))))
+
+(def emphasis {:bold 1 :italic 2 :underline 4})
+(def max-point-size 3276.75)
+
+(defn point-size? [size]
+  (and (js/Number.isFinite size) (<= 1 size max-point-size)))
+
+(defn format-appearance [caption style {:keys [font size text-anchor] :as changes}]
+  (let [font? (contains? changes :font)
+        face-changes (select-keys changes (keys emphasis))
+        update-emphasis (fn [bits key enabled?]
+                          (let [mask (emphasis key)]
+                            (if enabled? (bit-or bits mask) (bit-and bits (bit-not mask)))))
+        originals (runs caption)
+        styled (if (or font? (seq face-changes))
+                 (mapv (fn [run]
+                         (let [bits (reduce-kv update-emphasis (:face run 0) face-changes)
+                               run (if font? (dissoc run :font) run)]
+                           (if (zero? bits) (dissoc run :face) (assoc run :face bits))))
+                       originals)
+                 originals)
+        caption (cond-> caption
+                  (not= originals styled) (with-runs styled)
+                  (and font? (some? font)) (assoc-in [:style :font] font)
+                  (and font? (nil? font) (:style caption)) (update :style dissoc :font)
+                  text-anchor (assoc :text-anchor text-anchor))
+        result (if size (match-size caption style size) caption)]
+    (cond-> result
+      (and font? (not= font (:font style))) (dissoc :wrap-breaks))))

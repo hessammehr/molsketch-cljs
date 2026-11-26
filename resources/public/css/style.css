@@ -240,7 +240,7 @@
 :where(.molsketch-editor) .alignment-measure { flex: 1; padding-inline: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(.molsketch-editor) .reaction-placement-tools { box-sizing: border-box; overscroll-behavior: contain; z-index: 2; }
 :where(.molsketch-editor) .floating-formatting-toolbar { position: sticky; top: 0; z-index: 1; background: #fff; }
-:where(.molsketch-editor) .bond-toolbar button[aria-pressed=mixed] { color: #23544e; background: linear-gradient(135deg, #e1ece6 50%, #fff 50%); }
+:where(.molsketch-editor) .floating-formatting-toolbar button[aria-pressed=mixed] { color: #23544e; background: linear-gradient(135deg, #e1ece6 50%, #fff 50%); }
 :where(.molsketch-editor) :is(.floating-formatting-toolbar, .bond-strokes, .format-drawer-options) button { display: grid; place-items: center; flex: 0 0 30px; min-height: 30px; padding: 3px; }
 :where(.molsketch-editor) .bond-toolbar button { flex-basis: 27px; min-height: 27px; padding-block: 2px; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[aria-expanded=true] { color: #23544e; background: #e1ece6; }

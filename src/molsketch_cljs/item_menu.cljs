@@ -55,7 +55,7 @@
 (defn open! [state targets point & [allow-overlap?]]
   (when (and (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
-                               :style-edit :text-edit :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
+                               :style-edit :text-edit :caption-format :math-edit :stereo-edit :repeat-edit :transform-edit :condense-edit
                                :template-panel :structure-input :import-request :structure-preview :alternative-edit :sdf-edit]))
     (let [snapshot @state
           document (editor/document snapshot)
@@ -670,6 +670,11 @@
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?) :title "Enter or T" :aria-keyshortcuts "T"
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
+              (when (and selected? (editor/size-match-caption? (get-in document target))
+                         (next (editor/caption-size-targets document selection)))
+                [:button {:type "button" :role "menuitem" :title "Enter over a selected caption"
+                          :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-caption-format)) true)}
+                 "Format selected captions…"])
               [reaction-selection-actions session document target]
               (when (editor/size-match-caption? (get-in document target))
                 [:button {:type "button" :role "menuitem"

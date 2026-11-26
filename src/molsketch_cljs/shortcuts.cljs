@@ -100,6 +100,7 @@
      ["Cancel or return to Select" "Esc"]]]
    [:text "Text and brackets"
     [["Edit text at the pointer" "T"]
+     ["Format selected captions" "Enter over a selected caption / Edit menu"]
      ["Place a caption at an atom with Text" "Alt + click"]
      ["Bold / italic in a caption" "⌘/Ctrl + B / ⌘/Ctrl + I"]
      ["Underline caption text" "⌘/Ctrl + U"]

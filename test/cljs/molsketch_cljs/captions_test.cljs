@@ -27,6 +27,32 @@
     (is (= {:text "2" :face 64} (second script)))
     (is (= {:text "2"} (second (captions/toggle-face script 1 2 64))))))
 
+(deftest caption-appearance-keeps-scripts-and-unedited-run-styles
+  (let [caption {:kind :text :text "H2O" :pos [15 80] :wrap-width 70 :wrap-breaks [2]
+                 :style {:font "Times New Roman" :font-size 10 :line-spacing 14}
+                 :runs [{:text "H" :face 2 :size 8}
+                        {:text "2" :face 34 :auto-script? true :size 8 :font "Arial" :color "#21773f"}
+                        {:text "O" :face 2 :size 8}]}
+        document (assoc m/blank :objects {1 caption 2 {:kind :text :text "EtOH" :pos [140 80]}})
+        state (-> (editor/create document) (assoc :selection #{[:objects 1] [:objects 2]}) editor/begin-caption-format)
+        edited (-> state (editor/preview-caption-format :bold true)
+                         (editor/preview-caption-format :font "Helvetica")
+                         (editor/preview-caption-format :size "12"))
+        [h script o] (get-in (editor/document edited) [:objects 1 :runs])
+        applied (editor/apply-caption-format edited)]
+    (is (= "H2O" (captions/text [h script o])))
+    (is (= [3 35 3] (mapv :face [h script o])))
+    (is (= {:text "2" :face 35 :auto-script? true :size 12 :color "#21773f"} script))
+    (is (= [15 80] (get-in (editor/document applied) [:objects 1 :pos])))
+    (is (= 70 (get-in (editor/document applied) [:objects 1 :wrap-width])))
+    (is (nil? (get-in (editor/document applied) [:objects 1 :wrap-breaks])))
+    (is (= 21 (get-in (editor/document applied) [:objects 1 :style :line-spacing])))
+    (is (= document (editor/document (editor/undo applied))))
+    (let [invalid (editor/preview-caption-format edited :size "-4")]
+      (is (get-in invalid [:caption-format :error]))
+      (is (= invalid (editor/apply-caption-format invalid)))
+      (is (= document (editor/document invalid))))))
+
 (deftest native-selection-identifies-which-repeated-character-changed
   (let [runs [{:text "A" :face 1} {:text "A"} {:text "A" :face 2}]]
     (is (= [{:text "A"} {:text "A" :face 2}]

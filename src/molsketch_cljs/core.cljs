@@ -667,6 +667,10 @@
         target (when (= 1 (count items)) (first items))
         hover (:hover state)
         selected (:selection state)
+        caption-ids (editor/caption-size-targets document selected)
+        caption-batch? (and (next caption-ids)
+                            (if hover (and (= :objects (first hover)) (caption-ids (second hover)))
+                              (every? #(and (= :objects (first %)) (caption-ids (second %))) selected)))
         arrows (editor/selected-arrow-ids state)
         arrow-batch? (and (next arrows)
                           (if hover (and (editor/arrow-item? document hover) (some #{(second hover)} arrows))
@@ -678,6 +682,7 @@
                     (< 1 (count (editor/selected-label-atoms state))))
         formula (editor/math-id document target)]
     (cond
+      caption-batch? (swap! app-state editor/begin-caption-format)
       arrow-batch? (swap! app-state editor/begin-selected-arrow-edit)
       bond-batch? (swap! app-state editor/begin-selected-bond-edit)
       batch? (swap! app-state editor/begin-atom-labels)
@@ -1033,7 +1038,7 @@
                 (and (#{"Enter" " "} (.-key event)) (#{"BUTTON" "SUMMARY"} (.-tagName (.-target event))))
                 (:template-panel @app-state) (:condense-edit @app-state) (:structure-search @app-state)
                 (:atom-edit @app-state) (:bond-edit @app-state) (:style-edit @app-state) (:arrow-edit @app-state) (:stereo-edit @app-state)
-                (:text-edit @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state)
+                (:text-edit @app-state) (:caption-format @app-state) (:math-edit @app-state) (:repeat-edit @app-state) (:transform-edit @app-state)
                 (:sdf-edit @app-state))
     (let [alt? (.-altKey event)
           key (shortcuts/drawing-key (.-key event) (.-code event) alt?)
@@ -1589,11 +1594,13 @@
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
         editing-bonds (or (get-in state [:bond-edit :ids]) (some-> (get-in state [:bond-edit :id]) vector))
         editing-arrows (or (get-in state [:arrow-edit :ids]) (some-> (get-in state [:arrow-edit :id]) vector))
+        formatting-captions (get-in state [:caption-format :ids])
         editing-repeat (:repeat-edit state)
         editing-artwork (when (= :artwork-size (get-in state [:transform-edit :kind]))
                           (get-in state [:transform-edit :selection]))
         selected (cond
                    editing-arrows (into #{} (map #(vector :objects %)) editing-arrows)
+                   formatting-captions (into #{} (map #(vector :objects %)) formatting-captions)
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
                    editing-artwork editing-artwork
                    editing-repeat #{}
@@ -1604,7 +1611,7 @@
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
-        frame (when-not (or (seq editing-bonds) editing-arrows editing-repeat moving-mark? (:math-edit state) branch-preview?)
+        frame (when-not (or (seq editing-bonds) editing-arrows formatting-captions editing-repeat moving-mark? (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))
@@ -1615,7 +1622,8 @@
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
         bond-preview (:bond-hover-preview state)
-        hover (when-not (or bridge? editing? editing-bonds editing-arrows painting-bond? curve-start menu-target (:existing? bond-preview))
+        hover (when-not (or bridge? editing? editing-bonds editing-arrows formatting-captions
+                            painting-bond? curve-start menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
@@ -2740,6 +2748,77 @@
             (.preventDefault event)
             (.focus (buttons (mod (+ index step) (count buttons))))))))))
 
+(defn- caption-format-editor [{:keys [app-state svg-element]}
+                             {:keys [base ids preview settings? size-input error] :as draft}]
+  (let [state @app-state
+        {:keys [font size text-anchor] :as fields} (editor/caption-format-values (or preview base) ids)
+        initial-size (:size (editor/caption-format-values base ids))
+        fonts (cond-> ["Helvetica" "Arial" "Times New Roman"] (string? font) (conj font))
+        size-value (if (contains? draft :size-input) (or size-input "") (if (= :mixed size) "" (str size)))
+        width (if settings? 268 200)
+        height (+ (if settings? 122 38) (if error 38 0))
+        layout (artwork-formatting-style state base (mapv #(vector :objects %) ids) width height 38
+                                         {:comparison preview :gap 4})
+        change! #(swap! app-state editor/preview-caption-format %1 %2)
+        emphasis! #(change! % (not (true? (fields %))))
+        finish! (fn [apply?]
+                  (if apply? (swap! app-state editor/apply-caption-format) (swap! app-state dissoc :caption-format))
+                  (when-not (:caption-format @app-state) (some-> @svg-element .focus)))]
+    [:form.inline-text-editor
+     {:role "dialog" :aria-label "Format selected captions" :aria-description (str (count ids) " captions")
+      :on-submit #(do (.preventDefault %) (finish! true))
+      :on-key-down (fn [event]
+                     (.stopPropagation event)
+                     (let [key (.-key event)
+                           emphasis (when (or (.-metaKey event) (.-ctrlKey event))
+                                      ({"b" :bold "i" :italic "u" :underline} (str/lower-case key)))]
+                       (cond
+                         (= key "Escape") (do (.preventDefault event) (finish! false))
+                         (= key "Enter") (do (.preventDefault event) (finish! true))
+                         emphasis (do (.preventDefault event) (emphasis! emphasis))
+                         :else (inline-toolbar-navigation! event))))}
+     [:div.inline-text-tools.caption-tools.caption-format-tools
+      {:style layout :data-narrow (when (< (:width layout) 180) true)
+       :on-click #(focus-inline-button! app-state :caption-format %)}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Caption formatting"}
+       (for [[field label shortcut icon] [[:bold "Bold" "B" [:strong "B"]]
+                                          [:italic "Italic" "I" [:em "I"]]
+                                          [:underline "Underline" "U" [:u "U"]]]]
+         ^{:key field}
+         [:button {:type "button" :aria-label label :title (str label " · ⌘/Ctrl+" shortcut)
+                   :auto-focus (= field :bold)
+                   :aria-pressed (if (= :mixed (fields field)) "mixed" (fields field))
+                   :on-click #(emphasis! field)} icon])
+       [:button {:type "button" :aria-label "Text settings" :title "Text settings"
+                 :aria-expanded (boolean settings?) :on-click #(swap! app-state update-in [:caption-format :settings?] not)}
+        (tool-icons/icon :more)]
+       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
+        (tool-icons/icon :cancel)]
+       [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (boolean error)}
+        (tool-icons/icon :apply)]]
+      (when settings?
+        [:div.caption-settings
+         [:select {:aria-label "Caption font" :value (case font :mixed "__mixed" nil "" font)
+                   :on-change #(change! :font (not-empty (.. % -target -value)))}
+          (when (= font :mixed) [:option {:value "__mixed" :disabled true} "Mixed fonts"])
+          [:option {:value ""} "Drawing font"]
+          (for [font (distinct fonts)] ^{:key font} [:option {:value font} font])]
+         [:label.caption-size "Size (pt)"
+          [:input {:type "number" :step "any" :min 1 :max captions/max-point-size :aria-label "Caption size in points"
+                   :aria-invalid (boolean error) :value size-value
+                   :placeholder (when (= :mixed initial-size) "Mixed")
+                   :on-change #(let [input (.-target %)]
+                                 (change! :size (when-not (.. input -validity -badInput) (.-value input))))}]]
+         [:button {:type "button" :title "Use the drawing’s atom label size" :aria-label "Match atom label size"
+                   :on-click #(change! :size (str (:font-size (drawing/style base {}))))} "Match labels"]
+         [:select {:aria-label "Caption alignment" :value (if (= :mixed text-anchor) "__mixed" text-anchor)
+                   :on-change #(change! :text-anchor (.. % -target -value))}
+          (when (= :mixed text-anchor) [:option {:value "__mixed" :disabled true} "Mixed alignment"])
+          [:option {:value "start"} "Left"]
+          [:option {:value "middle"} "Centre"]
+          [:option {:value "end"} "Right"]]])
+      (when error [:p.atom-error {:role "alert"} error])]]))
+
 (defn- selected-bond-settings [{:keys [app-state id-prefix] :as session}
                                {:keys [ids base fields error-field order double-ids initial-side shown-side]}]
   (let [help-id (str id-prefix "-selected-bond-dimensions-help")
@@ -3604,6 +3683,8 @@
         [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-selected-bond-edit) {:dialog? true}])
       (when (next (editor/selected-arrow-ids state))
         [menu-action session "Edit selected arrows…" #(swap! app-state editor/begin-selected-arrow-edit) {:dialog? true}])
+      (when (next (editor/caption-size-targets document (:selection state)))
+        [menu-action session "Format selected captions…" #(swap! app-state editor/begin-caption-format) {:dialog? true}])
       (when (or printed-labels? (seq (editor/caption-size-targets document (:selection state))))
         [menu-action session (if printed-labels? "Match text size…" "Match caption size…")
          #(swap! app-state editor/begin-text-size-match)])
@@ -4509,7 +4590,7 @@
                 [toolbar-button session "Share atom" nil share-atom?
                  editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]))
     (:select :lasso)
-    (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit :math-edit])
+    (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit :caption-format :math-edit])
       (if-let [{:keys [symbol]} (editor/selected-symbol state)]
         [:div.tool-controls
          [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
@@ -5367,7 +5448,7 @@
         docked-alignment? (and alignment short-pane?)
         compact-inline? (or docked-alignment?
                             (and (or (#{:transform :artwork-size :spacing} transform-kind) circle-edit
-                                     (some state [:text-edit :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
+                                     (some state [:text-edit :caption-format :atom-edit :bond-edit :arrow-edit :math-edit :condense-edit :stereo-edit]))
                                  pane-height
                                  (< pane-height (if (< pane-width 300) 305 240))))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
@@ -5460,7 +5541,7 @@
                                  (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
                     :style (when (or (:floating? structure-preview) floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
-                                                            :text-edit :math-edit :condense-edit :stereo-edit]))
+                                                            :text-edit :caption-format :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-pointer-down #(when-not (:structure-search @app-state) (canvas-pointer-down! session %))
@@ -5660,6 +5741,7 @@
       (when (= :reflect transform-kind)
         [reflection-controls session state (:transform-edit state)])
       (when-let [edit (:arrow-edit state)] [arrow-editor session edit])
+      (when-let [format (:caption-format state)] [caption-format-editor session format])
       (when branch [branch-controls session branch])
       (when placement [extension-controls session placement])
       (when destination-choice

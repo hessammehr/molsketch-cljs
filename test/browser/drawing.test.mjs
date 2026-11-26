@@ -61788,6 +61788,143 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   assert.equal(identity, "Oc1ccccc1>>c1ccccc1\nc1ccccc1>>Nc1ccccc1");
 });
 
+test("format multiple reaction captions without editing their text", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const centres = [[155, 320], [475, 320], [805, 320]];
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...centres[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(centres[0], centres[1]);
+  await drag(centres[1], centres[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const add = async (where, value, settings, name = "Add reaction condition") => {
+    await tool("Text");
+    await page.mouse.click(...where);
+    const dialog = page.getByRole("dialog", { name, exact: true });
+    const field = dialog.getByRole("textbox");
+    await field.fill(value);
+    if (settings.italic) {
+      await field.press("ControlOrMeta+a");
+      await dialog.getByRole("button", { name: "Italic", exact: true }).click();
+    }
+    await textSettings(dialog);
+    await dialog.getByLabel("Caption size in points").fill(settings.size);
+    await dialog.getByLabel("Caption font").selectOption(settings.font);
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  };
+  const onShaft = i => shafts.nth(i).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await add(await onShaft(0), "H2O", { size: "8", font: "Times New Roman", italic: true });
+  await add(await onShaft(1), "EtOH", { size: "12", font: "Arial" });
+  await add(await point([520, 550]), "Workup notes", { size: "10", font: "Helvetica" }, "Place caption");
+  const label = word => canvas.locator("text").filter({ hasText: new RegExp(`^${word}$`) });
+  const water = label("H2O");
+  const ethanol = label("EtOH");
+  const note = label("Workup notes");
+  const type = label => label.locator("tspan").evaluateAll(runs => runs.map(run =>
+    ["font-family", "font-size", "font-weight", "font-style"].map(key => run.getAttribute(key))));
+  const saved = await Promise.all([type(water), type(ethanol), type(note)]);
+  assert.deepEqual(saved[0].map(run => Number(run[1])), [8, 6, 8]);
+  const bonds = await lineGeometry(canvas);
+  const save = (format, name = "formatted-reaction-captions") => saveChainFixture(page, tools, name, format);
+  const before = (await save("cdx", "original-reaction-captions")).buffer;
+  const identity = (await save("smiles")).buffer.toString();
+  const dialog = page.getByRole("dialog", { name: "Format selected captions", exact: true });
+  const open = async (context = false) => {
+    await tool("Select");
+    await click(980, 540);
+    await page.mouse.click(...await svgGlyphPoint(water));
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...await svgGlyphPoint(ethanol));
+    await page.keyboard.up("Shift");
+    if (context) {
+      await page.mouse.click(...await svgGlyphPoint(ethanol), { button: "right" });
+      await page.getByRole("menuitem", { name: "Format selected captions…", exact: true }).click();
+    } else await canvas.press("Enter");
+    await dialog.waitFor({ timeout: 2000 });
+    assert.equal(await canvas.locator("[data-text-highlight]").count(), 2);
+    assert.ok((await dialog.getByRole("toolbar").boundingBox()).height <= 38);
+  };
+  const preview = async (keyboard = false) => {
+    assert.equal(await dialog.getByRole("button", { name: "Italic", exact: true }).getAttribute("aria-pressed"), "mixed");
+    if (keyboard) await page.keyboard.press("ControlOrMeta+b");
+    else await dialog.getByRole("button", { name: "Bold", exact: true }).click();
+    await dialog.getByRole("button", { name: "Text settings", exact: true }).click();
+    const font = dialog.getByLabel("Caption font");
+    assert.equal(await font.inputValue(), "__mixed");
+    const size = dialog.getByLabel("Caption size in points");
+    assert.equal(await size.inputValue(), "");
+    assert.equal(await size.getAttribute("placeholder"), "Mixed");
+    await font.selectOption("Helvetica");
+    await size.fill("-1");
+    await dialog.getByRole("alert").getByText("Enter a text size from 1 to 3276.75 pt", { exact: true }).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Apply", exact: true }).isEnabled(), false);
+    await size.fill("14");
+    await water.locator('tspan[font-size="10.5"]').waitFor();
+    const revised = await Promise.all([type(water), type(ethanol), type(note)]);
+    assert.deepEqual(revised[0].map(run => Number(run[1])), [14, 10.5, 14]);
+    assert.deepEqual(revised[1].map(run => Number(run[1])), [14]);
+    for (const run of [...revised[0], ...revised[1]]) {
+      assert.match(run[0], /Helvetica/);
+      assert.equal(run[2], "bold");
+    }
+    assert.ok(revised[0].every(run => run[3] === "italic"));
+    assert.deepEqual(revised[2], saved[2]);
+    assert.deepEqual(await lineGeometry(canvas), bonds);
+    return revised;
+  };
+  await open();
+  await preview();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before);
+  await open(true);
+  const formatted = await preview(true);
+  await screenshot(page, "format-selected-captions.png");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await water.locator('tspan[font-size="6"]').waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await water.locator('tspan[font-size="10.5"]').waitFor();
+  const native = { name: "formatted-reaction-captions-native.cdx",
+    buffer: await readFile(new URL("../fixtures/native/formatted-reaction-captions.cdx", import.meta.url)) };
+  for (const file of [await save("svg"), await save("cdx"), await save("cdxml"), native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    assert.deepEqual(await Promise.all([type(water), type(ethanol), type(note)]), formatted);
+    await countBonds(17);
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+  }
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "original-reaction-captions.cdx", mimeType: "application/octet-stream", buffer: before,
+  });
+  await page.getByRole("status").getByText("Opened original-reaction-captions.cdx", { exact: false }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const ids = snapshot.objects.filter(object => ["H2O", "EtOH"].includes(object.text)).map(object => object.id);
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "format-captions", items: ids.map(id => ["objects", id]),
+      properties: { font: "Helvetica", size: 14, bold: true } }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await Promise.all([type(water), type(ethanol), type(note)]), formatted);
+});
+
 test("match two reaction captions to sampled type without editing their text", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const sites = [[155, 320], [475, 320], [805, 320]];
@@ -61832,28 +61969,30 @@ test("match two reaction captions to sampled type without editing their text", a
   const matched = [["H", 14], ["2", 10.5], ["O", 14]];
   assert.deepEqual(await type(water), initial);
   await tool("Select");
-  await water.click();
-  await ethanol.click({ modifiers: ["Shift"] });
+  await page.mouse.click(...await svgGlyphPoint(water));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await svgGlyphPoint(ethanol));
+  await page.keyboard.up("Shift");
   const match = async () => {
     await tools.getByLabel("Edit", { exact: true }).click();
     await tools.getByRole("button", { name: "Match caption size…" }).click();
   };
   const reference = canvas.locator("[data-caption-size-reference]");
   await match();
-  await sample.hover();
+  await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
   assert.deepEqual(await type(water), matched);
   assert.deepEqual(await type(ethanol), [["EtOH", 14]]);
   await page.mouse.move(...await point([940, 145]));
   await reference.waitFor({ state: "detached" });
   assert.deepEqual(await type(water), initial);
-  await sample.hover();
+  await page.mouse.move(...await svgGlyphPoint(sample));
   await canvas.press("Escape");
   await reference.waitFor({ state: "detached" });
   assert.deepEqual(await type(water), initial);
 
   await match();
-  await sample.hover();
+  await page.mouse.move(...await svgGlyphPoint(sample));
   await canvas.press("Enter");
   await status.getByText("Caption size matched", { exact: true }).waitFor();
   assert.deepEqual(await type(water), matched);
@@ -61885,12 +62024,12 @@ test("match two reaction captions to sampled type without editing their text", a
   await click(680, 165);
   const atom = canvas.locator("text").filter({ hasText: /^(NH3|H3N)$/ });
   await tool("Select");
-  await water.click({ button: "right" });
+  await page.mouse.click(...await svgGlyphPoint(water), { button: "right" });
   await page.getByRole("menuitem", { name: "Match caption size…" }).click();
-  await atom.hover();
+  await page.mouse.move(...await svgGlyphPoint(atom));
   await reference.waitFor();
   assert.deepEqual(await type(water), [["H", 10], ["2", 7.5], ["O", 10]]);
-  await atom.click();
+  await page.mouse.click(...await svgGlyphPoint(atom));
   await status.getByText("Caption size matched", { exact: true }).waitFor();
   assert.deepEqual(await type(ethanol), [["EtOH", 14]]);
 
