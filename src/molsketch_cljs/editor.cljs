@@ -4663,8 +4663,10 @@
                         (and (get-in gesture [:modifiers :shift]) (:toggle-selection? gesture))
                         (update :selection set/difference (:target-items gesture)))))
       :bond (finish-bond state doc point)
-      :chain (if (and moved? (not (get-in state [:gesture :error])))
-               (assoc (commit state doc) :selection (get-in state [:gesture :selection])) (cancel state))
+      :chain (let [{:keys [error connect-to selection target]} (:gesture state)]
+               (if (and moved? (not error))
+                 (assoc (commit state doc) :selection (if (or (= :nodes (first target)) connect-to) #{} selection))
+                 (cancel state)))
       :arrow (let [{:keys [reaction-link curve-error preview blocked-arrow]} (:gesture state)
                    error (or curve-error (:error blocked-arrow))
                    id (m/next-id base)]

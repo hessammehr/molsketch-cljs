@@ -32766,8 +32766,11 @@ test("join a chain only at a deliberately targeted or closely snapped atom", asy
   assert.equal(await target.count(), 0, "a projected end 7 px away should remain free");
   await page.mouse.up();
   assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.CCCCC");
+  await tool("Select");
+  await canvas.locator("[data-transform-frame]").waitFor();
   await canvas.press("ControlOrMeta+z");
   await countBonds(6);
+  await canvas.press("j");
 
   await page.mouse.move(...await point([160, 305]));
   await page.mouse.down();
@@ -32786,13 +32789,12 @@ test("join a chain only at a deliberately targeted or closely snapped atom", asy
   await target.waitFor({ state: "detached" });
   const identity = "CCCCC1CCCCC1";
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await tool("Select");
+  assert.equal(await canvas.locator("[data-transform-frame]").count(), 0);
   await canvas.press("ControlOrMeta+z");
   await countBonds(6);
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(10);
-  await tool("Select");
-  await click(810, 420);
-  await canvas.locator(".transform-grip").first().waitFor({ state: "detached" });
   await screenshot(page, "chain-to-ring.png");
 
   const exports = [await save("cdx"), await save("cdxml"), await save("svg")];
@@ -49339,6 +49341,85 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   await tool("Select");
   return { shafts, midpoint, caption };
 }
+
+test("pivot the terminal bond just drawn with Chain on a reaction intermediate", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, drag, countBonds } = session;
+  const { shafts, caption } = await drawCaptionedRoute(session);
+  const initial = await lineGeometry(canvas);
+  await tool("Chain");
+  await drag([578, 269], [578, 171]);
+  await countBonds(20);
+  const appended = await lineGeometry(canvas);
+  assert.deepEqual(appended.slice(0, initial.length), initial);
+
+  const [px, py] = await lineEnd(canvas, -1, 1);
+  const [tx, ty] = await lineEnd(canvas, -1, 2);
+  const dx = (tx - px) * 1.4, dy = (ty - py) * 1.4;
+  const aim = [px + 0.866 * dx - 0.5 * dy, py + 0.5 * dx + 0.866 * dy];
+  const checkGeometry = async expected => {
+    await page.waitForFunction(([x, y]) => {
+      const terminal = [...document.querySelectorAll("svg.canvas [data-bond] line")].at(-1);
+      return terminal?.x2.baseVal.value === x && terminal.y2.baseVal.value === y;
+    }, expected.at(-1).slice(2));
+    assert.deepEqual(await lineGeometry(canvas), expected);
+  };
+  const start = async () => {
+    await page.mouse.move(tx, ty);
+    await page.mouse.down();
+    await page.mouse.move(...aim, { steps: 4 });
+    await page.getByRole("status").getByText(/Bond length locked/).waitFor();
+  };
+
+  await tool("Select");
+  await start();
+  const preview = await lineGeometry(canvas);
+  assert.deepEqual(preview.slice(0, -1), appended.slice(0, -1));
+  assert.deepEqual(preview.at(-1).slice(0, 2), appended.at(-1).slice(0, 2));
+  near(bondLength(preview.at(-1)), bondLength(appended.at(-1)));
+  assert.notDeepEqual(preview.at(-1), appended.at(-1));
+  await canvas.press("Escape");
+  await checkGeometry(appended);
+  await page.mouse.up();
+  await checkGeometry(appended);
+
+  await start();
+  await page.mouse.up();
+  await checkGeometry(preview);
+  await canvas.press("ControlOrMeta+z");
+  await checkGeometry(appended);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await saveChainFixture(page, tools, "before-attached-chain-terminal-pivot", "cdx");
+  }
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(20);
+  await checkGeometry(appended);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkGeometry(preview);
+  await canvas.press("Escape");
+
+  const save = format => saveChainFixture(page, tools, "attached-chain-terminal-pivot", format);
+  const file = tools.getByLabel("File", { exact: true });
+  const identity = "c1ccccc1>>CCCC1CCCCC1\nCCCC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await screenshot(page, "attached-chain-terminal-pivot.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const sample = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(sample);
+    await page.getByRole("status").getByText(`Opened ${sample.name}`, { exact: false }).waitFor();
+    await countBonds(20);
+    const reopened = await lineGeometry(canvas);
+    reopened.forEach((line, i) => line.forEach((coordinate, j) => near(coordinate, preview[i][j], 0.005)));
+    assert.equal(await shafts.count(), 2);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
 
 test("set an exact bond angle and preview the linked reaction before applying", async t => {
   const session = await drawing(t);
