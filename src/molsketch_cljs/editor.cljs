@@ -1400,9 +1400,10 @@
 (defn target
   ([state point] (target state point (= :lasso (:tool state))))
   ([state point painted-artwork-only?]
+   (target state point painted-artwork-only? (pointer-radius (:view state))))
+  ([state point painted-artwork-only? radius]
    (let [doc (document state) view (:view state)
          picking? (#{:select :lasso} (:tool state))
-         radius (pointer-radius view)
          label (when picking?
                  (or (when-let [id (stereo-label-at doc point)] [:nodes id])
                      (some (fn [[item {:keys [box]}]]
@@ -2227,6 +2228,12 @@
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
+(defn selection-padding? [state point item]
+  (and point item (#{:select :lasso} (:tool state))
+       (not (in-selection? (document state) (:selection state) item))
+       ;; Clicks can reach further than a grab. Keep a small margin for thin or rounded ink.
+       (nil? (target state point (= :lasso (:tool state)) (/ 2 (get-in state [:view :zoom]))))))
+
 (defn- molecule-selection [document atom]
   (let [atoms (or (reactions/linked-participant document atom) (m/component document atom))]
     (m/expand-selection document (into #{} (map #(vector :nodes %)) atoms))))
@@ -2302,6 +2309,8 @@
         ring-selected? (and ring (ring-face-selected? doc (:selection state) (:face ring)))
         covered (when-not (or handle ring) (selected-overlap state doc pressed point modifiers))
         target (when-not ring (or covered pressed))
+        near-selection-start? (and (not (or grip handle covered (:pan modifiers)))
+                                   (selection-padding? state point target))
         arrow-body? (arrow-item? doc target)
         target-items (cond
                        ring (molecule-selection doc (first (:face ring)))
@@ -2320,9 +2329,11 @@
                    (= (:tool state) :shape) :shape
                    (= (:tool state) :bridge) :bridge
                    (= (:tool state) :template) :template
-                   (or target ring) :move (= :lasso (:tool state)) :lasso :else :box)
+                   (or ring (and target (not near-selection-start?))) :move
+                   (= :lasso (:tool state)) :lasso
+                   :else :box)
         subtracting? (and (#{:box :lasso} mode) (:alt modifiers))
-        selection (cond (or (:pan modifiers) grip subtracting? (= :bridge (:tool state))) (:selection state)
+        selection (cond (or (:pan modifiers) grip subtracting? near-selection-start? (= :bridge (:tool state))) (:selection state)
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
                         (= :shape (:tool state)) #{}
                         ring-selected? (:selection state)
@@ -2367,6 +2378,8 @@
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   already-selected? (assoc :toggle-selection? true)
+                                  near-selection-start?
+                                  (assoc :click-selection (into (if (:shift modifiers) (:selection state) #{}) target-items))
                                   ring (assoc :ring-interior? (if ring-selected? :selection :molecule))
                                   (and ring-selected? (:shift modifiers) (not already-selected?))
                                   (assoc :click-selection (into selection target-items))
@@ -4131,7 +4144,7 @@
     (assoc state :view (-> view (update :x - dx) (update :y - dy)))))
 
 (defn pointer-move [state point modifiers & [samples]]
-  (if-let [{:keys [mode start last base view drag-pan edge-aim] :as gesture} (:gesture state)]
+  (if-let [{:keys [mode start last base view drag-pan edge-aim area-dragged?] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
           points (conj (or samples []) point)
           state (track-pointer state point modifiers)
@@ -4139,6 +4152,10 @@
           aim (if same-aim? (:point edge-aim) point)
           state (cond-> state
                   (not drag-pan) (assoc-in [:gesture :last] point)
+                  (and (#{:box :lasso} mode) (not drag-pan) (not area-dragged?)
+                       (let [zoom (get-in state [:view :zoom])]
+                         (some #(> (* zoom (v/distance start %)) 3) points)))
+                  (assoc-in [:gesture :area-dragged?] true)
                   (and edge-aim (not same-aim?)) (update :gesture dissoc :edge-aim))]
       (case (if drag-pan :drag-pan mode)
         :drag-pan (pan-during-drag state drag-pan)
@@ -4581,7 +4598,8 @@
       :template (if (get-in state [:gesture :error])
                   (repoint (cancel state))
                   (commit-template state (assoc (:gesture state) :document doc) modifiers))
-      (:box :lasso) (assoc (cancel state) :selection (get-in state [:gesture :selection-preview]))
+      (:box :lasso) (let [{:keys [area-dragged? click-selection selection-preview]} (:gesture state)]
+                       (assoc (cancel state) :selection (or (when-not area-dragged? click-selection) selection-preview)))
       (cancel state))))
 
 (defn transform-number [field input]

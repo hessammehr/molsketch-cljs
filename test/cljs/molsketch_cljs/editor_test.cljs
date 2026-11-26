@@ -56,6 +56,28 @@
     (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (:selection (finish fast)) (:selection (finish individual))))
     (is (identical? (:history initial) (:history (finish fast))))))
 
+(deftest a-click-can-reach-a-bond-from-a-clear-area-selection-start
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [0 20]} 2 {:pos [18 20]}
+                                4 {:elem :O :pos [65 -24]} 5 {:elem :Cl :pos [160 -24]}}
+                        :bonds {3 {:nodes #{1 2} :ends [1 2]}})
+        initial (assoc (e/create document) :view {:x 0 :y 0 :zoom 0.25} :selection #{[:nodes 5]})
+        start [18 0]
+        modifiers {:shift true}]
+    (doseq [tool [:select :lasso]]
+      (let [state (assoc initial :tool tool)
+            target (e/target state start)
+            pressed (e/pointer-down state start modifiers)
+            tap (e/pointer-up pressed start modifiers)
+            traced (if (= tool :lasso)
+                     (-> (e/pointer-move pressed start modifiers [[106 0] [106 -56] [18 -56]])
+                         (e/pointer-up start modifiers))
+                     (e/pointer-up pressed [106 -56] modifiers))]
+        (is (= [:bonds 3] target))
+        (is (= #{[:nodes 5] target} (:selection tap)))
+        (is (= #{[:nodes 4] [:nodes 5]} (:selection traced)))
+        (is (every? #(identical? (:history initial) (:history %)) [tap traced]))))))
+
 (deftest preview-element-replacement-retains-only-compatible-atom-maps
   (let [document (assoc m/blank
                         :nodes {1 {:pos [20 80] :elem :O :isotope 18}

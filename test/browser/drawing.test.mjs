@@ -13711,11 +13711,15 @@ test("move an exposed bond beside a selected frame's corner grip", async t => {
   assert.deepEqual(await lineGeometry(canvas), before);
 
   await click(350, 190);
+  await canvas.locator('[data-transform-handle="2"]').waitFor();
   await page.mouse.move(x, y - 6);
   await page.mouse.down();
   await page.mouse.move(x + 20, y - 6, { steps: 4 });
   await page.mouse.up();
-  assert.notEqual(await rectangle.getAttribute("d"), outline);
+  await page.waitForFunction(original => {
+    const current = document.querySelector("svg.canvas [data-shape]")?.getAttribute("d");
+    return current && current !== original;
+  }, outline);
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
@@ -20633,6 +20637,100 @@ test("lasso and box a two-step drawing near the edge without moving the canvas",
   await screenshot(page, "edge-selected-fused-route.png");
 });
 
+test("start a box or lasso in clear space close to a bond without moving it", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(400, 285);
+  await tool("5-ring");
+  await drag([391, 254], [391, 219]);
+  await tool("Ring");
+  await click(740, 285);
+  await tool("Arrow");
+  await drag([400, 285], [740, 285]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Bond");
+  await drag([260, 380], [315, 380]);
+  await countBonds(17);
+
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const document = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    await commands.waitFor({ state: "detached" });
+    return document;
+  };
+  await tool("Select");
+  await click(180, 510);
+  const base = await snapshot();
+  const artwork = await lineGeometry(canvas);
+  const [step] = base.schemes[0].steps;
+  const fused = new Set(step.reactants[0]);
+  const control = base.bonds.at(-1);
+  const controlStroke = canvas.locator(`[data-bond="${control.id}"] line`);
+  const controlY = await controlStroke.getAttribute("y1");
+  const [left, right] = await controlStroke.evaluate(line => {
+    const matrix = line.getScreenCTM();
+    return [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]]
+      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(matrix)).sort((a, b) => a.x - b.x)
+      .map(p => [p.x, p.y]);
+  });
+  const [cx, cy] = await point([0, 0]);
+  const corner = [right[0] - cx, right[1] - cy - 5];
+  const region = canvas.locator("[data-selection-region]");
+  const controlHighlight = canvas.locator([
+    `[data-bond-highlight="${control.id}"]`,
+    ...control.ends.map(id => `[data-atom-highlight="${id}"]`),
+  ].join(", "));
+  const selected = format => saveChainFixture(page, tools, "selection-from-clear-space", format, true);
+  const complete = format => saveChainFixture(page, tools, "clear-space-with-reaction", format);
+  for (const name of ["Select", "Lasso"]) {
+    await tool(name);
+    await click(...corner);
+    const [picked] = (await snapshot()).selection;
+    assert.ok(picked && ((picked[0] === "nodes" && control.ends.includes(picked[1])) ||
+      (picked[0] === "bonds" && picked[1] === control.id)), "A click still reaches the nearby bond or its endpoint");
+    await click(180, 510);
+
+    const trace = name === "Select" ? [[480, 180]] : [[480, corner[1]], [480, 180], [corner[0], 180], corner];
+    await page.mouse.move(...await point(corner));
+    await page.mouse.down();
+    for (const destination of trace) await page.mouse.move(...await point(destination), { steps: 5 });
+    await region.waitFor();
+    assert.deepEqual(await lineGeometry(canvas), artwork, "The trace leaves all artwork stationary");
+    assert.equal(await controlHighlight.count(), 0, "Only enclosed artwork should be highlighted during the trace");
+    await screenshot(page, `selection-from-clear-space-${name.toLowerCase()}.png`);
+    await page.mouse.up();
+    const result = await snapshot();
+    assert.deepEqual(result.nodes, base.nodes);
+    assert.deepEqual(result.schemes, base.schemes);
+    const atoms = result.selection.filter(([kind]) => kind === "nodes").map(([, id]) => id);
+    assert.deepEqual(new Set(atoms), fused);
+    const xml = new DOMParser().parseFromString((await selected("cdxml")).buffer.toString(), "application/xml");
+    assert.equal(xml.getElementsByTagName("b").length, 10);
+    await click(180, 510);
+  }
+
+  const x = (left[0] + right[0]) / 2 - cx, y = (left[1] + right[1]) / 2 - cy;
+  await drag([x, y], [x, y + 35]);
+  await page.waitForFunction(([id, originalY]) => {
+    const currentY = document.querySelector(`svg.canvas [data-bond="${id}"] line`)?.getAttribute("y1");
+    return currentY && currentY !== originalY;
+  }, [control.id, controlY]);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), artwork);
+  const identity = (await complete("smiles")).buffer.toString().trim();
+  const svg = await complete("svg"), cdx = await complete("cdx"), xml = await complete("cdxml");
+  for (const file of [svg, cdx, xml]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.equal((await complete("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("box and lasso a clipped bond without enclosing its atom centres", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;
@@ -21195,8 +21293,13 @@ test("lasso a mechanism arrow closely, add a molecule with Shift and move them t
     const p = path.getPointAtLength(path.getTotalLength() * 0.5).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   });
-  const { x: left, y: top } = await canvas.boundingBox();
-  await drag([x - left, y - top], [x - left + 55, y - top + 78]);
+  const translating = canvas.and(page.locator(".moving-arrow"));
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 55, y + 78, { steps: 4 });
+  await translating.waitFor();
+  await page.mouse.up();
+  await translating.waitFor({ state: "detached" });
   await page.waitForFunction(d => document.querySelector('[data-group-id] path[fill="none"]').getAttribute("d") !== d,
     originalPath);
   const movedPath = await shaft.getAttribute("d");
@@ -42225,6 +42328,11 @@ test("select and drag a thin arrow beside an isolated label at page fit", async 
     await page.mouse.down();
     await page.mouse.move(x + 18, y - 12, { steps: 5 });
     await page.mouse.up();
+    await page.waitForFunction(d => {
+      const canvas = document.querySelector("svg.canvas");
+      const current = canvas?.querySelector('path[fill="none"][stroke-width]')?.getAttribute("d");
+      return current && current !== d && !canvas.classList.contains("moving-arrow");
+    }, original);
     assert.equal(await shaft.count(), 1);
     assert.deepEqual(await label(), waterLabel);
     const [from, to] = await ends();
@@ -42322,6 +42430,7 @@ test("move a short selected arrow by the visible shaft beside its handle", async
     await page.mouse.move(x + 85, y - 55, { steps: 5 });
     await canvas.and(page.locator(".moving-arrow")).waitFor();
     await page.mouse.up();
+    await canvas.and(page.locator(".moving-arrow")).waitFor({ state: "detached" });
     const before = pathPoints(original);
     const moved = pathPoints(await shaft.getAttribute("d"));
     assert.equal(moved.length, before.length);
@@ -42346,6 +42455,7 @@ test("move a short selected arrow by the visible shaft beside its handle", async
   await page.mouse.move(x, y + 20, { steps: 5 });
   await canvas.and(page.locator(".reshaping-arrow")).waitFor();
   await page.mouse.up();
+  await canvas.and(page.locator(".reshaping-arrow")).waitFor({ state: "detached" });
   assert.notEqual(await shaft.getAttribute("d"), original);
   assert.deepEqual(await handlePoint("from"), tail);
   assert.deepEqual(await handlePoint("to"), head);

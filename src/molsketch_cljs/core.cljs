@@ -1541,7 +1541,7 @@
 
 (defn- selection-region [tag geometry colour]
   (let [attrs (assoc geometry :vector-effect "non-scaling-stroke" :stroke-linejoin "round")]
-    [:g {:pointer-events "none"}
+    [:g {:pointer-events "none" :data-selection-region (name tag)}
      [tag (assoc attrs :fill "none" :stroke "white" :stroke-width 3 :stroke-opacity 0.85)]
      [tag (assoc attrs :stroke colour :stroke-width 1 :stroke-dasharray "4 4"
                       :fill colour :fill-opacity 0.06)]]))
@@ -1644,7 +1644,7 @@
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
         bond-preview (:bond-hover-preview state)
-        hover (when-not (or matching-preview bridge? editing? editing-bonds editing-arrows formatting-captions
+        hover (when-not (or selecting-area? matching-preview bridge? editing? editing-bonds editing-arrows formatting-captions
                             painting-bond? curve-start menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
@@ -5046,25 +5046,18 @@
           (if (= :cancel phase)
             (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
             (when-let [position (canvas-point state canvas event)]
-              (let [{:keys [client] :as mods} (modifiers session event)
-                    dragged? (area-drag? gesture client)]
+              (let [{:keys [client] :as mods} (modifiers session event)]
                 (case phase
                   :move (let [samples (when (editor/traces-pointer-path? gesture)
                                         (mapv (partial editor/view-point (:view state))
-                                              (events/coalesced-svg-points canvas event)))
-                              dragged? (or dragged?
-                                           (and (= :lasso (:mode gesture))
-                                                (some #(> (* (get-in state [:view :zoom])
-                                                             (v/distance (:start gesture) %)) 3)
-                                                      samples)))]
-                          (swap! app-state #(cond-> (editor/pointer-move % position mods samples)
-                                             dragged? (assoc-in [:gesture :area-dragged?] true)))
+                                              (events/coalesced-svg-points canvas event)))]
+                          (swap! app-state editor/pointer-move position mods samples)
                           (when owner? (track-edge-pan! session canvas id)))
                   :up (when owner?
                         (swap! app-state #(cond-> (editor/pointer-up % position mods)
                                            (= 0 (.-button event))
                                            (update :recent-area-drags
-                                                   (fn [[_ previous]] [previous dragged?]))))))))))))))
+                                                   (fn [[_ previous]] [previous (area-drag? gesture client)]))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
@@ -5598,6 +5591,7 @@
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
+                                 (#{:box :lasso} (get-in state [:gesture :mode])) "lasso"
                                  (:caption-hover reaction) "reaction-condition-pick"
                                  (= :blocked (get-in reaction [:role-preview :action])) "reaction-blocked-pick"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
@@ -5611,7 +5605,8 @@
                                  (= :shape (:tool state)) "shape-placement"
                                  (and (#{:select :lasso} (:tool state))
                                       (m/alternative-definition document (:hover state))) "alternative-frame"
-                                 (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))) "arrow-shaft"
+                                 (and (#{:select :arrow} (:tool state)) (editor/arrow-item? document (:hover state))
+                                      (not (editor/selection-padding? state (editor/pointer-position state) (:hover state)))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
                     :style (when (or (:floating? structure-preview) floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
                                                             :text-edit :caption-format :math-edit :condense-edit :stereo-edit]))
