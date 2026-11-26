@@ -3681,9 +3681,14 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
     const neighbours = bonds.filter(ends => ends.includes(nId)).map(ends => ends.find(id => id !== nId));
     return { n, nodes, neighbours, fragments: xml.getElementsByTagName("fragment").length };
   };
-  const join = async (from, to) => {
+  const join = async (from, to, via) => {
     await page.mouse.move(...await screen(from));
     await page.mouse.down();
+    if (via) {
+      await page.mouse.move(...await screen(via), { steps: 8 });
+      await status.getByText(/Bond length locked/).waitFor();
+      assert.equal(await canvas.locator("[data-atom-join], [data-ring-join]").count(), 0);
+    }
     await page.mouse.move(...await screen(to), { steps: 8 });
     await canvas.locator('[data-atom-join="ready"]').waitFor();
     await status.getByText(/Release to join at N/).waitFor();
@@ -3697,7 +3702,7 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   await tool("Select");
   await countBonds(4);
   const original = await lineGeometry(canvas);
-  await join([85, 138], [241, 238]);
+  await join([85, 138], [241, 238], [256.5, 229]);
   let merged = await inspect();
   assert.equal(merged.fragments, 1);
   assert.equal(merged.nodes.length, 5);
@@ -3712,8 +3717,8 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
 
   await open(source);
   await countBonds(4);
-  await page.mouse.move(...await screen([241, 238]));
-  await canvas.press("0");
+  await tool("Bond");
+  await page.mouse.click(...await screen([241, 238]));
   await countBonds(5);
   await tool("Select");
   const branch = await inspect();
