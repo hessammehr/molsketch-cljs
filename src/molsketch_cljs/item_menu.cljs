@@ -122,6 +122,17 @@
         :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
         nil))))
 
+(defn- stereo-shortcut-button [root ^js event]
+  (when-not (or (.-metaKey event) (.-ctrlKey event) (some-> event .-nativeEvent .-isComposing))
+    (let [key (str/lower-case (.-key event))
+          shift? (.-shiftKey event)
+          alt? (.-altKey event)
+          shortcut (cond
+                     (and alt? (not shift?) (or (= key "s") (= "KeyS" (.-code event)))) "Alt+S"
+                     (and shift? (not alt?) (= key "i")) "Shift+I")]
+      (when shortcut
+        (.querySelector root (str "button[aria-keyshortcuts='" shortcut "']"))))))
+
 (defn- key-down! [session event]
   (.stopPropagation event)
   (allow-overlap! (:app-state session) event)
@@ -129,9 +140,12 @@
         root (.-currentTarget event)
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
         app-state (:app-state session)
+        stereo-button (stereo-shortcut-button root event)
         action (chemistry-shortcut @app-state event)]
     (cond
       (= "Escape" key) (do (.preventDefault event) (close! session))
+      stereo-button (do (.preventDefault event)
+                        (when-not (.-repeat event) (.click stereo-button)))
       action (do (.preventDefault event)
                  (when-not (.-repeat event)
                    (choose! session #{(get-in @app-state [:item-menu :target])}
@@ -350,14 +364,14 @@
        [branch-sprout-action app-state (second target) choose])
      (when center
        [:<>
-        [:button {:type "button" :role "menuitem" :title "Shift+I"
+        [:button {:type "button" :role "menuitem" :title "Invert stereocentre · Shift+I" :aria-keyshortcuts "Shift+I"
                   :on-click #(choose (fn [] (stereo! center :invert)) false)}
          "Invert stereocentre"]
         [:button {:type "button" :role "menuitem"
                   :on-click #(choose (fn [] (stereo! center :unknown)) false)}
          "Mark stereochemistry unknown"]])
      (when (seq (m/stereo-targets document stereo-items))
-       [:button {:type "button" :role "menuitem" :title "Alt+S" :aria-keyshortcuts "Alt+S"
+       [:button {:type "button" :role "menuitem" :title "Stereo groups · Alt+S" :aria-keyshortcuts "Alt+S"
                  :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
         "Stereo groups…"])
      (let [cip-target (or (when center [:nodes center])

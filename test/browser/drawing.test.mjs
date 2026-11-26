@@ -3811,6 +3811,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
     await page.mouse.click(...await point(coordinate), { button: "right" });
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
+  const save = async format => (await saveChainFixture(page, tools, "authored-stereo-groups", format)).buffer;
   await tool("Bond");
   await drag([260, 245], [296, 245]);
   await drag([296, 245], [314, 214]);
@@ -3874,9 +3875,31 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await page.mouse.click(...await point([700, 320]));
   await dialog.waitFor({ state: "detached" });
   await named(/^or11$/).first().waitFor({ state: "detached" });
-  await chooseAt([314, 214], "Stereo groups…");
+  await page.mouse.click(...await point([314, 214]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Stereo groups…", exact: true }).waitFor();
+  await page.mouse.move(...await point([575, 267]));
+  await page.keyboard.press("Alt+s");
   await chooseGroup("or", "7", "2 centres", 2, true);
   await click(700, 320);
+  await page.mouse.click(...await point([575, 267]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Stereo groups…", exact: true }).waitFor();
+  await page.mouse.move(...await point([305, 261]));
+  await page.locator(":focus").dispatchEvent("keydown", { key: "ß", code: "KeyS", altKey: true });
+  await dialog.waitFor();
+  assert.equal(await toolbar.getAttribute("aria-description"), "1 centre");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  const absolute = (await save("smiles")).toString().trim();
+  assert.equal(absolute, "CC[C@@H](Cl)[C@H](C)Br.C[C@@H](O)Cl |o1:2,4|");
+  await page.mouse.click(...await point([575, 267]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).waitFor();
+  await page.mouse.move(...await point([305, 261]));
+  await page.keyboard.press("Shift+i");
+  await page.getByRole("status").getByText("Stereocentre inverted", { exact: true }).waitFor();
+  assert.equal((await save("smiles")).toString().trim(),
+               "CC[C@@H](Cl)[C@H](C)Br.C[C@H](O)Cl |o1:2,4|");
+  await canvas.press("ControlOrMeta+z");
+  assert.equal((await save("smiles")).toString().trim(), absolute);
   await chooseAt([575, 267], "Stereo groups…");
   await chooseGroup("and", "4", "1 centre", 1);
   const relative = markers.filter({ hasText: /^or7$/ });
@@ -3905,23 +3928,12 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await relative.nth(1).waitFor();
   await click(700, 320);
   await screenshot(page, "authored-stereo-groups.png");
-  const save = async (format, name) => {
-    await tools.getByLabel("File", { exact: true }).click();
-    await openFileSubmenu(tools, "Save");
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      tools.getByRole("button", { name: `Save ${format.toUpperCase()}`, exact: true }).click(),
-    ]);
-    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-    if (folder && name) await download.saveAs(resolve(folder, name));
-    return readFile(await download.path());
-  };
   const identity = (await save("smiles")).toString().trim();
   assert.equal(identity, "CC[C@@H](Cl)[C@H](C)Br.C[C@H](O)Cl |o1:2,4,&1:8|");
   const files = [];
   for (const format of ["cdx", "cdxml", "svg", "mol", "sdf"]) {
     const name = `authored-stereo-groups.${format}`;
-    files.push({ name, mimeType: "application/octet-stream", buffer: await save(format, name) });
+    files.push({ name, mimeType: "application/octet-stream", buffer: await save(format) });
   }
   for (const file of files) {
     await tools.getByLabel("File", { exact: true }).click();
