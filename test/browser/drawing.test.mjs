@@ -47824,6 +47824,114 @@ test("keep atom-only shortcuts off bonds and captions in a drawn reaction", asyn
   }
 });
 
+test("show when a free reaction arrow would cross a figure before placing it", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "free-arrow-clearance", format);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tools.getByRole("button", { name: "Rectangle", exact: true }).click();
+  await drag([610, 450], [740, 535]);
+  const frame = canvas.locator("[data-shape]");
+  await frame.waitFor();
+  const before = (await save("cdx")).buffer;
+  const shafts = '[data-canvas-layer] path[fill="none"][stroke-width]:not([data-shape], [data-shape-highlight], [data-bond] *)';
+  const arrows = canvas.locator(shafts);
+  const guide = page.locator("svg.arrow-placement-preview");
+  const blocked = guide.locator("[data-arrow-placement-blocked]");
+  const obstruction = canvas.locator("[data-arrow-artwork]");
+  const guideShaft = guide.locator('path[fill="none"][stroke-width]');
+  const waitForArrows = count => page.waitForFunction(({ shafts, count }) =>
+    document.querySelectorAll("svg.canvas " + shafts).length === count, { shafts, count });
+  const start = await point([677, 480]);
+  const end = await point([775, 480]);
+
+  await tool("Arrow");
+  await page.mouse.move(...await point([134, 300]));
+  await blocked.waitFor();
+  await canvas.locator("[data-curve-bond]").first().waitFor();
+  await click(134, 300);
+  await waitForArrows(2);
+  const atFrame = await point([738, 480]);
+  await page.mouse.move(...atFrame);
+  await blocked.waitFor();
+  await obstruction.waitFor();
+  await page.mouse.click(...atFrame);
+  await waitForArrows(2);
+  await page.mouse.move(...start);
+  await blocked.waitFor({ timeout: 1000 });
+  await obstruction.waitFor();
+  await status.getByText(/arrow would cross foreground artwork/i).waitFor();
+  const blockedPath = await guideShaft.getAttribute("d");
+  await page.mouse.click(...start);
+  await blocked.waitFor();
+  await waitForArrows(2);
+  assert.ok(before.equals((await save("cdx")).buffer), "Blocked click should preserve the drawing");
+
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  await blocked.waitFor();
+  await waitForArrows(2);
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await waitForArrows(3);
+  await page.keyboard.up("Alt");
+  await blocked.waitFor();
+  await waitForArrows(2);
+  await page.mouse.up();
+  await waitForArrows(2);
+  await status.getByText(/arrow would cross foreground artwork/i).waitFor();
+  assert.ok(before.equals((await save("cdx")).buffer), "Blocked drag should preserve the drawing");
+
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end);
+  await blocked.waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  assert.ok(before.equals((await save("cdx")).buffer), "Cancelling the drag should preserve the drawing");
+
+  await page.mouse.move(...start);
+  await page.keyboard.down("Alt");
+  await guideShaft.waitFor({ state: "attached" });
+  await blocked.waitFor({ state: "detached" });
+  assert.equal(await guideShaft.getAttribute("d"), blockedPath);
+  await page.mouse.click(...start);
+  await page.keyboard.up("Alt");
+  await waitForArrows(3);
+  await canvas.press("ControlOrMeta+z");
+  await waitForArrows(2);
+  assert.ok(before.equals((await save("cdx")).buffer));
+
+  const clear = await point([632, 490]);
+  await page.mouse.move(...clear);
+  await guideShaft.waitFor({ state: "attached" });
+  await blocked.waitFor({ state: "detached" });
+  const expected = await guideShaft.getAttribute("d");
+  await click(632, 490);
+  await waitForArrows(3);
+  assert.equal(await arrows.last().getAttribute("d"), expected);
+  await canvas.press("ControlOrMeta+z");
+  await waitForArrows(2);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForArrows(3);
+  await screenshot(page, "arrow-in-clear-frame.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await waitForArrows(3);
+    await frame.waitFor();
+    for (const label of ["Pd/C", "Heat"]) await caption(label).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+});
+
 test("edit an offset double beside a hidden ChemDraw bond without changing its native cap", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, point, countBonds } = session;

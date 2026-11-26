@@ -1796,6 +1796,7 @@
    (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
      (participant-outlines highlights error zoom))
    (arrow-obstruction-overlay document (or (get-in state [:gesture :curve-obstacles])
+                                           (get-in state [:arrow-placement :obstacles])
                                            (get-in state [:arrow-edit :obstacles])
                                            (get-in state [:nudge :obstacles])
                                            (when-not (get-in state [:transform-edit :allow-overlap?])
@@ -5779,10 +5780,10 @@
                    ^{:key id} [:g {bond id} (bond-highlight document id "#A86B00" true)])])))
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]
-      (when arrow-placement
+      (when-let [{:keys [arrow error]} arrow-placement]
         [:svg.arrow-placement-preview {:aria-hidden true}
-         [:g {:transform canvas-transform}
-          (arrows/render arrow-placement (drawing/style document arrow-placement))]])
+         [:g {:transform canvas-transform :data-arrow-placement-blocked (when error true)}
+          (arrows/render arrow (cond-> (drawing/style document arrow) error (assoc :color "#A86B00")))]])
       (when atom-input [atom-editor session atom-input])
       (when condensation [condensation-editor session condensation (condensation-input-layout state condensation)])
       (when stereo [stereo-editor session stereo])
@@ -5928,6 +5929,7 @@
              (when (and exact-transform? (get-in state [:transform-edit :blocked?]))
                "Adjust the transform or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
+             (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)
