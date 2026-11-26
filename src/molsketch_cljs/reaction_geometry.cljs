@@ -278,10 +278,30 @@
 (defn- shaft-edge [{[low high] :extent} side]
   (if (neg? side) (- low) high))
 
+(defn- shaft-slices [arrow {:keys [origin axis normal]}]
+  (when (curved-path? arrow)
+    (->> (curves/samples (arrows/path arrow))
+         (map (fn [point]
+                (let [delta (v/displacement origin point)]
+                  [(v/inner-product axis delta) (v/inner-product normal delta)])))
+         (partition 2 1)
+         vec)))
+
+(defn- shaft-offset [slices along height]
+  (if (seq slices)
+    (let [offsets (for [[[a h] [b k]] slices
+                        :when (and (not= a b) (<= (min a b) along (max a b)))]
+                    (- height (+ h (* (- k h) (/ (- along a) (- b a))))))]
+      (when (seq offsets) (apply min-key abs offsets)))
+    height))
+
 (defn- overlap-along? [{[a b] :along} {[c d] :along}]
   (< (max a c) (min b d)))
 
 (defn- condition-gap [style] (* 0.3 (:bond-length style)))
+
+(defn- tight-condition-gap [style]
+  (min (condition-gap style) (max (:line-width style) (:margin style))))
 
 (defn- condition-obstacles [document excluded & [moving-atoms]]
   (let [molecules (for [[atoms box] (participant-boxes document)
@@ -345,12 +365,16 @@
 (defn- condition-artwork [document objects atoms]
   (into (m/molecular-items document (set atoms)) (map #(vector :objects %)) objects))
 
-(defn- local-condition-centre [document arrow-id {:keys [frame side obstacles]} box style contact]
+(defn- row-at-shaft [document arrow {:keys [frame] :as row} contact]
+  (-> row
+      (assoc :frame (assoc frame :origin contact :extent [0 0]))
+      (update :obstacles #(concat (drawing/arrow-paint-regions document arrow) %))))
+
+(defn- local-condition-centre [document arrow-id row box style contact]
   (let [arrow (get-in document [:objects arrow-id])]
     (when (and contact (curved-path? arrow))
-      (let [local-frame (assoc frame :origin contact :extent [0 0])
-            ink (drawing/arrow-paint-regions document arrow)
-            outward (condition-offset local-frame side (concat ink obstacles) box contact (condition-gap style))]
+      (let [{:keys [frame side obstacles]} (row-at-shaft document arrow row contact)
+            outward (condition-offset frame side obstacles box contact (condition-gap style))]
         ;; Switch to the standard row if an obstacle would send a local drop far from the shaft.
         (when (<= (v/len outward) (+ (box-radius box (:normal frame)) (:bond-length style)))
           (v/translate contact outward))))))
@@ -400,8 +424,7 @@
         gap (condition-gap style)
         nearby (nearby-condition-offset before after gap unit outward)]
     (if (>= (caption-shaft-gap after nearby) unit)
-      (let [tight-gap (min gap (max (:line-width style) (:margin style)))
-            compact (nearby-condition-offset before after tight-gap unit nearby)]
+      (let [compact (nearby-condition-offset before after (tight-condition-gap style) unit nearby)]
         (if (< (caption-shaft-gap after compact) unit) compact nearby))
       nearby)))
 
@@ -508,7 +531,34 @@
                       (close-condition detailed style caption position offset)))))
             (assoc caption :pos (v/displacement (v/box-center box) (v/translate centre outward))))))))
 
-(defn refit-caption [document id caption {:keys [arrow frame]}]
+(defn- local-caption-row [document arrow-id role {:keys [frame box] :as row} unit]
+  (let [arrow (get-in document [:objects arrow-id])
+        {:keys [side inside]} (projected-box frame box)]
+    ;; Captions inside the curve's full extent already belong to a local row.
+    (when (and role (curved-path? arrow) (< inside (shaft-edge frame side)))
+      (let [{:keys [origin axis normal above-side]} frame
+            center (v/box-center box)
+            delta (v/displacement origin center)
+            side (if (= role :above) above-side (- above-side))
+            radius (box-radius box normal)
+            outward (shaft-offset (shaft-slices arrow frame) (v/inner-product axis delta) (v/inner-product normal delta))]
+        (when (and outward (< radius (* side outward) (+ radius unit)))
+          (let [contact (v/translate center (v/scale normal (- outward)))]
+            (row-at-shaft document arrow (assoc row :side side) contact)))))))
+
+(defn- local-caption-offset [original-row {:keys [frame side obstacles box] :as row} style outward]
+  (let [chord (:frame original-row)
+        fits? (fn [offset]
+                (let [{chord-side :side :keys [inside outside]} (projected-box chord (v/offset-box box offset))]
+                  ;; The inside of a deep curve can fit a caption farther from its centreline.
+                  (or (< (caption-shaft-gap row offset) (:bond-length style))
+                      (and (= chord-side (:side original-row)) (<= 0 inside outside (shaft-edge chord chord-side))))))]
+    (if (fits? outward)
+      outward
+      (let [tight (condition-offset frame side obstacles box (v/box-center box) (tight-condition-gap style))]
+        (when (fits? tight) tight)))))
+
+(defn refit-caption [document id caption {:keys [arrow frame side]}]
   (let [original (get-in document [:objects id])
         text-changed? (not= (:text caption) (:text original))
         reflow? (and (:auto-wrap? caption)
@@ -521,8 +571,10 @@
         unit (:bond-length style)
         gap (condition-gap style)
         old (drawing/bounds document [] [id])
-        before {:frame frame :side (:side (projected-box frame old))
-                :obstacles (condition-obstacles document #{arrow id}) :box old}
+        row {:frame frame :side (:side (projected-box frame old))
+             :obstacles (condition-obstacles document #{arrow id}) :box old}
+        local (local-caption-row document arrow side row unit)
+        before (or local row)
         box (caption-box style caption (:pos caption))
         after (assoc before :box box)
         ;; Above an arrow, removing a second line can leave a whole line of
@@ -535,12 +587,16 @@
         caption (update caption :pos v/translate inward)
         after (assoc after :box (v/offset-box box inward))]
     (if-let [outward (avoid-added-overlap before after gap)]
-      (let [offset (if (>= (v/len outward) unit)
-                     (compact-caption-offset before after style outward)
-                     outward)]
-        (or (when (and (> (caption-shaft-gap after offset) (* 2 unit)) (or text-changed? reflow?))
-              (wrapped-condition before after style caption identity (if reflow? (* 2 unit) unit)))
-            (update caption :pos v/translate offset)))
+      (if local
+        (if-let [offset (local-caption-offset row after style outward)]
+          (update caption :pos v/translate offset)
+          (place-condition document arrow side caption id))
+        (let [offset (if (>= (v/len outward) unit)
+                       (compact-caption-offset before after style outward)
+                       outward)]
+          (or (when (and (> (caption-shaft-gap after offset) (* 2 unit)) (or text-changed? reflow?))
+                (wrapped-condition before after style caption identity (if reflow? (* 2 unit) unit)))
+              (update caption :pos v/translate offset))))
       caption)))
 
 (defn- condition-steps [document]
@@ -721,23 +777,6 @@
   (cond object (condition-source document steps object)
         (seq objects) (condition-selection-source document steps entry)
         :else (reagent-source document steps atoms)))
-
-(defn- shaft-slices [arrow {:keys [origin axis normal]}]
-  (when (some arrow [:arc :control :control2 :beziers])
-    (->> (curves/samples (arrows/path arrow))
-         (map (fn [point]
-                (let [delta (v/displacement origin point)]
-                  [(v/inner-product axis delta) (v/inner-product normal delta)])))
-         (partition 2 1)
-         vec)))
-
-(defn- shaft-offset [slices along height]
-  (if (seq slices)
-    (let [offsets (for [[[a h] [b k]] slices
-                        :when (and (not= a b) (<= (min a b) along (max a b)))]
-                    (- height (+ h (* (- k h) (/ (- along a) (- b a))))))]
-      (when (seq offsets) (apply min-key abs offsets)))
-    height))
 
 (defonce ^:private condition-target-cache (js/WeakMap.))
 
@@ -981,10 +1020,12 @@
 (defn imported-reagent-target [document point]
   (condition-destination-at document (condition-destinations document) point nil {}))
 
-(defn nearby-caption-target [document point radius]
-  (when-let [{:keys [path role arrow contact]}
-             (condition-destination-at document (condition-destinations document) point nil {:pointer-radius radius})]
-    {:step path :side role :arrow arrow :contact contact}))
+(defn nearby-caption-target [document point radius & [arrow-id]]
+  (let [destinations (cond->> (condition-destinations document (some? arrow-id))
+                       arrow-id (filter #(= arrow-id (:arrow %))))]
+    (when-let [{:keys [path role arrow contact]}
+               (condition-destination-at document destinations point nil {:pointer-radius radius})]
+      {:step path :side role :arrow arrow :contact contact})))
 
 (defn place-imported-reagent [document {:keys [role] :as target} atoms]
   (if-let [source (reagent-source document [] atoms)]

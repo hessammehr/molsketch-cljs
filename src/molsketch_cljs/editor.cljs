@@ -4823,12 +4823,12 @@
   (when (= kind :objects) (reaction-geometry/condition-target document id)))
 
 (defn- caption-condition-at [state point item]
-  (let [doc (document state)]
-    (if item
-      (condition-target doc item)
-      (when point
-        (reaction-geometry/nearby-caption-target
-         doc point (min (get-in doc [:style :bond-length]) (/ 26 (get-in state [:view :zoom]))))))))
+  (let [doc (document state)
+        direct (condition-target doc item)]
+    (or (when (and point (or direct (nil? item)))
+          (reaction-geometry/nearby-caption-target
+           doc point (min (get-in doc [:style :bond-length]) (/ 26 (get-in state [:view :zoom]))) (:arrow direct)))
+        direct)))
 
 (defn caption-condition-hover [state]
   (when (and (= :text (:tool state)) (not (editing? state)) (not (get-in state [:pointer-modifiers :alt])))
@@ -4855,11 +4855,11 @@
     (assoc (commit state updated) :message "Reaction step unlinked")
     state))
 
-(defn- position-caption [base id caption {:keys [arrow side original-side] :as condition}]
+(defn- position-caption [base id caption {:keys [arrow side original-side contact] :as condition}]
   (cond
     (nil? condition) caption
     (= side original-side) (reaction-geometry/refit-caption base id caption condition)
-    :else (reaction-geometry/place-condition base arrow side caption id)))
+    :else (reaction-geometry/place-condition base arrow side caption id contact)))
 
 (defn- open-caption [state base position id condition]
   (let [condition-caption? (or (some? condition) (some? (:reaction-edit state))

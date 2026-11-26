@@ -1760,6 +1760,26 @@
     (is (> (second fallback-box) 72))
     (is (= barrier (get-in around [:document :objects 6])))))
 
+(deftest a-revised-condition-clears-the-local-shaft-or-uses-the-standard-row
+  (let [arrow (arrows/set-handle {:kind :arrow :from [24 65] :to [136 65]} :bend [80 27])
+        base (assoc m/blank :style m/reference-style :objects {1 arrow})
+        short (geometry/place-condition base 1 :below {:kind :text :text "Heat" :text-anchor "middle"} nil [80 27])
+        document (assoc-in base [:objects 2] short)
+        [document] (reactions/save-scheme document nil [{:arrows [1] :below [{:object 2}]}])
+        target (geometry/editable-condition document 2)
+        refit #(geometry/refit-caption document 2 (assoc short :text %) target)
+        wide (refit "Warm in EtOH")
+        spanning (refit "Warm in EtOH and add H2O before workup")
+        bounds #(drawing/bounds (assoc-in document [:objects 2] %) [] [2])
+        [_ top _ bottom :as box] (bounds wide)
+        intersects? (fn [box] (some #(drawing/ink-contact? % {:box box}) (drawing/arrow-paint-regions document arrow)))]
+    (is (= short (refit "Heat")))
+    (is (< (second (bounds short)) top bottom 65))
+    (is (= (first (:pos short)) (first (:pos wide))))
+    (is (not (intersects? box)))
+    (is (> (second (bounds spanning)) 65))
+    (is (not (intersects? (bounds spanning))))))
+
 (deftest completing-an-open-arrow-excludes-only-its-own-shaft-from-condition-competition
   (let [document (assoc m/blank
                         :nodes {1 {:pos [8 55]} 2 {:pos [150 55]}}

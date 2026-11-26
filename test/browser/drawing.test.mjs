@@ -52966,8 +52966,8 @@ test("place a reaction condition on the side pointed to with Text", async t => {
   await free.getByRole("textbox", { name: "Caption" }).fill("Note");
   await free.getByRole("button", { name: "Place", exact: true }).click();
   await free.waitFor({ state: "detached" });
-  const water = canvas.getByText("H2O", { exact: true });
-  await water.click();
+  const water = await svgScreenBox(canvas.getByText("H2O", { exact: true }));
+  await page.mouse.click(water.x + water.width / 2, water.y + water.height / 2);
   const edit = page.getByRole("dialog", { name: "Edit caption" });
   await edit.getByRole("textbox", { name: "Caption" }).press("Escape");
   await edit.waitFor({ state: "detached" });
@@ -52991,6 +52991,114 @@ test("place a reaction condition on the side pointed to with Text", async t => {
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(22);
     const reopened = await saveChainFixture(page, tools, `condition-at-pointer-reopened-${format}`, "cdxml");
+    checkRoles(reopened.buffer);
+  }
+});
+
+test("type and revise a condition beside the part of a curved shaft you point to", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const shaftPoint = fraction => shafts.first().evaluate((path, t) => {
+    const p = path.getPointAtLength(path.getTotalLength() * t).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const caption = text => canvas.getByText(text, { exact: true });
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition" });
+  const marker = canvas.locator("[data-condition-placement]");
+  for (const [name, x] of [["Benzene", 125], ["Ring", 535], ["5-ring", 945]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [125, 535]) await drag([x, 350], [x + 410, 350]);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const bonds = await lineGeometry(canvas);
+  const [, chordY] = await shaftPoint(0);
+  await tool("Select");
+  await page.mouse.click(...await shaftPoint(0.5));
+  const grip = canvas.locator('[data-arrow-handle=":bend"]');
+  await grip.waitFor();
+  const gripBox = await svgScreenBox(grip);
+  const x = gripBox.x + gripBox.width / 2, y = gripBox.y + gripBox.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 108, { steps: 6 });
+  await page.mouse.up();
+  const [laneX, laneY] = await shaftPoint(0.4);
+  assert.ok(chordY - laneY > 85);
+  const paths = await shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  await tool("Text");
+  await page.mouse.move(laneX, laneY + 19);
+  await marker.and(canvas.locator('[data-condition-placement="below"]')).waitFor();
+  const aim = await svgScreenBox(marker);
+  await page.mouse.click(laneX, laneY + 19);
+  await entry.fill("Heat");
+  const preview = await conditionPreviewBounds(canvas);
+  assert.ok(preview.y > laneY && preview.bottom < chordY - 15);
+  near(preview.x + preview.width / 2, aim.x + aim.width / 2, 2);
+  await screenshot(page, "type-condition-inside-bow.png");
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const original = await svgScreenBox(caption("Heat"));
+  near(original.x + original.width / 2, preview.x + preview.width / 2, 2);
+  assert.ok(original.y + original.height < chordY - 15);
+
+  const edit = page.getByRole("dialog", { name: "Edit caption" });
+  const editor = edit.getByRole("textbox", { name: "Caption", exact: true });
+  const revised = "Heat in EtOH";
+  const editAt = async box => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await editAt(original);
+  await editor.fill(revised);
+  await editor.press("Escape");
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await svgScreenBox(caption("Heat")), original);
+  await editAt(original);
+  await editor.fill(revised);
+  await editor.press("Enter");
+  await edit.waitFor({ state: "detached" });
+  const widened = await svgScreenBox(caption(revised));
+  assert.ok(widened.y > original.y + 2 && widened.y + widened.height <= chordY + 1,
+    JSON.stringify({ original, widened, chordY, laneY }));
+  near(widened.x + widened.width / 2, original.x + original.width / 2, 2);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await svgScreenBox(caption("Heat")), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual(await svgScreenBox(caption(revised)), widened);
+
+  const shoulder = await shaftPoint(0.76);
+  await page.mouse.move(...shoulder);
+  await marker.and(canvas.locator('[data-condition-placement="above"]')).waitFor();
+  await canvas.press("t");
+  await entry.fill("12 h");
+  const outside = await conditionPreviewBounds(canvas);
+  near(outside.x + outside.width / 2, shoulder[0], 5);
+  assert.ok(outside.bottom < shoulder[1]);
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await shafts.evaluateAll(items => items.map(path => path.getAttribute("d"))), paths);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "typed-conditions-on-a-curve.png");
+
+  const save = (format, name = "point-curved-condition") => saveChainFixture(page, tools, name, format);
+  const checkRoles = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    const names = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    const roles = Array.from(xml.getElementsByTagName("step"), step =>
+      ["Above", "Below"].map(side => names.get(step.getAttribute(`ReactionStepObjects${side}Arrow`))));
+    assert.deepEqual(roles, [["12 h", revised], [undefined, undefined]]);
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(17);
+    const reopened = await save("cdxml", `point-curved-condition-reopened-${format}`);
     checkRoles(reopened.buffer);
   }
 });
