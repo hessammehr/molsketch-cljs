@@ -541,13 +541,38 @@
                 (assoc :document updated :partial? (not (mappable? (merge step (:roles link)))))
                 (update :highlights into carried))))))))
 
+(defn- bridge-schemes [document step previous-scheme original-steps]
+  (when (mappable? step)
+    (let [schemes (cond-> (:schemes document)
+                    (and previous-scheme (not (next original-steps))) (dissoc previous-scheme))
+          matches (fn [role]
+                    (let [molecules (reactions/molecule-sets step role)]
+                      (keep (fn [[id entries]]
+                              (when (some molecules (route-molecules entries)) id))
+                            schemes)))
+          [[source other-source] [target other-target]] (map matches m/reaction-molecule-roles)]
+      (when (and source target (not= source target) (not (or other-source other-target))
+                 (or (not (next original-steps)) (#{source target} previous-scheme))
+                 (not-any? (set (mapcat :arrows (schemes source))) (mapcat :arrows (schemes target))))
+        [source target]))))
+
+(defn- merge-bridged-schemes [document id step [source target]]
+  (let [existing (fn [scheme]
+                   (remove #(some #{id} (:arrows %)) (get-in document [:schemes scheme])))]
+    (reactions/apply-draft document source (concat (existing source) [step] (existing target)))))
+
 (defn apply-direct-link [document id {:keys [arrow roles] positioned :document} & [destination]]
   (let [{previous-scheme :scheme previous :step original-steps :steps active :active} (open-arrow-step document id)
         document (or positioned (assoc-in document [:objects id] arrow))
         step (-> previous (reactions/assign-step-roles roles) (assoc :arrows [id]) reactions/normalize-step)
         step (cond-> step (reactions/participant-arrow document step) (assoc :follow-participants? true))
+        bridge (when (or (nil? destination) (= :merge destination))
+                 (bridge-schemes document step previous-scheme original-steps))
         {:keys [scheme steps attachment-warning candidate-schemes error] :as draft}
         (cond
+          (= :merge destination)
+          (when-not bridge {:error "Each end of the step must identify a different reaction scheme"})
+
           (and destination (not= destination previous-scheme))
           (let [existing (get-in document [:schemes destination])]
             (cond
@@ -561,10 +586,13 @@
 
           :else (attach-inferred {:base (update document :schemes dissoc previous-scheme) :steps [step] :active 0}
                                  {:join-open? true}))]
-    (if error draft
-      {:document (reactions/apply-draft document (or scheme previous-scheme) steps)
-       :joined? (and scheme (not= scheme previous-scheme))
-       :attachment-warning attachment-warning :candidate-schemes candidate-schemes})))
+    (cond
+      error draft
+      (= :merge destination) {:document (merge-bridged-schemes document id step bridge)}
+      :else {:document (reactions/apply-draft document (or scheme previous-scheme) steps)
+             :joined? (and scheme (not= scheme previous-scheme))
+             :attachment-warning attachment-warning :candidate-schemes candidate-schemes
+             :merge-schemes bridge})))
 
 (defn map-steps [{:keys [base steps] :as draft} eligible?]
   (assoc draft :steps

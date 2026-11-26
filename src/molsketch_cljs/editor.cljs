@@ -773,7 +773,7 @@
 
 (defn finish-reaction-destination [state destination]
   (let [{:keys [base return-tool destination-choice]} (:reaction-edit state)
-        {:keys [arrow proposal link separate before-selection]} destination-choice
+        {:keys [arrow proposal link separate before-selection keep-existing?]} destination-choice
         finished (-> state (dissoc :reaction-edit) (assoc :tool return-tool :hover nil))]
     (cond
       (not= base (get-in state [:history :present]))
@@ -786,13 +786,17 @@
         (if error (assoc-in state [:reaction-edit :error] error)
           (-> finished (commit document)
               (assoc :selection #{[:objects arrow]}
-                     :message (if (= destination :separate) "Reaction step linked in a separate scheme"
+                     :message (case destination
+                                :merge "Reaction schemes joined"
+                                :separate (if keep-existing? "Reaction step linked · Schemes kept separate"
+                                            "Reaction step linked in a separate scheme")
                                 "Reaction step added to scheme"))))))))
 
 (defn cycle-reaction-destination [state direction]
-  (let [{:keys [choices] :as choice} (get-in state [:reaction-edit :destination-choice])
+  (let [{:keys [choices merge-schemes keep-existing?] :as choice} (get-in state [:reaction-edit :destination-choice])
         candidate (reaction-edit/destination-candidate choice)
-        schemes (mapv first choices)
+        schemes (cond-> (if keep-existing? [] (mapv first choices))
+                  (seq merge-schemes) (conj :merge))
         index (first (keep-indexed #(when (= %2 candidate) %1) schemes))
         next (mod (+ (or index (if (pos? direction) -1 0)) direction) (count schemes))]
     (-> state
@@ -2866,9 +2870,12 @@
 
 (defn- reaction-destinations-at [state point]
   (let [[kind arrow] (target state point true)
-        choices (get-in state [:reaction-edit :destination-choice :choices])]
+        {:keys [choices keep-existing?]} (get-in state [:reaction-edit :destination-choice])]
     (when (= kind :objects)
-      (keep (fn [[id arrows]] (when (some #{arrow} arrows) id)) choices))))
+      (let [matches (keep (fn [[id arrows]] (when (some #{arrow} arrows) id)) choices)]
+        (if keep-existing?
+          (when (seq matches) [:merge])
+          matches)))))
 
 (defn- pick-reaction [state point modifiers]
   (let [{:keys [reaction-edit view]} state]
@@ -4432,14 +4439,17 @@
       :else (assoc (cancel state) :message "Start on an atom"))))
 
 (defn- commit-reaction-arrow [state proposal id link]
-  (let [{:keys [document candidate-schemes joined?]} (reaction-edit/apply-direct-link proposal id link)]
-    (if (seq candidate-schemes)
+  (let [{:keys [document candidate-schemes merge-schemes joined?]} (reaction-edit/apply-direct-link proposal id link)]
+    (if (or (seq candidate-schemes) (seq merge-schemes))
       (let [base (get-in state [:history :present])
             choices (mapv (fn [scheme] [scheme (into [] (distinct) (mapcat :arrows (get-in base [:schemes scheme])))])
-                          candidate-schemes)]
+                          (distinct (concat candidate-schemes merge-schemes)))]
         (assoc (cancel state) :tool :select :hover nil :message nil
                :reaction-edit {:base base :return-tool (:tool state) :direction-preview proposal
                                :destination-choice {:arrow id :proposal proposal :link link :choices choices
+                                                    :merge-schemes merge-schemes
+                                                    :keep-existing? (and (seq merge-schemes) (empty? candidate-schemes))
+                                                    :candidate (when (seq merge-schemes) :merge)
                                                     :separate document :before-selection (get-in state [:gesture :before-selection] (:selection state))}}))
       (assoc (commit state document)
              :message (if (:partial? link)

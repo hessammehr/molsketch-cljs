@@ -410,7 +410,7 @@
    "set-arrow" [:id :properties :allow-overlap]
    "set-arrow-handle" [:id :handle :at :follow-conditions :allow-overlap]
    "attach-arrow" [:id :end :atom :bond :pair :electron :fraction :allow-overlap]
-   "link-arrow" [:arrow :reactant :product :scheme]
+   "link-arrow" [:arrow :reactant :product :scheme :join-schemes]
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :participant :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "copy-reaction-conditions" [:captions :atoms :arrow :side]
@@ -902,18 +902,25 @@
                                 (assoc context :document (assoc-in document [:objects id] attached))))))
       "link-arrow" (let [id (reference context :objects (:arrow command))
                          arrow (get-in document [:objects id])
-                         destination (when (contains? command :scheme) (reference context :schemes (:scheme command)))
+                         scheme (when (contains? command :scheme) (reference context :schemes (:scheme command)))
+                         join-schemes? (:join-schemes command false)
+                         _ (require! (boolean? join-schemes?) "join-schemes must be true or false")
+                         _ (require! (not (and scheme join-schemes?)) "Choose scheme or join-schemes")
+                         destination (if join-schemes? :merge scheme)
                          reactant (when-let [atom (:reactant command)] (m/component document (reference context :nodes atom)))
                          product (when-let [atom (:product command)] (m/component document (reference context :nodes atom)))
                          [tail head] (if (reactions/retrosynthetic? arrow) [product reactant] [reactant product])
                          proposal (reaction-edit/preview-existing-link document (reaction-edit/direct-link-context document)
-                                                                      id tail head destination)]
+                                                                      id tail head scheme)]
                      (require! (nil? (:error proposal)) (:error proposal))
-                     (let [{:keys [document attachment-warning error]} (reaction-edit/apply-direct-link document id proposal destination)]
+                     (let [{:keys [document attachment-warning merge-schemes error]} (reaction-edit/apply-direct-link document id proposal destination)]
                        (require! (nil? error) error)
                        (cond-> (assoc context :document document)
-                         attachment-warning (update :notices (fnil conj [])
-                                                    "The step shares molecules with multiple schemes and was saved separately. Use scheme to choose a route."))))
+                         (or attachment-warning merge-schemes)
+                         (update :notices (fnil conj [])
+                                 (if merge-schemes
+                                   "The schemes were kept separate. Use join-schemes to join both."
+                                   "The step shares molecules with multiple schemes and was saved separately. Use scheme to choose a route.")))))
       "unlink-reaction-step" (let [arrow (reference context :objects (:arrow command))
                                    updated (reactions/unlink-step document arrow)]
                                (require! updated "Choose an arrow linked to exactly one reaction step")

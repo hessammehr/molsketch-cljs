@@ -5814,7 +5814,10 @@
       (when branch [branch-controls session branch])
       (when placement [extension-controls session placement])
       (when destination-choice
-        (let [style (artwork-formatting-style state document [[:objects (:arrow destination-choice)]] 166 38 38)]
+        (let [width (cond (:keep-existing? destination-choice) 102
+                          (:merge-schemes destination-choice) 198
+                          :else 166)
+              style (artwork-formatting-style state document [[:objects (:arrow destination-choice)]] width 38 38)]
           [reaction-panel/destination-controls destination-choice style
            {:browse! (fn [direction]
                        (swap! app-state editor/cycle-reaction-destination direction)

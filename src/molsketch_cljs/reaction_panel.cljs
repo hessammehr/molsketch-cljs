@@ -30,26 +30,37 @@
   (let [candidate (edit/destination-candidate choice)
         index (first (keep-indexed #(when (= candidate (first %2)) %1) choices))]
     (or error
-        (if index
-          (str "Scheme " (inc index) " of " (count choices) " · Enter joins")
-          "Click a highlighted arrow or browse with ← / →"))))
+        (cond
+          (= candidate :merge) "Both schemes highlighted · Enter joins"
+          index (str "Scheme " (inc index) " of " (count choices) " · Enter joins")
+          :else "Click a highlighted arrow or browse with ← / →"))))
 
-(defn destination-controls [choice style {:keys [browse! choose! focus-pressed!]}]
+(defn destination-controls [{:keys [merge-schemes keep-existing?] :as choice} style {:keys [browse! choose! focus-pressed!]}]
   (let [candidate (edit/destination-candidate choice)]
     [:section.inline-text-tools.reaction-placement-tools {:aria-label "Choose reaction scheme" :style style
                                                           :on-mouse-down focus-pressed!}
      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label "Reaction scheme choices"}
-      [tool-button :previous "Previous scheme" "Previous scheme · ←" #(browse! -1) {:aria-keyshortcuts "ArrowLeft"}]
-      [tool-button :next "Next scheme" "Next scheme · →" #(browse! 1) {:aria-keyshortcuts "ArrowRight"}]
-      [tool-button :reaction-arrow "Keep separate" "Keep this step in a separate scheme" #(choose! :separate) {}]
+      (when-not keep-existing?
+        [:<>
+         [tool-button :previous "Previous scheme" "Previous scheme · ←" #(browse! -1) {:aria-keyshortcuts "ArrowLeft"}]
+         [tool-button :next "Next scheme" "Next scheme · →" #(browse! 1) {:aria-keyshortcuts "ArrowRight"}]])
+      [tool-button :reaction-arrow "Keep separate" (if keep-existing? "Keep the schemes separate"
+                                                    "Keep this step in a separate scheme") #(choose! :separate) {}]
       [tool-button :cancel "Cancel" "Cancel · Esc" #(choose! nil) {:aria-keyshortcuts "Escape"}]
-      [tool-button :apply "Join selected scheme" "Join selected scheme · Enter" #(choose! candidate)
-       {:aria-keyshortcuts "Enter" :disabled (nil? candidate)}]]]))
+      (when-not keep-existing?
+        [tool-button :apply "Join selected scheme" "Join selected scheme · Enter" #(choose! candidate)
+         {:aria-keyshortcuts (when (and candidate (not= candidate :merge)) "Enter")
+          :disabled (or (nil? candidate) (= :merge candidate))}])
+      (when (seq merge-schemes)
+        [tool-button :apply-all "Join both schemes" (if (= candidate :merge) "Join both schemes · Enter" "Join both schemes") #(choose! :merge)
+         (cond-> (pressed (= candidate :merge))
+           (= candidate :merge) (assoc :aria-keyshortcuts "Enter"))])]]))
 
-(defn destination-overlay [document {:keys [choices] :as choice} zoom]
+(defn destination-overlay [document {:keys [choices merge-schemes] :as choice} zoom]
   [:g {:pointer-events "none" :aria-hidden true}
    (for [[scheme ids] choices
-         :let [active? (= (edit/destination-candidate choice) scheme)]]
+         :let [candidate (edit/destination-candidate choice)
+               active? (if (= candidate :merge) (some #{scheme} merge-schemes) (= candidate scheme))]]
      ^{:key scheme}
      [:g {:data-reaction-scheme-candidate scheme :data-reaction-scheme-active (when active? true)}
       (for [id ids

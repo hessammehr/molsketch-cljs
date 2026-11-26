@@ -2302,6 +2302,42 @@
       (is (nil? (:candidate-schemes result)))
       (is (= [branch] (:steps result))))))
 
+(deftest a-connecting-step-can-join-two-distinct-schemes
+  (let [shaft (fn [x] {:kind :arrow :from [x 0] :to [(+ x 24) 0]})
+        document (assoc m/blank :nodes (into {} (map (fn [id] [id {:pos [(* 35 id) 0]}])) (range 1 7))
+                        :objects {11 (shaft 40) 12 (shaft 75) 13 (shaft 110) 14 (shaft 145)
+                                  15 {:kind :text :pos [48 -12] :text "Heat"}})
+        [document source] (reactions/save-scheme document nil
+                            [{:arrows [11] :reactants [[1]] :products [[2]]
+                              :above [{:object 15}] :atom-map [[1 2]] :manual-map [[1 2]]}])
+        [document target] (reactions/save-scheme document nil [{:arrows [13] :reactants [[3]] :products [[4]]}])
+        left (get-in document [:schemes source 0])
+        right (get-in document [:schemes target 0])
+        link {:arrow (get-in document [:objects 12]) :roles {:reactants [[2]] :products [[3]]}}
+        offered (edit/apply-direct-link document 12 link)
+        joined (:document (edit/apply-direct-link document 12 link :merge))
+        [a connector c] (get-in joined [:schemes source])
+        partial (:document (edit/apply-direct-link document 12 (assoc-in link [:roles :products] [])))
+        pending (get-in partial [:schemes source 1])
+        completed (edit/apply-direct-link partial 12 link)
+        all (:document (edit/apply-direct-link partial 12 link :merge))]
+    (is (= [source target] (:merge-schemes offered) (:merge-schemes completed)))
+    (is (= [source target] (:candidate-schemes offered)))
+    (is (nil? (:candidate-schemes completed)))
+    (is (= [source] (keys (:schemes joined))))
+    (is (= left a))
+    (is (= right c))
+    (is (= [[2]] (:reactants connector)))
+    (is (= [[3]] (:products connector)))
+    (is (= (:id pending) (get-in all [:schemes source 1 :id])))
+    (is (= [11 12 13] (mapv (comp first :arrows) (get-in all [:schemes source]))))
+    (is (= (select-keys document [:nodes :objects]) (select-keys all [:nodes :objects])))
+    (let [[ambiguous third] (reactions/save-scheme document nil [{:arrows [14] :reactants [[2]] :products [[5]]}])
+          result (edit/apply-direct-link ambiguous 12 link)]
+      (is (= [source target third] (:candidate-schemes result)))
+      (is (nil? (:merge-schemes result)))
+      (is (string? (:error (edit/apply-direct-link ambiguous 12 link :merge)))))))
+
 (deftest requires-review-before-attaching-ambiguous-or-disconnected-steps
   (let [document (assoc-in suggestion-document [:objects 14] {:kind :arrow :from [300 160] :to [370 180]})
         [base a] (reactions/save-scheme document nil [{:arrows [8] :reactants [[2]] :products [[3]]}])
