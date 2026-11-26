@@ -3790,6 +3790,82 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   }
 });
 
+test("fit a manually joined branch clear of artwork at its atom label", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = (format, name = "branch-label-clearance") => saveChainFixture(page, tools, name, format);
+  const identity = "ClCNC1CCCCC1";
+  const chlorine = canvas.locator("text").filter({ hasText: /^Cl$/ });
+  await tool("Bond");
+  await drag([230, 290], [266, 290]);
+  await drag([266, 290], [284, 259]);
+  await countBonds(2);
+  await tool("Select");
+  for (const [xy, key] of [[[230, 290], "n"], [[284, 259], "Shift+c"]]) {
+    await page.mouse.move(...await point(xy));
+    await canvas.press(key);
+  }
+  await chlorine.waitFor();
+  await tool("Ring");
+  await click(590, 280);
+  await countBonds(8);
+  await tool("Bond");
+  await click(626, 280);
+  await countBonds(9);
+  await tool("Select");
+  const source = await point([230, 290]);
+  const destination = await point([662, 280]);
+  const aim = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 8 });
+    await canvas.locator('[data-atom-join="ready"]').waitFor();
+  };
+  await aim();
+  const natural = await svgScreenBox(chlorine);
+  await canvas.press("Escape");
+  await page.mouse.up();
+
+  const [left, top] = await point([0, 0]);
+  const [x, y] = [natural.x + 0.88 * natural.width - left, natural.y + 0.30 * natural.height - top];
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([x, y], [x + 5, y + 4]);
+  const frame = canvas.locator("[data-shape]");
+  const stationary = await frame.getAttribute("d");
+  const obstacle = await svgScreenBox(frame);
+  const intersects = a => a.x < obstacle.x + obstacle.width && a.x + a.width > obstacle.x &&
+    a.y < obstacle.y + obstacle.height && a.y + a.height > obstacle.y;
+  assert.ok(intersects(natural), "the frame clips the undisturbed pose's chlorine label");
+  await tool("Select");
+  const original = await save("cdx", "branch-label-clearance-start");
+  await aim();
+  const clear = await svgScreenBox(chlorine);
+  await screenshot(page, "branch-label-clearance-preview.png");
+  assert.ok(!intersects(clear), "the printed terminal label steers the fitted join away from the frame");
+  const preview = await lineGeometry(canvas);
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(await svgScreenBox(chlorine), clear);
+  assert.equal(await frame.getAttribute("d"), stationary);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const joined = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, joined.buffer);
+  for (const copy of [await save("svg"), joined, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(9);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("fit a wedged substituent onto a manually drawn branch", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -17841,6 +17917,9 @@ test("read and use shortcuts in a 280 by 184 editor pane", async t => {
   assert.ok(row.y >= clip.y && row.y + row.height <= clip.y + clip.height, "a complete shortcut must be visible");
   assert.deepEqual(await lineGeometry(canvas), starting);
   await screenshot(page, "short-pane-shortcut-search.png");
+  await search.fill("join branch");
+  await guide.getByText("Join a fragment at a branch tip", { exact: true }).waitFor();
+  await guide.getByText("Bond click · Select (V) · Drag atom onto tip", { exact: true }).waitFor();
 
   await close.click();
   await guide.waitFor({ state: "hidden" });

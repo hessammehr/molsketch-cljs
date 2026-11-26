@@ -347,6 +347,11 @@
 (defn- transform-strokes [transform strokes]
   (mapv (fn [[axis radius]] [(mapv transform axis) radius]) strokes))
 
+(defn- atom-ink [document ids]
+  (into [] (keep (fn [id]
+                   (let [{:keys [runs box]} (drawing/label-layout document id)]
+                     (when (seq runs) {:box (apply into box)})))) ids))
+
 (defn- stroke-obstruction [document strokes attached]
   (let [objects (drawing/foreground-artwork-across document strokes)
         labels (drawing/atom-labels-across document strokes attached)
@@ -355,9 +360,20 @@
       {:overlapping-artwork objects :colliding-atoms labels :mechanism-arrows arrows
        :template-edges (mapv first strokes)})))
 
+(defn- label-obstruction [document ink attached strokes]
+  (when (seq ink)
+    (let [labels (drawing/atom-label-contact document ink attached)
+          bonds (drawing/bond-ink-contact document ink #{})
+          objects (drawing/foreground-artwork-contact document ink)
+          arrows (drawing/mechanism-arrow-contact document ink attached)]
+      (when (or (seq labels) (seq bonds) (seq objects) (seq arrows))
+        {:colliding-atoms labels :crossing-bonds bonds :overlapping-artwork objects
+         :mechanism-arrows arrows :template-edges (mapv first strokes)}))))
+
 (defn- stroke-obstruction-message [subject obstruction fallback]
   (cond
     (seq (:colliding-atoms obstruction)) (str subject " would touch an existing atom label")
+    (seq (:crossing-bonds obstruction)) (str subject " would touch an existing bond")
     (seq (:mechanism-arrows obstruction)) (str subject " would cross a mechanism arrow")
     (seq (:overlapping-artwork obstruction)) (str subject " would overlap foreground artwork")
     :else fallback))
@@ -367,11 +383,7 @@
   [document fragment position angle]
   (let [posed (positioned fragment position angle)
         strokes (into [] (mapcat drawing/bond-shape-regions) (vals (drawing/bond-artwork posed)))
-        labels (for [id (keys (:nodes posed))
-                     :let [{:keys [runs box]} (drawing/label-layout posed id)]
-                     :when (seq runs)]
-                 {:box (apply into box)})
-        ink (into strokes labels)
+        ink (into strokes (atom-ink posed (keys (:nodes posed))))
         bonds (drawing/bond-ink-contact document ink #{})
         atoms (drawing/atom-label-contact document ink #{})
         artwork (drawing/foreground-artwork-contact document ink)
@@ -408,7 +420,10 @@
         gap (* (if axis 0.35 0.23) (get-in document [:style :bond-length]))
         style (drawing/style document new-bond)
         radius (/ (or (drawing/bond-clearance-width new-bond style) (:line-width style)) 2)
-        fragment-points (mapv :pos (vals (cond-> (:nodes fragment) share? (dissoc anchor))))
+        free-atoms (cond-> (:nodes fragment) share? (dissoc anchor))
+        fragment-points (mapv :pos (vals free-atoms))
+        labelled (when (and clear? share?)
+                   (filterv #(seq (drawing/atom-runs fragment %)) (keys free-atoms)))
         reach (+ length gap (reduce max 0 (map #(v/distance origin %) fragment-points)))
         occupied (filterv #(< (v/distance start %) reach) (map :pos (vals (cond-> (:nodes document) share? (dissoc target)))))
         old-bonds (when clear?
@@ -443,7 +458,12 @@
                        (for [offset [15 30 45 60 75 90]]
                          (for [direction host-directions sign [-1 1]] (+ direction (* sign offset)))))]
     (reduce (fn [blocked {:keys [transform strokes]}]
-              (if-let [obstruction (when clear? (stroke-obstruction document strokes #{target}))]
+              (if-let [obstruction (when clear?
+                                     (or (stroke-obstruction document strokes #{target})
+                                         (when (seq labelled)
+                                           ;; Render at the proposed pose so the ink can take its new side of the atom.
+                                           (let [posed (m/transform-selection fragment #{} transform false)]
+                                             (label-obstruction document (atom-ink posed labelled) #{target} strokes)))))]
                 (or blocked {:ring-collision obstruction})
                 (reduced {:transform transform})))
             nil

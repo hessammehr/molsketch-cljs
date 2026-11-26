@@ -77,6 +77,7 @@
     [["Select / lasso" "V / U"]
      ["Add or remove items with rectangle or lasso" "Shift / Option/Alt + drag from blank space"]
      ["Select molecule" "Double-click / Space"]
+     ["Join a fragment at a branch tip" "Bond click · Select (V) · Drag atom onto tip"]
      ["Invert selection" "⌘/Ctrl + Shift + I"]
      ["Preview inversion of selected stereocentres" "Shift + I"]
      ["Edit stereo groups" "Option/Alt + S"]
