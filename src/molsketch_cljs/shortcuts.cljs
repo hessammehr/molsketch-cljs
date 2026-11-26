@@ -1,6 +1,33 @@
 (ns molsketch-cljs.shortcuts
   (:require [clojure.string :as str]))
 
+(def ^:private primary-atom-keys
+  {"b" :Br "B" :B "c" :C "C" :Cl "d" :D "f" :F "h" :H "i" :I "k" :K
+   "n" :N "N" :Na "o" :O "p" :P "s" :S "S" :Si})
+
+(def ^:private atom-keys (merge primary-atom-keys {"l" :Cl "w" :N "q" :O}))
+
+(def atom-key-labels
+  (into {} (map (fn [[key element]]
+                  [element (if (= key (str/upper-case key)) (str "Shift+" key) (str/upper-case key))]))
+        primary-atom-keys))
+
+(defn atom-element [key shift?]
+  (atom-keys (if shift? (str/upper-case key) (str/lower-case key))))
+
+(defn bond-properties [key shift?]
+  (case (str/lower-case key)
+    ("1" "2" "3") {:order (js/parseInt key) :display :solid}
+    "w" {:order 1 :display (if shift? :wedge-end :wedge)}
+    "h" {:order 1 :display (if shift? :hash-end :hash)}
+    nil))
+
+(defn double-side [key]
+  ({"l" -1 "r" 1 "c" 0} (str/lower-case key)))
+
+(defn charge-delta [key]
+  (case key ("+" "=") 1 ("-" "−") -1 nil))
+
 (def ^:private groups
   [["Draw"
     [["Bond, double, triple" "B / 2 / 3"]

@@ -15846,6 +15846,73 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
   }
 });
 
+test("use atom and bond shortcuts on the item chosen in a context menu", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, drag, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  await tool("Bond");
+  await drag([164, 300], [128, 300]);
+  await countBonds(18);
+  await tool("Select");
+  const atom = page.getByRole("menu", { name: "Atom options", exact: true });
+  const bond = page.getByRole("menu", { name: "Bond options", exact: true });
+  const status = page.getByRole("status");
+  const atomCentre = await point([128, 300]);
+  const middleBond = canvas.locator("[data-bond]").nth(6).locator("line");
+  const middleCentre = await middleBond.first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const useAtom = async key => {
+    await page.mouse.click(...atomCentre, { button: "right" });
+    await atom.waitFor();
+    await page.mouse.move(...middleCentre);
+    await page.keyboard.press(key);
+    await atom.waitFor({ state: "detached" });
+  };
+  await useAtom("o");
+  const charge = canvas.locator('[data-chemical-symbol="circle-plus"]');
+  await useAtom("Equal");
+  await charge.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await charge.waitFor({ state: "detached" });
+  for (const [key, label] of [["f", "F"], ["i", "I"], ["Shift+c", "Cl"]]) {
+    await useAtom(key);
+    await canvas.getByText(label, { exact: true }).waitFor();
+    await countBonds(18);
+  }
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("I", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("Cl", { exact: true }).waitFor();
+
+  await page.mouse.click(...middleCentre, { button: "right" });
+  await bond.waitFor();
+  await page.mouse.move(...atomCentre);
+  await page.keyboard.press("2");
+  await bond.waitFor({ state: "detached" });
+  await middleBond.nth(1).waitFor();
+  await caption("Pd/C").waitFor();
+  await caption("Heat").waitFor();
+  await canvas.getByText("Cl", { exact: true }).waitFor();
+  await page.keyboard.press("ControlOrMeta+z");
+  await middleBond.nth(1).waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await middleBond.nth(1).waitFor();
+
+  const save = format => saveChainFixture(page, tools, "context-chemistry-shortcuts", format);
+  const expected = "Clc1ccccc1>>C1=CCCCC1\nC1=CCCCC1>>C1CCCC1";
+  const file = tools.getByLabel("File", { exact: true });
+  await screenshot(page, "context-chemistry-shortcuts.png");
+  for (const saved of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    assert.equal((await save("smiles")).buffer.toString().trim(), expected);
+  }
+});
+
 test("reach reaction drawing tools and selection exports inside a short embedded pane", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const editor = page.locator(".molsketch-editor");
@@ -29011,7 +29078,7 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
     button.getBoundingClientRect().bottom <= button.closest("[role=menu]").getBoundingClientRect().bottom);
   assert.ok(inspectorVisible);
   await screenshot(page, "crossing-bond-menu.png");
-  await bondOptions.getByRole("menuitem", { name: "Double", exact: true }).click();
+  await page.keyboard.press("2");
   await popup.waitFor({ state: "detached" });
   await click(840, 520);
   await copySmiles("C=C.CO");

@@ -11,6 +11,7 @@
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.util :as v]))
@@ -98,17 +99,43 @@
   (when (= "Alt" (.-key event))
     (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :allow-overlap?] (.-altKey event)) %))))
 
+(defn- chemistry-shortcut [state event]
+  (when-not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event) (.-isComposing event))
+    (let [[kind id :as target] (get-in state [:item-menu :target])
+          key (.-key event)
+          shift? (.-shiftKey event)
+          element (when (= :nodes kind) (shortcuts/atom-element key shift?))
+          properties (shortcuts/bond-properties key shift?)
+          side (when-not shift? (shortcuts/double-side key))
+          charge (shortcuts/charge-delta key)
+          item (get-in (editor/document state) target)]
+      (case kind
+        :nodes (cond element [editor/set-atom-key-element target element]
+                     properties [editor/sprout-bond id properties]
+                     (= "0" key) [editor/sprout-bond id]
+                     (= "9" key) [editor/add-branches id]
+                     charge [editor/adjust-charge charge true]
+                     (= "." key) [editor/cycle-radical])
+        :bonds (cond properties [editor/set-bond properties [id]]
+                     (and (some? side) (m/positionable-double? item)) [editor/set-bond {:double-side side} [id]]
+                     (= "9" key) [editor/graft-ring 6 false false target])
+        :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
+        nil))))
+
 (defn- key-down! [session event]
   (.stopPropagation event)
   (allow-overlap! (:app-state session) event)
   (let [key (.-key event)
         root (.-currentTarget event)
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
-        stroke-choice (when (and (#{"l" "r" "c"} key) (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event))))
-                        (.querySelector root (str "[aria-keyshortcuts=" (str/upper-case key) "]")))]
+        app-state (:app-state session)
+        action (chemistry-shortcut @app-state event)]
     (cond
       (= "Escape" key) (do (.preventDefault event) (close! session))
-      stroke-choice (do (.preventDefault event) (when-not (.-repeat event) (.click stroke-choice)))
+      action (do (.preventDefault event)
+                 (when-not (.-repeat event)
+                   (choose! session #{(get-in @app-state [:item-menu :target])}
+                            #(apply swap! app-state action) false)))
       (or delta (#{"Home" "End"} key))
       (let [buttons (vec (array-seq (.querySelectorAll root "button")))
             index (or (first (keep-indexed #(when (identical? %2 (.-target event)) %1) buttons)) 0)
@@ -177,7 +204,7 @@
    (for [[label properties shortcut] options]
      ^{:key label}
      [:button {:type "button" :role "menuitem"
-               :aria-label label :title (cond-> label shortcut (str " · " shortcut))
+               :aria-label label :aria-keyshortcuts shortcut :title (cond-> label shortcut (str " · " shortcut))
                :aria-current (when (= properties {:order (:order bond 1) :display (:display bond :solid)}) true)
                :on-click #(choose (fn [state] (editor/set-bond state properties)))}
       (previews label)])])
@@ -296,9 +323,11 @@
        (:ports abbreviation) nil
        atom?
        [:div.item-elements {:role "none"}
-        (for [[element label] elements]
+        (for [[element label] elements
+              :let [shortcut (shortcuts/atom-key-labels element)]]
           ^{:key element}
-          [:button {:type "button" :role "menuitem" :aria-label label :title label
+          [:button {:type "button" :role "menuitem" :aria-label label :aria-keyshortcuts shortcut
+                    :title (cond-> label shortcut (str " · " shortcut))
                     :aria-current (when (= element (:elem entity :C)) true)
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]

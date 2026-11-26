@@ -740,10 +740,6 @@
 
 (def nudge-directions {"ArrowLeft" [-1 0] "ArrowRight" [1 0] "ArrowUp" [0 -1] "ArrowDown" [0 1]})
 
-(def atom-keys
-  {"b" :Br "B" :B "c" :C "C" :Cl "d" :D "f" :F "h" :H "i" :I "k" :K "l" :Cl
-   "n" :N "w" :N "N" :Na "o" :O "q" :O "p" :P "s" :S "S" :Si})
-
 (def bridge-element-keys
   (into {} (map (juxt (comp str/lower-case name) identity)) bridges/brush-elements))
 
@@ -915,12 +911,6 @@
       (do (swap! app-state update :reaction-edit reaction-edit/choose-role role) true)
       :else false)))
 
-(defn bond-shortcut-properties [key lower shift?]
-  (cond
-    (#{"1" "2" "3"} key) {:order (js/parseInt key) :display :solid}
-    (= "w" lower) {:order 1 :display (if shift? :wedge-end :wedge)}
-    (= "h" lower) {:order 1 :display (if shift? :hash-end :hash)}))
-
 (defn- resize-ring-gesture [state size modifiers]
   (let [drawer-ring? (and (nil? (:ring-picker-template state))
                           (= (:ring-size state 6) (:ring-picker-size state 6))
@@ -1006,7 +996,8 @@
           ring-key (or (when (#{"4" "5" "6" "7" "8"} key) key)
                        (when (or (.-altKey event) (.-shiftKey event))
                          (second (re-matches #"(?:Digit|Numpad)([4-8])" (or (.-code event) "")))))
-          bond-properties (bond-shortcut-properties key lower (.-shiftKey event))
+          bond-properties (shortcuts/bond-properties key (.-shiftKey event))
+          charge (shortcuts/charge-delta key)
           direction (nudge-directions key)
           nudge? (and direction (not command) (not (.-altKey event)) (canvas-key? session event)
                       (editor/nudge-ready? @app-state))
@@ -1014,12 +1005,12 @@
               (swap! app-state editor/finish-nudge))
           state @app-state selection (editor/active-selection state)
           atom-element (when-not (or command (.-altKey event) (:gesture state))
-                         (get atom-keys (if (.-shiftKey event) (str/upper-case lower) lower)))
+                         (shortcuts/atom-element key (.-shiftKey event)))
           pointed (when atom-element (some->> (editor/pointer-position state) (editor/target state)))
           atom-item (if pointed (when (= :nodes (first pointed)) pointed)
                       (when (and (= 1 (count selection)) (= :nodes (ffirst selection))) (first selection)))
           double-side (when-not (or command (.-altKey event) (.-shiftKey event) (:gesture state))
-                        ({"l" -1 "r" 1 "c" 0} lower))
+                        (shortcuts/double-side key))
           double-bonds (when (some? double-side) (seq (editor/double-bonds-for-shortcut state)))
           handled?
           (cond
@@ -1132,8 +1123,8 @@
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
             (and (= lower "d") (.-shiftKey event)) (do (swap! app-state editor/begin-transform-edit) true)
             (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
-            (#{"+" "=" "-" "−"} key)
-            (do (swap! app-state editor/adjust-charge (if (#{"+" "="} key) 1 -1) true
+            charge
+            (do (swap! app-state editor/adjust-charge charge true
                        (editor/bracket-shortcut-item state)) true)
             (or (= key "‡") (and (= lower "g") (.-shiftKey event) (not (.-altKey event))))
             (do (when-not (.-repeat event)
