@@ -47481,6 +47481,147 @@ test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing
   }
 });
 
+test("choose a destination for an already drawn reaction at a shared intermediate", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const review = page.getByRole("region", { name: "Reaction scheme editor" });
+  const chooser = page.getByRole("region", { name: "Choose reaction scheme" });
+  const choose = review.getByRole("button", { name: "Choose scheme…", exact: true });
+  const save = (format, prefix = "chosen-authored-scheme") => saveChainFixture(page, tools, prefix, format);
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    return JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  };
+  const closeCommands = () => commands.getByRole("button", { name: "Close drawing commands" }).click();
+  const atShaft = index => canvas.locator('g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]').nth(index)
+    .evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+
+  const stations = [[170, 244], [445, 244], [445, 474], [820, 244]];
+  for (const [i, name] of ["Benzene", "5-ring", "Ring", "Benzene"].entries()) {
+    await tool(name);
+    await click(...stations[i]);
+  }
+  await countBonds(23);
+  await arrowStyle(tools, "Straight arrow");
+  await page.keyboard.down("Alt");
+  await drag([234, 244], [387, 244]);
+  await drag([445, 410], [445, 307]);
+  await drag([511, 244], [755, 244]);
+  await page.keyboard.up("Alt");
+  const drawn = await snapshot();
+  const [incoming, lower, outgoing] = drawn.objects.filter(object => object.kind === "arrow");
+  const transform = await canvasMatrix(canvas);
+  const centres = await Promise.all(stations.map(point));
+  const seeds = centres.map(([x, y]) => {
+    const [a, b, c, d, e, f] = transform;
+    const distance = ({ pos: [px, py] }) => Math.hypot(a * px + c * py + e - x, b * px + d * py + f - y);
+    return drawn.nodes.reduce((nearest, node) => distance(node) < distance(nearest) ? node : nearest).id;
+  });
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({ version: 1, base: drawn.revision,
+    commands: [incoming, lower].map((arrow, i) => ({ op: "reaction", steps: [{
+      arrows: [arrow.id], reactants: [seeds[i === 0 ? 0 : 2]], products: [seeds[1]],
+    }] })),
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await status.getByText("Applied 2 commands · one undo step", { exact: true }).waitFor();
+  await closeCommands();
+
+  await tool("Text");
+  await click(621, 222);
+  const input = page.getByRole("textbox", { name: "Caption", exact: true });
+  await input.fill("Wash");
+  await input.press("ControlOrMeta+Enter");
+  const caption = canvas.getByText("Wash", { exact: true });
+  await caption.waitFor();
+  await tool("Select");
+  const before = await snapshot();
+  await closeCommands();
+  const beforeCDX = (await save("cdx", "before-choosing-authored-scheme")).buffer;
+  const [first, second] = before.schemes;
+  assert.deepEqual(first.steps[0].products, second.steps[0].products);
+  const active = id => canvas.locator(`[data-reaction-scheme-candidate="${id}"][data-reaction-scheme-active]`);
+  const selectStep = async () => {
+    await click(...stations[1]);
+    await page.keyboard.down("Shift");
+    await click(...stations[3]);
+    await page.mouse.click(...await atShaft(2));
+    await caption.click();
+    await page.keyboard.up("Shift");
+    await canvas.press("Shift+r");
+    await choose.waitFor();
+  };
+  await selectStep();
+  await choose.click();
+  await chooser.waitFor();
+  assert.equal(await canvas.locator("[data-reaction-scheme-candidate]").count(), 2);
+  assert.equal(await chooser.getByRole("button", { name: "Join selected scheme" }).isDisabled(), true);
+  await canvas.press("Enter");
+  await chooser.waitFor();
+  await canvas.press("ArrowRight");
+  await active(first.id).waitFor();
+  await canvas.press("ArrowRight");
+  await active(second.id).waitFor();
+  await canvas.press("Escape");
+  await choose.waitFor();
+  await canvas.locator('[data-reaction-role="above"]').waitFor();
+  await canvas.press("Enter");
+  await chooser.getByRole("button", { name: "Keep separate", exact: true }).click();
+  const separate = await snapshot();
+  assert.equal(separate.schemes.length, 3);
+  assert.deepEqual(separate.schemes.slice(0, 2), before.schemes);
+  await closeCommands();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, beforeCDX);
+
+  await selectStep();
+  await canvas.press("Enter");
+  await chooser.waitFor();
+  await page.setViewportSize({ width: 320, height: 550 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 320);
+  await canvas.press("f");
+  const controls = await chooser.boundingBox();
+  assert.ok(controls.x >= 0 && controls.x + controls.width <= 320);
+  assert.ok(controls.height < 45);
+  await page.mouse.move(...await atShaft(1));
+  await active(second.id).waitFor();
+  await screenshot(page, "choose-authored-scheme.png");
+  await page.mouse.click(...await atShaft(1));
+  await status.getByText("Reaction step added to scheme", { exact: true }).waitFor();
+  const after = await snapshot();
+  assert.deepEqual(after.nodes, before.nodes);
+  assert.deepEqual(after.bonds, before.bonds);
+  const ink = ({ objects }) => objects.map(({ id, from, to, pos, text }) => ({ id, from, to, pos, text }));
+  assert.deepEqual(ink(after), ink(before));
+  assert.deepEqual(after.schemes[0], first);
+  assert.deepEqual(after.schemes[1].steps[0], second.steps[0]);
+  const step = after.schemes[1].steps[1];
+  assert.deepEqual(step.arrows, [outgoing.id]);
+  assert.deepEqual(step.reactants, second.steps[0].products);
+  assert.equal(step.above.length, 1);
+  assert.equal(after.objects.find(object => object.id === step.above[0].object).text, "Wash");
+  await closeCommands();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, beforeCDX);
+  await canvas.press("ControlOrMeta+Shift+z");
+  const identity = (await save("smiles")).buffer.toString();
+  const files = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const file of files) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+    assert.deepEqual((await snapshot()).schemes, after.schemes);
+    await closeCommands();
+  }
+});
+
 test("link an already drawn curved arrow between two reaction schemes", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

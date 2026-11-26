@@ -46,7 +46,8 @@
          [tool-button :next "Next scheme" "Next scheme · →" #(browse! 1) {:aria-keyshortcuts "ArrowRight"}]])
       [tool-button :reaction-arrow "Keep separate" (if keep-existing? "Keep the schemes separate"
                                                     "Keep this step in a separate scheme") #(choose! :separate) {}]
-      [tool-button :cancel "Cancel" "Cancel · Esc" #(choose! nil) {:aria-keyshortcuts "Escape"}]
+      [tool-button :cancel (if (:draft? choice) "Back to step review" "Cancel")
+       (if (:draft? choice) "Back to step review · Esc" "Cancel · Esc") #(choose! nil) {:aria-keyshortcuts "Escape"}]
       (when-not keep-existing?
         [tool-button :apply "Join selected scheme" "Join selected scheme · Enter" #(choose! candidate)
          {:aria-keyshortcuts (when (and candidate (not= candidate :merge)) "Enter")
@@ -135,7 +136,7 @@
     nil))
 
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
-                     attachment-warning bond-review role-preview copy-feedback fragment-edit merge-schemes] :as draft}
+                     attachment-warning bond-review role-preview copy-feedback fragment-edit merge-schemes choose-scheme?] :as draft}
              gesture {:keys [change! finish! fit! undo! redo! history-key! review! focus! copy! caption! help! guide]}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
@@ -150,8 +151,11 @@
                         (focus!))))
         message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft))
                     (when merge-schemes "Both schemes highlighted · Enter joins")
+                    (when choose-scheme? "Several schemes share a participant · Enter to choose")
                     attachment-warning)
-        apply-label (if merge-schemes "Join both schemes" "Apply scheme")
+        [apply-label apply-text] (cond merge-schemes ["Join both schemes" "Join"]
+                                       choose-scheme? ["Choose scheme…" "Choose"]
+                                       :else ["Apply scheme" "Apply"])
         grouping? (= :group (:mode fragment-edit))
         group-ready? (next (:picked fragment-edit))
         shifted? (and layout-offset (not= [0 0] layout-offset))
@@ -293,7 +297,7 @@
                                :aria-keyshortcuts "Enter"
                                :disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                                :on-click #(finish! true)}
-         [icons/icon (if merge-schemes :apply-all :apply)] [:span (if merge-schemes "Join" "Apply")]]]]]
+         [icons/icon (if merge-schemes :apply-all :apply)] [:span apply-text]]]]]
      (when-let [feedback (or pointer-hint prompt)]
        [:div.reaction-feedback
         [:p.reaction-prompt {:role "status" :title feedback} [:span feedback]]

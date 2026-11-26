@@ -2363,14 +2363,23 @@
         [base b] (reactions/save-scheme base nil [{:arrows [14] :reactants [[3]] :products [[5]]}])
         review (editor/link-reaction (assoc (editor/create base) :hover [:objects 7]))
         chosen (editor/link-reaction (assoc (editor/create base) :selection #{[:objects 7] [:objects 8]}))
-        independent (editor/document (editor/finish-reaction review true))
+        choosing (editor/finish-reaction review true)
+        pick (editor/cycle-reaction-destination choosing -1)
+        joined (editor/finish-reaction pick true)
+        independent (editor/document (editor/finish-reaction-destination choosing :separate))
         disconnected (edit/attach-inferred {:base (update base :schemes dissoc b)
                                             :steps [{:arrows [7] :reactants [[3]] :products [[4]]}
                                                     {:arrows [14] :reactants [[5]] :products [[6]]}]
                                             :active 0})]
     (is (= base (editor/document review)))
-    (is (= "Several schemes share a participant. Enter saves a separate scheme."
+    (is (= "Several schemes share a participant."
            (get-in review [:reaction-edit :attachment-warning])))
+    (is (= [[a [8]] [b [14]]] (get-in choosing [:reaction-edit :destination-choice :choices])))
+    (is (= base (editor/document (editor/finish-reaction choosing true))))
+    (is (= (:reaction-edit review) (:reaction-edit (editor/finish-reaction choosing false))))
+    (is (= (get-in base [:schemes a]) (get-in (editor/document joined) [:schemes a])))
+    (is (= #{[14] [7]} (set (map :arrows (get-in (editor/document joined) [:schemes b])))))
+    (is (= base (editor/document (editor/undo joined))))
     (is (= 3 (count (:schemes independent))))
     (is (= (:schemes base) (select-keys (:schemes independent) [a b])))
     (is (= [[8] [7]] (mapv :arrows (get-in (editor/document chosen) [:schemes a]))))
@@ -3414,6 +3423,25 @@
                            "C1CCCCC1>>c1ccccc1\nc1ccccc1>>C1CCCC1\nC1CCCCC1"] (vec smiles)))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest native-resaves-recover-the-chosen-route-at-a-shared-intermediate
+  (let [path "test/fixtures/native/shared-intermediate-routes"
+        binary (cdx/read (fs/readFileSync (str path ".cdx")))
+        xml (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))]
+    (doseq [[tree document] [[binary (chemdraw/read binary)] [(get-in xml [:cdx-source :tree]) xml]]]
+      (let [[[separate] [arrival departure]] (sort-by count (vals (:schemes document)))
+            shaft #(get-in document [:objects (first (:arrows %))])
+            direction #(apply v/displacement ((juxt :from :to) (shaft %)))]
+        (is (= [1 1 2] (sort (vals (frequencies (mapcat #(native-reactions/native-ids % :arrows)
+                                                          (native-steps tree)))))))
+        (is (= [1 2] (sort (map count (vals (:schemes document))))))
+        (is (= 23 (count (:nodes document)) (count (:bonds document))))
+        (is (= (:products separate) (:products arrival) (:reactants departure)))
+        (is (pos? (first (direction separate))))
+        (is (neg? (second (direction arrival))))
+        (is (pos? (first (direction departure))))
+        (is (= "Wash" (get-in document [:objects (get-in departure [:above 0 :object]) :text])))
+        (is (some #(= :restored-reaction-routes (:kind %)) (:warnings document)))))))
 
 (deftest a-native-save-can-collapse-both-sides-of-a-grouped-reaction-into-a-condition
   (let [path "test/fixtures/native/grouped-reaction-control"

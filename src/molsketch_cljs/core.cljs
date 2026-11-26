@@ -769,8 +769,10 @@
   (some-> @svg-element .focus))
 
 (defn finish-reaction! [{:keys [app-state svg-element]} apply? & [mark-changes? destination]]
-  (swap! app-state editor/finish-reaction apply? mark-changes? destination)
-  (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
+  (let [choosing? (boolean (get-in @app-state [:reaction-edit :destination-choice]))
+        {:keys [reaction-edit]} (swap! app-state editor/finish-reaction apply? mark-changes? destination)]
+    (when (or (nil? reaction-edit) (not= choosing? (boolean (:destination-choice reaction-edit))))
+      (some-> @svg-element .focus))))
 
 (defn review-reaction-bonds! [{:keys [app-state]} scope]
   (let [{:keys [base bond-review steps active]} (:reaction-edit @app-state)
@@ -889,6 +891,7 @@
       (= key "Escape")
       (do (when-not (.-repeat event)
             (cond
+              (:destination-choice draft) (finish-reaction! session false)
               (:fragment-edit draft) (swap! app-state editor/change-reaction reaction-edit/cancel-fragment-edit)
               (:map-start draft) (swap! app-state editor/change-reaction reaction-edit/cancel-map-pick)
               :else (finish-reaction! session false)))
@@ -5544,8 +5547,11 @@
         aligned (:preview alignment)
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]
-                   (assoc (merge draft (editor/reaction-pick-preview state))
-                          :merge-schemes (reaction-edit/draft-merge-schemes draft)))
+                   (let [merge-schemes (reaction-edit/draft-merge-schemes draft)]
+                     (assoc (merge draft (editor/reaction-pick-preview state))
+                            :merge-schemes merge-schemes
+                            :choose-scheme? (when-not (or merge-schemes (:destination-choice draft))
+                                              (seq (reaction-edit/draft-destinations draft))))))
         destination-choice (:destination-choice reaction)
         placement (:reaction-extension state)
         picking-participant? (boolean (:target placement))

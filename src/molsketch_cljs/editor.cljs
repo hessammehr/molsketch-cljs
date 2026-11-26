@@ -773,13 +773,21 @@
                               "Reaction step placed"))))
       :else state)))
 
+(declare finish-reaction)
+
+(defn- scheme-choices [document schemes]
+  (mapv (fn [scheme] [scheme (into [] (distinct) (mapcat :arrows (get-in document [:schemes scheme])))]) schemes))
+
 (defn finish-reaction-destination [state destination]
   (let [{:keys [base return-tool destination-choice]} (:reaction-edit state)
-        {:keys [arrow proposal link separate before-selection keep-existing?]} destination-choice
+        {:keys [arrow proposal link separate before-selection keep-existing? draft? mark-changes?]} destination-choice
         finished (-> state (dissoc :reaction-edit) (assoc :tool return-tool :hover nil))]
     (cond
       (not= base (get-in state [:history :present]))
       (assoc finished :message "The drawing changed. Link the arrow again.")
+      draft?
+      (let [review (update state :reaction-edit dissoc :destination-choice :error)]
+        (if destination (finish-reaction review true mark-changes? destination) review))
       (nil? destination)
       (assoc finished :selection before-selection :message "Reaction link cancelled")
       :else
@@ -807,14 +815,41 @@
 
 (declare change-reaction)
 
+(defn- commit-reaction-draft [state {:keys [base layout-preview] :as draft} mark-changes? destination merge-schemes]
+  (let [marks (if mark-changes? (reaction-edit/reviewed-centres draft) {})
+        {:keys [scheme steps]} (if (number? destination) (reaction-edit/attach-draft-to draft destination) draft)
+        artwork (or layout-preview (reaction-edit/preview-artwork draft))
+        document (if merge-schemes
+                   (reaction-edit/merge-draft-schemes artwork draft merge-schemes)
+                   (m/split-disconnected-schemes (reactions/apply-draft artwork scheme steps) base))
+        selected-steps (if merge-schemes (get-in document [:schemes (first merge-schemes)]) steps)
+        document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
+        mark-count (count marks)]
+    (-> state (commit document)
+        (assoc :selection (reactions/scoped-items document selected-steps) :hover nil
+               :message (str (when (pos? mark-count)
+                               (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
+                             (cond
+                               merge-schemes "Reaction schemes joined"
+                               (number? destination) "Reaction step added to scheme"
+                               (and scheme (> (count (:schemes document)) (count (:schemes base))))
+                               "Reaction scheme saved · Route split"
+                               (seq steps) "Reaction scheme saved"
+                               :else "Reaction scheme removed"))))))
+
 (defn finish-reaction [state apply? & [mark-changes? destination]]
   (let [grouping? (= :group (get-in state [:reaction-edit :fragment-edit :mode]))
         state (if (and apply? grouping?) (change-reaction state reaction-edit/finish-fragment-group) state)
-        {:keys [base scheme steps layout-preview layout-error return-tool destination-choice] :as draft} (:reaction-edit state)]
+        {:keys [base layout-error return-tool destination-choice] :as draft} (:reaction-edit state)]
     (cond
       (not draft) state
       destination-choice
-      (finish-reaction-destination state (when apply? (or (reaction-edit/destination-candidate destination-choice) :separate)))
+      (if apply?
+        (if-let [candidate (or (reaction-edit/destination-candidate destination-choice)
+                               (when-not (:draft? destination-choice) :separate))]
+          (finish-reaction-destination state candidate)
+          state)
+        (finish-reaction-destination state nil))
       (not apply?) (-> state (dissoc :reaction-edit)
                        (assoc :view (view-before-frame state :reaction-edit)
                               :tool (or return-tool :select) :hover nil :message "Scheme edit cancelled"))
@@ -825,25 +860,14 @@
       :else
       (if-let [error (reaction-edit/validation-error draft)]
         (assoc-in state [:reaction-edit :error] error)
-        (let [marks (if mark-changes? (reaction-edit/reviewed-centres draft) {})
-              merge-schemes (when-not (= destination :separate) (reaction-edit/draft-merge-schemes draft))
-              artwork (or layout-preview (reaction-edit/preview-artwork draft))
-              document (if merge-schemes
-                         (reaction-edit/merge-draft-schemes artwork draft merge-schemes)
-                         (m/split-disconnected-schemes (reactions/apply-draft artwork scheme steps) base))
-              selected-steps (if merge-schemes (get-in document [:schemes (first merge-schemes)]) steps)
-              document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
-              mark-count (count marks)]
-          (-> state (commit document)
-              (assoc :selection (reactions/scoped-items document selected-steps) :hover nil
-                     :message (str (when (pos? mark-count)
-                                     (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
-                                   (cond
-                                     merge-schemes "Reaction schemes joined"
-                                     (and scheme (> (count (:schemes document)) (count (:schemes base))))
-                                     "Reaction scheme saved · Route split"
-                                     (seq steps) "Reaction scheme saved"
-                                     :else "Reaction scheme removed")))))))))
+        (let [merge-schemes (when-not destination (reaction-edit/draft-merge-schemes draft))
+              destinations (when-not (or destination merge-schemes) (reaction-edit/draft-destinations draft))]
+          (if (seq destinations)
+            (assoc-in state [:reaction-edit :destination-choice]
+                      {:draft? true :mark-changes? mark-changes?
+                       :arrow (first (:arrows (reaction-edit/current-step draft)))
+                       :choices (scheme-choices base destinations)})
+            (commit-reaction-draft state draft mark-changes? destination merge-schemes)))))))
 
 (defn- link-selected-step [state base selection arrow]
   (let [step (reaction-geometry/selected-reaction-step base selection)
@@ -4496,8 +4520,7 @@
   (let [{:keys [document candidate-schemes merge-schemes joined?]} (reaction-edit/apply-direct-link proposal id link)]
     (if (or (seq candidate-schemes) (seq merge-schemes))
       (let [base (get-in state [:history :present])
-            choices (mapv (fn [scheme] [scheme (into [] (distinct) (mapcat :arrows (get-in base [:schemes scheme])))])
-                          (distinct (concat candidate-schemes merge-schemes)))]
+            choices (scheme-choices base (distinct (concat candidate-schemes merge-schemes)))]
         (assoc (cancel state) :tool :select :hover nil :message nil
                :reaction-edit {:base base :return-tool (:tool state) :direction-preview proposal
                                :destination-choice {:arrow id :proposal proposal :link link :choices choices
