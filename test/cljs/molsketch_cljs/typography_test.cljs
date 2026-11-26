@@ -529,6 +529,57 @@
     (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])
           (partition 2 (re-seq #"-?[0-9]+(?:\.[0-9]+)?" (attrs "d"))))))
 
+(deftest underlines-contribute-ink-to-single-and-parallel-bond-clearance
+  (let [name "underlined-label-clearance"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        native-ink (filter #(<= 4 (count %)) (native-bond-polygons native))
+        min-y #(apply min (map second %))]
+    (is (= 10 (count native-ink)))
+    ;; ChemDraw places the underline without changing its incoming stroke.
+    (doseq [[plain decorated] [[0 1] [2 5] [3 6] [8 9]]]
+      (is (near? 61 (- (min-y (nth native-ink decorated)) (min-y (nth native-ink plain))))))
+    (doseq [[plain decorated] [[13 21] [29 37] [45 53]]
+            :let [atom (second (m/ends (get-in document [:bonds decorated])))
+                  {:keys [pos runs style]} (drawing/label-layout document atom)
+                  [[_ _] [_ ink-bottom]] (:underline-box (typography/measure-run style (first runs)))
+                  minimum (+ (second pos) ink-bottom (:margin style))
+                  ends (fn [id]
+                         (mapv (fn [[_ {:keys [y1 y2]}]] (min y1 y2))
+                               (filter #(= :line (first %)) (drawing/bond-primitives (drawing/bond document id)))))
+                  strokes (ends decorated)]]
+      (is (= (count strokes) (count (ends plain)) (if (= plain 29) 2 1)))
+      (doseq [[actual control] (map vector strokes (ends plain))]
+        (is (near? minimum actual))
+        (is (< 0.4 (- actual control 61))))
+      (is (= (count (:text (first runs))) (count (drawing/label-glyphs document atom (constantly true))))))))
+
+(deftest label-clearance-responds-to-stroke-width-without-a-pixel-grid
+  (let [name "label-width-and-position"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        polygons (native-bond-polygons native)
+        gap (fn [[[id bond] outline]]
+              (let [[_ atom] (m/ends bond)
+                    origin (get-in document [:nodes atom :pos])
+                    end (peek (::drawing/axis (meta (drawing/bond document id))))
+                    caps (for [[a b] (take 2 (partition 2 outline))] (v/scale (v/translate a b) 0.5))]
+                [(v/distance origin end) (apply min (map #(v/distance origin %) caps))]))
+        rows (partition 11 (map gap (map vector (sort-by key (:bonds document)) polygons)))
+        spread (fn [values] (- (apply max values) (apply min values)))]
+    (is (= 110 (count polygons) (count (:bonds document))))
+    (doseq [row rows]
+      (is (< (spread (map first (take 4 row))) 0.00003))
+      (is (every? (fn [[actual expected]] (< (abs (- actual expected)) 0.11)) (take 7 row))))
+    (let [chlorine (nth rows 7)
+          phases (map second (take 4 chlorine))
+          widths (map #(nth chlorine %) [4 0 5 6])]
+      (is (< 0.06 (spread phases) 0.08))
+      (is (apply < (map first widths)))
+      (is (apply < (map second widths)))
+      ;; Native label clearance still uses the document margin on these bonds.
+      (is (< (spread (map second (cons (first chlorine) (drop 7 chlorine)))) 0.005)))))
+
 (deftest a-ring-nitrogen-clears-three-bonds-like-the-native-render
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/ring-on-explicit-amine.cdxml" "utf8"))
         native (xml/parse (fs/readFileSync "test/fixtures/native/ring-on-explicit-amine.svg" "utf8"))

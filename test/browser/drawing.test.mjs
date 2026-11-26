@@ -16952,6 +16952,72 @@ test("a widened double bond clears its isotope label", async t => {
   }
 });
 
+test("keep incoming single and double bonds clear of underlined atom labels", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const input = tools.locator('input[type=file]');
+  const save = format => saveChainFixture(page, tools, "underlined-label-clearance", format);
+  await file.click();
+  await input.setInputFiles(resolve(import.meta.dirname, "../fixtures/transfer/underlined-label-clearance.cdxml"));
+  await status.getByText(/Opened underlined-label-clearance/).waitFor();
+  await countBonds(8);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const labels = layer.locator("tspan");
+  const groups = layer.locator("[data-bond]");
+  async function gaps() {
+    assert.equal(await labels.locator('xpath=self::*[@text-decoration="underline"]').count(), 3);
+    const baselines = await labels.evaluateAll(spans => spans.map(span => Number(span.getAttribute("y"))));
+    return Promise.all([0, 1, 2, 4, 6, 7].map((n, i) => groups.nth(n).locator("line").evaluateAll(
+      (lines, baseline) => lines.map(line => Math.min(line.y1.baseVal.value, line.y2.baseVal.value) - baseline),
+      baselines[i],
+    )));
+  }
+  const before = await gaps();
+  for (const [index, plain] of before.entries()) {
+    if (index % 2) continue;
+    const decorated = before[index + 1];
+    assert.equal(decorated.length, plain.length);
+    decorated.forEach((value, i) => assert.ok(value - plain[i] > 0.4,
+      "each incoming stroke must leave room for the underline"));
+  }
+  const identity = (await save("smiles")).buffer.toString().trim();
+  const stroke = groups.last().locator("line");
+  const grip = await stroke.evaluate(line => {
+    const p = new DOMPoint(line.x1.baseVal.value, (line.y1.baseVal.value + line.y2.baseVal.value) / 2)
+      .matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...grip);
+  await canvas.press("Enter");
+  const editor = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(editor);
+  await editor.getByText("Dimensions", { exact: true }).click();
+  await editor.getByLabel("Label margin (pt)", { exact: true }).fill("1");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  const edited = await gaps();
+  near(edited[5][0] - before[5][0], 0.7, 0.006);
+  assert.deepEqual(edited.slice(0, 5), before.slice(0, 5));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await gaps(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await gaps(), edited);
+  await screenshot(page, "underlined-label-clearance.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const output = await save(format);
+    await file.click();
+    await input.setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    const reopened = (await gaps()).flat();
+    reopened.forEach((value, i) => near(value, edited.flat()[i], 0.01));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("native exports match a shared label margin and report mixed margins", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   for (const [from, end] of [[[270, 255], [306, 255]], [[535, 255], [566, 237]]]) {

@@ -458,10 +458,11 @@
   (let [entity {:text-anchor anchor}
         margin (or margin (:margin style))
         ;; ChemDraw trims to the attachment origin before positioning the SVG
-        ;; glyphs. Keep that gap, and guard the ink when a narrow custom margin
-        ;; could leave the painted stroke touching it.
-        trim (clearance style entity runs native-pos origin angle margin width)]
-    (if (< margin (v/distance native-pos pos))
+        ;; glyphs. Measure underlines from the painted origin so the full
+        ;; margin applies to the actual decoration.
+        trim-origin (if (some typography/underlined? runs) pos native-pos)
+        trim (clearance style entity runs trim-origin origin angle margin width)]
+    (if (< margin (v/distance trim-origin pos))
       (max trim (typography/stroke-label-clearance style entity runs pos origin angle 0 (or width 0)))
       trim)))
 

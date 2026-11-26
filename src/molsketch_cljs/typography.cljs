@@ -46,6 +46,8 @@
           [em 0 (* -0.14 em) em (* 0.9 em)]
           :else (get-in metrics [:glyphs 63])))))
 
+(defn underlined? [run] (pos? (bit-and (:face run 0) 4)))
+
 (defn measure-run [style run]
   (let [{:keys [metrics]} (font style run)
         size (run-size style run) scale (/ size (:units metrics))
@@ -61,7 +63,7 @@
           (recur (rest characters) character (+ x advance) (union-box box ink)
                  (conj glyphs {:character character :x (* scale x)})))
         (let [width (* scale x)
-              underline (when (and (pos? (bit-and (:face run 0) 4)) (pos? width))
+              underline (when (and (underlined? run) (pos? width))
                           [[0 (* (- underline-top) scale)] [width (* (- underline-thickness underline-top) scale)]])]
           (cond-> {:width width :box box :glyphs glyphs}
             underline (assoc :underline-box underline :box (union-box box underline))))))))
@@ -241,16 +243,24 @@
   ([style entity runs pos] (glyph-ink style entity runs pos nil))
   ([style entity runs [x y] include?]
    (let [layout (layout style runs entity)]
-     (vec (for [{:keys [run line size glyphs] dx :x dy :y} (:runs layout)
-                :let [metrics (:metrics (font style run))]
-                {cp :character gx :x} glyphs
-                :when (or (nil? include?) (include? cp))
-                :let [[_ left bottom right top] (glyph-metrics metrics cp)]
-                :when (not= left bottom right top 0)]
-            (cond-> {:pos [(+ x dx gx (anchor-offset layout (:text-anchor entity "start") line)) (+ y dy)]
-                     :scale (/ size (:units metrics)) :box [[left (- top)] [right (- bottom)]]
-                     :supports (get-in metrics [:supports cp])}
-              include? (assoc :run run)))))))
+     (into []
+           (mapcat (fn [{:keys [run line size glyphs underline-box] dx :x dy :y}]
+                     (let [metrics (:metrics (font style run))
+                           offset (anchor-offset layout (:text-anchor entity "start") line)
+                           baseline (+ y dy)
+                           scale (/ size (:units metrics))]
+                       (cond-> (into [] (for [{cp :character gx :x} glyphs
+                                              :when (or (nil? include?) (include? cp))
+                                              :let [[_ left bottom right top] (glyph-metrics metrics cp)]
+                                              :when (not= left bottom right top 0)]
+                                          (cond-> {:pos [(+ x dx gx offset) baseline] :scale scale
+                                                   :box [[left (- top)] [right (- bottom)]]
+                                                   :supports (get-in metrics [:supports cp])}
+                                            include? (assoc :run run))))
+                         ;; The measured underline box is already in drawing units.
+                         (and underline-box (nil? include?))
+                         (conj {:pos [(+ x dx offset) baseline] :scale 1 :box underline-box})))))
+           (:runs layout)))))
 
 (defn ink-support [{:keys [pos scale box supports]} angle]
   (let [x (js/Math.cos angle) y (js/Math.sin angle)
@@ -364,6 +374,6 @@
           [:tspan {:x (+ x offset dx) :y (+ y dy) :font-family (css-family (:family f))
                    :font-size size :font-weight (if (:bold? f) "bold" "normal")
                    :font-style (if (:italic? f) "italic" "normal")
-                   :text-decoration (when (pos? (bit-and (:face run 0) 4)) "underline")
+                   :text-decoration (when (underlined? run) "underline")
                    :fill (or (:color run) (:color style))}
            (:text run)])) (:runs layout))]))
