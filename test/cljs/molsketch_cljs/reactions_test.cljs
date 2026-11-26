@@ -93,6 +93,61 @@
           (is (= (:selection state) (:selection result)))
           (is (str/includes? (:message result) "several routes")))))))
 
+(deftest formatting-selected-arrows-checks-the-combined-ink-before-applying
+  (let [document (assoc m/blank
+                        :objects {10 {:kind :arrow :from [0 0] :to [55 0] :head :none
+                                      :style {:line-width 0.7}}
+                                  11 {:kind :arrow :from [0 1.65] :to [55 1.65] :head :none
+                                      :style {:line-width 1}}
+                                  12 {:kind :arrow :from [0 40] :to [55 40] :line-type :dash}}
+                        :schemes {20 [{:id 21 :arrows [10]}] 30 [{:id 31 :arrows [11]}]})
+        state (-> (editor/create document)
+                  (assoc :selection #{[:objects 10] [:objects 11]})
+                  editor/begin-selected-arrow-edit)
+        width #(get-in (editor/document %) [:objects %2 :style :line-width])
+        blocked (editor/preview-arrow state :line-width "2")]
+    (is (= :mixed (get-in state [:arrow-edit :fields :line-width])))
+    (doseq [id [10 11]]
+      (let [single (editor/preview-arrow (editor/begin-arrow-edit (editor/create document) id) :line-width "2")]
+        (is (= 2 (width single id)))))
+    (is (= document (editor/document blocked)))
+    (is (str/includes? (get-in blocked [:arrow-edit :error] "") "cross"))
+    (is (= blocked (editor/apply-arrow blocked)))
+    (let [allowed (editor/toggle-arrow-overlap blocked)
+          applied (editor/apply-arrow allowed)]
+      (is (= 2 (width applied 10) (width applied 11)))
+      (is (= (:schemes document) (:schemes (editor/document applied))))
+      (is (= (get-in document [:objects 12]) (get-in (editor/document applied) [:objects 12])))
+      (is (= document (editor/document (editor/undo applied)))))))
+
+(deftest a-remote-free-arrow-cannot-take-an-unchanged-recorded-reaction-step
+  (let [input (fs/readFileSync "test/fixtures/native/formatted-reaction-arrows.cdx")
+        document (chemdraw/read (cdx/read input))
+        steps (first (vals (:schemes document)))
+        objects (:objects document)
+        arrows (sort-by (juxt (comp second :from val) (comp first :from val))
+                         (filter #(= :arrow (:kind (val %))) objects))
+        [first-arrow last-arrow unlinked] (map key arrows)]
+    (is (= [[first-arrow] [last-arrow]] (mapv :arrows steps)))
+    (is (= ["Heat" "H2O"] (mapv #(get-in objects [(get-in % [:above 0 :object]) :text]) steps)))
+    (is (= (:products (first steps)) (:reactants (second steps))))
+    (is (= [:dash :dash :solid] (map #(get-in objects [% :line-type]) [first-arrow last-arrow unlinked])))
+    (is (= [1.5 1.5] (mapv #(get-in objects [% :style :line-width]) [first-arrow last-arrow])))
+    (is (get-in objects [unlinked :free-reaction-arrow?]))
+    (is (= 17 (count (:nodes document)) (count (:bonds document))))
+    (is (some #(= :restored-reaction-routes (:kind %)) (:warnings document)))))
+
+(deftest appearance-edits-keep-an-off-axis-molecular-condition-in-place
+  (let [arrow {:kind :arrow :from [105 8] :to [148 5]
+               :arc {:center [124 -29] :major [163 -15] :minor [111 10] :angle 62.1}}
+        document (assoc m/blank :nodes {1 {:elem :O :pos [0 0]}}
+                        :objects {2 arrow}
+                        :schemes {3 [{:id 4 :arrows [2] :below [{:atoms [1]}]}]})
+        styled (arrows/edit-appearance arrow (drawing/style document arrow) {:line-width 0.8 :line-type :dash})
+        updated (geometry/update-arrow-appearance document 2 styled)]
+    (is (= styled (get-in updated [:objects 2])))
+    (is (= document (assoc-in updated [:objects 2] arrow)))))
+
 (deftest a-route-reversal-previews-each-shaft-and-preserves-linked-separators
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-route-separators.cdxml" "utf8"))
         [scheme steps] (first (:schemes source))

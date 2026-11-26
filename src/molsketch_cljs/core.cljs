@@ -667,6 +667,10 @@
         target (when (= 1 (count items)) (first items))
         hover (:hover state)
         selected (:selection state)
+        arrows (editor/selected-arrow-ids state)
+        arrow-batch? (and (next arrows)
+                          (if hover (and (editor/arrow-item? document hover) (some #{(second hover)} arrows))
+                            (every? #(editor/arrow-item? document %) selected)))
         bond-batch? (if hover (editor/selected-bonds-at? state hover)
                         (and (next selected) (every? #(= :bonds (first %)) selected)))
         batch? (and (not (and bond (= 1 (count selected))))
@@ -674,6 +678,7 @@
                     (< 1 (count (editor/selected-label-atoms state))))
         formula (editor/math-id document target)]
     (cond
+      arrow-batch? (swap! app-state editor/begin-selected-arrow-edit)
       bond-batch? (swap! app-state editor/begin-selected-bond-edit)
       batch? (swap! app-state editor/begin-atom-labels)
       (and target (get-in document (conj target :bracket-members)))
@@ -1583,12 +1588,12 @@
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
         editing-bonds (or (get-in state [:bond-edit :ids]) (some-> (get-in state [:bond-edit :id]) vector))
-        editing-arrow (get-in state [:arrow-edit :id])
+        editing-arrows (or (get-in state [:arrow-edit :ids]) (some-> (get-in state [:arrow-edit :id]) vector))
         editing-repeat (:repeat-edit state)
         editing-artwork (when (= :artwork-size (get-in state [:transform-edit :kind]))
                           (get-in state [:transform-edit :selection]))
         selected (cond
-                   editing-arrow #{[:objects editing-arrow]}
+                   editing-arrows (into #{} (map #(vector :objects %)) editing-arrows)
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
                    editing-artwork editing-artwork
                    editing-repeat #{}
@@ -1599,7 +1604,7 @@
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
-        frame (when-not (or (seq editing-bonds) editing-arrow editing-repeat moving-mark? (:math-edit state) branch-preview?)
+        frame (when-not (or (seq editing-bonds) editing-arrows editing-repeat moving-mark? (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))
@@ -1610,7 +1615,7 @@
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
         bond-preview (:bond-hover-preview state)
-        hover (when-not (or bridge? editing? editing-bonds editing-arrow painting-bond? curve-start menu-target (:existing? bond-preview))
+        hover (when-not (or bridge? editing? editing-bonds editing-arrows painting-bond? curve-start menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
@@ -3018,17 +3023,20 @@
   [:label [:span label]
    [:select {:aria-label label :value (name value) :auto-focus (= field :head)
              :on-change #(swap! app-state editor/preview-arrow field (keyword (.-value (.-target %))))}
+    (when (= value :mixed) [:option {:value "mixed" :disabled true} "Mixed"])
     (for [[choice label] options] ^{:key choice} [:option {:value (name choice)} label])]])
 
 (defn arrow-dimension [{:keys [app-state]} field label value]
-  [:label [:span label]
-   [:input {:type "number" :step "any" :required true :value value
-            :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]])
+  (let [{:keys [ids initial]} (:arrow-edit @app-state)]
+    [:label [:span label]
+     [:input {:type "number" :step "any" :required (nil? ids)
+              :value (if (= value :mixed) "" value) :placeholder (when (= :mixed (initial field)) "Mixed")
+              :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]]))
 
 (defn- arrow-editor-settings [session arrow-type fields]
   [:div.atom-label-settings.arrow-settings
    [:div.atom-properties
-    (when-not (= :retrosynthetic arrow-type)
+    (when (and (:head fields) (not= :retrosynthetic arrow-type))
       [:<>
        [arrow-choice session :head "Head" (:head fields) arrowheads]
        [arrow-choice session :tail "Tail" (:tail fields) arrowheads]
@@ -3130,13 +3138,13 @@
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn arrow-editor [{:keys [app-state] :as session}
-                    {:keys [id base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]}]
+                    {:keys [id ids base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]}]
   (let [state @app-state
         short? (< (second (:size state)) 240)
         document (or preview styled base)
         arrow-type (get-in document [:objects id :arrow-type] :normal)
         {:keys [head head-type line-type]} fields
-        barb? (and (not= :retrosynthetic arrow-type) (#{:half-left :half-right} head))
+        barb? (and (not ids) (not= :retrosynthetic arrow-type) (#{:half-left :half-right} head))
         toolbar-width (if barb? 234 202)
         width (case panel
                 :settings 318
@@ -3148,15 +3156,17 @@
                          :settings (if short? 74 126)
                          nil 40
                          69)
-        layout (artwork-formatting-style state document [[:objects id]] width height
+        layout (artwork-formatting-style state document (mapv #(vector :objects %) (or ids [id])) width height
                                          minimum-height {:gap (when (and short? panel) 4)})
         toggle! (partial toggle-format-drawer! app-state :arrow-edit)
         change! #(swap! app-state editor/preview-arrow %1 %2)
         shaft-icon #(arrow-appearance-icon :none {:line-type %})
-        head-icon #(arrow-appearance-icon :normal {:head % :head-type head-type})
+        head-icon #(arrow-appearance-icon :normal {:head (if (= :mixed %) :full %)
+                                                   :head-type (if (= :mixed head-type) :solid head-type)})
         fill-icon #(arrow-appearance-icon :normal {:head-type %})]
     [:form.inline-text-editor.arrow-editor
-     {:role "dialog" :aria-label "Edit arrow"
+     {:role "dialog" :aria-label (if ids "Edit selected arrows" "Edit arrow")
+      :aria-description (when ids (str (count ids) " arrows"))
       :on-submit #(do (.preventDefault %) (finish-arrow! session true))
       :on-key-down (fn [event]
                      (.stopPropagation event)
@@ -3168,19 +3178,23 @@
      [:div.inline-text-tools.arrow-edit-tools
       {:style layout :on-click #(focus-inline-button! app-state :arrow-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.arrow-edit-toolbar {:role "toolbar" :aria-label "Arrow formatting"}
-       [:button {:type "button" :aria-label "Arrow style" :title "Arrow style" :aria-expanded (= panel :types)
-                 :data-format-drawer "types"
-                 :disabled (not (next type-options)) :auto-focus (boolean (next type-options))
-                 :on-click #(toggle! :types)}
-        (arrow-appearance-icon arrow-type {})]
-       [:button {:type "button" :aria-label "Shaft style" :title "Shaft style" :aria-expanded (= panel :shafts)
+       (when-not ids
+         [:button {:type "button" :aria-label "Arrow style" :title "Arrow style" :aria-expanded (= panel :types)
+                   :data-format-drawer "types"
+                   :disabled (not (next type-options)) :auto-focus (boolean (next type-options))
+                   :on-click #(toggle! :types)}
+          (arrow-appearance-icon arrow-type {})])
+       [:button {:type "button" :aria-label "Shaft style" :title (if (= line-type :mixed) "Mixed shaft styles" "Shaft style")
+                 :aria-expanded (= panel :shafts)
                  :data-format-drawer "shafts"
                  :auto-focus (not (next type-options)) :on-click #(toggle! :shafts)}
-        (shaft-icon line-type)]
-       [:button {:type "button" :aria-label "Arrowhead options" :title "Arrowhead options" :aria-expanded (= panel :heads)
-                 :data-format-drawer "heads"
-                 :disabled (= :retrosynthetic arrow-type) :on-click #(toggle! :heads)}
-        (head-icon head)]
+        (if (= line-type :mixed) (tool-icons/icon :stroke-width) (shaft-icon line-type))]
+       (when (or head (not ids))
+         [:button {:type "button" :aria-label "Arrowhead options"
+                   :title (if (or (= :mixed head) (= :mixed head-type)) "Mixed arrowheads" "Arrowhead options")
+                   :aria-expanded (= panel :heads) :data-format-drawer "heads"
+                   :disabled (= :retrosynthetic arrow-type) :on-click #(toggle! :heads)}
+          (head-icon head)])
        (when barb?
          [:button {:type "button" :aria-label "Flip fishhook barb" :title "Flip fishhook barb"
                    :on-click #(change! :head (if (= :half-right head) :half-left :half-right))}
@@ -3196,7 +3210,8 @@
         [:div.caption-controls.arrow-clearance
          (when error [:p.atom-error {:role "alert"} error])
          (when (or allow-overlap? (seq obstacles))
-           [:button {:type "button" :aria-label "Allow overlap" :title "Allow nearby artwork to overlap this arrow"
+           [:button {:type "button" :aria-label "Allow overlap"
+                     :title (if ids "Allow overlap on selected arrows" "Allow nearby artwork to overlap this arrow")
                      :aria-pressed (boolean allow-overlap?) :on-click #(swap! app-state editor/toggle-arrow-overlap)}
             (tool-icons/icon :overlap)])])
       (case panel
@@ -3587,6 +3602,8 @@
         [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
       (when (< 1 (count (editor/selected-bond-ids state)))
         [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-selected-bond-edit) {:dialog? true}])
+      (when (next (editor/selected-arrow-ids state))
+        [menu-action session "Edit selected arrows…" #(swap! app-state editor/begin-selected-arrow-edit) {:dialog? true}])
       (when (or printed-labels? (seq (editor/caption-size-targets document (:selection state))))
         [menu-action session (if printed-labels? "Match text size…" "Match caption size…")
          #(swap! app-state editor/begin-text-size-match)])

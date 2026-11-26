@@ -996,12 +996,20 @@
         (not repeat?) (-> (dissoc :template) (assoc :tool :select))
         (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
 
+(defn arrow-item? [document [kind id]]
+  (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))))
+
+(defn selected-arrow-ids [state]
+  (let [doc (document state)]
+    (->> (m/expand-selection doc (:selection state))
+         (keep (fn [item] (when (arrow-item? doc item) (second item))))
+         sort vec)))
+
 (defn selected-arrow [state]
   (let [[item & others] (or (seq (:selection state)) (when-let [hover (:hover state)] [hover]))
-        [kind id] item]
-    (when (and (= kind :objects) (empty? others)
-               (= :arrow (get-in (document state) [:objects id :kind])))
-      id)))
+        doc (document state)]
+    (when (and (empty? others) (arrow-item? doc item))
+      (second item))))
 
 (defn selected-equilibrium [state]
   (when (and (seq (:selection state)) (not (editing? state)))
@@ -1115,20 +1123,53 @@
               :type-options (reaction-geometry/arrow-type-options base id)}))
     state))
 
+(defn- batch-arrow-fields [document ids]
+  (let [choices (map (fn [id]
+                       (cond-> (dissoc (arrow-fields document id) :path-kind)
+                         (= :retrosynthetic (get-in document [:objects id :arrow-type]))
+                         (dissoc :head :tail :head-type))) ids)
+        common-keys (apply set/intersection (map (comp set keys) choices))]
+    (into {} (for [key common-keys
+                   :let [[first-value & other] (distinct (map key choices))]]
+               [key (if (seq other) :mixed first-value)]))))
+
+(defn begin-selected-arrow-edit [state]
+  (let [ids (selected-arrow-ids state)]
+    (if (next ids)
+      (let [state (cancel state)
+            base (document state)
+            fields (batch-arrow-fields base ids)]
+        (assoc state :hover nil :message nil
+               :arrow-edit {:ids ids :base base :fields fields :initial fields}))
+      state)))
+
+(defn- update-arrow-fields [document clearance-base id fields initial allow-overlap?]
+  (let [object (get-in document [:objects id])
+        settings (into {} (keep (fn [[key value]]
+                                  (when (and (not= key :path-kind) (not= value (initial key)))
+                                    [key (if (arrows/appearance-options key) value (js/Number value))])))
+                       fields)
+        shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)]
+    (if (or (seq settings) (not= shape object))
+      (let [updated (arrows/edit-appearance shape (drawing/style document shape) settings)]
+        (reaction-geometry/update-arrow-appearance
+         document id updated {:clearance-base clearance-base :allow-overlap? allow-overlap?}))
+      document)))
+
 (defn- preview-arrow-fields [state fields]
-  (let [{:keys [id base styled initial allow-overlap?]} (:arrow-edit state)
+  (let [{:keys [id ids base styled initial allow-overlap?]} (:arrow-edit state)
         source (or styled base)
-        state (update state :arrow-edit #(-> % (dissoc :pending-type :error :obstacles) (assoc :fields fields)))
-        object (get-in source [:objects id])]
+        state (update state :arrow-edit #(-> % (dissoc :pending-type :error :obstacles) (assoc :fields fields)))]
     (try
-      (let [settings (into {} (keep (fn [[key value]]
-                                      (when (not= value (initial key))
-                                        [key (if (arrows/appearance-options key) value (js/Number value))])))
-                           (dissoc fields :path-kind))
-            shape (if-let [kind (:path-kind fields)] (edit-arrow-path object kind) object)
-            updated (arrows/edit-appearance shape (drawing/style source shape) settings)
-            preview (reaction-geometry/update-arrow-appearance
-                     source id updated {:clearance-base base :allow-overlap? allow-overlap?})]
+      (let [changes (when ids (into {} (remove (fn [[key value]]
+                                                  (or (= value (initial key)) (= :mixed value) (= "" value))))
+                                      fields))
+            preview (if ids
+                      ;; Each arrow sees the new ink and conditions of the arrows already updated.
+                      (reduce (fn [placed id]
+                                (update-arrow-fields placed placed id changes (arrow-fields base id) allow-overlap?))
+                              base ids)
+                      (update-arrow-fields source base id fields initial allow-overlap?))]
         (assoc-in state [:arrow-edit :preview] preview))
       (catch :default error
         (update state :arrow-edit #(-> % (dissoc :preview)
@@ -1161,11 +1202,13 @@
     (if pending-type (preview-arrow-type state pending-type) (preview-arrow-fields state fields))))
 
 (defn apply-arrow [state]
-  (let [{:keys [preview error base]} (:arrow-edit state)]
+  (let [{:keys [preview error base ids]} (:arrow-edit state)]
     (cond
-      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Select the arrow again.")
+      (not= base (get-in state [:history :present]))
+      (assoc (cancel state) :message (if ids "The drawing changed. Select the arrows again."
+                                            "The drawing changed. Select the arrow again."))
       error state
-      preview (assoc (commit state preview) :message "Arrow updated")
+      preview (assoc (commit state preview) :message (if ids "Arrows updated" "Arrow updated"))
       :else (cancel state))))
 
 (defn- atom-pick-radius [document id position radius]
@@ -2071,9 +2114,6 @@
   (if-let [{:keys [mode handle]} (:gesture state)]
     (when (= :arrow-handle mode) handle)
     (handle-at state (pointer-position state))))
-
-(defn arrow-item? [document [kind id]]
-  (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))))
 
 (defn arm-shape [state shape]
   (assoc (cancel state) :tool :shape :shape-brush shape :selection #{} :hover nil :message nil))

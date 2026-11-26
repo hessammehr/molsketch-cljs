@@ -192,6 +192,24 @@
                          missing)]
     (into #{} (keep (fn [[id count]] (when (= count 1) id))) (frequencies candidates))))
 
+(defn- steps-replaced-by-free-arrows [recorded keyed free-steps]
+  ;; A native save can point a step at an explicitly unlinked arrow elsewhere on the
+  ;; page. Match the unchanged participants and surviving conditions to one saved step.
+  (let [missing (remove #(keyed (:arrows %)) (map :step recorded))
+        matches (for [saved missing
+                      :when (and (= 1 (count (:arrows saved))) (m/step-participants? saved))
+                      native free-steps
+                      :when (and (= 1 (count (:arrows native)))
+                                 (every? #(= (reactions/molecule-sets saved %)
+                                             (reactions/molecule-sets native %)) m/reaction-molecule-roles)
+                                 (every? #(set/subset? (set (native %)) (set (saved %)))
+                                         (cons :pluses m/reaction-condition-roles)))]
+                  [(:arrows saved) (:id native)])
+        saved-uses (frequencies (map first matches))
+        native-uses (frequencies (map second matches))]
+    (into #{} (keep (fn [[arrows id]]
+                      (when (= 1 (saved-uses arrows) (native-uses id)) arrows))) matches)))
+
 (defn- simple-step? [step]
   (and (= 1 (count (:arrows step)))
        (not-any? seq (map step (concat [:pluses] m/reaction-condition-roles m/reaction-map-roles)))))
@@ -414,8 +432,9 @@
       (let [substituted (when damaged?
                           (substituted-shafts document recorded (concat native-steps free-steps) known keyed))
             collapsed (when damaged?
-                        (into (collapsed-parallel-steps document recorded keyed)
-                              (collapsed-annotation-steps document recorded keyed)))
+                        (into (into (collapsed-parallel-steps document recorded keyed)
+                                    (collapsed-annotation-steps document recorded keyed))
+                              (steps-replaced-by-free-arrows recorded keyed free-steps)))
             restore-all? (or duplicated? (seq substituted))
             component-of (into {} (for [component (m/components document) atom component] [atom component]))
             native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)

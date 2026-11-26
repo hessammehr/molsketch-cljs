@@ -2267,10 +2267,30 @@
         (throw (ex-info (str "This arrow would cross " (mechanism-arrows/obstruction-description obstacles))
                         {:feature :reaction-arrow-clearance :arrow id :obstacles obstacles}))))))
 
+(defn- gains-condition-contact? [document id before after]
+  (when-let [rows (seq (condition-rows document #{id} #{}))]
+    (let [previous (drawing/arrow-paint-regions document before)
+          proposed (drawing/arrow-paint-regions document after)
+          touches? (fn [paint ink] (some #(drawing/ink-contact? % ink) paint))]
+      (some (fn [items]
+              (let [atoms (m/selection-nodes document items)
+                    bonds (keep (fn [[kind id]] (when (= :bonds kind) id)) items)
+                    ink (into (molecule-ink document atoms bonds)
+                              (mapcat #(drawing/object-ink-regions document %))
+                              (condition-object-ids [items]))]
+                (some #(and (touches? proposed %) (not (touches? previous %))) ink)))
+            rows))))
+
 (defn update-arrow-appearance [document id updated & [{:keys [allow-overlap? clearance-base]}]]
-  (let [fitted (mechanism-arrows/refit-appearance document id updated {:allow-overlap? allow-overlap?})]
+  (let [before (get-in document [:objects id])
+        fitted (mechanism-arrows/refit-appearance document id updated {:allow-overlap? allow-overlap?})]
     (check-arrow-appearance! (or clearance-base document) id fitted allow-overlap?)
-    (update-arrow document id fitted true)))
+    ;; The centreline did not move. Leave placed conditions where they are
+    ;; unless the new stroke or head actually reaches their ink.
+    (if (and (= (arrows/path before) (arrows/path fitted))
+             (not (gains-condition-contact? document id before fitted)))
+      (assoc-in document [:objects id] fitted)
+      (update-arrow document id fitted true))))
 
 (defn arrow-type-options [document id]
   (let [arrow (get-in document [:objects id])

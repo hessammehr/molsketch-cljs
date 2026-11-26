@@ -9113,6 +9113,124 @@ test("format the bonds of a selected fused molecule without leaving the canvas",
   }
 });
 
+test("format the arrows in a selected two-step route together", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 180], ["Ring", 470], ["5-ring", 755]]) {
+    await tool(name);
+    await click(x, 255);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const [a, b] of [[180, 470], [470, 755]]) await drag([a, 255], [b, 255]);
+  await drag([562, 490], [690, 490]);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shafts = layer.locator('path[fill="none"][stroke-width]');
+  const geometry = () => shafts.evaluateAll(items => items.map(item =>
+    ["d", "stroke-width", "stroke-dasharray"].map(key => item.getAttribute(key))));
+  const onShaft = id => shafts.nth(id).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const start = page.getByRole("dialog", { name: "Add reaction condition" });
+  for (const [id, condition] of [[0, "Heat"], [1, "H₂O"]]) {
+    await page.mouse.move(...await onShaft(id));
+    await canvas.press("t");
+    await start.getByRole("textbox", { name: "Reaction condition" }).fill(condition);
+    await start.getByRole("button", { name: "Place", exact: true }).click();
+    await start.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  await page.mouse.move(...await onShaft(1));
+  await canvas.press("Enter");
+  const single = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await single.getByRole("button", { name: "Shaft style", exact: true }).click();
+  await single.getByRole("button", { name: "Dashed", exact: true }).click();
+  await single.getByRole("button", { name: "Arrow settings", exact: true }).click();
+  await single.getByRole("spinbutton", { name: "Line width (pt)", exact: true }).fill("1.1");
+  await single.getByRole("button", { name: "Apply", exact: true }).click();
+  await single.waitFor({ state: "detached" });
+  const before = await geometry();
+  assert.equal(before[0][2], null);
+  assert.ok(before[1][2]);
+  const bonds = await lineGeometry(canvas);
+  const save = (format, name = "formatted-reaction-arrows") => saveChainFixture(page, tools, name, format);
+  const originalCDX = (await save("cdx", "original-reaction-arrows")).buffer;
+  const identity = (await save("smiles")).buffer.toString();
+  const status = page.getByRole("status");
+  const selected = page.getByRole("dialog", { name: "Edit selected arrows", exact: true });
+  const edit = async (pointerMenu = false) => {
+    await page.mouse.move(...await point([470, 255]));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    const shaft = await onShaft(1);
+    if (pointerMenu) {
+      await page.mouse.click(...shaft, { button: "right" });
+      await page.getByRole("menu", { name: "Arrow options" })
+        .getByRole("menuitem", { name: "Edit selected arrows…", exact: true }).click();
+    } else {
+      await page.mouse.move(...shaft);
+      await canvas.press("Enter");
+    }
+    await selected.waitFor({ timeout: 2000 });
+  };
+  const preview = async () => {
+    await selected.getByRole("button", { name: "Shaft style", exact: true }).click();
+    const styles = selected.getByRole("group", { name: "Shaft styles", exact: true });
+    assert.equal(await styles.locator('[aria-pressed="true"]').count(), 0);
+    await styles.getByRole("button", { name: "Dashed", exact: true }).click();
+    await selected.getByRole("button", { name: "Arrow settings", exact: true }).click();
+    const width = selected.getByRole("spinbutton", { name: "Line width (pt)", exact: true });
+    assert.equal(await width.inputValue(), "");
+    assert.equal(await width.getAttribute("placeholder"), "Mixed");
+    await width.fill("1.5");
+    await page.waitForFunction(() => document.querySelectorAll(
+      'svg.canvas [data-canvas-layer] path[fill="none"][stroke-width="1.5"]').length === 2);
+    const changed = await geometry();
+    assert.equal(changed.length, 3);
+    assert.deepEqual(changed.map(fields => fields[1]), ["1.5", "1.5", before[2][1]]);
+    assert.deepEqual(changed.map(fields => fields[0]), before.map(fields => fields[0]));
+    assert.ok(changed[0][2] && changed[1][2]);
+    assert.deepEqual(changed[2], before[2]);
+    assert.deepEqual(await lineGeometry(canvas), bonds);
+    return changed;
+  };
+  await edit(true);
+  await preview();
+  await screenshot(page, "selected-reaction-arrows-preview.png");
+  await page.keyboard.press("Escape");
+  await selected.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), before);
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+  await edit();
+  const formatted = await preview();
+  await selected.getByRole("button", { name: "Apply", exact: true }).click();
+  await selected.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), formatted);
+  assert.equal((await save("smiles")).buffer.toString(), identity);
+
+  const native = { name: "formatted-reaction-arrows-native.cdx",
+    buffer: await readFile(new URL("../fixtures/native/formatted-reaction-arrows.cdx", import.meta.url)) };
+  for (const source of [await save("svg"), await save("cdx"), await save("cdxml"), native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const restored = await geometry();
+    for (const [index, shaft] of restored.entries()) {
+      near(Number(shaft[1]), Number(formatted[index][1]), 0.005);
+      assert.equal(Boolean(shaft[2]), Boolean(formatted[index][2]));
+    }
+    await layer.getByText("Heat", { exact: true }).waitFor();
+    await layer.locator("text").filter({ hasText: /^H[₂2]O$/ }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+  }
+});
+
 test("edit a curved arrow from a floating icon toolbar in a short pane", async t => {
   const { page, canvas, tools, tool, drag } = await drawing(t, { viewport: { width: 320, height: 320 } });
   const dialog = page.getByRole("dialog", { name: "Edit arrow", exact: true });

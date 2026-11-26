@@ -113,6 +113,7 @@
    [:arrow "Reactions"
     [["Select a step over its arrow or condition" "Space"]
      ["Select a route over its arrow, molecule or condition" "Shift + Space"]
+     ["Format selected arrows" "Enter over a selected arrow / Edit menu"]
      ["Move a molecule without snapping its reaction arrow to 15°" "⌘/Ctrl + drag"]
      ["Edit reaction steps at an arrow" "R"]
      ["Link reactions from the layout" "Shift + R"]
