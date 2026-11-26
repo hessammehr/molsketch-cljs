@@ -49173,6 +49173,118 @@ test("copy and duplicate a reaction with its attached mechanism arrow", async t 
   }
 });
 
+test("invert a mapped route selection and move only the grouped artwork outside it", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  for (const x of [200, 560]) {
+    await page.mouse.move(...await point([x + 36, 300]));
+    await canvas.press("n");
+  }
+  const nitrogen = canvas.locator("text").filter({ hasText: /^(N|NH|HN)$/ });
+  await nitrogen.nth(1).waitFor();
+  await tool("5-ring");
+  await click(860, 520);
+  await countBonds(22);
+  await tool("Text");
+  await click(946, 518);
+  const control = caption("Control");
+  const entry = page.getByRole("textbox", { name: "Caption", exact: true });
+  await entry.fill("Control");
+  await entry.press("Enter");
+  await control.waitFor();
+  await tool("Select");
+  await drag([790, 455], [1100, 580]);
+  await canvas.press("ControlOrMeta+g");
+  const status = page.getByRole("status");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await click(1100, 610);
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+  for (const index of [0, 1]) await clickSvgGlyph(page, nitrogen.nth(index));
+  await canvas.locator("[data-atom-map]").first().waitFor({ state: "attached" });
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  const labelPosition = () => control.getAttribute("x");
+  const captionX = await labelPosition();
+  const save = (format, selection = false, name = "inverted-selection-route") =>
+    saveChainFixture(page, tools, name, format, selection);
+  const parse = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+  const original = await save("cdx", false, "inverted-selection-before");
+  const edit = tools.getByLabel("Edit", { exact: true });
+  const invert = tools.getByRole("button", { name: "Invert selection", exact: true });
+  const complement = async () => {
+    const xml = parse(await save("cdxml", true, "inverted-selection-control"));
+    assert.equal(xml.getElementsByTagName("step").length, 0);
+    assert.equal(xml.getElementsByTagName("b").length, 5);
+    assert.equal(xml.getElementsByTagName("group").length, 1);
+    assert.deepEqual([...xml.getElementsByTagName("t")].map(t => t.textContent), ["Control"]);
+  };
+  await page.mouse.move(...await midpoint(0));
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  await edit.click();
+  await invert.click();
+  await status.getByText("Selection inverted", { exact: true }).waitFor();
+  await complement();
+  await canvas.press("ControlOrMeta+Shift+i");
+  const route = parse(await save("cdxml", true, "inverted-selection-reaction-only"));
+  assert.equal(route.getElementsByTagName("step").length, 2);
+  assert.equal(route.getElementsByTagName("b").length, 17);
+  assert.ok(route.getElementsByTagName("step")[0].getAttribute("ReactionStepAtomMapManual"));
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = name => panel.getByRole("textbox", { name, exact: true }).inputValue().then(JSON.parse);
+  const before = await snapshot("Drawing snapshot");
+  const routeBondIds = before.selection.filter(([kind]) => kind === "bonds").map(([, id]) => id);
+  assert.equal(routeBondIds.length, 17);
+  const originals = await lineGeometry(canvas, routeBondIds);
+  const plan = { version: 1, base: before.revision, commands: [{ op: "invert-selection" }] };
+  await panel.getByRole("textbox", { name: "Command plan", exact: true }).fill(JSON.stringify(plan));
+  await panel.getByRole("button", { name: "Preview commands", exact: true }).click();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const proposal = await snapshot("Preview snapshot");
+  assert.equal(proposal.selection.filter(([kind]) => kind === "bonds").length, 5);
+  assert.equal(proposal.selection.filter(([kind]) => kind === "objects").length, 1);
+  assert.ok(proposal.objects.some(object => proposal.selection.some(([kind, id]) =>
+    kind === "objects" && id === object.id) && object.text === "Control"));
+  assert.deepEqual(proposal.schemes, before.schemes);
+  await panel.getByRole("button", { name: "Apply commands", exact: true }).click();
+  await panel.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  await complement();
+  await canvas.press("ArrowRight");
+  const moved = prior => page.waitForFunction(x => [...document.querySelectorAll("svg.canvas text")]
+    .some(text => text.textContent === "Control" && text.getAttribute("x") !== x), prior);
+  await moved(captionX);
+  const movedX = await labelPosition();
+  assert.deepEqual(await lineGeometry(canvas, routeBondIds), originals);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await labelPosition(), captionX);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await labelPosition(), movedX);
+  await screenshot(page, "invert-selection-grouped-control.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    await control.waitFor();
+    const data = parse(await save("cdxml"));
+    assert.equal(data.getElementsByTagName("step").length, 2);
+    assert.ok(data.getElementsByTagName("step")[0].getAttribute("ReactionStepAtomMapManual"));
+    assert.equal(data.getElementsByTagName("group").length, 1);
+  }
+});
+
 test("select and duplicate a linked route from its arrow, molecule or caption", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 255], ["Ring", 470, 255],

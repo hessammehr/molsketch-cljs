@@ -26,6 +26,8 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | Operation | Fields |
 | --- | --- |
 | `select` | `items` |
+| `invert-selection` | Select everything outside the current selection. A selected bond protects both endpoints. Bonds touching a protected endpoint stay out of the result, and groups stay together. |
+| `select-matching` | `item` such as `["nodes", "oxygen"]` or `["bonds", 42]`. Match the same element or the same bond order and stroke type. Use `scope: "selection"` to filter the current selection. The default scope is the drawing. |
 | `find-structure` | Search the drawing with `smiles`, `items`, or the current selection. Set `match` to a 1-based occurrence in canvas reading order, or omit it to select all. Matches use a connected substructure and respect specified stereochemistry, isotopes and formal charge. Hidden abbreviation atoms select their visible label. Unresolved graphs are skipped. |
 | `select-reaction` | `arrow` ID or alias for a linked arrow. Use `scope: "step"` (default) for that step or `"route"` for the entire linked scheme. The selection includes participants, conditions, separators, reaction shafts and standalone mechanism arrows with both ends attached inside that scope. |
 | `add-atom` | `pos`, optional `id` alias and `properties` |

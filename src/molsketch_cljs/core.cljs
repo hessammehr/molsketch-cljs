@@ -433,7 +433,7 @@
                                       (-> (dissoc :structure-preview)
                                           (assoc :message (str failure-label ". " (.-message error)))))))))))
 
-(defn invert-selection! [session]
+(defn invert-stereocentres! [session]
   (run-structure-edit! session true
     {:title "Invert stereocentres" :apply-label "Apply inversion" :pending-label "Checking stereochemistry…"
      :failure-label "Could not invert stereochemistry"}
@@ -1118,6 +1118,8 @@
             (do (when-not (.-repeat event) (history! session (if (.-shiftKey event) editor/redo editor/undo))) true)
             (and command (= lower "y")) (do (when-not (.-repeat event) (history! session editor/redo)) true)
             (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
+            (and command (.-shiftKey event) (not alt?) (= lower "i") (canvas-key? session event))
+            (do (when-not (.-repeat event) (swap! app-state editor/invert-selection)) true)
             (and command (.-altKey event) (not (.-shiftKey event))
                  (or (= lower "c") (= "KeyC" (.-code event))))
             (do (when-not (.-repeat event) (copy! session :cdxml true)) true)
@@ -1161,7 +1163,7 @@
                   (let [document (editor/document state)
                         selected (m/inversion-targets document (:selection state))]
                     (if (> (count selected) 1)
-                      (invert-selection! session)
+                      (invert-stereocentres! session)
                       (let [item (or (some->> (editor/pointer-position state) (editor/target state))
                                      (item-menu/keyboard-target state))]
                         (if-let [center (or (editor/stereocentre-target document item) (first selected))]
@@ -3694,6 +3696,8 @@
         [menu-action session (if printed-labels? "Match text size…" "Match caption size…")
          #(swap! app-state editor/begin-text-size-match)])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
+      [menu-action session "Invert selection" #(swap! app-state editor/invert-selection)
+       {:title "⌘/Ctrl-Shift-I" :disabled (not (some seq ((juxt :nodes :bonds :objects) document)))}]
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
@@ -3725,7 +3729,7 @@
          [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}]
          [menu-action session "Condense fragment…" #(swap! app-state editor/begin-condensation) {:dialog? true :title "Shift-E"}]
          (when (seq (m/inversion-targets document (:selection state)))
-           [menu-action session "Invert selected stereocentres…" #(invert-selection! session) {:title "Shift-I"}])
+           [menu-action session "Invert selected stereocentres…" #(invert-stereocentres! session) {:title "Shift-I"}])
          (when (seq (editor/stereo-selection state))
            [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Alt+S"}])
          (when expandable?

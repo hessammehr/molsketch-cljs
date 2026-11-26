@@ -239,6 +239,22 @@
         (set/difference selected removed)
         (recur removed)))))
 
+(defn invert-items [document selection]
+  (let [selected (set (m/expand-selection document selection))
+        protected (into selected (map #(vector :nodes %)) (m/selection-nodes document selected))
+        all (m/all-items document)
+        definitions (into {} (keep (fn [{:keys [title]}]
+                                     (when title [title (m/expand-selection document #{title})])))
+                          (:alternative-definitions document))]
+    (loop [remaining (subtract-items document all protected)]
+      ;; A definition heading can select its alternatives. Keep it out of a
+      ;; partial selection if it would bring protected artwork back in.
+      (if-let [headings (seq (keep (fn [[title members]]
+                                    (when (and (remaining title) (not (every? remaining members))) title))
+                                  definitions))]
+        (recur (subtract-items document remaining (set headings)))
+        remaining))))
+
 (defonce ^:private object-picking-cache (js/WeakMap.))
 
 (defn- sampled-path [points]

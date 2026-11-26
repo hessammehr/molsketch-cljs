@@ -28,6 +28,28 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest command-selections-invert-and-edit-only-matching-atoms-in-a-group
+  (async done
+    (let [molecule (m/all-items ethanol)
+          document (-> ethanol
+                       (assoc-in [:objects 6] {:kind :text :pos [0 22] :text "Control"})
+                       (assoc :groups {7 (conj molecule [:objects 6])})
+                       (assoc-in [:nodes 8] {:pos [72 0] :elem :O}))
+          initial #{[:nodes 8]}
+          commands [{:op "invert-selection"}
+                    {:op "select-matching" :item ["nodes" 8] :scope "selection"}]
+          execute #(agent/apply-plan document initial (plan document initial %))]
+      (-> (execute commands)
+          (.then (fn [result]
+                   (is (= document (:document result)))
+                   (is (= #{[:nodes 3]} (:selection result)))
+                   (execute (conj commands {:op "set-atom-labels" :properties {:isotope 18}}))))
+          (.then (fn [{:keys [document selection]}]
+                   (is (= #{[:nodes 3]} selection))
+                   (is (= {3 18} (into {} (keep (fn [[id node]] (when-let [mass (:isotope node)] [id mass]))) (:nodes document))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest exact-artwork-size-preserves-a-grouped-reflected-frame
   (let [[artwork] (svg-artwork/from-source
                     "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10'/></svg>")

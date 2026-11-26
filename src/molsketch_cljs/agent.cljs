@@ -31,6 +31,7 @@
             [molsketch-cljs.reaction-layout :as reaction-layout]
             [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.transfer :as transfer]
@@ -264,19 +265,30 @@
         id (if (string? id) (do (require! (= kind bound-kind) (str "Unknown " (name kind) " alias: " id)) bound-id) id)]
     (require! (contains? (get-in context [:document kind]) id) (str "Missing " (name kind) " id: " id)) id))
 
+(defn- item-reference [context item]
+  (require! (and (vector? item) (= 2 (count item))) "An item is [kind, id]")
+  (let [[kind id] item kind (choice kind #{:nodes :bonds :objects :groups} "item kind")]
+    [kind (reference context kind id)]))
+
 (defn items [context value]
   (let [result (cond (= value "all") (m/all-items (:document context))
                      (nil? value) (:selection context)
                      :else (do (require! (vector? value) "Items must be an array or all")
-                               (set (map (fn [item]
-                                           (require! (and (vector? item) (= 2 (count item))) "An item is [kind, id]")
-                                           (let [[kind id] item kind (choice kind #{:nodes :bonds :objects :groups} "item kind")]
-                                             [kind (reference context kind id)])) value))))]
+                               (into #{} (map (partial item-reference context)) value)))]
     (m/expand-selection (:document context) result)))
 
 (defn targets [context command]
   (let [selection (items context (:items command))]
     (require! (seq selection) "Select items first, or supply explicit items") selection))
+
+(defn- chemical-targets [context command]
+  (if (some? (:items command))
+    (targets context command)
+    (let [selected (:selection context)
+          groups (into #{} (filter #(= :groups (first %))) selected)]
+      (require! (seq selected) "Select items first, or supply explicit items")
+      ;; Matching can select individual atoms or bonds within a group.
+      (into selected (m/expand-selection (:document context) groups)))))
 
 (defn bind-id [context name kind id]
   (if (nil? name) context
@@ -357,7 +369,8 @@
               {:item [:bonds id] :fraction fraction}))))
 
 (def command-keys
-  {"select" [:items] "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
+  {"select" [:items] "invert-selection" [] "select-matching" [:item :scope]
+   "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "add-branches" [:atom :atoms :bonds :allow-overlap]
    "join" [:from :to :id]
@@ -440,6 +453,13 @@
     (known-keys! command (conj (get command-keys op) :op))
     (case op
       "select" (assoc context :selection (items context (:items command)))
+      "invert-selection" (assoc context :selection (selection/invert-items document (:selection context)))
+      "select-matching" (let [target (item-reference context (:item command))
+                              scope (choice (:scope command "drawing") #{:drawing :selection} "matching scope")
+                              matches (selection/chemical-matches document target
+                                                                    (when (= scope :selection) (:selection context)))]
+                          (require! (some? matches) "Choose an atom with an element or a bond")
+                          (assoc context :selection matches))
       "set-sdf-data" (let [atom (reference context :nodes (:atom command))]
                        (assoc context :document (sdf-data/set-record document atom (:title command) (:fields command))))
       "select-reaction" (let [arrow (reference context :objects (:arrow command))
@@ -543,7 +563,7 @@
       "set-atom-labels"
       (let [_ (known-keys! properties editor/atom-label-properties)
             _ (when-let [style (:style properties)] (known-keys! style #{:font :font-size :color}))
-            ids (m/selection-nodes document (targets context command))]
+            ids (m/selection-nodes document (chemical-targets context command))]
         (assoc context :document (editor/edit-atom-labels document ids (atom-properties properties))))
       "replace-group" (let [atom-id (reference context :nodes id)
                             label (:label command)]
@@ -597,11 +617,11 @@
           (update-in context [:document :objects bracket] dissoc :annotation-pos)
           (update context :document annotations/move-mark mark (v/displacement (:pos mark) (point (:at command))))))
       "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
-      "set-bonds" (let [ids (m/bonds-in-selection document (targets context command))]
+      "set-bonds" (let [ids (m/bonds-in-selection document (chemical-targets context command))]
                     (require! (seq ids) "Select bonds or both endpoints of a bond")
                     (assoc context :document (construction/change-bonds document ids (bond-properties properties))))
       "format-bonds"
-      (let [ids (m/bonds-in-selection document (targets context command))
+      (let [ids (m/bonds-in-selection document (chemical-targets context command))
             fields (select-keys command [:bold :hollow-wedges :double-side])]
         (require! (seq ids) "Select bonds or both endpoints of a bond")
         (require! (seq fields) "Supply a bond format")
@@ -611,7 +631,7 @@
         (update context :document editor/format-bond-strokes ids
                 (set/rename-keys fields {:bold :bold? :hollow-wedges :wedge-outline?})))
       "set-bond-dimensions"
-      (let [ids (m/bonds-in-selection document (targets context command))
+      (let [ids (m/bonds-in-selection document (chemical-targets context command))
             fields (known-keys! (:dimensions command) (map first editor/bond-dimensions))]
         (require! (seq ids) "Select bonds or both endpoints of a bond")
         (assoc context :document (editor/set-bond-dimensions document ids (update-vals fields str))))

@@ -675,6 +675,37 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest invert-selection-protects-atom-and-bond-boundaries-and-keeps-groups-intact
+  (let [group #{[:nodes 6] [:nodes 7] [:bonds 8] [:objects 9]}
+        document (-> ethanol
+                     (assoc :groups {10 group})
+                     (assoc-in [:nodes 6] {:pos [45 0]})
+                     (assoc-in [:nodes 7] {:pos [59 0]})
+                     (assoc-in [:bonds 8] {:nodes #{6 7}})
+                     (assoc-in [:objects 9] {:kind :text :pos [50 15] :text "Control"}))
+        all (m/all-items document)
+        atom #{[:nodes 3]}
+        bond #{[:bonds 4]}
+        neighbours #{[:nodes 1] [:nodes 2] [:bonds 4]}]
+    (is (= all (selection/invert-items document #{})))
+    (is (= #{} (selection/invert-items document all)))
+    (is (= (into group neighbours) (selection/invert-items document atom)))
+    (is (= (conj group [:nodes 3]) (selection/invert-items document bond)))
+    (is (= atom (selection/invert-items document (selection/invert-items document atom))))
+    (is (= neighbours (selection/invert-items document (selection/invert-items document bond))))
+    (is (= (m/all-items ethanol) (selection/invert-items document #{[:objects 9]})))
+    (let [title [:objects 11]
+          with-alternatives (-> document
+                                (assoc-in title {:kind :text :pos [42 26] :text "R1"})
+                                (assoc :alternative-definitions [{:title title :items #{[:nodes 6]}}]))]
+      (is (= (m/all-items ethanol) (selection/invert-items with-alternatives #{[:nodes 6]}))))
+    (let [state (assoc (editor/create document) :selection group :hover [:nodes 3] :tool :lasso)
+          inverted (editor/invert-selection state)]
+      (is (identical? (:history state) (:history inverted)))
+      (is (= :lasso (:tool inverted)))
+      (is (nil? (:hover inverted)))
+      (is (= (m/all-items ethanol) (:selection inverted))))))
+
 (deftest matching-chemistry-respects-types-and-the-current-selection
   (let [document (assoc m/blank
                         :nodes {1 {:elem :O} 2 {:elem :O :isotope 18} 3 {:elem :O :charge -1}
