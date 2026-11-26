@@ -1805,6 +1805,38 @@
     (is (not (touches? reflected)))
     (is (< (second (get-in reflected [:objects 1 :from])) (second (box reflected))))))
 
+(deftest bending-a-shaft-keeps-separate-contacts-for-a-caption-and-reagent
+  (let [arrow (arrows/set-handle {:kind :arrow :from [24 65] :to [152 65]} :bend [88 23])
+        site (fn [curve x]
+               (apply min-key #(abs (- x (first %))) (curves/samples (arrows/path curve))))
+        base (assoc m/blank :style m/reference-style :objects {1 arrow}
+                     :nodes {3 {:pos [94 110]} 4 {:pos [108.4 110] :elem :O}}
+                     :bonds {5 {:nodes [3 4] :order 1}})
+        text {:kind :text :text "Δ" :text-anchor "middle"}
+        caption (geometry/place-condition base 1 :below text nil (site arrow 49))
+        [doc scheme] (reactions/save-scheme (assoc-in base [:objects 2] caption) nil
+                                            [{:arrows [1] :below [{:object 2}]}])
+        document (geometry/place-imported-reagent doc {:arrow 1 :role :below :path [:schemes scheme 0]
+                                                       :contact (site arrow 93)} #{3 4})
+        updated (arrows/set-handle arrow :bend [88 7])
+        bent (geometry/update-arrow document 1 updated true)
+        paint (drawing/arrow-paint-regions bent updated)
+        role #(get-in % [:schemes scheme 0 :below])
+        position (fn [doc id] (get-in doc [:nodes id :pos]))]
+    (is (= [{:object 2} {:atoms [3 4]}] (role document) (role bent)))
+    (is (= (get-in document [:bonds 5]) (get-in bent [:bonds 5])))
+    (is (< (v/distance (v/displacement (position document 3) (position document 4))
+                       (v/displacement (position bent 3) (position bent 4))) 1e-8))
+    (doseq [[atoms objects] [[[] [2]] [[3 4] []]]
+            :let [old (drawing/bounds document atoms objects)
+                  box (drawing/bounds bent atoms objects)
+                  [x y] (v/box-center old)
+                  [a b] (v/box-center box)
+                  delta (- (second (site updated x)) (second (site arrow x)))]]
+      (is (< (abs (- x a)) 1e-8))
+      (is (< (abs (- b y delta)) 1.5))
+      (is (not-any? #(drawing/ink-contact? % {:box box}) paint)))))
+
 (deftest completing-an-open-arrow-excludes-only-its-own-shaft-from-condition-competition
   (let [document (assoc m/blank
                         :nodes {1 {:pos [8 55]} 2 {:pos [150 55]}}
@@ -1839,7 +1871,8 @@
                           (:objects document)))
         atoms #(update-vals (:nodes %) (fn [node] (select-keys node [:pos :elem :label :charge])))]
     (doseq [[name expected] [["curved-local-condition-roles" [[["Heat" [:O]] []] [["Cool"] []]]]
-                             ["turned-local-curve-conditions" [[["Heat in EtOH"] ["12 h"]] [[] []]]]]
+                             ["turned-local-curve-conditions" [[["Heat in EtOH"] ["12 h"]] [[] []]]]
+                             ["re-bent-reaction-conditions" [[[] ["Δ" "MeOH"]] [[] []]]]]
             :let [before (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
                   native (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)]]
       (is (= expected (labels before) (labels native)) name)

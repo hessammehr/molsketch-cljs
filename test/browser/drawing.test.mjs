@@ -53195,6 +53195,125 @@ test("keep local conditions inside a curved reaction arrow when turning the rout
   }
 });
 
+test("follow two local conditions independently as a reaction arrow bends", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const pointAt = fraction => shafts.first().evaluate((path, t) => {
+    const p = path.getPointAtLength(path.getTotalLength() * t).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const grip = canvas.locator('[data-arrow-handle=":bend"]');
+  const arrowPoint = async () => {
+    const box = await svgScreenBox(grip);
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const bendBy = async dy => {
+    const [x, y] = await arrowPoint();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + dy, { steps: 7 });
+  };
+  for (const [name, x] of [["Benzene", 125], ["Ring", 535], ["5-ring", 945]]) {
+    await tool(name);
+    await click(x, 350);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  for (const x of [125, 535]) await drag([x, 350], [x + 410, 350]);
+  const initialBonds = await lineGeometry(canvas);
+  const stationary = await shafts.nth(1).getAttribute("d");
+  const [, chordY] = await pointAt(0);
+  await tool("Select");
+  await page.mouse.click(...await pointAt(0.5));
+  await bendBy(-110);
+  await page.mouse.up();
+
+  const notes = ["Δ", "MeOH"];
+  const marker = canvas.locator('[data-condition-placement="below"]');
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await tool("Text");
+  for (const [index, fraction] of [0.25, 0.61].entries()) {
+    const [x, y] = await pointAt(fraction);
+    await page.mouse.move(x, y + 18);
+    await marker.waitFor();
+    await page.mouse.click(x, y + 18);
+    await entry.fill(notes[index]);
+    await entry.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+  }
+
+  const layout = async () => {
+    const boxes = await Promise.all(notes.map(note => svgScreenBox(canvas.getByText(note, { exact: true }))));
+    return shafts.first().evaluate((path, boxes) => {
+      const length = path.getTotalLength(), matrix = path.getScreenCTM();
+      const points = Array.from({ length: 257 }, (_, i) => path.getPointAtLength(length * i / 256).matrixTransform(matrix));
+      return boxes.map(box => {
+        const x = box.x + box.width / 2;
+        const near = points.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+        const painted = points.filter(p => box.x <= p.x && p.x <= box.x + box.width);
+        return { x, y: box.y, bottom: box.y + box.height, shaft: near.y, clearance: box.y - Math.max(...painted.map(p => p.y)) };
+      });
+    }, boxes);
+  };
+  const original = await layout();
+  const oldPath = await shafts.first().getAttribute("d");
+  assert.ok(original.every(note => note.clearance > 0 && note.bottom < chordY), JSON.stringify(original));
+  await tool("Select");
+  await page.mouse.click(...await pointAt(0.48));
+  const waitForPath = (path, equal) => page.waitForFunction(({ path, equal }) => {
+    const shaft = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+    return shaft && (shaft.getAttribute("d") === path) === equal;
+  }, { path, equal });
+  const deeper = async () => {
+    await bendBy(-34);
+    await waitForPath(oldPath, false);
+    return layout();
+  };
+  const check = placed => {
+    const movements = placed.map((note, index) => note.y - original[index].y);
+    assert.ok(Math.abs(movements[0] - movements[1]) > 1, JSON.stringify({ original, placed, movements }));
+    for (const [index, note] of placed.entries()) {
+      near(note.x, original[index].x, 2);
+      near(note.y - original[index].y, note.shaft - original[index].shaft, 5);
+      assert.ok(note.clearance > 0 && note.bottom < chordY, JSON.stringify(note));
+    }
+  };
+  check(await deeper());
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForPath(oldPath, true);
+  assert.deepEqual(await layout(), original);
+  const preview = await deeper();
+  check(preview);
+  const newPath = await shafts.first().getAttribute("d");
+  await page.mouse.up();
+  assert.deepEqual(await layout(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPath(oldPath, true);
+  assert.deepEqual(await layout(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPath(newPath, true);
+  assert.deepEqual(await layout(), preview);
+  assert.deepEqual(await lineGeometry(canvas), initialBonds);
+  assert.equal(await shafts.nth(1).getAttribute("d"), stationary);
+  await screenshot(page, "re-bent-reaction-conditions.png");
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "re-bent-reaction-conditions", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const reopened = await saveChainFixture(page, tools, `re-bent-reaction-conditions-${format}`, "cdxml");
+    const xml = new DOMParser().parseFromString(reopened.buffer.toString(), "application/xml");
+    const labels = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    const below = Array.from(xml.getElementsByTagName("step"), step =>
+      (step.getAttribute("ReactionStepObjectsBelowArrow") ?? "").split(/\s+/).filter(Boolean).map(id => labels.get(id)));
+    assert.deepEqual(below, [notes, []]);
+  }
+});
+
 test("place a reaction condition inside the clear space under a neighbouring arrow", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Benzene");

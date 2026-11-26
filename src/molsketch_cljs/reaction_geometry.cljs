@@ -535,12 +535,13 @@
   (let [{chord-side :side :keys [inside]} (projected-box frame box)]
     ;; Captions inside the curve's full extent already belong to a local row.
     (when (and role (curved-path? arrow) (< inside (shaft-edge frame chord-side)))
-      (let [{:keys [origin axis normal above-side]} frame
+      (let [{:keys [origin axis normal above-side slices]} frame
             center (v/box-center box)
             delta (v/displacement origin center)
             side (if (= role :above) above-side (- above-side))
             radius (box-radius box normal)
-            outward (shaft-offset (shaft-slices arrow frame) (v/inner-product axis delta) (v/inner-product normal delta))]
+            samples (if slices @slices (shaft-slices arrow frame))
+            outward (shaft-offset samples (v/inner-product axis delta) (v/inner-product normal delta))]
         (when (and outward (> (* side outward) radius)
                    (or (not= side chord-side) (< (* side outward) (+ radius unit))))
           (let [contact (v/translate center (v/scale normal (- outward)))]
@@ -1066,17 +1067,19 @@
     (cond-> frame
       (curved-path? arrow) (assoc :slices (delay (shaft-slices arrow frame))))))
 
+(defn- shaft-height-at [{:keys [slices]} along hint]
+  (when-some [offset (shaft-offset (some-> slices deref) along hint)]
+    (- hint offset)))
+
 (defn- inner-curve-row-height [{:keys [slices] :as before} after half-size fraction height gap orientation]
   (when (and slices (neg? gap) (< 0 fraction 1))
     (let [radius (fn [frame] (v/inner-product (mapv abs (:normal frame)) half-size))
           old-radius (radius before)
           outward (shaft-offset @slices (* fraction (:length before)) height)]
       (when (and (some? outward) (> (abs outward) old-radius))
-        (let [hint (* orientation (- height outward))
-              offset (shaft-offset (some-> (:slices after) deref) (* fraction (:length after)) hint)]
-          (when (some? offset)
-            (+ (- hint offset)
-               (* orientation (js/Math.sign outward) (+ (- (abs outward) old-radius) (radius after))))))))))
+        (let [hint (* orientation (- height outward))]
+          (when-some [shaft (shaft-height-at after (* fraction (:length after)) hint)]
+            (+ shaft (* orientation (js/Math.sign outward) (+ (- (abs outward) old-radius) (radius after))))))))))
 
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)
@@ -1121,18 +1124,79 @@
               document reagents)
       document)))
 
-(defn- move-arrow [before document id updated rows]
-  (let [changed (assoc-in document [:objects id] updated)
-        original-frame (when (seq rows) (curve-row-frame before (get-in before [:objects id])))
-        updated-frame (when original-frame (curve-row-frame document updated))]
-    (if updated-frame
-      (reduce (fn [drawing items]
-                (let [object-ids (keep (fn [[kind id]] (when (= kind :objects) id)) items)
-                      box (drawing/bounds before (m/selection-nodes before items) object-ids)
-                      offset (row-offset original-frame updated-frame box)]
-                  (m/transform-selection drawing items #(v/translate % offset))))
-              changed rows)
+(defn- followed-contact [old-frame {:keys [origin axis normal length slices above-side] :as frame} row]
+  (let [delta (v/displacement (:origin old-frame) (get-in row [:frame :origin]))
+        along (* (v/inner-product (:axis old-frame) delta) (/ length (:length old-frame)))
+        orientation (if (= (:above-side old-frame) above-side) 1 -1)
+        hint (* orientation (v/inner-product (:normal old-frame) delta))]
+    (when (or slices (< 0 along length))
+      (when-some [height (shaft-height-at frame along hint)]
+        (v/translate (v/translate origin (v/scale axis along)) (v/scale normal height))))))
+
+(defn- followed-local-rows [document id arrow old-frame frame rows]
+  (when (and (:slices old-frame) frame)
+    (let [{:keys [steps active]} (reactions/linked-step document id)
+          step (get steps active)]
+      (when (= [id] (:arrows step))
+        (vec (for [role m/reaction-condition-roles
+                   {:keys [object atoms] :as entry} (get step role)
+                   :let [items (if object #{[:objects object]} (m/molecular-items document (set atoms)))
+                         style (drawing/style document (get-in document [:objects object]))]
+                   ;; Move an explicitly grouped set together. A disconnected reagent travels as one entry.
+                   :when (and (seq items) (some #(set/subset? items %) rows)
+                              (= items (m/expand-selection document items)))
+                   :let [box (condition-box document entry)
+                         old (local-curve-row document arrow role {:frame old-frame :box box} (:bond-length style))
+                         contact (when old (followed-contact old-frame frame old))]
+                   :when contact]
+               {:entry entry :items items :old old :contact contact :style style
+                :side (if (= role :above) (:above-side frame) (- (:above-side frame)))}))))))
+
+(defn- condition-motion [before document id updated rows]
+  (let [arrow (get-in before [:objects id])
+        old-frame (when (seq rows) (curve-row-frame before arrow))
+        frame (when old-frame (curve-row-frame document updated))
+        local (followed-local-rows before id arrow old-frame frame rows)
+        owned (into #{} (mapcat :items) local)]
+    {:old-frame old-frame :frame frame :local local
+     :rows (if (seq owned) (keep #(not-empty (set/difference % owned)) rows) rows)}))
+
+(defn- move-arrow [before document id updated {:keys [rows local old-frame frame]}]
+  (let [changed (assoc-in document [:objects id] updated)]
+    (if frame
+      (let [moved (reduce (fn [drawing items]
+                            (let [box (drawing/bounds before (m/selection-nodes before items) (condition-object-ids [items]))
+                                  offset (row-offset old-frame frame box)]
+                              (m/transform-selection drawing items #(v/translate % offset))))
+                          changed rows)]
+        (reduce (fn [drawing {:keys [items old contact side]}]
+                  (let [box (:box old)
+                        distance (+ (caption-shaft-gap old [0 0]) (box-radius box (:normal frame)))
+                        centre (v/translate contact (v/scale (:normal frame) (* side distance)))
+                        delta (v/displacement (v/box-center box) centre)]
+                    (m/transform-selection drawing items #(v/translate % delta))))
+                moved local))
       changed)))
+
+(defn- fit-local-conditions [before document id {:keys [frame local]}]
+  (reduce (fn [doc {:keys [items entry old contact style side]}]
+            (let [{:keys [object atoms]} entry
+                  box (condition-box doc entry)
+                  obstacles #(condition-obstacles % #{id object} (set atoms))
+                  former (update old :obstacles concat (obstacles before))
+                  proposed {:frame frame :side side :box box :obstacles (obstacles doc)}
+                  row (row-at-shaft doc (get-in doc [:objects id]) proposed contact)
+                  unit (:bond-length style)
+                  detailed? (some #(and (:atoms %) (v/boxes-intersect? box (:box %))) (:obstacles proposed))
+                  former (if detailed? (detailed-condition-row before former unit) former)
+                  row (if detailed? (detailed-condition-row doc row unit) row)
+                  gap (condition-gap style)]
+              (if-let [away (avoid-added-overlap former row gap)]
+                (let [offset (or (local-condition-offset (assoc proposed :side (:side (projected-box frame box))) row style away)
+                                 (condition-offset frame side (:obstacles proposed) box (v/box-center box) gap))]
+                  (m/transform-selection doc items #(v/translate % offset)))
+                doc)))
+          document local))
 
 (defn- caption-on-row [style {:keys [frame side box] :as row} caption]
   (let [ink (caption-box style caption (:pos caption))
@@ -1215,9 +1279,10 @@
 
 (defn- follow-step-arrow [before document id updated rows]
   (let [rows (existing-condition-rows document rows)
-        moved (if (= (get-in before [:objects id]) updated) document (move-arrow before document id updated rows))
-        moved (fit-carried-reagents before moved id rows)]
-    (fit-carried-captions before moved id (carried-captions before document rows))))
+        motion (condition-motion before document id updated rows)
+        moved (if (= (get-in before [:objects id]) updated) document (move-arrow before document id updated motion))
+        fitted (fit-local-conditions before (fit-carried-reagents before moved id (:rows motion)) id motion)]
+    (fit-carried-captions before fitted id (carried-captions before document (:rows motion)))))
 
 (defn- lane-molecules [step arrow]
   (mapv #(mapv set (% step)) (reactions/endpoint-roles arrow)))
@@ -1873,17 +1938,19 @@
           (into settled fits))))))
 
 (defn- place-following-arrows [before document plans fits]
-  (let [translated (reduce (fn [doc {:keys [id arrow rows]}]
-                             (let [updated (get-in fits [id :arrow])]
-                               (if (and updated (not= arrow updated))
-                                 (move-arrow before doc id updated rows)
-                                 doc)))
-                           document plans)
-        reagents (reduce (fn [doc {:keys [id rows]}] (fit-carried-reagents before doc id rows))
-                         translated (sort-by :id plans))
+  (let [motions (mapv (fn [{:keys [id arrow rows] :as plan}]
+                        (let [updated (or (get-in fits [id :arrow]) arrow)]
+                          (assoc plan :updated updated :motion (condition-motion before document id updated rows)))) plans)
+        translated (reduce (fn [doc {:keys [id arrow updated motion]}]
+                             (if (= arrow updated) doc (move-arrow before doc id updated motion)))
+                           document motions)
+        reagents (reduce (fn [doc {:keys [id motion]}] (fit-carried-reagents before doc id (:rows motion)))
+                         translated (sort-by :id motions))
+        local (reduce (fn [doc {:keys [id motion]}] (fit-local-conditions before doc id motion)) reagents motions)
         ;; Every caption sees the other shafts and reagents at their fitted positions.
-        placed (reduce (fn [doc {:keys [id captions]}] (fit-carried-captions before doc id captions))
-                       reagents plans)]
+        placed (reduce (fn [doc {:keys [id motion]}]
+                         (fit-carried-captions before doc id (carried-captions before doc (:rows motion))))
+                       local motions)]
     (reduce (fn [result {:keys [arrow artwork angle-snap? crossing?]}]
               (cond-> result
                 angle-snap? (assoc :angle-snap? true)
