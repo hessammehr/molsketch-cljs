@@ -137,9 +137,14 @@
 
 (defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
   (let [blur (fn [_]
-               (if standalone?
-                 (swap! app-state #(-> % touch/clear editor/cancel (dissoc :space :space-panned?)))
-                 (core/leave-editor! app-state)))
+               ;; A window switch can interrupt a held gesture between events.
+               ;; Inline drafts stay available when the user returns.
+               (swap! app-state
+                      (fn [state]
+                        (-> state touch/clear editor/cancel-gesture
+                            (cond-> (:nudge state) editor/cancel-nudge)
+                            editor/pointer-leave
+                            (dissoc :item-menu :space :space-panned?)))))
         keyboard #(when (identical? (.-target %) (.-body js/document))
                     (case (.-type %)
                       "keydown" (core/key-down! session %)

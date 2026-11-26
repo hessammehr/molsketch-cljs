@@ -137,6 +137,13 @@ async function deferCanvasResizes(page, canvas) {
   await canvas.waitFor();
 }
 
+async function blurBrowserWindow(page) {
+  await page.evaluate(async () => {
+    window.dispatchEvent(new FocusEvent("blur"));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
 async function arrowStyle(tools, name) {
   await tools.getByLabel("Arrow styles", { exact: true }).click();
   await tools.locator(".arrow-picker").getByRole("button", { name, exact: true }).click();
@@ -2752,6 +2759,8 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   await latex.press("Enter");
   await page.waitForFunction(() => document.querySelector("button[aria-label=Place]")?.disabled === true);
   await page.getByRole("status").getByText("Typesetting formula…", { exact: true }).waitFor();
+  await blurBrowserWindow(page);
+  assert.equal(await latex.inputValue(), initial);
   releaseRenderer();
   await latex.waitFor({ state: "detached", timeout: 10000 });
   await formula.waitFor({ timeout: 10000 });
@@ -15843,6 +15852,70 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
     await dashed.waitFor({ state: "attached" });
     await bold.waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("keep an unfinished condition when the window loses focus during a route edit", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "route-after-window-blur", format);
+  const originalBonds = await lineGeometry(canvas);
+
+  await caption("Pd/C").dblclick();
+  await field.fill("H2O");
+  const subscript = field.locator('[data-text-face="32"]').filter({ hasText: "2" });
+  await subscript.waitFor();
+  await blurBrowserWindow(page);
+  await subscript.waitFor();
+  assert.equal(await field.innerText(), "H2O");
+  await field.press("Enter");
+  await field.waitFor({ state: "detached" });
+  await caption("H2O").waitFor();
+
+  await tool("Bond");
+  await page.mouse.move(...await point([560, 510]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([610, 510]), { steps: 4 });
+  await countBonds(18);
+  await blurBrowserWindow(page);
+  await countBonds(17);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+
+  await tool("Double bond");
+  const changed = canvas.locator("[data-bond]").nth(6).locator("line");
+  const [x, y] = await changed.evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(x, y);
+  await changed.nth(1).waitFor();
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+z");
+  await changed.nth(1).waitFor({ state: "detached" });
+  await caption("H2O").waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await caption("Pd/C").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption("H2O").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await changed.nth(1).waitFor();
+  await screenshot(page, "route-after-window-blur.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(17);
+    await caption("H2O").waitFor();
+    await caption("Heat").waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1=CCCCC1\nC1=CCCCC1>>C1CCCC1");
   }
 });
 
