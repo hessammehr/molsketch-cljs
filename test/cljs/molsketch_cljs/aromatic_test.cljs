@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [async deftest is]]
             [clojure.string :as str]
             [clojure.walk :as walk]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.circle-style :as circle-style]
@@ -27,6 +28,53 @@
 
 (defn printed-mark [document]
   (drawing/delocalized-shape document (-> document m/current-aromatic first :systems first)))
+
+(deftest condensed-circles-keep-their-face-style-in-both-depictions
+  (async done
+    (let [source (native/read (fs/readFileSync "test/fixtures/transfer/expanded-aromatic-circles.molsketch" "utf8"))
+          native "test/fixtures/native/condensed-aromatic-circles"
+          rings (into #{} (mapcat (fn [{:keys [seams boundary]}] (into seams boundary)))
+                      (mapcat :systems (m/current-aromatic source)))
+          marks (fn [document]
+                  (->> (m/current-aromatic document) (mapcat :systems)
+                       (mapcat #(drawing/aromatic-circles document %))
+                       (map (comp second :shape)) (sort-by :cx)))
+          expected (marks source)
+          expand (fn [document]
+                   (let [root (ffirst (filter (comp :abbreviation val) (:nodes document)))]
+                     (is (= 1 (count (:bonds document))))
+                     (is (= 1 (count (get-in document [:nodes root :abbreviation :aromatic]))))
+                     (abbreviations/expand document root)))
+          verify (fn [drawing]
+                   (let [actual (marks drawing)]
+                     (is (= 2 (count expected) (count actual)))
+                     (is (= 12 (count (:bonds drawing))))
+                     (doseq [[original restored] (map vector expected actual)]
+                       (is (= (str/lower-case (:stroke original)) (str/lower-case (:stroke restored))))
+                       (is (< (abs (- (:r original) (:r restored))) 0.005))
+                       (is (< (abs (- (:stroke-width original) (:stroke-width restored))) 0.005))))
+                   (chemistry/write-smiles drawing))
+          visible (-> (js/Promise.all #js [(transfer/read-binary (fs/readFileSync (str native ".cdx")))
+                                            (transfer/read-text (fs/readFileSync (str native ".cdxml") "utf8"))])
+                      (.then (fn [documents]
+                               (js/Promise.all (into-array (map (comp verify expand) (array-seq documents)))))))
+          hidden (-> (chemistry/aromatic-depiction source #{} :bonds)
+                     (.then (fn [{:keys [document]}]
+                              (let [[condensed] (abbreviations/condense document (m/molecular-items document rings) "Nap" nil)]
+                                (is (some #(str/includes? % "expands condensed rings as bond lines")
+                                          (chemdraw/export-warnings (first (abbreviations/condense source (m/molecular-items source rings) "Nap" nil)))))
+                                (transfer/read-text (cdxml/write condensed)))))
+                     (.then (fn [document]
+                              (let [expanded (expand document)]
+                                (is (empty? (marks expanded)))
+                                (-> (chemistry/aromatic-depiction expanded #{} :circle)
+                                    (.then (fn [{:keys [document]}] (verify document))))))))]
+      (-> (js/Promise.all #js [visible hidden])
+          (.then (fn [results]
+                   (is (= (repeat 3 "Cc1ccc2ccccc2c1")
+                          (conj (vec (aget results 0)) (aget results 1))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest chem-draw-circle-artwork-restores-only-intact-projections
   (let [document (native/read (fs/readFileSync "test/fixtures/transfer/aromatic-roundtrip.molsketch" "utf8"))

@@ -1195,8 +1195,10 @@
                 (decorations/graphic placed #(color-id resources %) (fresh-id) (ids key) mark))
         stubs (for [{:keys [id pos]} ports]
                 {:tag 0x8004 :id id :properties {0x200 (cdx/point pos) 0x400 (cdx/bytes 12 2)} :children []})
-        bonds (for [[_ bond] (sort-by key bonds)]
-                (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond)))))
+        aromatic (circular/abbreviation-markers abbreviation)
+        bonds (for [[key bond] (sort-by key bonds)]
+                (cond-> (bond-tree resources (fresh-id) (assoc bond :ends (mapv ids (m/ends bond))))
+                  (aromatic key) (update :children into (aromatic key))))
         connectors (for [{:keys [id atom display]} ports]
                      (bond-tree resources (fresh-id) {:ends [id (ids atom)] :display display}))
         paint (mapv (fn [{:keys [points colour]}]
@@ -1549,6 +1551,8 @@
        (conj "ChemDraw 18 uses the drawing's label margin. Molsketch retains the individual margins on reopen. Use SVG for the exact artwork.")
        (:aromatic-omissions tree)
        (conj "Some rings use bond lines in ChemDraw. Molsketch restores their circles on reopen. Use SVG or EMF to retain the circular artwork.")
+       (some #(seq (m/current-aromatic (:abbreviation %))) (vals (:nodes document)))
+       (conj "ChemDraw expands condensed rings as bond lines. Molsketch restores their circle styles when expanding the label.")
        (:aromatic-curve-groups? tree)
        (conj "Circular artwork uses grouped curves over hidden double bonds. For individual bond editing in ChemDraw, use the ordinary bond-line export.")
        (:cross-fragment-edits tree)

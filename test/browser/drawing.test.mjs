@@ -19752,6 +19752,91 @@ test("restore both painted faces after expanding a condensed fused ring", async 
   await save("cdxml", "expanded-ring-fills");
 });
 
+test("restore individually styled aromatic circles after abbreviation expansion", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "condensed-aromatic-circles") => saveChainFixture(page, tools, name, format);
+  const marks = canvas.locator("[data-delocalized] circle");
+  const label = canvas.getByText("Nap", { exact: true });
+  const style = () => marks.evaluateAll(circles => circles.sort((a, b) => a.cx.baseVal.value - b.cx.baseVal.value)
+    .map(circle => [circle.r.baseVal.value, Number(circle.getAttribute("stroke-width")), circle.getAttribute("stroke").toLowerCase()]));
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+
+  await tool("Benzene");
+  await click(400, 350);
+  await click(427, 366);
+  await countBonds(11);
+  await tool("Bond");
+  await drag([364, 350], [328, 350]);
+  await countBonds(12);
+  await tool("Select");
+  await page.mouse.move(...await point([400, 350]));
+  await canvas.press("m");
+  await marks.nth(1).waitFor();
+  await canvas.press("Shift+Enter");
+  const edit = page.getByRole("dialog", { name: "Edit delocalisation circle", exact: true });
+  await edit.getByRole("spinbutton", { name: "Radius (pt)" }).fill("5.7");
+  await edit.getByRole("spinbutton", { name: "Stroke width (pt)" }).fill("1.25");
+  await edit.getByRole("button", { name: "Circle stroke colour", exact: true }).click();
+  await edit.getByRole("button", { name: "#E54438", exact: true }).click();
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const original = await style();
+  near(original[0][0], 5.7);
+  assert.equal(original[0][2], "#e54438");
+  assert.notDeepEqual(original[0], original[1]);
+  const identity = "Cc1ccc2ccccc2c1";
+  assert.equal(await smiles(), identity);
+
+  await drag([348, 300], [521, 448]);
+  await tools.getByLabel("Edit", { exact: true }).click();
+  await tool("Condense fragment…");
+  const condense = page.getByRole("dialog", { name: "Condense fragment", exact: true });
+  await condense.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Nap");
+  await condense.getByRole("button", { name: "Condense", exact: true }).click();
+  await label.waitFor();
+  await countBonds(1);
+  assert.equal(await marks.count(), 0);
+  assert.equal(await smiles(), identity);
+  const copies = [];
+  for (const format of ["svg", "cdx", "cdxml"]) copies.push(await save(format));
+
+  const checkExpanded = async () => {
+    await countBonds(12);
+    await marks.nth(1).waitFor();
+    const restored = await style();
+    assert.equal(restored.length, original.length);
+    restored.forEach(([radius, width, colour], i) => {
+      near(radius, original[i][0], 0.005);
+      near(width, original[i][1], 0.0001);
+      assert.equal(colour, original[i][2]);
+    });
+    assert.equal(await smiles(), identity);
+  };
+  const expand = async () => {
+    await label.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await checkExpanded();
+  };
+  await expand();
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor();
+  assert.equal(await marks.count(), 0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await checkExpanded();
+  for (const copy of copies) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    await expand();
+  }
+  await canvas.press("Escape");
+  await screenshot(page, "expanded-aromatic-circles.png");
+  await save("cdxml", "expanded-aromatic-circles");
+});
+
 test("recolour one fused ring from the floating toolbar", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 410 } });
   const benzene = [146, 179], pentagon = [166, 133];
@@ -32170,6 +32255,11 @@ test("retain both aromatic circles when reshaping one face of a fused ring", asy
   await drag([444, 300], [471, 300]);
   await page.keyboard.up("Alt");
   await countBonds(11);
+  await page.waitForFunction(x => {
+    const centres = [...document.querySelectorAll("svg.canvas [data-delocalized] circle")]
+      .map(circle => circle.cx.baseVal.value);
+    return centres.length === 2 && Math.min(...centres) > x + 2;
+  }, before[0][0]);
   const after = await geometry();
   assert.equal(after.length, 2, "One reshaped face should not switch the entire system back to double strokes");
   assert.deepEqual(after[1], before[1], "The other face keeps its circle");

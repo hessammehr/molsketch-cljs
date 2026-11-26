@@ -467,10 +467,12 @@
             length (get-in document [:style :bond-length])
             local #(v/scale (v/rotate-degrees (v/displacement origin %) (- (v/angle direction))) (/ 1 length))
             fills (ring-fills/remap (:ring-fills document) ids)
+            aromatic (m/aromatic-entries {:nodes nodes :bonds bonds :aromatic (:aromatic document)})
             graph (cond-> {:attachment root :direction [1 0]
                            :nodes (update-vals nodes #(-> % (dissoc :cdx-path :replace-source-atom?) (m/transform-node local)))
                            :bonds (update-vals bonds #(dissoc % :cdx-path))}
                     (seq fills) (assoc :ring-fills fills)
+                    (seq aromatic) (assoc :aromatic aromatic)
                     multi? (assoc :ports (mapv (fn [{:keys [atom outside]}] {:atom atom :pos (local outside)}) cuts)))
             removed (into (set (map #(vector :nodes %) hidden)) (map #(vector :bonds %) (keys bonds)))
             ;; Rewire first, so removing hidden atoms never drops a crossing bond.
@@ -604,9 +606,10 @@
                                            (= key attachment) (assoc :replace-source-atom? true)
                                            (and (= key attachment) cdx-path) (assoc :cdx-path cdx-path))]) nodes))
         bond-start (+ start (dec (count nodes)))
-        bonds (into {} (map-indexed (fn [index [_ bond]]
-                                      (let [ends (mapv ids (m/ends bond))]
-                                        [(+ bond-start index) (assoc bond :nodes (set ends) :ends ends)])) (sort-by key bonds)))
+        bond-ids (zipmap (sort (keys bonds)) (iterate inc bond-start))
+        bonds (into {} (map (fn [[key bond]]
+                              (let [ends (mapv ids (m/ends bond))]
+                                [(bond-ids key) (assoc bond :nodes (set ends) :ends ends)]))) bonds)
         document (reduce-kv (fn [doc bond {:keys [atom]}]
                               (update-in doc [:bonds bond]
                                          (fn [entity]
@@ -617,6 +620,8 @@
     [(cond-> (-> document (update :nodes merge nodes) (update :bonds merge bonds))
        (seq (:ring-fills abbreviation))
        (update :ring-fills merge (ring-fills/remap (:ring-fills abbreviation) ids))
+       (seq (:aromatic abbreviation))
+       (update :aromatic (fnil into []) (m/remap-aromatic (:aromatic abbreviation) ids bond-ids))
        (m/drawing-records document)
        (assoc :records (mapv #(if (contains? (:nodes %) id) (update % :nodes into (keys nodes)) %)
                              (m/drawing-records document))))

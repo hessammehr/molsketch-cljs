@@ -1335,14 +1335,22 @@
     (cond-> fragment
       (seq mapping) (update :nodes update-vals #(remap-atom-stereo % mapping)))))
 
+(defn- remap-aromatic-system [system node-id bond-id]
+  (let [bond-ids #(into #{} (map bond-id) %)]
+    (cond-> (-> system (update :boundary #(mapv node-id %))
+                (update :seams #(into #{} (map node-id) %))
+                (update :bonds bond-ids))
+      (:face-styles system)
+      (update :face-styles #(into {} (map (fn [[face style]] [(bond-ids face) style])) %)))))
+
+(defn remap-aromatic [entries node-id bond-id]
+  (mapv (fn [entry]
+          (-> entry (update :atoms #(mapv node-id %))
+              (update :systems #(mapv (fn [system] (remap-aromatic-system system node-id bond-id)) %))))
+        entries))
+
 (defn- copy-aromatic-system [source document ids system]
-  (let [node-id #(ids [:nodes %])
-        bond-ids #(into #{} (map (fn [id] (ids [:bonds id]))) %)
-        copied (cond-> (-> system (update :boundary #(mapv node-id %))
-                           (update :seams #(into #{} (map node-id) %))
-                           (update :bonds bond-ids))
-                 (:face-styles system)
-                 (update :face-styles #(into {} (map (fn [[face style]] [(bond-ids face) style])) %)))]
+  (let [copied (remap-aromatic-system system #(ids [:nodes %]) #(ids [:bonds %]))]
     (if (import-style-mode source)
       copied
       (with-aromatic-colour document copied (aromatic-colour source system)))))

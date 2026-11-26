@@ -248,17 +248,24 @@
             style (some-> profile parse-style)]
         (when (and id (seq style)) [id style])))))
 
-(defn marked-face-styles [document]
-  (let [tree (get-in document [:cdx-source :tree])
-        groups (reduce-kv (fn [result id {:keys [cdx-path]}]
-                            (reduce #(update %1 %2 (fnil conj #{}) id) result
-                                    (keep face-tag-style (:children (get-in tree cdx-path)))))
-                          {} (:bonds document))]
+(defn face-styles [bonds]
+  (let [groups (reduce (fn [result {:keys [id children]}]
+                         (reduce #(update %1 %2 (fnil conj #{}) id) result (keep face-tag-style children)))
+                       {} bonds)]
     (into {}
           (keep (fn [[bonds styles]]
                   (when (and (>= (count bonds) 3) (= 1 (count styles)))
                     [bonds (second (ffirst styles))])))
           (group-by val groups))))
+
+(defn- source-bonds [document]
+  (let [tree (get-in document [:cdx-source :tree])]
+    (keep (fn [[id {:keys [cdx-path]}]]
+            (when cdx-path (assoc (get-in tree cdx-path) :id id)))
+          (:bonds document))))
+
+(defn marked-face-styles [document]
+  (face-styles (source-bonds document)))
 
 (defn- face-tags [systems]
   (let [profiles (sort-by (comp vec sort key) (mapcat :face-styles systems))]
@@ -267,19 +274,28 @@
                 (reduce #(update %1 %2 (fnil conj []) tag) by-bond bonds)))
             {} (map-indexed vector profiles))))
 
+(defn bond-presentations [bonds]
+  (into {} (keep (fn [{:keys [id children]}]
+                   (let [presentations (distinct (keep tag-presentation children))]
+                     (when (= 1 (count presentations)) [id (first presentations)]))))
+        bonds))
+
 (defn marked-bond-presentations [document]
-  (let [{:keys [tree aromatic-graphics]} (:cdx-source document)
-        native-bonds (into #{} cat (keys aromatic-graphics))]
-    (into {} (keep (fn [[id {:keys [cdx-path]}]]
-                    (when-not (native-bonds id)
-                      (let [presentations (distinct (keep tag-presentation (:children (get-in tree cdx-path))))]
-                        (when (= 1 (count presentations)) [id (first presentations)])))))
-          (:bonds document))))
+  (let [native-bonds (into #{} cat (keys (get-in document [:cdx-source :aromatic-graphics])))]
+    (bond-presentations (remove (comp native-bonds :id) (source-bonds document)))))
 
 (defn- bond-tags [prefix systems]
   (into {} (mapcat (fn [{:keys [bonds circle-style]}]
                     (let [tag (style-tag prefix circle-style)]
                       (map #(vector % tag) bonds)))) systems))
+
+(defn abbreviation-markers [abbreviation]
+  (let [systems (mapcat :systems (m/aromatic-entries abbreviation))
+        {hidden true visible false} (group-by (comp boolean :hidden?) systems)
+        faces (face-tags systems)]
+    (merge-with into
+                (update-vals (into (bond-tags hidden-prefix hidden) (bond-tags tag-prefix visible)) vector)
+                faces)))
 
 (defn write-circles [tree document color-id old-graphics baseline]
   (let [systems (vec (visible-systems document))
@@ -305,7 +321,10 @@
         circles (group-by :parent placements)]
     (letfn [(visit [object]
               (let [id (:id object)
-                    children (into (into [] (comp (remove #(or (old-ids (:id %)) (depiction-tag? %))) (map visit)) (:children object))
+                    visible-bond? (and (= 0x8005 (:tag object)) (contains? (:bonds document) id))
+                    children (into (into [] (comp (remove #(or (old-ids (:id %))
+                                                               (and visible-bond? (depiction-tag? %))))
+                                                  (map visit)) (:children object))
                                    (map (fn [{:keys [shape original retain-geometry?]}]
                                           (circle-object (or (:id original) (swap! next-id inc))
                                                          shape color-id original retain-geometry?)))

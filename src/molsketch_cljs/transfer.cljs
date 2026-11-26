@@ -34,35 +34,72 @@
         (.then #(if link-steps? (reaction-smiles/connect-records %) %))
         (.then #(cond-> % (nil? style) (m/with-import-style-mode nil))))))
 
-(defn- restore-native-aromatic [document]
-  (let [marked (aromatic/marked-bond-presentations document)
-        face-styles (aromatic/marked-face-styles document)]
+(defn- restore-marked-aromatic [document marked face-styles]
+  (-> (chemistry/aromatic-depiction document (into #{} (map #(vector :bonds %)) (keys marked)) :circle)
+      (.then (fn [{perceived :document}]
+               (let [restore (fn [{:keys [bonds] :as system}]
+                               (let [presentations (map marked bonds)
+                                     {:keys [style hidden?]} (first presentations)
+                                     faces (when (seq face-styles)
+                                             (select-keys face-styles
+                                                          (map :bonds (drawing/aromatic-face-bonds document system))))]
+                                 ;; Recheck the chemistry and require a complete marked ring system.
+                                 (when (and (seq presentations) (every? some? presentations) (apply = presentations))
+                                   (cond-> system (seq style) (assoc :circle-style style)
+                                     (seq faces) (assoc :face-styles faces)
+                                     hidden? (assoc :hidden? true)))))]
+                 (into [] (keep (fn [entry]
+                                  (let [systems (into [] (keep restore) (:systems entry))]
+                                    (when (seq systems) (assoc entry :systems systems)))))
+                       (m/current-aromatic perceived)))))))
+
+(defn- restore-visible-aromatic [document]
+  (let [marked (aromatic/marked-bond-presentations document)]
     (if (seq marked)
-      (-> (chemistry/aromatic-depiction document (into #{} (map #(vector :bonds %)) (keys marked)) :circle)
-          (.then (fn [{perceived :document}]
-                   (let [restore (fn [{:keys [bonds] :as system}]
-                                   (let [presentations (map marked bonds)
-                                         {:keys [style hidden?]} (first presentations)
-                                         faces (when (seq face-styles)
-                                                 (select-keys face-styles
-                                                              (map :bonds (drawing/aromatic-face-bonds document system))))]
-                                     ;; Recheck the chemistry and require a complete marked ring system.
-                                     (when (and (seq presentations) (every? some? presentations) (apply = presentations))
-                                       (cond-> system (seq style) (assoc :circle-style style)
-                                         (seq faces) (assoc :face-styles faces)
-                                         hidden? (assoc :hidden? true)))))
-                         entries (keep (fn [entry]
-                                         (let [systems (into [] (keep restore) (:systems entry))]
-                                           (when (seq systems) (assoc entry :systems systems))))
-                                       (m/current-aromatic perceived))]
-                     (if (seq entries)
-                       (let [aromatic (into (m/aromatic-entries document) entries)
-                             fallback? (some (complement :hidden?) (mapcat :systems entries))]
-                         (cond-> (-> document (assoc :aromatic aromatic)
-                                     (assoc-in [:cdx-source :baseline :aromatic] aromatic))
-                           fallback? (assoc-in [:cdx-source :tree :aromatic-omissions] true)))
-                       document)))))
+      (-> (restore-marked-aromatic document marked (aromatic/marked-face-styles document))
+          (.then (fn [entries]
+                   (if (seq entries)
+                     (let [aromatic (into (m/aromatic-entries document) entries)
+                           fallback? (some (complement :hidden?) (mapcat :systems entries))]
+                       (cond-> (-> document (assoc :aromatic aromatic)
+                                   (assoc-in [:cdx-source :baseline :aromatic] aromatic))
+                         fallback? (assoc-in [:cdx-source :tree :aromatic-omissions] true)))
+                     document))))
       (js/Promise.resolve document))))
+
+(defn- abbreviation-aromatic [document [id {:keys [abbreviation cdx-path]}]]
+  (when (and abbreviation cdx-path)
+    (let [source (get-in (get-in document [:cdx-source :tree]) cdx-path)
+          fragment (first (filter #(= 0x8003 (:tag %)) (:children source)))
+          bonds (filter #(and (= 0x8005 (:tag %)) (contains? (:bonds abbreviation) (:id %))) (:children fragment))
+          marked (aromatic/bond-presentations bonds)]
+      (when (seq marked)
+        (let [ports (if (seq (:ports abbreviation)) (map :atom (:ports abbreviation))
+                        (when (seq (m/neighbours document id)) [(:attachment abbreviation)]))
+              graph (reduce (fn [graph atom]
+                              (let [[graph stub] (m/add-atom graph [0 0])]
+                                (m/connect graph atom stub)))
+                            (merge m/blank (select-keys abbreviation [:nodes :bonds])
+                                   {:style (:style document)}) ports)
+              atoms (vec (sort (keys (:nodes abbreviation))))
+              signature (m/aromatic-signature abbreviation atoms)]
+          (-> (restore-marked-aromatic graph marked (aromatic/face-styles bonds))
+              (.then (fn [entries]
+                       [id (mapv #(assoc % :atoms atoms :signature signature) entries)]))))))))
+
+(defn- restore-native-aromatic [document]
+  (-> (restore-visible-aromatic document)
+      (.then (fn [document]
+               (if-let [pending (seq (keep #(abbreviation-aromatic document %) (:nodes document)))]
+                 (-> (js/Promise.all (into-array pending))
+                     (.then (fn [entries]
+                              (reduce (fn [document [id entries]]
+                                        (if (seq entries)
+                                          (-> document
+                                              (assoc-in [:nodes id :abbreviation :aromatic] entries)
+                                              (assoc-in [:cdx-source :baseline :nodes id :abbreviation :aromatic] entries))
+                                          document)) document (array-seq entries)))))
+                 document)))))
 
 (defn read-binary [bytes]
   (restore-native-aromatic (chemdraw/read (cdx/read bytes))))
