@@ -345,11 +345,23 @@
 (defn- condition-artwork [document objects atoms]
   (into (m/molecular-items document (set atoms)) (map #(vector :objects %)) objects))
 
-(defn- place-condition-artwork [document arrow-id role objects atoms]
-  (let [{:keys [frame side centre obstacles]} (condition-row document arrow-id role (set objects) atoms)
+(defn- local-condition-centre [document arrow-id {:keys [frame side obstacles]} box style contact]
+  (let [arrow (get-in document [:objects arrow-id])]
+    (when (and contact (curved-path? arrow))
+      (let [local-frame (assoc frame :origin contact :extent [0 0])
+            ink (drawing/arrow-paint-regions document arrow)
+            outward (condition-offset local-frame side (concat ink obstacles) box contact (condition-gap style))]
+        ;; Switch to the standard row if an obstacle would send a local drop far from the shaft.
+        (when (<= (v/len outward) (+ (box-radius box (:normal frame)) (:bond-length style)))
+          (v/translate contact outward))))))
+
+(defn- place-condition-artwork [document arrow-id role objects atoms contact]
+  (let [{:keys [frame side centre obstacles] :as row} (condition-row document arrow-id role (set objects) atoms)
         box (drawing/bounds document atoms objects)
-        outward (condition-offset frame side obstacles box centre (condition-gap (:style document)))
-        offset (v/displacement (v/box-center box) (v/translate centre outward))
+        style (:style document)
+        position (or (local-condition-centre document arrow-id row box style contact)
+                     (v/translate centre (condition-offset frame side obstacles box centre (condition-gap style))))
+        offset (v/displacement (v/box-center box) position)
         items (condition-artwork document objects atoms)]
     (m/transform-selection document items #(v/translate % offset))))
 
@@ -476,23 +488,25 @@
                           [obstacle]))
                       obstacles)))))
 
-(defn place-condition [document arrow-id role caption moving-id]
+(defn place-condition [document arrow-id role caption moving-id & [contact]]
   (let [caption (captions/release-auto-wrap caption)
         {:keys [frame side centre obstacles] :as row} (condition-row document arrow-id role #{moving-id} nil)
         style (drawing/style document caption)
-        unit (:bond-length style)
-        box (caption-box style caption [0 0])
-        position #(assoc % :pos (v/displacement (v/box-center (caption-box style % [0 0])) centre))
-        after (assoc row :box (v/offset-box box (v/displacement (v/box-center box) centre)))
-        outward (condition-offset frame side obstacles box centre (condition-gap style))
-        gap (caption-shaft-gap after outward)]
-    (or (when (> gap unit)
-          (or (close-condition after style caption position outward)
-              (when (> gap (* 2 unit))
-                (let [detailed (detailed-condition-row document after unit)
-                      offset (condition-offset frame side (:obstacles detailed) box centre (condition-gap style))]
-                  (close-condition detailed style caption position offset)))))
-        (assoc caption :pos (v/displacement (v/box-center box) (v/translate centre outward))))))
+        box (caption-box style caption [0 0])]
+    (if-let [local (local-condition-centre document arrow-id row box style contact)]
+      (assoc caption :pos (v/displacement (v/box-center box) local))
+      (let [unit (:bond-length style)
+            position #(assoc % :pos (v/displacement (v/box-center (caption-box style % [0 0])) centre))
+            after (assoc row :box (v/offset-box box (v/displacement (v/box-center box) centre)))
+            outward (condition-offset frame side obstacles box centre (condition-gap style))
+            gap (caption-shaft-gap after outward)]
+        (or (when (> gap unit)
+              (or (close-condition after style caption position outward)
+                  (when (> gap (* 2 unit))
+                    (let [detailed (detailed-condition-row document after unit)
+                          offset (condition-offset frame side (:obstacles detailed) box centre (condition-gap style))]
+                      (close-condition detailed style caption position offset)))))
+            (assoc caption :pos (v/displacement (v/box-center box) (v/translate centre outward))))))))
 
 (defn refit-caption [document id caption {:keys [arrow frame]}]
   (let [original (get-in document [:objects id])
@@ -774,15 +788,16 @@
   (remove-empty-condition-step (remove-condition-entries document source) path))
 
 (defn- place-linked-condition [document {:keys [path role entry entries] :as source}
-                               {destination-path :path :keys [arrow] :as destination} side]
+                               {destination-path :path :keys [arrow contact] :as destination} side]
   (if (= [path role] [destination-path side])
     document
     (let [{:keys [object objects atoms]} entry
-          document (remove-condition-entries document source)
           placed (if object
-                   (update-in document [:objects object] #(place-condition document arrow side % object))
-                   (place-condition-artwork document arrow side objects (set atoms)))]
-      (-> (assign-condition-row placed destination side (or entries [entry]))
+                   (update-in document [:objects object] #(place-condition document arrow side % object contact))
+                   (place-condition-artwork document arrow side objects (set atoms) contact))]
+      (-> placed
+          (remove-condition-entries source)
+          (assign-condition-row destination side (or entries [entry]))
           (remove-empty-condition-step path)))))
 
 (defn- caption-drop? [{:keys [object objects atoms]}]
@@ -813,7 +828,15 @@
         (place-linked-condition drawing (copied-condition-source source ids) destination side)))))
 
 (defn- condition-placement [document source]
-  (memoize (fn [target role] (place-linked-condition document source target role))))
+  (let [previous (volatile! nil)]
+    (fn [{:keys [arrow] :as target} role]
+      (let [target (if (curved-path? (get-in document [:objects arrow])) target (dissoc target :contact))
+            key [target role]
+            [cached result] @previous]
+        (if (= key cached) result
+          (let [result (place-linked-condition document source target role)]
+            (vreset! previous [key result])
+            result))))))
 
 (defn condition-drag [document {:keys [object objects atoms] :as entry}]
   (let [steps (condition-steps document)
@@ -953,7 +976,7 @@
     (when (and target (not= [path role] ((juxt :path :role) source)))
       {:arrow arrow :role role :contact contact :link? link? :copy? copy? :reagent? (boolean (seq atoms))
        :multiple? (> (count (:entries source)) 1)
-       :document (place (select-keys target [:path :arrow]) role)})))
+       :document (place (select-keys target [:path :arrow :contact]) role)})))
 
 (defn imported-reagent-target [document point]
   (condition-destination-at document (condition-destinations document) point nil {}))

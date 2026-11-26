@@ -53976,9 +53976,19 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   const waitForHeat = position => page.waitForFunction(([x, y]) =>
     [...document.querySelectorAll("svg.canvas text")].some(text =>
       text.textContent === "Heat" && text.getAttribute("x") === x && text.getAttribute("y") === y), position);
+  const heatBox = () => heat.evaluate(node => {
+    const box = node.getBBox();
+    const matrix = node.getScreenCTM();
+    const first = new DOMPoint(box.x, box.y).matrixTransform(matrix);
+    const last = new DOMPoint(box.x + box.width, box.y + box.height).matrixTransform(matrix);
+    return { x: first.x, y: first.y, width: last.x - first.x, height: last.y - first.y };
+  });
+  const heatPoint = async () => {
+    const { x, y, width, height } = await heatBox();
+    return [x + width / 2, y + height / 2];
+  };
   const dragHeatTo = async (x, y) => {
-    const box = await heat.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(...await heatPoint());
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 7 });
   };
@@ -54036,7 +54046,8 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   await page.mouse.up();
   await marker.waitFor({ state: "detached" });
   const abovePosition = await heatOrigin();
-  assert.ok((await heat.boundingBox()).y + (await heat.boundingBox()).height < bow[1]);
+  const aboveBox = await heatBox();
+  assert.ok(aboveBox.y + aboveBox.height < bow[1]);
   await canvas.press("Control+z");
   await waitForHeat(freePosition);
   await canvas.press("Control+Shift+z");
@@ -54081,22 +54092,27 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
 
   await dragHeatTo(bow[0], bow[1] + 27);
   await marker.and(canvas.locator('[data-condition-drop="below"]')).waitFor();
+  const previewPosition = await heatOrigin();
+  await screenshot(page, "curved-condition-drop-below.png");
   await page.mouse.up();
   await marker.waitFor({ state: "detached" });
   const belowPosition = await heatOrigin();
-  assert.ok((await heat.boundingBox()).y > uncurved[1]);
+  const belowBox = await heatBox();
+  assert.deepEqual(belowPosition, previewPosition);
+  assert.ok(belowBox.y > bow[1] + 5);
+  assert.ok(belowBox.y + belowBox.height < uncurved[1] - 20);
   const linked = [[[], ["Heat"]], [[], []]];
   assert.deepEqual(stepRoles((await save("cdxml")).buffer), linked);
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
   assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), [curvedPath, secondArrow]);
 
-  await heat.click({ button: "right" });
+  await page.mouse.click(...await heatPoint(), { button: "right" });
   await page.getByRole("menuitem", { name: "Unlink reaction condition", exact: true }).click();
   await page.getByRole("status").getByText("Reaction condition unlinked", { exact: true }).waitFor();
   assert.deepEqual(await heatOrigin(), belowPosition);
   assert.deepEqual(stepRoles((await save("cdxml")).buffer), [[[], []], [[], []]]);
   await canvas.press("Control+z");
-  const exports = [await save("cdxml"), await save("cdx")];
+  const exports = [await save("cdxml"), await save("cdx"), await save("svg")];
   assert.deepEqual(stepRoles(exports[0].buffer), linked);
   const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
@@ -54112,7 +54128,7 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
     await countBonds(17);
     await heat.waitFor();
     assert.equal(await shafts.count(), 2);
-    assert.ok((await heat.boundingBox()).y > (await midpoint())[1]);
+    assert.ok((await heatBox()).y > (await midpoint())[1]);
     assert.deepEqual(stepRoles((await save("cdxml")).buffer), linked);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }

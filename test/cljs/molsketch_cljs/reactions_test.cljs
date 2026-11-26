@@ -1732,6 +1732,34 @@
     (is (= #{[:above {:object 1}] [:below {:atoms [2]}]} (roles arrow)))
     (is (= (roles arrow) (roles (arrows/reverse-direction arrow))))))
 
+(deftest a-condition-drop-uses-the-clear-row-inside-a-bow
+  (let [arrow (arrows/set-handle {:kind :arrow :from [24 65] :to [136 65]} :bend [80 27])
+        document (assoc m/blank :style m/reference-style
+                        :nodes {3 {:pos [80 110] :elem :O}}
+                        :objects {1 arrow 2 {:kind :text :pos [20 110] :text "Heat"}}
+                        :schemes {4 [{:id 5 :arrows [1]}]})
+        barrier (assoc (shapes/from-corners :rectangle [64 39] [96 72]) :filled? true)
+        blocked (assoc-in document [:objects 6] barrier)
+        drop-at (fn [document entry point]
+                  (let [drag (geometry/condition-drag document entry)]
+                    (geometry/condition-drop document drag (v/displacement (:center drag) point) point 4)))
+        caption {:object 2}
+        reagent {:atoms #{3}}
+        caption-drop (drop-at document caption [86 35])
+        reagent-drop (drop-at document reagent [86 35])
+        around (drop-at blocked caption [80 35])
+        caption-box (drawing/bounds (:document caption-drop) [] [2])
+        reagent-box (drawing/bounds (:document reagent-drop) [3] [])
+        fallback-box (drawing/bounds (:document around) [] [2])]
+    (is (= [1 :below] ((juxt :arrow :role) caption-drop) ((juxt :arrow :role) reagent-drop)))
+    (doseq [[_ top _ bottom :as bounds] [caption-box reagent-box]]
+      (is (< 27 top bottom 65))
+      (is (< 83 (first (v/box-center bounds)) 91)))
+    (is (= [{:object 2}] (get-in caption-drop [:document :schemes 4 0 :below])))
+    (is (= [{:atoms [3]}] (get-in reagent-drop [:document :schemes 4 0 :below])))
+    (is (> (second fallback-box) 72))
+    (is (= barrier (get-in around [:document :objects 6])))))
+
 (deftest completing-an-open-arrow-excludes-only-its-own-shaft-from-condition-competition
   (let [document (assoc m/blank
                         :nodes {1 {:pos [8 55]} 2 {:pos [150 55]}}
