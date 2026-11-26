@@ -555,8 +555,7 @@
             draft {:base base :selection selection :layout-scheme scheme
                    :title "Arrange reaction" :apply-label "Apply layout"}]
         (try
-          (let [{:keys [document offset]} (reaction-layout/preview-reaction base steps scheme)
-                items (reactions/scoped-items base steps)
+          (let [{:keys [document offset items]} (reaction-layout/preview-reaction base steps scheme)
                 bounds (v/points-box (mapcat #(v/box-corners (arrange/bounds % items)) [base document]))]
             (-> (assoc ready :structure-preview (cond-> (assoc draft :preview document :summary "Reaction arranged")
                                                  (not= [0 0] offset) (assoc :hint "Shifted to clear nearby artwork")))
@@ -2683,13 +2682,12 @@
 (defn change-reaction [state edit & args]
   (let [old (:reaction-edit state)
         next (apply update state :reaction-edit reaction-edit/change edit args)
-        {:keys [steps layout-preview]} (:reaction-edit next)
+        {:keys [layout-items layout-preview]} (:reaction-edit next)
         next (cond
                (identical? layout-preview (:layout-preview old)) next
                (nil? layout-preview) (unframe-layout next :reaction-edit)
                (or (nil? (:framed-view old)) (= (:view state) (:framed-view old)))
-               (let [items (reactions/scoped-items layout-preview steps)]
-                 (frame-layout next :reaction-edit (arrange/bounds layout-preview items)))
+               (frame-layout next :reaction-edit (arrange/bounds layout-preview layout-items))
                :else next)]
     (if (and (map-gesture state) (not (map-gesture next)))
       (dissoc next :gesture)

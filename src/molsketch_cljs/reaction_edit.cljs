@@ -775,14 +775,14 @@
                              (when-let [error (reactions/authored-step-error base step)]
                                (str "Step " (inc index) " · " error)))) steps))))
 
-(defn copy-drawing [{:keys [steps scheme layout-preview layout-error] :as draft} scope]
+(defn copy-drawing [{:keys [steps scheme layout-preview layout-items layout-error] :as draft} scope]
   (let [steps (if (= :route scope) steps (when-let [step (current-step draft)] [step]))]
     (when-let [error (or layout-error (validation-error draft)
                          (when (empty? steps) "Choose a reaction step to copy"))]
       (throw (ex-info error {})))
     (let [artwork (or layout-preview (preview-artwork draft))
           [document id] (reactions/save-scheme artwork scheme steps)
-          selection (reactions/scoped-items document steps)]
+          selection (or (when (= :route scope) layout-items) (reactions/scoped-items document steps))]
       (m/copy-document (update document :schemes select-keys [id]) selection))))
 
 (defn toggle-layout [draft]
@@ -801,9 +801,9 @@
              (identical? (:caption-artwork draft) (:caption-artwork next))
              (= (:reversed-arrows draft) (:reversed-arrows next)))
       next
-      (let [next (dissoc next :layout-preview :layout-error :layout-offset)]
+      (let [next (dissoc next :layout-preview :layout-items :layout-error :layout-offset)]
         (if (:layout? next)
-          (try (let [{:keys [document offset]} (layout/preview-reaction (preview-artwork next) (:steps next) (:scheme next))]
-                 (assoc next :layout-preview document :layout-offset offset))
+          (try (let [{:keys [document items offset]} (layout/preview-reaction (preview-artwork next) (:steps next) (:scheme next))]
+                 (assoc next :layout-preview document :layout-items items :layout-offset offset))
                (catch :default error (assoc next :layout-error (.-message error))))
           next)))))

@@ -4,6 +4,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.polygon-clip :as polygon]
@@ -28,12 +29,18 @@
         (throw (ex-info "Use captions or molecules for reaction conditions" {})))
       (object-items object))))
 
-(defn appearance [document items]
-  (let [[l t r b :as box] (arrange/bounds document items)]
-    {:items items :box box :center (arrange/center box) :width (- r l) :height (- b t)}))
+(defn appearance [document primary companions]
+  (let [primary-box (arrange/bounds document primary)
+        attached (when (seq companions) (get companions (m/selection-nodes document primary)))
+        items (into primary attached)
+        [l t r b :as box] (if (seq attached) (arrange/bounds document items) primary-box)
+        [_ y :as center] (arrange/center primary-box)]
+    ;; Keep the molecule centred on the arrow while reserving room for the attached artwork.
+    {:primary primary :items items :box box :center center :width (- r l)
+     :height (if (seq attached) (* 2 (max (- y t) (- b y))) (- b t))}))
 
-(defn row [document items gap]
-  (let [elements (mapv #(appearance document %) items)]
+(defn row [document items gap & [companions]]
+  (let [elements (mapv #(appearance document % companions) items)]
     {:elements elements
      :width (+ (reduce + (map :width elements)) (* gap (max 0 (dec (count elements)))))
      :height (reduce max 0 (map :height elements))
@@ -119,9 +126,9 @@
                              [id (normalize-shaft arrow length (* gap (- index middle))
                                                   (points-backward? step arrow))]))) ids)))
 
-(defn step-conditions [document step gap]
+(defn step-conditions [document step gap companions]
   (into {} (for [side [:above :below]]
-             [side (row document (sort-in-place document (map (partial condition-items document) (side step))) gap)])))
+             [side (row document (sort-in-place document (map (partial condition-items document) (side step))) gap companions)])))
 
 (defn place-step [document step {:keys [above below]} x y unit]
   (let [ids (:arrows step)
@@ -142,13 +149,13 @@
          (place-condition below (+ y bottom gap (/ (:height below) 2))))
      (+ dx right)]))
 
-(defn place-sequence [document steps unit]
+(defn place-sequence [document steps unit companions]
   (let [gap (* 0.6 unit)
         margin (* 0.85 unit)
         pluses (plus-lanes document steps)
-        lanes (mapv (fn [index molecules] (row document (lane-items document molecules (pluses index)) gap))
+        lanes (mapv (fn [index molecules] (row document (lane-items document molecules (pluses index)) gap companions))
                     (range) (into [(:reactants (first steps))] (map :products) steps))
-        conditions (mapv #(step-conditions document % gap) steps)
+        conditions (mapv #(step-conditions document % gap companions) steps)
         arrows (mapcat :arrows steps)
         _ (distinct-artwork! (concat lanes (mapcat vals conditions)) arrows)
         {:keys [from to]} (get-in document [:objects (first arrows)])
@@ -204,7 +211,7 @@
                             (throw (ex-info "Put linked plus signs between the molecules on the same side of their arrow" {})))
                           (assoc result (first (sort-by #(abs (- x (centers %))) options)) item)))
                       {} (sort-by key separators))]
-    (into [] (mapcat (fn [[i member]] (cond-> [(:items (appearances member))] (slots i) (conj (slots i)))))
+    (into [] (mapcat (fn [[i member]] (cond-> [(:primary (appearances member))] (slots i) (conj (slots i)))))
           (map-indexed vector members))))
 
 (defn- cycle-order [edges]
@@ -247,19 +254,19 @@
               :when (empty? molecules)]
           [id {:elements [] :width 0 :height 0 :gap 0 :reference-point point}])))
 
-(defn route-geometry [document steps unit]
+(defn route-geometry [document steps unit companions]
   (let [sides (mapv (fn [step] (mapv (fn [role] (into #{} (map #(vec (sort %))) (role step)))
                                     m/reaction-molecule-roles)) steps)
         blocks (into {} (map (fn [members] [(first (sort members)) members]))
                      (participant-blocks (filter seq (mapcat identity sides))))
         owner (into {} (for [[id members] blocks member members] [member id]))
-        appearances (into {} (for [member (keys owner)] [member (appearance document (atom-items document member))]))
+        appearances (into {} (for [member (keys owner)] [member (appearance document (atom-items document member) companions)]))
         gap (* 0.6 unit)
         edges (mapv (fn [index step [left right]]
                       {:step step
                        :from (or (owner (first left)) (unassigned-end index 0))
                        :to (or (owner (first right)) (unassigned-end index 1))
-                       :reactants left :products right :conditions (step-conditions document step gap)})
+                       :reactants left :products right :conditions (step-conditions document step gap companions)})
                     (range) steps sides)
         separators (reduce (fn [result {:keys [step from to reactants products]}]
                              (let [lanes (plus-lanes document [step])]
@@ -271,7 +278,7 @@
         rows (into (open-end-rows document edges)
                    (for [[id members] blocks
                          :let [order (ordered-members members edges id appearances)]]
-                     [id (row document (block-items document order appearances (separators id)) gap)]))
+                     [id (row document (block-items document order appearances (separators id)) gap companions)]))
         caps (mapcat (comp vals :conditions) edges)
         _ (distinct-artwork! (concat (vals rows) caps) (mapcat :arrows steps))]
     {:rows rows :edges edges :caption-height (reduce max 0 (map :height caps))}))
@@ -570,8 +577,8 @@
         placed (place-column-rows local blocks positions)]
     (place-external-steps placed rows external positions unit)))
 
-(defn arrange-route [document steps unit]
-  (let [{:keys [rows edges] :as geometry} (route-geometry document steps unit)
+(defn arrange-route [document steps unit companions]
+  (let [{:keys [rows edges] :as geometry} (route-geometry document steps unit companions)
         cycle (cycle-order edges)
         components (when-not cycle (strongly-connected (keys rows) edges))
         loops? (or cycle (some #(> (count %) 1) components))
@@ -777,6 +784,26 @@
                     step m/reaction-condition-roles))
           steps)))
 
+(defn- grouped-artwork [{:keys [groups schemes] :as document} steps layout-steps]
+  (when (seq groups)
+    (let [participants (into #{} (map set)
+                             (concat (mapcat #(mapcat % m/reaction-molecule-roles) layout-steps)
+                                     (keep :atoms (mapcat #(mapcat % m/reaction-condition-roles) layout-steps))))
+          assigned (into #{} (map #(vector :objects %))
+                         (mapcat m/step-objects (concat steps (mapcat val schemes))))]
+      (reduce (fn [by-participant id]
+                (let [members (groups/leaves groups [:groups id])
+                      atoms (m/selection-nodes document members)
+                      [owner & others] (filter #(some atoms %) participants)]
+                  ;; Nested groups can carry their own captions even inside a group
+                  ;; that spans several independently placed parts of the route.
+                  (if (and owner (empty? others) (every? owner atoms) (not-any? assigned members))
+                    (update by-participant owner (fnil into #{})
+                            (filter (fn [[kind :as item]]
+                                      (and (= :objects kind) (m/layerable-artwork? (get-in document item)))) members))
+                    by-participant)))
+              {} (keys groups)))))
+
 (defn preview-reaction [document steps & [scheme]]
   (let [steps (vec steps)]
     (when-not (seq steps) (throw (ex-info "Add a step before arranging the reaction" {})))
@@ -793,10 +820,13 @@
                          (mapv #(assoc % :reactants (:products %) :products (:reactants %) :layout-left-role :products)
                                (rseq layout-steps))
                          layout-steps)
+          companions (grouped-artwork document steps layout-steps)
           route-arrows (into #{} (comp (mapcat :arrows) (map #(vector :objects %))) steps)
           {base :document with-attachments :restore} (mechanism-arrows/defer-anchored-arrows document route-arrows)
-          arranged (if (sequence? layout-steps) (place-sequence base layout-steps unit) (arrange-route base layout-steps unit))
-          items (into #{} (mapcat reactions/step-items) layout-steps)
+          arranged (if (sequence? layout-steps)
+                     (place-sequence base layout-steps unit companions)
+                     (arrange-route base layout-steps unit companions))
+          items (into (into #{} cat (vals companions)) (mapcat reactions/step-items) layout-steps)
           items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
           positioned (with-attachments arranged)
           [moving stationary] (placement-ink positioned document items)
@@ -804,6 +834,7 @@
           placed (if (= [0 0] offset) positioned (with-attachments (move-items arranged items offset)))
           fitted (mechanism-arrows/refit-translated-anchors document placed)]
       {:document (retain-arrow-endpoints document fitted steps)
+       :items (into (reactions/scoped-items document steps) items)
        :offset offset})))
 
 (defn arrange-reaction [document steps]

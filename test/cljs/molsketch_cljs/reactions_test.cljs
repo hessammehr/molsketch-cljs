@@ -2309,6 +2309,35 @@
     (is (not= (get-in source [:objects 13 :pos]) (get-in arranged [:objects 13 :pos])))
     (is (not= (get-in source [:objects 10]) (get-in arranged [:objects 10])))))
 
+(deftest arrangement-carries-only-artwork-grouped-with-one-participant
+  (let [source (-> layout-document
+                   (assoc-in [:objects 26] {:kind :text :text "Intermediate" :pos [129 87]})
+                   (assoc-in [:objects 27] (shapes/from-corners :rectangle [127 91] [145 96]))
+                   (assoc-in [:objects 28] {:kind :text :text "Route title" :pos [20 5]})
+                   (assoc :groups {31 #{[:bonds 9] [:objects 26] [:objects 27]}
+                                   32 #{[:groups 31] [:nodes 6] [:objects 28]}}))
+        branched (-> source
+                     (assoc-in [:objects 29] {:kind :arrow :from [160 55] :to [180 101]})
+                     (update-in [:schemes 16] conj {:id 30 :reactants [[4 5]] :products [[7]] :arrows [29]}))
+        point #(get-in %1 [:nodes %2 :pos])]
+    (doseq [before [source branched]
+            :let [{after :document :keys [items]} (layout/preview-reaction before (get-in before [:schemes 16]))
+                  delta (v/displacement (point before 4) (point after 4))]]
+      (is (> (v/len delta) 1))
+      (is (= (:groups before) (:groups after)))
+      (is (= (:schemes before) (:schemes after)))
+      (is (every? items [[:objects 26] [:objects 27]]))
+      (is (not (items [:objects 28])))
+      (is (= (get-in before [:objects 28]) (get-in after [:objects 28])))
+      (doseq [id [26 27]
+              :let [old (get-in before [:objects id])]]
+        (is (= (m/transform-object old #(v/translate % delta))
+               (get-in after [:objects id])))))
+    (let [draft (edit/change (edit/start source #{[:objects 10]}) edit/toggle-layout)
+          copied (edit/copy-drawing draft :route)]
+      (is (every? (:objects copied) [26 27]))
+      (is (nil? (get-in copied [:objects 28]))))))
+
 (deftest a-crowded-route-keeps-its-layout-and-mapping-through-native-saves
   (let [xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % ".cdxml") "utf8"))
         original (xml "transfer/crowded-route-unarranged")

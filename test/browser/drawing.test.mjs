@@ -60686,6 +60686,95 @@ test("arrange a two-step route around neighbouring artwork", async t => {
   }
 });
 
+test("carry a grouped intermediate caption through reaction arrangement", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[145, 220], [465, 365], [805, 310]];
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...sites[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(sites[0], sites[1]);
+  await drag(sites[1], sites[2]);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const midpoint = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const label = "Intermediate B";
+  const stationary = "Control";
+  await tool("Text");
+  for (const [text, x, y] of [[label, 428, 446], [stationary, 940, 440]]) {
+    await canvas.click({ position: { x, y }, modifiers: ["Alt"] });
+    const dialog = page.getByRole("dialog", { name: "Place caption" });
+    await dialog.getByRole("textbox", { name: "Caption", exact: true }).fill(text);
+    await dialog.getByRole("button", { name: "Place", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  }
+  await tool("Select");
+  await drag([386, 310], [662, 484]);
+  await canvas.press("ControlOrMeta+g");
+  const group = canvas.locator("[data-group-id]").filter({ hasText: label });
+  await group.waitFor();
+  assert.equal(await group.locator("[data-bond]").count(), 6);
+  const location = text => canvas.getByText(text, { exact: true }).evaluate(run => {
+    const text = run.closest("text");
+    return ["x", "y"].map(axis => Number(text.getAttribute(axis)));
+  });
+  const offset = async () => {
+    const ink = await group.locator("[data-bond] line").evaluateAll(lines => {
+      const coords = lines.flatMap(line => [1, 2].map(i => [line[`x${i}`].baseVal.value, line[`y${i}`].baseVal.value]));
+      return [0, 1].map(i => Math.min(...coords.map(point => point[i])));
+    });
+    return (await location(label)).map((value, i) => value - ink[i]);
+  };
+  const equalOffset = async (expected, tolerance = 0.001) =>
+    (await offset()).forEach((value, i) => near(value, expected[i], tolerance));
+  const before = await offset(), fixed = await location(stationary);
+  const originalBonds = await lineGeometry(canvas);
+  const save = (format, name = "grouped-intermediate-arrangement") => saveChainFixture(page, tools, name, format);
+  const original = await save("cdx", "grouped-intermediate-before");
+  const identity = (await save("smiles")).buffer.toString().trim();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await page.mouse.click(...await midpoint());
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  assert.notDeepEqual(await lineGeometry(canvas), originalBonds);
+  await equalOffset(before);
+  assert.deepEqual(await location(stationary), fixed);
+  await screenshot(page, "grouped-intermediate-arrangement.png");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await page.mouse.click(...await midpoint());
+  await canvas.press("Shift+l");
+  const quick = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  await quick.getByRole("button", { name: "Apply layout", exact: true }).click();
+  await quick.waitFor({ state: "detached" });
+  const arrangedBonds = await lineGeometry(canvas);
+  await equalOffset(before);
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  await equalOffset(before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), arrangedBonds);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await equalOffset(before, 0.02);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("arrange a two-step route with a shared caption and a step-specific condition", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[155, 220], [475, 365], [805, 310]];
