@@ -20526,6 +20526,127 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
 });
 
+test("Duplicate places a fused molecule clear of nearby artwork and inside the view", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "clear-duplicate", format);
+  await canvas.press("?");
+  const guide = tools.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  await guide.getByRole("searchbox", { name: "Find a shortcut" }).fill("duplicate");
+  await guide.getByText("Duplicate selection in clear space", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await guide.waitFor({ state: "hidden" });
+  await tool("Ring");
+  await click(1060, 555);
+  await drag([1060, 524], [1060, 482]);
+  await countBonds(11);
+  await click(1142, 604);
+  await countBonds(17);
+  await tool("Ring fill");
+  await fillColour(tools, "#F4E4E8");
+  await click(1060, 555);
+  const fills = canvas.locator("[data-ring-fill]");
+  await fills.first().waitFor();
+
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const originalCDX = (await save("cdx")).buffer;
+  const view = await canvasMatrix(canvas);
+  const bounds = lines => {
+    const xs = lines.flatMap(([x1, , x2]) => [x1, x2]);
+    const ys = lines.flatMap(([, y1, , y2]) => [y1, y2]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  const duplicate = async action => {
+    await canvas.dblclick({ position: { x: 1024, y: 555 } });
+    const frame = canvas.locator("[data-transform-frame]");
+    await frame.waitFor();
+    await action();
+    await countBonds(28);
+    await fills.nth(1).waitFor();
+    const result = await lineGeometry(canvas);
+    assert.deepEqual(result.slice(0, 17), original);
+    assert.deepEqual(await canvasMatrix(canvas), view);
+    const copy = result.slice(17);
+    const dx = copy[0][0] - original[0][0];
+    const dy = copy[0][1] - original[0][1];
+    copy.forEach((line, i) => line.forEach((value, j) => near(value, original[i][j] + (j % 2 ? dy : dx), 0.0002)));
+    const [l, t, r, b] = bounds(copy);
+    for (const [left, top, right, bottom] of [bounds(original.slice(0, 11)), bounds(original.slice(11))]) {
+      assert.ok(r < left || right < l || b < top || bottom < t, "the copy should leave a clear gap");
+    }
+    const copiedFrame = await frame.locator("polygon").boundingBox();
+    const pane = await canvas.boundingBox();
+    assert.ok(copiedFrame.x >= pane.x && copiedFrame.y >= pane.y);
+    assert.ok(copiedFrame.x + copiedFrame.width <= pane.x + pane.width);
+    assert.ok(copiedFrame.y + copiedFrame.height <= pane.y + pane.height);
+    return result;
+  };
+
+  const byKey = await duplicate(() => canvas.press("ControlOrMeta+d"));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.deepEqual((await save("cdx")).buffer, originalCDX);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(28);
+  assert.deepEqual(await lineGeometry(canvas), byKey);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  const byMenu = await duplicate(async () => {
+    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByLabel("Arrange selection", { exact: true }).selectOption("duplicate");
+  });
+  assert.deepEqual(byMenu, byKey);
+  await canvas.press("Escape");
+  await screenshot(page, "clear-duplicate.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    await fills.nth(1).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCCCC2C1.C1CCC2CCCCC2C1.C1CCCCC1");
+  }
+});
+
+test("Duplicate brings a wide reaction into view in a narrow editor", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tool("Ring");
+  await click(170, 305);
+  await click(820, 305);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([170, 305], [820, 305]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+a");
+  await canvas.locator("[data-transform-frame] polygon").waitFor();
+  await page.setViewportSize({ width: 360, height: 620 });
+  assert.ok((await canvas.boundingBox()).width <= 360);
+  const [zoom] = await canvasMatrix(canvas);
+  await canvas.press("ControlOrMeta+d");
+  await countBonds(24);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 12), original);
+  assert.ok((await canvasMatrix(canvas))[0] < zoom);
+  const copy = await canvas.locator("[data-transform-frame] polygon").boundingBox();
+  const pane = await canvas.boundingBox();
+  assert.ok(copy.x >= pane.x && copy.y >= pane.y);
+  assert.ok(copy.x + copy.width <= pane.x + pane.width);
+  assert.ok(copy.y + copy.height <= pane.y + pane.height);
+  const saved = await saveChainFixture(page, tools, "clear-duplicate-reaction", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("step").length, 2);
+  await screenshot(page, "clear-duplicate-narrow.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), original);
+});
+
 test("making butane's middle bond double preserves the backbone by default", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");
@@ -51383,8 +51504,10 @@ test("select and duplicate a linked route from its arrow, molecule or caption", 
     commands: [{ op: "select-reaction", arrow: route.steps[0].arrows[0], scope: "route" }],
   }));
   await commands.getByRole("button", { name: "Preview commands" }).click();
-  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  const preview = commands.getByRole("img", { name: "After commands" });
+  await preview.waitFor();
   await commands.getByRole("button", { name: "Apply commands" }).click();
+  await preview.waitFor({ state: "detached" });
   const after = JSON.parse(await snapshot.inputValue());
   assert.deepEqual(after.schemes, before.schemes);
   assert.deepEqual(after.bonds, before.bonds);

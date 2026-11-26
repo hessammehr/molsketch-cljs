@@ -52,10 +52,13 @@
                    (/ (available height) (max 40 (- bottom top))))]
     (centered-view [(/ (+ left right) 2) (/ (+ top bottom) 2)] zoom size)))
 
+(defn- reveal-padding [[width height]]
+  (min 18 (/ (min width height) 4)))
+
 (defn reveal-bounds
   "Pan bounds into view, zooming out when they cannot fit at the current scale."
   [{:keys [x y zoom] :as view} [width height :as size] [left top right bottom :as box]]
-  (let [padding (min 18 (/ (min width height) 4))
+  (let [padding (reveal-padding size)
         fitting-zoom (min (/ (- width (* 2 padding)) (max 1 (- right left)))
                           (/ (- height (* 2 padding)) (max 1 (- bottom top))))
         origin (fn [current low high extent]
@@ -4916,6 +4919,14 @@
                 notice (assoc :reaction-spacing-message notice))
       :else state)))
 
+(defn- duplicate-selection [state document selection offset]
+  (if offset
+    (take 2 (arrange/duplicate document selection offset))
+    (let [{:keys [view size]} state
+          pad (reveal-padding size)
+          viewport (into (view-point view [pad pad]) (view-point view (mapv #(- % pad) size)))]
+      (arrange/duplicate-nearby document selection viewport))))
+
 (defn arrange-selection [state operation argument]
   (cond
     (empty? (:selection state)) (assoc state :message "Select fragments or drawing objects first")
@@ -4925,20 +4936,26 @@
     (= :align operation) (align-selection state argument)
     :else
     (try
-      (let [doc (document state) selection (:selection state)
-            [result selected] (case operation
-                                :duplicate (arrange/duplicate doc selection (or argument (vec (repeat 2 (get-in doc [:style :bond-length])))))
-                                :group (m/group-items doc selection)
-                                :ungroup (m/ungroup-items doc selection)
-                                :layer [(arrange/layer-artwork doc selection argument) selection]
-                                :reflect [(arrange/reflect doc selection argument) selection]
-                                :rotate [(arrange/rotate doc selection argument nil) selection]
-                                :scale [(arrange/scale doc selection argument nil) selection])]
-        (-> state (commit result) (assoc :selection selected :hover nil
-                                        :message (case operation :group "Selection grouped" :ungroup "Selection ungrouped"
-                                                       :layer (if (= :front argument) "Artwork brought to front" "Artwork sent to back")
-                                                       :reflect "Selection reflected"
-                                                       "Selection arranged"))))
+      (let [doc (document state)
+            selection (:selection state)
+            [result selected reveal]
+            (case operation
+              :duplicate (duplicate-selection state doc selection argument)
+              :group (m/group-items doc selection)
+              :ungroup (m/ungroup-items doc selection)
+              :layer [(arrange/layer-artwork doc selection argument) selection]
+              :reflect [(arrange/reflect doc selection argument) selection]
+              :rotate [(arrange/rotate doc selection argument nil) selection]
+              :scale [(arrange/scale doc selection argument nil) selection])
+            message (case operation
+                      :group "Selection grouped"
+                      :ungroup "Selection ungrouped"
+                      :layer (if (= :front argument) "Artwork brought to front" "Artwork sent to back")
+                      :reflect "Selection reflected"
+                      :duplicate "Selection duplicated"
+                      "Selection arranged")]
+        (cond-> (assoc (commit state result) :selection selected :hover nil :message message)
+          reveal (assoc :view (reveal-bounds (:view state) (:size state) reveal))))
       (catch :default error
         (let [{:keys [feature arrow obstacles]} (ex-data error)]
           (if (and (= :reflect operation) (= :mechanism-clearance feature) (seq obstacles))

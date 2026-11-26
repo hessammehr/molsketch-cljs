@@ -159,6 +159,9 @@
 (defn- history! [{:keys [app-state svg-element]} step]
   (swap! app-state #(step (measure-viewport % @svg-element))))
 
+(defn- arrange! [{:keys [app-state svg-element]} operation argument]
+  (swap! app-state #(editor/arrange-selection (measure-viewport % @svg-element) operation argument)))
+
 (defn- fit-items! [{:keys [app-state svg-element]} state items]
   (let [bounds (arrange/bounds (editor/document state) items)
         measure! (fn [fit-bounds]
@@ -1154,7 +1157,7 @@
             (and command (= lower "p")) (do (print! session true) true)
             (and command (= lower "f") (not (or (.-shiftKey event) (.-altKey event))) (seq (:nodes (current session))))
             (do (search-panel/open! app-state) true)
-            (and command (= lower "d")) (do (swap! app-state editor/arrange-selection :duplicate nil) true)
+            (and command (= lower "d")) (do (arrange! session :duplicate nil) true)
             (and command (= lower "g")) (do (swap! app-state editor/arrange-selection (if (.-shiftKey event) :ungroup :group) nil) true)
             (and command (#{"+" "=" "-"} key))
             (do (zoom-at! session nil (if (= "-" key) (/ 1 1.25) 1.25)) true)
@@ -3735,7 +3738,7 @@
                                     value (.-value input)
                                     [_ _ operation argument] (first (filter (fn [[key]] (= key value)) arrangement-options))]
                                 (close-menu! (.closest input "details"))
-                                (when operation (swap! app-state editor/arrange-selection operation argument))
+                                (when operation (arrange! session operation argument))
                                 (when-not (:transform-edit @app-state) (some-> @svg-element .focus))))}
         [:option {:value ""} "Choose…"]
         (for [[key text operation] arrangement-options]

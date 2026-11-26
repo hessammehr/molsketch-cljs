@@ -234,6 +234,8 @@ The six-seven-ring-fusion case uses a ChemDraw CDX re-save of the ring drawn aft
 
 The duplicate-route case records the ChemDraw CDX re-save of two mapped routes drawn and duplicated in the standalone editor. Each route has its own shared intermediate, two conditions and a mapped atom pair. The browser test reopens the native file alongside both exports and checks that each map points to its own molecules.
 
+The clear-duplicate case records the ChemDraw 18 CDX re-save of a decalin duplicated with the keyboard beside a cyclohexane. Both decalin molecules retain their pastel ring fill, and all 26 atom coordinates agree.
+
 The closed-circle controls contain an independent ChemDraw CDXML save and a ChemDraw CDX re-save of the standalone export. They check that all 11 decalin bonds stay single and that the nearby curve opens as one editable oval.
 
 The directly drawn route records two Arrow drags between three rings. The native CDX and CDXML saves verify its shared intermediate, both reaction SMILES lines and the coordinates of the atoms and arrow ends.

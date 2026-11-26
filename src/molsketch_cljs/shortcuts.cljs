@@ -89,6 +89,7 @@
      ["Place selected double strokes left / right / centre" "L / R / C"]
      ["Find structure" "⌘/Ctrl + F"]
      ["Delete selected or pointed item / eraser" "Delete / Shift + Delete"]
+     ["Duplicate selection in clear space" "⌘/Ctrl + D"]
      ["Reshape an atom / duplicate a selection" "Option/Alt + drag"]
      ["Allow overlap when pivoting a bond or branch" "⌘/Ctrl + drag"]
      ["Group / ungroup" "⌘/Ctrl + G / ⌘/Ctrl + Shift + G"]

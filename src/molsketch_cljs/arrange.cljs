@@ -162,10 +162,12 @@
         (when-let [match (first (sort-by (comp abs :shift) matches))]
           (assoc match :moving moving))))))
 
-(defn duplicate [document selection offset]
+(defn- duplicate-fragment [document selection]
   (when-not (seq selection) (throw (ex-info "Select something to duplicate" {})))
-  (let [items (reaction-geometry/with-conditions document selection)]
-    (m/append-document document (m/copy-document document items) offset)))
+  (m/copy-document document (reaction-geometry/with-conditions document selection)))
+
+(defn duplicate [document selection offset]
+  (m/append-document document (duplicate-fragment document selection) offset))
 
 (defn layer-artwork [document selection direction]
   (let [items (m/artwork-layer-items document selection)]
@@ -1521,6 +1523,49 @@
                          (m/components document))]
         (.set placement-source-cache document source)
         source)))
+
+(defn- clear-offset [blocked ray minimum]
+  (let [intervals (keep #(v/segment-box-interval [0 0] ray %) blocked)
+        first-gap (reduce (fn [position [enter exit]]
+                            (if (< position enter) (reduced position) (max position exit)))
+                          minimum (sort-by first intervals))]
+    (v/scale ray first-gap)))
+
+(defn- within-viewport? [box viewport]
+  (every? #(picking/inside-box? viewport %) (v/box-corners box)))
+
+(defn- duplicate-offset [document [l t r b :as box] viewport]
+  (let [step (get-in document [:style :bond-length])
+        gap (/ step 3)
+        occupied (into [box] cat
+                       [(map #(deref (:bounds %)) (placement-source document))
+                        (mapcat #(drawing/object-ink-boxes document %)
+                                (remove #(m/background-artwork? document %) (keys (:objects document))))])
+        ;; In offset space, the copy is too close whenever the offset lies
+        ;; inside one of these rectangles. Each ray can skip occupied intervals.
+        blocked (mapv (fn [[left top right bottom]]
+                        [(- left r gap) (- top b gap) (+ (- right l) gap) (+ (- bottom t) gap)])
+                      occupied)
+        reach (+ step (reduce max 0 (mapcat #(map abs %) blocked)))
+        visible? #(within-viewport? (translated-box box %) viewport)
+        default [step step]]
+    (if (and (visible? default) (not-any? #(picking/inside-box? % default) blocked))
+      default
+      (let [directions [[0 1] [1 0] [0 -1] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]
+            offsets (map #(clear-offset blocked (v/scale % reach) (/ gap reach)) directions)]
+        (first (sort-by #(vector (if (visible? %) 0 1) (v/len-squared %)) offsets))))))
+
+(defn duplicate-nearby
+  "Copy into nearby clear space and return a frame for both versions if the copy is outside the viewport."
+  [document selection viewport]
+  (let [fragment (duplicate-fragment document selection)
+        box (arrangement-bounds fragment (m/all-items fragment))
+        offset (duplicate-offset document box viewport)
+        copied (translated-box box offset)
+        [drawing items] (m/append-document document fragment offset)
+        reveal (when-not (within-viewport? copied viewport)
+                 (v/points-box (into (v/box-corners box) (v/box-corners copied))))]
+    [drawing items reveal]))
 
 (defn- placement-molecules [before after copied-items]
   (let [old (:nodes before) placed (:nodes after)
