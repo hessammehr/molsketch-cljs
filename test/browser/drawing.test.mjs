@@ -54063,6 +54063,7 @@ test("reorder participants on both sides of a linked route", async t => {
   const status = page.getByRole("status");
   const fileMenu = tools.getByLabel("File", { exact: true });
   const plus = page.getByRole("button", { name: "Plus sign", exact: true });
+  const arrowPlacement = page.locator("svg.arrow-placement-preview");
   const shaft = '[data-canvas-layer] path[fill="none"][stroke-width]';
   const sign = '[data-canvas-layer] > g[shape-rendering="geometricPrecision"] line:not([data-bond] line)';
   const save = format => saveChainFixture(page, tools, "reordered-participants", format);
@@ -54119,8 +54120,14 @@ test("reorder participants on both sides of a linked route", async t => {
   for (const [x, role] of [[351, "Reactant"], [177, "Reactant"], [1043, "Product"]]) {
     await plus.click();
     await click(x, row);
-    await status.getByText(`${role} and plus sign linked`, { exact: true }).waitFor();
+    const confirmation = status.getByText(`${role} and plus sign linked`, { exact: true });
+    await confirmation.waitFor();
+    await page.keyboard.press("Shift");
+    await confirmation.waitFor();
+    assert.equal(await arrowPlacement.count(), 0);
   }
+  await page.mouse.move(...await point([350, 180]));
+  await arrowPlacement.waitFor();
   for (const [x, text] of [[563, "H2O"], [828, "Heat"]]) {
     await tool("Text");
     await click(x, row);
@@ -54230,10 +54237,22 @@ test("reorder participants on both sides of a linked route", async t => {
         return [p.x, p.y];
       }, [(x - originX) / zoom, (y - originY) / zoom]);
       const pane = await canvas.boundingBox();
-      await page.mouse.move(...await at([(reactant[0] + newReactant[0]) / 2, row]));
-      await page.mouse.down({ button: "middle" });
-      await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2, { steps: 5 });
-      await page.mouse.up({ button: "middle" });
+      const destination = [pane.x + pane.width / 2, pane.y + pane.height / 2];
+      const midpoint = await at([(reactant[0] + newReactant[0]) / 2, row]);
+      // Begin the pan inside the canvas even if the return point opened offscreen.
+      const halfShift = destination.map((coordinate, axis) => (coordinate - midpoint[axis]) / 2);
+      await page.mouse.move(...destination.map((coordinate, axis) => coordinate - halfShift[axis]));
+      await canvas.focus();
+      await page.keyboard.down("Space");
+      await page.mouse.down();
+      await page.mouse.move(...destination.map((coordinate, axis) => coordinate + halfShift[axis]), { steps: 5 });
+      await page.mouse.up();
+      await page.keyboard.up("Space");
+      await page.waitForFunction(({ position, destination }) => {
+        const matrix = document.querySelector("svg.canvas [data-canvas-layer]").getScreenCTM();
+        const midpoint = new DOMPoint(...position).matrixTransform(matrix);
+        return Math.hypot(midpoint.x - destination[0], midpoint.y - destination[1]) <= 2;
+      }, { position: [((reactant[0] + newReactant[0]) / 2 - originX) / zoom, (row - originY) / zoom], destination });
       const to = await at(reactant);
       await page.mouse.move(...await at(newReactant));
       await page.mouse.down();
@@ -56239,7 +56258,8 @@ test("reflow a condition as a snapped reaction follows a dragged participant", a
   await drag([475, 300], [675, 300]);
   await drag([675, 300], [1025, 300]);
   const second = await shafts.nth(1).getAttribute("d");
-  for (const [left, right] of [[-121, -51], [51, 121]]) {
+  // Constrain the caption below the shaft and leave both ring footprints clear.
+  for (const [left, right] of [[-54, -40], [40, 54]]) {
     await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
     await tool("Rectangle");
     const [x, y] = await midpoint();

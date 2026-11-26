@@ -86,12 +86,14 @@
         ratio (/ zoom next-zoom)]
     {:zoom next-zoom :x (+ px (* (- x px) ratio)) :y (+ py (* (- y py) ratio))}))
 
-(defn track-pointer [{:keys [view pointer-offset ring-preview-paused? bond-preview-paused] :as state} point modifiers]
+(defn track-pointer [{:keys [view pointer-offset ring-preview-paused? arrow-preview-paused? bond-preview-paused] :as state}
+                     point modifiers]
   (let [{:keys [x y zoom]} view
         offset (v/scale (v/displacement [x y] point) zoom)
         moved? (or (nil? pointer-offset) (> (v/distance-squared pointer-offset offset) 1e-6))]
     (cond-> (assoc state :pointer-offset offset :pointer-modifiers modifiers)
       (and ring-preview-paused? moved?) (dissoc :ring-preview-paused?)
+      (and arrow-preview-paused? moved?) (dissoc :arrow-preview-paused?)
       (and (= ::history bond-preview-paused) moved?) (dissoc :bond-preview-paused))))
 
 (defn pointer-position [{:keys [view size pointer-offset]}]
@@ -2815,7 +2817,8 @@
     (if error
       (track-pointer (dissoc state :message) point modifiers)
       (let [doc (attach-separator (document state) id mark link)]
-        (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil :message (separator-message link)))))))
+        (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil
+                                    :arrow-preview-paused? true :message (separator-message link)))))))
 
 (defn- separator-drop [document {:keys [id box linked? unlinked context]} offset point]
   (let [box (arrange/translated-box box offset)]
@@ -4368,7 +4371,7 @@
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
                   (not (:ring-preview-paused? state)) (dissoc :message))
-          :arrow (cond-> (assoc (dissoc state :blocked-arrow-message :arrow-preview-paused?)
+          :arrow (cond-> (assoc (dissoc state :blocked-arrow-message)
                                 :hover (target state point) :cursor point)
                    (= crowded-curve (:message state)) (dissoc :message))
           (assoc state :hover (target state point) :cursor point))))))
