@@ -501,25 +501,31 @@
        (nil? (:query-order bond))
        (m/ring-path document id (first (disj (:nodes bond) id)))))
 
+(defn- plain-join-junction? [document atom]
+  (and (branch-junction? document atom)
+       (not-any? (get-in document [:nodes atom]) [:ring-bond-count :unsaturation :substitution-count :hydrogen-query])))
+
 (defn- terminal-single? [document atom]
   (let [[bond & others] (m/incident-bonds document atom)]
-    (and bond (empty? others) (m/plain-single-bond? bond) (branch-junction? document atom)
-         (not-any? (get-in document [:nodes atom]) [:ring-bond-count :unsaturation :substitution-count :hydrogen-query]))))
+    (and bond (empty? others) (m/plain-single-bond? bond) (plain-join-junction? document atom))))
 
 (defn- fitted-join-kind [document source target]
   (let [bonds (m/incident-bonds document target)
         source-node (get-in document [:nodes source])
         target-node (get-in document [:nodes target])
-        retaining-carbon? (= :C (:elem source-node :C))]
+        carbon-donor? (= :C (:elem source-node :C))]
     (cond
       ;; Sharing a skeletal carbon can replace an aromatic hydrogen while
       ;; retaining the receiving ring's bond orders and delocalisation.
       (and (seq bonds) (plain-carbon-vertex? document target)
            (every? #(or (m/plain-single-bond? %)
-                        (and retaining-carbon? (cyclic-pi-bond? document target %))) bonds)) :skeletal
-      (and (not retaining-carbon?)
-           (= (construction/join-identity source-node) (construction/join-identity target-node))
-           (terminal-single? document source) (terminal-single? document target)) :matching)))
+                        (and carbon-donor? (cyclic-pi-bond? document target %))) bonds)) :skeletal
+      (and (seq bonds) (not (m/skeletal-carbon? target-node)) (m/allowed-valences target-node)
+           (plain-join-junction? document target) (every? m/plain-single-bond? bonds)
+           (if carbon-donor?
+             (construction/join-placeholder? source-node (m/incident-bonds document source))
+             (and (= 1 (count bonds)) (terminal-single? document source)
+                  (= (construction/join-identity source-node) (construction/join-identity target-node))))) :labelled)))
 
 (defn fitted-join-target? [document source target]
   (some? (fitted-join-kind document source target)))
@@ -546,20 +552,20 @@
       (branch-junction? document id))))
 
 (defn fit-atom-join
-  "Fit a moving fragment at a skeletal vertex or a matching terminal atom."
+  "Fit a moving fragment at a skeletal or labelled join site."
   [document source target]
   (let [atoms (m/component document source)
         kind (fitted-join-kind document source target)
-        matching? (= :matching kind)
-        [site incoming] (if matching? [target source] [source target])
+        labelled? (= :labelled kind)
+        [site incoming] (if labelled? [target source] [source target])
         added-order (m/bond-order document incoming)]
     (when (and (not (atoms target))
                kind
                (fitted-join-anchor? document source)
                (>= (construction/substitutable-bond-room document site) added-order))
-      (let [moved (fit-shared-vertex document atoms source target matching?)
+      (let [moved (fit-shared-vertex document atoms source target labelled?)
             {joined :document :keys [vertex]}
-            (if (or matching? (= :C (get-in document [:nodes source :elem] :C)))
+            (if (or labelled? (= :C (get-in document [:nodes source :elem] :C)))
               {:document (construction/join-atoms moved source target) :vertex target}
               (let [replacements (construction/hydrogen-replacements document {source added-order})
                     joined (-> (m/join-atoms moved target source)

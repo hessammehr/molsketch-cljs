@@ -363,6 +363,12 @@
   (assoc (select-keys node [:isotope :valence :mass-difference :atom-map])
          :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))
 
+(defn join-placeholder?
+  "Whether a carbon end can stand for the receiving atom in a join."
+  [node bonds]
+  (and (= (join-identity {}) (join-identity node)) (nil? (:hydrogen-count node))
+       (<= (count bonds) 1) (every? m/plain-single-bond? bonds)))
+
 (defn incident-bonds [document id]
   (into {} (map (fn [bond] [(first (disj (:nodes bond) id)) bond]))
         (m/incident-bonds document id)))
@@ -389,9 +395,7 @@
     (let [outgoing (incident-bonds document from)
           incoming (incident-bonds document to)
           identity (join-identity source)
-          placeholder? (and (= (join-identity {}) identity) (nil? (:hydrogen-count source))
-                            (<= (count outgoing) 1)
-                            (every? m/plain-single-bond? (vals outgoing)))
+          placeholder? (join-placeholder? source (vals outgoing))
           touched #{[:nodes from] [:nodes to]}]
       (when-not (or placeholder? (and (= identity (join-identity target))
                                      (compatible-join-hydrogens? document from to)))
@@ -417,7 +421,9 @@
             added (- joined-order (m/bond-order document to))
             hydrogens (or (:hydrogen-count target) 0)
             limit (when (seq valences) (apply max valences))
-            replaced (when (and (pos? hydrogens) (pos? added) (not placeholder?))
+            ;; A bonded target can substitute a written hydrogen. A standalone
+            ;; formula keeps its explicit composition when used as a label.
+            replaced (when (and (pos? hydrogens) (pos? added) (or (not placeholder?) (seq incoming)))
                        (let [room (max 0 (- (inferred-hydrogens document to) hydrogens))]
                          (min hydrogens (- added room))))
             joined (consume-hydrogens joined to (or replaced 0))

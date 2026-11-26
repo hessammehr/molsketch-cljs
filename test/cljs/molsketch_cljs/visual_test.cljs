@@ -18,21 +18,25 @@
 
 (defn digest [source] (.digest (.update (crypto/createHash "sha256") source) "hex"))
 
-(deftest native-ether-joins-retain-the-shared-oxygen-and-separated-arms
-  (let [authored (cdxml/read (fs/readFileSync "test/fixtures/transfer/aligned-ether-join.cdxml" "utf8"))
-        binary (-> (fs/readFileSync "test/fixtures/native/aligned-ether-join.cdx") cdx/read chemdraw/read)
-        xml (cdxml/read (fs/readFileSync "test/fixtures/native/aligned-ether-join.cdxml" "utf8"))
-        relative (fn [document]
+(deftest native-atom-joins-retain-the-shared-element-and-separated-arms
+  (let [relative (fn [document]
                    (let [[origin :as points] (sort (map :pos (vals (:nodes document))))]
-                     (map #(v/displacement origin %) points)))
-        expected (relative authored)]
-    (doseq [document [binary xml]]
-      (let [oxygen (ffirst (filter #(= :O (:elem (val %))) (:nodes document)))]
+                     (map #(v/displacement origin %) points)))]
+    (doseq [[name element hydrogen] [["aligned-ether-join" :O 0] ["written-amine-join" :N 1]]
+            :let [native (str "test/fixtures/native/" name)
+                  authored (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                  binary (-> (fs/readFileSync (str native ".cdx")) cdx/read chemdraw/read)
+                  xml (cdxml/read (fs/readFileSync (str native ".cdxml") "utf8"))]
+            document [binary xml]]
+      (let [atom (ffirst (filter #(= element (:elem (val %))) (:nodes document)))]
         (is (= 4 (count (:nodes document))))
         (is (= 3 (count (:bonds document))))
-        (is (= 2 (count (m/neighbours document oxygen))))
-        (is (zero? (m/hydrogens document oxygen)))
-        (is (every? #(< % 0.008) (map v/distance expected (relative document))))))))
+        (is (= 2 (count (m/neighbours document atom))))
+        (is (= hydrogen (m/hydrogens document atom)))
+        (when (= :N element)
+          (is (= 1 (get-in document [:nodes atom :hydrogen-count])))
+          (is (= "NH" (apply str (map :text (drawing/atom-runs document atom))))))
+        (is (every? #(< % 0.008) (map v/distance (relative authored) (relative document))))))))
 
 (deftest default-circled-charges-have-a-larger-diameter
   (let [oxygen (fn [x charge symbol]

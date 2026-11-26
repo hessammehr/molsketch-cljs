@@ -2013,6 +2013,33 @@
     (is (thrown-with-msg? js/Error #"compatible attachment atoms"
                           (inspect (assoc-in (document :O 1 180) [:nodes 1 :isotope] 18))))))
 
+(deftest a-fitted-skeletal-endpoint-substitutes-the-hydrogen-on-a-written-amine
+  (let [site [120 80]
+        length (:bond-length m/default-style)
+        fixed (v/translate site [(- length) 0])
+        upper (v/translate site (v/rotate-degrees [length 0] -60))
+        base (-> (assoc m/blank :nodes {1 {:pos [50 80]}
+                                       2 {:pos site :elem :N :isotope 15 :hydrogen-count 1}
+                                       3 {:pos [(- 50 length) 80]}
+                                       4 {:pos fixed} 5 {:pos upper}})
+                 (m/connect 1 3) (m/connect 2 4) (m/connect 2 5))
+        command {:op "join" :from 1 :to 2 :fit true :id "shared"}
+        {joined :document :keys [ids]} (agent/execute {:document base :ids {}} command)
+        target (get-in joined [:nodes 2])
+        moved (get-in joined [:nodes 3 :pos])
+        deuterium (-> base (update-in [:nodes 2] dissoc :hydrogen-count)
+                      (assoc-in [:nodes 20] {:elem :H :isotope 2 :pos [120 94]})
+                      (m/connect 2 20))]
+    (is (= [:nodes 2] (ids "shared")))
+    (is (= #{3 4 5} (set (m/neighbours joined 2))))
+    (is (= {:pos site :elem :N :isotope 15 :hydrogen-count 0}
+           (select-keys target [:pos :elem :isotope :hydrogen-count])))
+    (is (= (select-keys (:nodes base) [4 5]) (select-keys (:nodes joined) [4 5])))
+    (is (< (v/distance moved (v/translate site (v/rotate-degrees [length 0] 60))) 1e-8))
+    (is (= 0 (get-in (construction/join-atoms base 1 2) [:nodes 2 :hydrogen-count])))
+    (is (thrown-with-msg? js/Error #"valence" (construction/join-atoms deuterium 1 2)))
+    (is (thrown-with-msg? js/Error #"room for the join" (agent/execute {:document deuterium} command)))))
+
 (deftest graft-a-template-along-an-existing-bond
   (async done
     (let [request (plan m/blank #{} [{:op "ring" :at [38 66] :angle 30

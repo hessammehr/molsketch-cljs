@@ -3026,15 +3026,19 @@
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
           proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
+          glyph (atom-glyph-hit document proposed (sort (remove (comp moving second)
+                                                               (atom-label-hits document proposed))))
+          hits (cond->> (atom-centre-hits document proposed (/ 8 zoom) false)
+                 glyph (remove #(= glyph (second %)))
+                 glyph (cons [-1 glyph]))
           component (delay (m/component document anchor))
           fit? (delay (and (templates/fitted-join-anchor? document anchor)
                            (not-any? (fn [[kind]] (= :objects kind)) selection)
                            (or terminal (= @component moving))))
-          candidates (for [[id {:keys [pos]}] (:nodes document)
+          candidates (for [[distance id] hits
                            :when (not (moving id))
-                           :let [distance (v/distance proposed pos)]
-                           :when (and (<= (* distance zoom) 8)
-                                      (or (nil? fixed-axis)
+                           :let [pos (get-in document [:nodes id :pos])]
+                           :when (and (or (nil? fixed-axis)
                                           (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
                                       (not (covering-object document proposed [:nodes id]))
                                       (not (covering-object document pos [:nodes id])))
