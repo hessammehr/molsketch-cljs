@@ -713,7 +713,7 @@
                                                  #(when-not (ignored (:id %)) %)))
           unassigned (delay (marked-unassigned-atoms tree document))
           following (following-arrows tree index)
-          {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms]}
+          {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms restored-condition-sides?]}
           (routes/restore document retained (route-witnesses tree index) unassigned free-steps following)
           separated (restore-separators tree document index (or restored-routes retained))
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated unassigned)
@@ -726,6 +726,7 @@
                           (mapcat val restored))
           oriented (update-vals restored #(mapv orient-maps %))]
       {:schemes oriented :corrected-arrows corrected :restored-captions restored-captions :free-captions free-captions
+       :restored-condition-sides? restored-condition-sides?
        :restored-reagent-atoms restored-reagent-atoms
        :merged-routes? (or merged-routes? (boolean (seq restored-arrows))) :restored-route-arrows restored-arrows
        :legacy-retro-roles? @legacy?

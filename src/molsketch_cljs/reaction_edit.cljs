@@ -488,7 +488,7 @@
         separators (for [id (:pluses roles)]
                      {:kind :separator :item id :box (get-in reading [:plus-boxes id])})
         nearby (when (and (:arrow link) tail head)
-                 (geometry/new-arrow-conditions document @conditions (:arrow link) roles))
+                 (geometry/new-arrow-conditions document @conditions (:arrow link) roles id))
         highlights (for [{:keys [role entry box]} nearby]
                      {:kind role :item (or (:object entry) (:atoms entry)) :box box})]
     (assoc link :partial? partial?

@@ -1718,6 +1718,75 @@
     (is (= (conj expected {:role :above :entry {:object 8}} {:role :above :entry {:object 9}})
            (read (dissoc document :schemes) arrow {:reactants [[1]] :products [[2]]})))))
 
+(deftest a-new-curved-shaft-adopts-clear-entries-on-their-local-side
+  (let [arrow (arrows/set-handle {:kind :arrow :from [24 40] :to [144 40]} :bend [84 76])
+        path (curves/samples (arrows/path arrow))
+        [x y] (apply min-key #(abs (- (first %) 44)) path)
+        shoulder [(- x 2) (+ y 8) (+ x 2) (+ y 13)]
+        document (assoc m/blank :style m/reference-style)
+        context {:conditions [{:entry {:object 1} :box [78 58 89 64]}
+                              {:entry {:atoms [2]} :box shoulder}
+                              {:entry {:object 3} :box [80 72 88 77]}
+                              {:entry {:object 4} :box [16 45 28 52]}]}
+        roles #(into #{} (map (juxt :role :entry)) (geometry/new-arrow-conditions document context % {}))]
+    (is (= #{[:above {:object 1}] [:below {:atoms [2]}]} (roles arrow)))
+    (is (= (roles arrow) (roles (arrows/reverse-direction arrow))))))
+
+(deftest completing-an-open-arrow-excludes-only-its-own-shaft-from-condition-competition
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [8 55]} 2 {:pos [150 55]}}
+                        :objects {3 {:kind :text :pos [52 49] :text "EtOH"}
+                                  4 {:kind :arrow :from [24 55] :to [118 55]}}
+                        :schemes {5 [{:id 6 :arrows [4] :reactants [[1]]}]})
+        competing (-> document
+                      (assoc-in [:objects 7] {:kind :arrow :from [26 40] :to [116 40]})
+                      (assoc-in [:schemes 8] [{:id 9 :arrows [7] :above [{:object 10}]}])
+                      (assoc-in [:objects 10] {:kind :text :pos [54 30] :text "MeOH"}))
+        finish #(edit/preview-existing-link % (edit/direct-link-context %) 4 nil #{2})
+        result (finish document)
+        blocked (finish competing)]
+    (is (nil? (:error result)))
+    (is (= [{:object 3}] (get-in result [:roles :above])))
+    (is (= (get-in document [:objects 3]) (get-in result [:document :objects 3])))
+    (is (nil? (:error blocked)))
+    (is (empty? (get-in blocked [:roles :above])))))
+
+(deftest chem-draw-resave-keeps-local-curve-condition-roles
+  (let [name "curved-local-condition-roles"
+        before (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (-> (fs/readFileSync (str "test/fixtures/native/" name ".cdx")) cdx/read chemdraw/read)
+        labels (fn [document]
+                 (mapv (fn [step]
+                         (mapv (fn [side]
+                                 (mapv (fn [{:keys [atoms object]}]
+                                         (if object (get-in document [:objects object :text])
+                                           (mapv #(get-in document [:nodes % :elem]) atoms)))
+                                       (step side)))
+                               m/reaction-condition-roles))
+                       (reaction-smiles/steps document)))
+        positions (fn [document]
+                    (into {} (keep (fn [[_ {:keys [text pos]}]] (when text [text pos])))
+                          (:objects document)))
+        atoms #(update-vals (:nodes %) (fn [node] (select-keys node [:pos :elem :label :charge])))]
+    (is (= [[["Heat" [:O]] []] [["Cool"] []]] (labels before) (labels native)))
+    (is (= (positions before) (positions native)))
+    (is (= (atoms before) (atoms native)))
+    (is (get-in native [:cdx-source :restored-reaction-roles?]))
+    (is (= 17 (count (:bonds before)) (count (:bonds native))))))
+
+(deftest keep-a-native-condition-change-when-the-caption-was-moved
+  (let [arrow (arrows/set-handle {:kind :arrow :from [24 40] :to [144 40]} :bend [84 76])
+        step (reactions/normalize-step {:id 7 :arrows [3] :reactants [[1]] :products [[2]] :above [{:object 4}]})
+        authored (assoc m/blank :nodes {1 {:pos [12 40]} 2 {:pos [156 40]}}
+                        :objects {3 arrow 4 {:kind :text :pos [78 64] :text "Heat"}} :schemes {6 [step]})
+        marks (map (fn [[id tag]] [id (route-witness/decode (subs tag (count route-witness/tag-prefix)))])
+                   (route-witness/tags authored))
+        native (assoc step :above [] :below [{:object 4}] :manual-map [[1 2]])
+        reopen #(or (get-in (route-witness/restore % {6 [native]} marks (delay #{}) []) [:schemes 6 0]) native)
+        moved (assoc-in authored [:objects 4 :pos] [78 100])]
+    (is (= (assoc step :manual-map [[1 2]]) (reopen authored)))
+    (is (= native (reopen moved)))))
+
 (deftest a-covered-reaction-shaft-does-not-compete-with-an-exposed-one
   (let [box (assoc (shapes/from-corners :rectangle [35 28] [95 32]) :filled? true)
         document (assoc m/blank

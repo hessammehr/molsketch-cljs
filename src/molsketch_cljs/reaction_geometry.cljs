@@ -566,6 +566,11 @@
 (defn- projected-role [frame projection]
   (if (= (:above-side frame) (:side projection)) :above :below))
 
+(defn chord-condition-sides [document arrow entries]
+  (when-let [frame (arrow-frame document arrow)]
+    (into {} (map (fn [{:keys [entry box]}]
+                    [entry (projected-role frame (projected-box frame box))])) entries)))
+
 (defn- transformed-rows [before document old-frame frame step movable?]
   (for [role m/reaction-condition-roles
         entry (get step role)
@@ -826,15 +831,14 @@
        :place (condition-placement document copied)})))
 
 (defn- condition-at-point [point {:keys [frame slices] :as target} unit]
-  (let [{:keys [origin length axis normal above-side]} frame
+  (let [{:keys [origin length axis normal]} frame
         delta (v/displacement origin point)
         along (v/inner-product axis delta)]
     (when (< 0 along length)
       (when-let [outward (shaft-offset @slices along (v/inner-product normal delta))]
         (let [distance (abs outward)]
           (when (<= distance (* 1.8 unit))
-            (assoc target :distance distance
-                   :role (if (or (< distance (* 0.2 unit)) (pos? (* above-side outward))) :above :below))))))))
+            (assoc target :distance distance :outward outward)))))))
 
 (defn new-arrow-condition-context [document boxes]
   (let [steps (condition-steps document)]
@@ -849,25 +853,31 @@
                    :when (and entry (nil? path))]
                {:entry entry :box box}))}))
 
-(defn new-arrow-conditions [document {:keys [conditions destinations]} arrow roles]
+(defn new-arrow-conditions [document {:keys [conditions destinations]} arrow roles & [id]]
   (when-let [frame (arrow-frame document arrow)]
     (let [unit (:bond-length (drawing/style document arrow))
+          gap (* 0.12 unit)
           target {:frame frame :slices (delay (shaft-slices arrow frame))}
+          ink (delay (drawing/arrow-paint-regions document arrow))
+          competitors (if id (remove #(= id (:arrow %)) destinations) destinations)
           participants (into #{} cat (mapcat roles m/reaction-molecule-roles))]
       (sort-by :along
                (for [{:keys [entry box] :as condition} conditions
                      :when (not-any? participants (:atoms entry))
                      :let [point (v/box-center box)
                            nearby-shaft (condition-at-point point target unit)
-                           {:keys [inside side along]} (projected-box frame box)]
-                     ;; Keep the authored pose and only predict a role for clear, local artwork.
+                           {:keys [along]} (projected-box frame box)]
+                     ;; Use the ink beside the caption. A remote head or bend can
+                     ;; enlarge the overall bounds without obstructing this row.
                      :when (and nearby-shaft (< 0 (first along) (second along) (:length frame))
-                                (>= inside (+ (shaft-edge frame side) (* 0.12 unit)))
+                                (>= (:distance nearby-shaft) (+ gap (box-radius box (:normal frame))))
+                                (let [footprint {:box (padded-box box gap)}]
+                                  (not-any? #(drawing/ink-contact? % footprint) @ink))
                                 (not-any? (fn [other]
                                             (when-let [nearby (condition-at-point point other unit)]
                                               (<= (:distance nearby) (+ (:distance nearby-shaft) (* 0.2 unit)))))
-                                          destinations))]
-                 (assoc condition :role (if (= side (:above-side frame)) :above :below)
+                                          competitors))]
+                 (assoc condition :role (if (pos? (* (:outward nearby-shaft) (:above-side frame))) :above :below)
                         :along (first along)))))))
 
 (defn- nearest-shaft-point [samples point limit]
@@ -958,6 +968,23 @@
     (place-linked-condition document source target role)
     (throw (ex-info "Place complete molecules as reagents" {}))))
 
+(defn- curve-row-frame [document arrow]
+  (when-let [frame (arrow-frame document arrow)]
+    (cond-> frame
+      (curved-path? arrow) (assoc :slices (delay (shaft-slices arrow frame))))))
+
+(defn- inner-curve-row-height [{:keys [slices] :as before} after half-size fraction height gap orientation]
+  (when (and slices (neg? gap) (< 0 fraction 1))
+    (let [radius (fn [frame] (v/inner-product (mapv abs (:normal frame)) half-size))
+          old-radius (radius before)
+          outward (shaft-offset @slices (* fraction (:length before)) height)]
+      (when (and (some? outward) (> (abs outward) old-radius))
+        (let [hint (* orientation (- height outward))
+              offset (shaft-offset (some-> (:slices after) deref) (* fraction (:length after)) hint)]
+          (when (some? offset)
+            (+ (- hint offset)
+               (* orientation (js/Math.sign outward) (+ (- (abs outward) old-radius) (radius after))))))))))
+
 (defn- row-offset [before after [l t r b :as box]]
   (let [center (v/box-center box)
         half-size [(/ (- r l) 2) (/ (- b t) 2)]
@@ -966,9 +993,12 @@
         height (v/inner-product (:normal before) offset)
         old-side (if (neg? height) -1 1)
         gap (- (abs height) (row-clearance before half-size old-side))
-        side (* old-side (if (= (:above-side before) (:above-side after)) 1 -1))
+        orientation (if (= (:above-side before) (:above-side after)) 1 -1)
+        side (* old-side orientation)
+        height (or (inner-curve-row-height before after half-size fraction height gap orientation)
+                   (* side (+ gap (row-clearance after half-size side))))
         along (v/scale (:axis after) (* fraction (:length after)))
-        across (v/scale (:normal after) (* side (+ gap (row-clearance after half-size side))))]
+        across (v/scale (:normal after) height)]
     (v/displacement center (v/translate (:origin after) (v/translate along across)))))
 
 (defn- fit-carried-reagents [before document arrow rows]
@@ -1000,8 +1030,8 @@
 
 (defn- move-arrow [before document id updated rows]
   (let [changed (assoc-in document [:objects id] updated)
-        original-frame (when (seq rows) (arrow-frame before (get-in before [:objects id])))
-        updated-frame (when original-frame (arrow-frame document updated))]
+        original-frame (when (seq rows) (curve-row-frame before (get-in before [:objects id])))
+        updated-frame (when original-frame (curve-row-frame document updated))]
     (if updated-frame
       (reduce (fn [drawing items]
                 (let [object-ids (keep (fn [[kind id]] (when (= kind :objects) id)) items)

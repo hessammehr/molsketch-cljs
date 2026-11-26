@@ -1,7 +1,9 @@
 (ns molsketch-cljs.formats.cdx-reaction-routes
   "Recover authoring routes after a native save rewrites the reaction tables."
   (:require [clojure.set :as set]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-geometry :as geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.util :as v]))
 
@@ -360,6 +362,37 @@
                    :when (= conditions (select-keys saved m/reaction-condition-roles))]
                [(:id native) (merge native conditions (select-keys saved m/reaction-molecule-roles))]))))
 
+(defn- condition-sides [step]
+  (into {} (for [role m/reaction-condition-roles entry (step role)] [entry role])))
+
+(defn- chord-reclassified-conditions? [document arrow native moved current]
+  (let [conditions (mapv (fn [[{:keys [object atoms] :as entry}]]
+                           {:entry entry :box (drawing/bounds document atoms (when object [object]))})
+                         moved)
+        curved (into {} (map (juxt :entry :role))
+                     (geometry/new-arrow-conditions document {:conditions conditions} arrow native))
+        chord (geometry/chord-condition-sides document arrow conditions)]
+    ;; ChemDraw can classify unchanged conditions against the chord.
+    ;; Restore only when both readings explain the change.
+    (and (= (into {} moved) curved)
+         (= (select-keys current (map first moved)) chord))))
+
+(defn- repair-curved-condition-sides [document recorded keyed]
+  (letfn [(repair [{saved :step}]
+            (let [[id :as arrows] (:arrows saved)
+                  [native & others] (keyed arrows)
+                  arrow (get-in document [:objects id])]
+              (when (and native (empty? others) (= 1 (count arrows)) (some arrow [:arc :beziers :control :control2])
+                         (every? #(= (reactions/molecule-sets saved %) (reactions/molecule-sets native %))
+                                 m/reaction-molecule-roles))
+                (let [authored (condition-sides saved)
+                      current (condition-sides native)
+                      moved (remove (fn [[entry side]] (= side (current entry))) authored)]
+                  (when (and (seq moved) (= (set (keys authored)) (set (keys current)))
+                             (chord-reclassified-conditions? document arrow native moved current))
+                    [(:id native) (merge native (select-keys saved m/reaction-condition-roles))])))))]
+    (into {} (keep repair) recorded)))
+
 (defn restore [document models marks unassigned free-steps & [following]]
   (let [recorded (intact-witnesses document models marks)
         groups (group-by :scheme recorded)
@@ -394,7 +427,8 @@
             role-repairs (merge grouped open-ends)
             annotations (when intact? (repair-condition-only-steps document models recorded keyed unassigned))
             detached (when intact? (keep-detached-participants document recorded keyed component-of))
-            repairs (merge role-repairs annotations detached)
+            curved-rows (when (and intact? (not damaged?)) (repair-curved-condition-sides document recorded keyed))
+            repairs (merge role-repairs annotations detached curved-rows)
             apply-repair (fn [step] (get repairs (:id step) step))
             models (if (seq repairs) (update-vals models #(mapv apply-repair %)) models)
             keyed (if (seq repairs) (update-vals keyed #(mapv apply-repair %)) keyed)
@@ -424,10 +458,12 @@
                                          (sort-by :rank entries))]))]
             {:schemes (merge remaining routes)
              :restored-arrows (into #{} (mapcat (comp :arrows :step)) recovered)
+             :restored-condition-sides? (boolean (seq curved-rows))
              :restored-reagent-atoms restored-reagent-atoms
              :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))})
 
           (or repair-step (seq repairs))
           {:schemes (if repair-step (update-vals models #(mapv repair-step %)) models)
            :restored-arrows (into #{} (mapcat :arrows) (vals role-repairs))
+           :restored-condition-sides? (boolean (seq curved-rows))
            :restored-reagent-atoms restored-reagent-atoms})))))
