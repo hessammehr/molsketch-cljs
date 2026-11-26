@@ -3309,17 +3309,19 @@
     properties
     (let [bond (get-in document [:bonds id])
           [a b] (m/ends bond)
-          position #(get-in document [:nodes % :pos])
+          start (get-in document [:nodes a :pos])
+          end (get-in document [:nodes b :pos])
           wedge (m/wedged-atom bond)
           at-end? (if (and (m/opposite-wedge-end display) wedge)
                     (= wedge b)
-                    (< (v/distance-squared point (position b))
-                       (v/distance-squared point (position a))))]
+                    ;; A near-centre click has no clear aim. Keep the default
+                    ;; orientation within 4% of the bond midpoint.
+                    (> (- (v/distance-squared point start) (v/distance-squared point end))
+                       (* 0.08 (v/distance-squared start end))))]
       (if-let [reversed (brush-reversal document [:bonds id] display)]
         (assoc properties :display (if swept? (:display bond) reversed))
         (cond-> properties
-          (and (#{:wedge :hash :hollow :dative} display) at-end?)
-          (assoc :display (opposite-bond-brush display)))))))
+          at-end? (assoc :display (opposite-bond-brush display)))))))
 
 (defn- check-bond-clearance [base drafted document ids]
   ;; Use the placed artwork when reaction layout moves a caption or reagent.
@@ -5835,6 +5837,9 @@
       (hold-bond-direction (commit state (construction/change-bonds base ids properties)) base (:hover state))
       (catch :default error (assoc state :message (.-message error))))))
 
+(defn set-bond-at [state id point properties]
+  (set-bond state (if point (pointed-bond-properties (document state) id point properties) properties) [id]))
+
 (defn set-crossing-order [state over under]
   (try
     (-> (commit state (drawing/set-crossing-order (document state) over under))
@@ -6157,6 +6162,7 @@
   (let [selection (active-selection state)
         [kind id] (when (= 1 (count selection)) (first selection))]
     (cond
+      (and (= :bonds kind) (:hover state)) (set-bond-at state id (pointer-position state) properties)
       (some #(= :bonds (first %)) selection) (set-bond state properties)
       (= :nodes kind) (sprout-bond state id properties allow-overlap?)
       :else (assoc state :tool :bond :bond-properties properties :message nil))))

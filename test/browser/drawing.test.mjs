@@ -34891,24 +34891,28 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   }));
   const distance = ([x, y], [u, v]) => Math.hypot(x - u, y - v);
   let methyl;
-  for (const [brush, name] of [["w", "Wedge bond"], ["h", "Hashed wedge"]]) {
-    if (brush === "h") await tools.getByLabel("Bond options", { exact: true }).click();
-    await tool(name);
-    for (const [center, other] of stereo.filter(([, , display]) => display === brush)) {
-      const from = await point(atom(center));
-      const to = await point(atom(other));
-      const match = edges.find(({ ends: [a, b] }) =>
-        (distance(a, from) < 8 && distance(b, to) < 8) || (distance(b, from) < 8 && distance(a, to) < 8));
-      assert.ok(match, `expected a visible bond at ${center}–${other}`);
-      const [a, b] = distance(match.ends[0], from) < 8 ? match.ends : [...match.ends].reverse();
-      const aim = a.map((value, i) => value * 0.68 + b[i] * 0.32);
-      const preview = canvas.locator(`[data-bond="${match.id}"][data-bond-hover-preview]`);
-      await page.mouse.move(...aim);
-      await preview.waitFor();
-      await page.mouse.click(...aim);
-      await preview.waitFor({ state: "detached" });
-      if (center === 6) methyl = { id: match.id, hotspot: mid(a, b) };
-    }
+  for (const [center, other, brush] of stereo) {
+    const from = await point(atom(center));
+    const to = await point(atom(other));
+    const match = edges.find(({ ends: [a, b] }) =>
+      (distance(a, from) < 8 && distance(b, to) < 8) || (distance(b, from) < 8 && distance(a, to) < 8));
+    assert.ok(match, `expected a visible bond at ${center}–${other}`);
+    const [a, b] = distance(match.ends[0], from) < 8 ? match.ends : [...match.ends].reverse();
+    const aim = a.map((value, i) => value * 0.68 + b[i] * 0.32);
+    await page.mouse.move(...aim);
+    await canvas.locator(`[data-bond-highlight="${match.id}"]`).waitFor({ state: "attached" });
+    if (center === 5 || center === 13) {
+      await page.mouse.click(...aim, { button: "right" });
+      const menu = page.getByRole("menu", { name: "Bond options" });
+      if (center === 5) await menu.getByRole("menuitem", { name: "Wedge", exact: true }).click();
+      else {
+        await menu.waitFor();
+        await page.keyboard.press(brush);
+      }
+      await menu.waitFor({ state: "detached" });
+    } else await canvas.press(brush);
+    await canvas.locator(`[data-bond="${match.id}"] line`).waitFor({ state: "detached" });
+    if (center === 6) methyl = { id: match.id, hotspot: mid(a, b) };
   }
   await tool("Wedge bond");
   const wedgePath = `path[data-stereo-junction~="${methyl.id}"]`;

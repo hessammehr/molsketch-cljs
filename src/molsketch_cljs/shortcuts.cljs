@@ -64,6 +64,7 @@
      ["Invert a stereocentre" "Shift + I"]]]
    [:bond "Point at a bond or ring"
     [["Single, double, triple bond" "1 / 2 / 3"]
+     ["Wedge / hashed wedge from the pointed end" "W / H"]
      ["Wedge / hashed wedge at the other end" "Shift + W / Shift + H"]
      ["Double bond left / right / centre" "L / R / C"]
      ["Fuse a six-membered ring to a bond" "9"]

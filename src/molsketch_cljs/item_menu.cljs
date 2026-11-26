@@ -121,7 +121,7 @@
                        (= "9" key) [editor/add-branches id alt?]
                        charge [editor/adjust-charge charge true]
                        (= "." key) [editor/cycle-radical])
-          :bonds (cond properties [editor/set-bond properties [id]]
+          :bonds (cond properties [editor/set-bond-at id (get-in state [:item-menu :anchor]) properties]
                        (and (some? side) (m/positionable-double? item)) [editor/set-bond {:double-side side} [id]]
                        (= "9" key) [editor/graft-ring 6 false alt? target])
           :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
@@ -252,7 +252,7 @@
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-reaction-step id)) false)}
         "Unlink reaction step"])]))
 
-(defn- bond-types [bond options previews choose & [edit selected-edit]]
+(defn- bond-types [bond options previews set-type! & [edit selected-edit]]
   [:div.item-bond-types {:role "group" :class (when edit "item-common-bonds")
                          :aria-label (if edit "Common bond actions" "Other bond types")}
    selected-edit
@@ -262,7 +262,7 @@
      [:button {:type "button" :role "menuitem"
                :aria-label label :aria-keyshortcuts shortcut :title (cond-> label shortcut (str " · " shortcut))
                :aria-current (when (= properties {:order (:order bond 1) :display (:display bond :solid)}) true)
-               :on-click #(choose (fn [state] (editor/set-bond state properties)))}
+               :on-click #(set-type! properties)}
       (previews label)])])
 
 (defn bond-screen-angle [document bond]
@@ -412,13 +412,15 @@
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]
        :else (let [[common other] (split-at 5 options)
-                   style! (fn [change] (choose #(swap! app-state change) false))]
+                   style! (fn [change] (choose #(swap! app-state change) false))
+                   anchor (get-in state [:item-menu :anchor])
+                   set-type! (fn [properties] (style! #(editor/set-bond-at % (second target) anchor properties)))]
                [:<>
-                [bond-types entity common previews style! edit edit-selection]
+                [bond-types entity common previews set-type! edit edit-selection]
                 order-actions
                 (when (m/positionable-double? entity)
                   [second-stroke-positions app-state document target entity style!])
-                [bond-types entity other previews style!]]))
+                [bond-types entity other previews set-type!]]))
      (when (and atom? (nil? abbreviation) (atoms/simple-label? entity))
        [:div.item-charges {:role "none"}
         (for [[delta sign action] [[1 "+" "Increase charge"] [-1 "−" "Decrease charge"]]]

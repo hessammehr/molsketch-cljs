@@ -659,17 +659,21 @@
         click (fn [state point] (-> state (e/pointer-down point {}) (e/pointer-up point {})))
         display #(get-in % [:bonds 3 :display])]
     (doseq [[start end] [[:wedge :wedge-end] [:hash :hash-end] [:hollow :hollow-end] [:dative :dative-end]]
-            [point expected] [[[13 0] start] [[5 0] end]]]
+            [point expected] [[[13 0] start] [[8.5 0] start] [[5 0] end]]]
       (let [state (target start base)
             preview (hover state point)
             applied (click state point)
             reversed (if (= expected start) end start)
+            aimed (e/pointer-move (e/create base) point {})
+            shortcut (e/bond-shortcut aimed {:order 1 :display start})
+            reverse-shortcut (e/bond-shortcut aimed {:order 1 :display end})
             left (e/pointer-move applied [30 20] {})
             keyboard (e/bond-shortcut applied {:order 1 :display reversed})
             swept (-> applied (e/pointer-move point {}) (e/pointer-down point {})
                       (e/pointer-move [30 20] {}) (e/pointer-up [30 20] {}))]
         (is (= 3 (:bond preview)))
-        (is (= expected (display (:document preview)) (display (e/document applied))))
+        (is (= expected (display (:document preview)) (display (e/document applied)) (display (e/document shortcut))))
+        (is (= reversed (display (e/document reverse-shortcut))))
         (is (= base (e/document state) (e/document (e/undo applied))))
         (is (nil? (hover applied point)))
         (is (nil? (hover keyboard point)))
