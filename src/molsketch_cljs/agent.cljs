@@ -25,6 +25,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-extension :as reaction-extension]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
+            [molsketch-cljs.reaction-suggestions :as reaction-suggestions]
             [molsketch-cljs.structure-search :as structure-search]
             [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.reactions :as reactions]
@@ -402,7 +403,7 @@
    "format-captions" [:items :properties]
    "match-caption-size" [:items :sample] "match-text-size" [:items :sample]
    "math-formula" [:id :pos :tex :point-size :style] "set-math-formula" [:id :tex :point-size :style]
-   "plus" [:id :pos :style]
+   "plus" [:id :pos :style :link]
    "shape" [:id :shape :from :to :properties :style :corner-radius] "set-shape" [:id :properties :style :corner-radius]
    "brackets" [:id :shape :from :to :style]
    "move-bracket-annotation" [:id :at]
@@ -789,9 +790,18 @@
                        (cond-> (assoc-in context [:document :objects object-id] placed)
                          (not editing?) (bind-id id :objects object-id)))))))
       "plus" (let [object-id (m/next-id document)
+                   link? (:link command false)
+                   _ (require! (boolean? link?) "link must be true or false")
                    object (cond-> (m/plus-mark document (point (:pos command)))
-                            (:style command) (assoc :style (style (:style command))))]
-               (-> context (assoc-in [:document :objects object-id] object) (bind-id id :objects object-id)))
+                            (:style command) (assoc :style (style (:style command))))
+                   scene (when link?
+                           (reaction-suggestions/separator-context document (reaction-geometry/participant-boxes document)))
+                   {:keys [mark link error]} (reaction-suggestions/plus-placement document object-id object scene)]
+               (require! (nil? error) error)
+               (require! (or (not link?) link) "Choose an unambiguous gap beside a linked reaction arrow")
+               (-> context
+                   (assoc :document (reaction-suggestions/attach-separator document object-id mark link))
+                   (bind-id id :objects object-id)))
       "shape" (let [object-id (m/next-id document)
                     shape (choice (:shape command) #{:rectangle :oval} "shape")
                     object (shapes/from-corners shape (point (:from command)) (point (:to command)))]

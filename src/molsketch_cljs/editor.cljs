@@ -2772,26 +2772,6 @@
           (catch :default error (assoc state :message (.-message error))))
         (assoc state :message "Click an atom to place this symbol")))))
 
-(defn- fit-separator [document id point mark box link]
-  (if link
-    (let [center (apply reaction-geometry/gap-center (:gap link))
-          offset (if center (v/displacement (v/box-center box) center) [0 0])
-          placed (update mark :pos v/translate offset)
-          ink (reaction-geometry/separator-paint-regions document placed (arrange/translated-box box offset))
-          moving (get-in document [:objects id])
-          obstacles (drawing/foreground-artwork-contact document
-                     (cons {:box (v/segment-box [point point] 0)} ink)
-                     #(not (identical? moving %)))]
-      (if (seq obstacles)
-        {:mark placed :obstacles obstacles :error "Foreground artwork covers this reaction gap"}
-        {:mark placed :link link}))
-    {:mark mark}))
-
-(defn- attach-separator [document id mark {:keys [path role molecule] :as link}]
-  (cond-> (assoc-in document [:objects id] mark)
-    link (update-in (conj path :pluses) (fnil conj []) id)
-    molecule (update-in (conj path role) conj molecule)))
-
 (defn- separator-message [{:keys [role molecule transferred?] :as link}]
   (cond
     transferred? (str "Plus sign transferred" (when molecule (if (= role :reactants) " · Reactant linked" " · Product linked")))
@@ -2802,10 +2782,8 @@
   (let [doc (document state)
         id (m/next-id doc)
         mark (with-drawing-colour state (m/plus-mark doc point))
-        box (into [] cat (drawing/plus-corners mark))
-        link (when (and (seq (:schemes doc)) (not (:shift modifiers)))
-               (reaction-suggestions/separator-link (separator-context doc) id box))]
-    (assoc (fit-separator doc id point mark box link) :id id)))
+        context (when (and (seq (:schemes doc)) (not (:shift modifiers))) (separator-context doc))]
+    (assoc (reaction-suggestions/plus-placement doc id mark context) :id id)))
 
 (defn plus-preview [state]
   (when (and (= :plus (:tool state)) (nil? (:gesture state)))
@@ -2816,7 +2794,7 @@
   (let [{:keys [id mark link error]} (plus-placement state point modifiers)]
     (if error
       (track-pointer (dissoc state :message) point modifiers)
-      (let [doc (attach-separator (document state) id mark link)]
+      (let [doc (reaction-suggestions/attach-separator (document state) id mark link)]
         (-> state (commit doc) (assoc :tool :arrow :selection #{} :hover nil
                                     :arrow-preview-paused? true :message (separator-message link)))))))
 
@@ -2825,9 +2803,9 @@
     (when-let [{:keys [path] :as link} (reaction-suggestions/separator-link @context id box)]
       (when-not (some #{id} (get-in document (conj path :pluses)))
         (let [mark (update (get-in document [:objects id]) :pos v/translate offset)
-              fitted (fit-separator document id point mark box (assoc link :transferred? linked?))]
+              fitted (reaction-suggestions/fit-separator document id point mark box (assoc link :transferred? linked?))]
           (cond-> fitted
-            (:link fitted) (assoc :document (attach-separator unlinked id (:mark fitted) link))))))))
+            (:link fitted) (assoc :document (reaction-suggestions/attach-separator unlinked id (:mark fitted) link))))))))
 
 (defn begin-alternative-group [state query]
   (let [state (cancel state)

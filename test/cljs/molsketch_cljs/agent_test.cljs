@@ -1014,6 +1014,35 @@
     (is (> (second (from-after 15)) (+ 10 (second (from-before 15)))))
     (is (thrown-with-msg? js/Error #"already has a role" (agent/execute context (assoc operation :atom 1))))))
 
+(deftest commands-place-reaction-separators-with-the-same-clearance-as-the-canvas
+  (let [arrow {:kind :arrow :from [90 90] :to [157 90]}
+        step {:id 21 :reactants [[2]] :products [[3]] :arrows [8] :above [{:object 10}]}
+        document (assoc m/blank :nodes {1 {:pos [21 90] :elem :O} 2 {:pos [64 90] :elem :N}
+                                        3 {:pos [189 90] :elem :S}}
+                         :objects {8 arrow, 10 {:kind :text :pos [124 66] :text "Heat"}}
+                         :schemes {20 [step]})
+        position [43 88]
+        context {:document document :selection #{[:nodes 3]}}
+        command {:op "plus" :id "separator" :pos position :link true}
+        result (agent/execute context command)
+        after (:document result)
+        separator (get-in result [:ids "separator" 1])
+        clicked (editor/place-plus (assoc (editor/create document) :tool :plus) position {})
+        blocked (assoc-in context [:document :objects 30]
+                          (assoc (shapes/from-corners :rectangle [36 83] [52 98]) :filled? true))
+        ambiguous (-> context
+                      (assoc-in [:document :objects 23] arrow)
+                      (update-in [:document :schemes 20] conj (assoc step :id 22 :arrows [23])))]
+    (is (= after (editor/document clicked)))
+    (is (= (:selection context) (:selection result)))
+    (is (= (assoc step :reactants [[2] [1]] :pluses [separator])
+           (get-in after [:schemes 20 0])))
+    (is (not= position (get-in after [:objects separator :pos])))
+    (is (= position (get-in (agent/execute context (dissoc command :link)) [:document :objects separator :pos])))
+    (is (thrown-with-msg? js/Error #"Foreground artwork covers this reaction gap" (agent/execute blocked command)))
+    (is (thrown-with-msg? js/Error #"unambiguous gap" (agent/execute ambiguous command)))
+    (is (thrown-with-msg? js/Error #"link must be true or false" (agent/execute context (assoc command :link "true"))))))
+
 (deftest caption-edits-release-separator-links-when-the-sign-changes
   (let [document (assoc m/blank
                         :nodes {8 {:pos [20 60]} 9 {:pos [106 60]} 10 {:pos [145 60]}

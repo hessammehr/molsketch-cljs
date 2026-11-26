@@ -71,7 +71,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `match-text-size` | Match selected captions and printed atom labels, or explicit `items`, to the body type of `sample`. Preserves relative script sizes and atom coordinates. Use a smaller sample if the new label would hide an attachment bond. |
 | `math-formula` | Formula centre `pos:[x,y]`, LaTeX `tex`, optional `id` alias, `point-size` (defaults to the drawing's label size), and `style`. |
 | `set-math-formula` | Existing formula `id` or alias. Optional `tex`, `point-size` and `style`. Preserves the centre, rotation and frame scale. |
-| `plus` | `pos`, optional `id` alias and `style`. Assign the alias to `pluses` in a reaction step |
+| `plus` | `pos`, optional `id` alias and `style`. Set `link:true` and aim inside a gap beside a linked arrow to centre the sign, link it and include its neighbouring unassigned molecule when present. A blocked or ambiguous gap rejects the edit. A free sign can be assigned explicitly in a step's `pluses`. |
 | `arrow` | `from`, `to`, optional `bend` or `control` and optional `control2`, `id` alias, `style`, `arrow-type`, optional `equilibrium-ratio`, `shaft-spacing`, and `head-profile`. Set `arrow-type` to `none` for a free line, or `wavy` for a wavy line. |
 | `shape` | `shape` of `"rectangle"` or `"oval"`, opposite corners `from` and `to`, optional `id` alias, `style`, and `properties`. Rectangles accept a `corner-radius` in points. |
 | `set-shape` | Existing shape `id` or alias, optional `style` and `properties`. For a rectangle, `corner-radius` adjusts the radius in points without resizing the frame. Use zero for square corners. Omitted fields keep their values. Style and properties also work with imported closed curves. |

@@ -53557,6 +53557,39 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   assert.deepEqual(await identity(), before);
   await canvas.press("Control+z");
 
+  const commandPoint = await canvas.locator("[data-canvas-layer]").evaluate((layer, screen) => {
+    const p = new DOMPoint(...screen).matrixTransform(layer.getScreenCTM().inverse());
+    return [p.x, p.y];
+  }, gap);
+  const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (artifacts) await saveChainFixture(page, tools, "before-co-reactant-command", "svg");
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  const plan = {
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "plus", id: "separator", pos: commandPoint, link: true }],
+  };
+  if (artifacts) await writeFile(resolve(artifacts, "co-reactant-command.json"), JSON.stringify(plan));
+  await commands.getByLabel("Command plan").fill(JSON.stringify(plan));
+  await commands.getByRole("button", { name: "Preview commands", exact: true }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByText("Preview snapshot", { exact: true }).click();
+  const proposed = JSON.parse(await commands.getByLabel("Preview snapshot").inputValue());
+  assert.deepEqual(proposed.nodes, snapshot.nodes);
+  assert.deepEqual(proposed.selection, snapshot.selection);
+  const [firstStep, secondStep] = proposed.schemes[0].steps;
+  assert.equal(firstStep.reactants.length, 2);
+  assert.equal(firstStep.pluses.length, 1);
+  assert.deepEqual(secondStep, snapshot.schemes[0].steps[1]);
+  await commands.getByRole("button", { name: "Apply commands", exact: true }).click();
+  await page.getByRole("status").getByText("Applied 1 commands · one undo step", { exact: true }).waitFor();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  const commanded = await saveChainFixture(page, tools, "co-reactant-command", "cdx");
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await identity(), before);
+  await tool("Arrow");
+
   await plus.click();
   await page.mouse.move(...gap);
   await linked.waitFor();
@@ -53576,6 +53609,7 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   await click(1080, 460);
   await screenshot(page, "co-reactant-linked.png");
   const files = [await save("cdxml", true), await save("cdx", true)];
+  assert.deepEqual(files[1].buffer, commanded.buffer);
   const xml = new DOMParser().parseFromString(files[0].buffer.toString(), "application/xml");
   const [first, second] = Array.from(xml.getElementsByTagName("step"));
   const id = first.getAttribute("ReactionStepPlusses");

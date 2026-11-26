@@ -192,6 +192,31 @@
                  :gap (mapv (comp boxes set) (subvec drawn index (+ index 2)))}))]
     (when-not other target)))
 
+(defn fit-separator [document id point mark box link]
+  (if link
+    (let [center (apply geometry/gap-center (:gap link))
+          offset (if center (v/displacement (v/box-center box) center) [0 0])
+          placed (update mark :pos v/translate offset)
+          ink (geometry/separator-paint-regions document placed (v/offset-box box offset))
+          moving (get-in document [:objects id])
+          obstacles (drawing/foreground-artwork-contact document
+                     (cons {:box (v/segment-box [point point] 0)} ink)
+                     #(not (identical? moving %)))]
+      (if (seq obstacles)
+        {:mark placed :obstacles obstacles :error "Foreground artwork covers this reaction gap"}
+        {:mark placed :link link}))
+    {:mark mark}))
+
+(defn plus-placement [document id mark context]
+  (let [box (into [] cat (drawing/plus-corners mark))
+        link (when context (separator-link context id box))]
+    (fit-separator document id (:pos mark) mark box link)))
+
+(defn attach-separator [document id mark {:keys [path role molecule] :as link}]
+  (cond-> (assoc-in document [:objects id] mark)
+    link (update-in (conj path :pluses) (fnil conj []) id)
+    molecule (update-in (conj path role) conj molecule)))
+
 (defn closest [distance unit matches]
   (let [[a b] (sort-by distance matches)]
     (when (and a (or (nil? b) (> (- (distance b) (distance a)) (* 0.55 unit)))) a)))
