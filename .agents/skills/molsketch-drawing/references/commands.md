@@ -59,7 +59,7 @@ Pass `--properties` to the headless CLI to add `molecular-properties` to the sna
 | `stereo-group` | optional `items`, `group` and/or `show-label` (boolean). Select the atoms at the stereocentre ends of wedge or hashed-wedge bonds. |
 | `stereochemistry` | Optional `items` and required boolean `show`. Displays or hides assigned R/S and E/Z descriptors on the targeted atoms and bonds. |
 | `condense` | `label` up to 40 characters, optional `items`, optional `atom` anchor (id or alias), optional `id` alias for the remaining atom |
-| `expand` | optional `items`; expands selected condensed groups and restores the endpoints of their attachment bonds |
+| `expand` | Expand condensed groups in `items` or the selection and restore their attachment endpoints. If the expansion would overlap nearby artwork, inspect the layout before setting `allow-overlap` to true. |
 | `replace-group` | terminal abbreviation atom `id` or alias, and `label` for a supported group or element. Rebuilds the chemistry and preserves its existing attachment bond. |
 | `define-r-group` | `query` atom ID or alias, `query-bonds` ordered bond IDs or aliases for a query with several attachments, `ports` array of alternative end atoms in rank order within each fragment, optional `name` such as `"R2"`, optional `id` alias for the title |
 | `caption` | `text` or `runs`, optional `id` alias, `style`, and `text-anchor` of `"start"`, `"middle"`, or `"end"`. Use `pos` for free text, or `arrow` and optional `side` (default `"above"`) to attach it to a reaction shaft. The caption can be attached before adding the molecules. |

@@ -332,23 +332,31 @@
                            :summary (if colour "Ring fill applied" "Ring fill cleared")))))))
     state))
 
-(defn linker-preview? [{:keys [insertion removal]}]
-  (or (some? insertion) (some? removal)))
+(defn geometry-preview? [{:keys [insertion removal expansion]}]
+  (or (some? insertion) (some? removal) (some? expansion)))
+
+(defn- record-expansion [state document {:keys [items spacing removed-maps?]}]
+  (-> (record-document state document spacing)
+      (assoc :hover nil :selection (m/expand-selection document items)
+             :message (if removed-maps? "Expanded abbreviations · Incompatible atom maps removed"
+                          "Abbreviations expanded"))))
 
 (defn finish-structure-preview [state apply?]
-  (let [{:keys [base selection preview summary insertion removal resize-obstacles allow-overlap? floating? error]}
+  (let [{:keys [base selection preview summary insertion removal expansion obstacles allow-overlap? floating? error]}
         (:structure-preview state)]
     (cond
       (not apply?) (-> state (assoc :view (view-before-frame state :structure-preview)) (dissoc :structure-preview))
       (not= [base selection] [(get-in state [:history :present]) (:selection state)])
       (assoc (finish-structure-preview state false) :message "The drawing or selection changed. Start the edit again.")
       (and floating? error) state
-      (and preview (or allow-overlap? (nil? resize-obstacles)))
-      (cond-> (assoc (commit state preview) :message summary)
-                insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
-                                 :message (str "Inserted " (name (:element insertion))))
-                removal (assoc :selection (m/expand-selection preview #{[:bonds (:bond removal)]})
-                               :message "Atom removed and bonds reconnected"))
+      (and preview (or allow-overlap? (nil? obstacles)))
+      (if expansion
+        (record-expansion state preview expansion)
+        (cond-> (assoc (commit state preview) :message summary)
+          insertion (assoc :selection (m/expand-selection preview #{[:nodes (:atom insertion)]})
+                           :message (str "Inserted " (name (:element insertion))))
+          removal (assoc :selection (m/expand-selection preview #{[:bonds (:bond removal)]})
+                         :message "Atom removed and bonds reconnected")))
       floating? (finish-structure-preview state false)
       :else state)))
 
@@ -357,7 +365,7 @@
     (if (or ring-size (= :mechanism-clearance feature))
       (-> state
           (update-in [:structure-preview operation] merge (select-keys details [:ring-size :fixed :bend]))
-          (update :structure-preview #(-> % (dissoc :resize-obstacles :allow-overlap?)
+          (update :structure-preview #(-> % (dissoc :obstacles :allow-overlap?)
                                           (assoc :before? true :preview nil :pending-label (ex-message error)))))
       (throw error))))
 
@@ -378,8 +386,8 @@
   (let [state (preview-structure state document summary)
         {:keys [base preview]} (:structure-preview state)
         obstacles (when ring-size (arrange/ring-resize-obstacles base preview))]
-    (cond-> (update state :structure-preview dissoc :pending-label :resize-obstacles :allow-overlap?)
-      obstacles (update :structure-preview assoc :resize-obstacles obstacles
+    (cond-> (update state :structure-preview dissoc :pending-label :obstacles :allow-overlap?)
+      obstacles (update :structure-preview assoc :obstacles obstacles
                         :summary (str "Ring resize would overlap " (arrange/branch-obstruction obstacles))))))
 
 (defn preview-bond-insertion [state changes]
@@ -5163,17 +5171,32 @@
           (assoc :selection #{[:nodes id]} :hover nil :tool :select :message (str "Condensed as " (str/trim label))))
       :else state)))
 
-(defn expand-abbreviations [state]
-  (let [doc (document state)
-        ids (abbreviations/expandable-ids doc (:selection state))]
+(defn expand-abbreviations [state & [items]]
+  (let [base (document state)
+        items (or items (:selection state))
+        ids (abbreviations/expandable-ids base items)]
     (if (seq ids)
       (try
-        (let [expanded (reduce abbreviations/expand doc ids)
-              added (set/difference (m/all-items expanded) (m/all-items doc))]
-          (-> state (commit expanded) (assoc :hover nil :message "Abbreviations expanded")
-              (update :selection into added)))
+        (let [draft (reduce abbreviations/expand base ids)
+              {:keys [document spacing removed-maps?]} (prepare-edit base draft)
+              expansion {:items (into items (set/difference (m/all-items document) (m/all-items base)))
+                         :spacing spacing :removed-maps? removed-maps?}]
+          (if-let [obstacles (arrange/expansion-obstacles base document)]
+            (assoc (cancel state) :hover nil :message nil
+                   :structure-preview {:base base :selection (:selection state) :anchor-items items
+                                       :title "Expand abbreviation" :apply-label "Expand"
+                                       :preview document :expansion expansion :obstacles obstacles
+                                       :summary (str "Expansion would overlap " (arrange/branch-obstruction obstacles))})
+            (record-expansion state document expansion)))
         (catch :default error (assoc state :message (.-message error))))
       (assoc state :message "Select an expandable abbreviation first"))))
+
+(defn expand-abbreviation-at-pointer [state]
+  (let [pointed (some->> (pointer-position state) (target state))]
+    (expand-abbreviations state (when (and (= :nodes (first pointed))
+                                           (get-in (document state) (conj pointed :abbreviation))
+                                           (not (contains? (:selection state) pointed)))
+                                  #{pointed}))))
 
 (defn- update-selected-atoms [state edit-atom]
   (let [doc (document state) ids (m/selection-nodes doc (active-selection state))]
@@ -5714,7 +5737,7 @@
    :math-edit apply-math :condense-edit apply-condensation :repeat-edit apply-repeat})
 
 (defn item-edit-key [state]
-  (or (when (or (get-in state [:structure-preview :floating?]) (linker-preview? (:structure-preview state)))
+  (or (when (or (get-in state [:structure-preview :floating?]) (geometry-preview? (:structure-preview state)))
         :structure-preview)
       (when (:stereo-edit state) :stereo-edit)
       (when (#{:reflect :transform :spacing :artwork-size} (get-in state [:transform-edit :kind])) :transform-edit)
@@ -5723,7 +5746,7 @@
 (defn dismiss-item-edit [state key]
   (let [{:keys [kind id error fields initial pending] :as draft} (state key)]
     (cond
-      (= :structure-preview key) (finish-structure-preview state (not (or error (linker-preview? draft))))
+      (= :structure-preview key) (finish-structure-preview state (not (or error (geometry-preview? draft))))
       (and (= :transform-edit key) (#{:transform :artwork-size} kind))
       (cond-> (if (:blocked? draft) (cancel state) (dissoc (apply-transform-edit state) key))
         error (assoc :message (str "Edit discarded. " error)))

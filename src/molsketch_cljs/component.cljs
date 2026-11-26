@@ -190,11 +190,11 @@
                               form (when (instance? js/Element target)
                                      (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
                               root (.closest canvas ".molsketch-editor")
-                              linker-canvas? (and (= key :structure-preview)
-                                                  (editor/linker-preview? (:structure-preview state))
-                                                  (instance? js/Node target) (.contains canvas target))]
+                              preview-canvas? (and (= key :structure-preview)
+                                                   (editor/geometry-preview? (:structure-preview state))
+                                                   (instance? js/Node target) (.contains canvas target))]
                           (cond
-                            (or linker-canvas? (and form root (.contains root form))) nil
+                            (or preview-canvas? (and form root (.contains root form))) nil
                             (and (= key :math-edit) (clicked-formula-preview? state canvas event))
                             ;; The preview and source field belong to the same edit.
                             (.preventDefault event)

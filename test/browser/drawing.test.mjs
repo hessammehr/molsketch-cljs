@@ -32817,7 +32817,7 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
   const baseline = await lineGeometry(canvas);
   assert.equal(await identity(), "CCNCCOC");
 
-  await before.click({ button: "right" });
+  await page.mouse.click(...await svgGlyphPoint(before), { button: "right" });
   await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).waitFor();
   await menu.getByRole("menuitem", { name: "Edit counted linker…", exact: true }).click();
   assert.equal(await input.inputValue(), "HN[CH2]2O");
@@ -32828,13 +32828,13 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
   await input.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), baseline);
 
-  await before.hover();
+  await page.mouse.move(...await svgGlyphPoint(before));
   await canvas.press("t");
   await input.fill("HN[CH₂]₃O");
   await after.waitFor();
   await input.press("Escape");
   await before.waitFor();
-  await before.hover();
+  await page.mouse.move(...await svgGlyphPoint(before));
   await canvas.press("t");
   await input.fill("HN[CH₂]₃O");
   await after.waitFor();
@@ -32873,7 +32873,7 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
       near(run.y, original[index].y, 0.02);
     }
     assert.equal(await identity(), expected);
-    await after.click({ button: "right" });
+    await page.mouse.click(...await svgGlyphPoint(after), { button: "right" });
     await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
     await countBonds(7);
     await click(925, 520);
@@ -32882,13 +32882,139 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
     await after.waitFor();
   }
 
-  await after.click({ button: "right" });
+  await page.mouse.click(...await svgGlyphPoint(after), { button: "right" });
   await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
   await name.fill("Spacer");
   await name.press("Enter");
   await click(925, 520);
   await canvas.getByText("Spacer", { exact: true }).waitFor();
   assert.equal(await identity(), expected);
+});
+
+test("expand a pointed abbreviation while protecting nearby artwork", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  await tool("Bond");
+  await drag([236, 545], [272, 545]);
+  await countBonds(18);
+  await tool("Text");
+  await click(272, 545);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  await input.fill("Ph");
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  const label = canvas.getByText("Ph", { exact: true });
+  await label.waitFor();
+  await tool("Select");
+  await click(480, 580);
+  const collapsed = await lineGeometry(canvas);
+  await label.hover();
+  await canvas.press("e");
+  await countBonds(24);
+  const expanded = await lineGeometry(canvas);
+  assert.deepEqual(expanded.slice(0, 17), collapsed.slice(0, 17));
+  const obstaclePoint = await canvas.locator("[data-bond]").evaluateAll(bonds => {
+    const strokes = bonds.slice(-6).flatMap(bond => Array.from(bond.querySelectorAll("line")));
+    const line = strokes.reduce((best, line) => line.x1.baseVal.value + line.x2.baseVal.value >
+      best.x1.baseVal.value + best.x2.baseVal.value ? line : best);
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor();
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), collapsed);
+  await canvas.evaluate((svg, [clientX, clientY]) => {
+    const transfer = new DataTransfer();
+    const panel = '<svg xmlns="http://www.w3.org/2000/svg" width="7pt" height="7pt" viewBox="0 0 7 7"><rect width="7" height="7" fill="#E1ECF3"/></svg>';
+    transfer.items.add(new File([panel], "panel.svg", { type: "image/svg+xml" }));
+    svg.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer, clientX, clientY }));
+  }, obstaclePoint);
+  const artwork = canvas.locator("[data-svg-artwork]");
+  await artwork.waitFor();
+  await click(480, 580);
+  const save = format => saveChainFixture(page, tools, "abbreviation-clearance", format);
+  const before = (await save("cdx")).buffer;
+  await saveChainFixture(page, tools, "before-abbreviation-expansion", "svg");
+  await label.hover();
+  await canvas.press("e");
+  const preview = page.getByRole("region", { name: "Expand abbreviation preview", exact: true });
+  await preview.waitFor();
+  await canvas.locator("[data-expansion-artwork]").waitFor();
+  await screenshot(page, "blocked-abbreviation-expansion.png");
+  const apply = preview.getByRole("button", { name: "Expand", exact: true });
+  assert.ok(await apply.isDisabled());
+  await countBonds(24);
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
+  await countBonds(18);
+  await label.waitFor();
+  await preview.getByRole("button", { name: "Show original structure", exact: true }).click();
+  await countBonds(24);
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), collapsed);
+  assert.deepEqual((await save("cdx")).buffer, before);
+
+  await label.click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Atom options", exact: true });
+  await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+  await page.mouse.move(...obstaclePoint);
+  await page.keyboard.press("e");
+  await preview.waitFor();
+  await preview.getByRole("button", { name: "Allow overlap", exact: true }).click();
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(24);
+  await click(480, 580);
+  const intentional = await saveChainFixture(page, tools, "overlapping-abbreviation-expansion", "cdx");
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const labelId = snapshot.nodes.find(atom => atom.label === "Ph").id;
+  const plan = commands.getByRole("textbox", { name: "Command plan" });
+  const expand = { op: "expand", items: [["nodes", labelId]] };
+  await plan.fill(JSON.stringify({ version: 1, base: snapshot.revision, commands: [expand] }));
+  const previewCommands = commands.getByRole("button", { name: "Preview commands", exact: true });
+  await previewCommands.click();
+  await commands.getByText(/Expansion would overlap foreground artwork/).waitFor();
+  await countBonds(18);
+  await plan.fill(JSON.stringify({ version: 1, base: snapshot.revision, commands: [{ ...expand, "allow-overlap": true }] }));
+  await previewCommands.click();
+  const applyCommands = commands.getByRole("button", { name: "Apply commands", exact: true });
+  await applyCommands.click();
+  await commands.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+  await countBonds(24);
+  await click(480, 580);
+  assert.deepEqual((await save("cdx")).buffer, intentional.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor();
+
+  await page.mouse.click(...obstaclePoint, { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await label.hover();
+  await canvas.press("e");
+  await countBonds(24);
+  assert.equal(await preview.count(), 0);
+  await click(480, 580);
+  const file = tools.getByLabel("File", { exact: true });
+  for (const saved of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(24);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  }
+  await screenshot(page, "abbreviation-expansion.png");
 });
 
 test("draw a Boc-protected chiral bromopyrrolidine with a labelled nitrogen", async t => {

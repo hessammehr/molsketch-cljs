@@ -1162,7 +1162,8 @@
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)
             (and (= lower "d") (.-shiftKey event)) (do (swap! app-state editor/begin-transform-edit) true)
-            (= lower "e") (do (swap! app-state editor/expand-abbreviations) true)
+            (= lower "e") (do (when-not (.-repeat event)
+                                (swap! app-state editor/expand-abbreviation-at-pointer)) true)
             charge
             (do (swap! app-state editor/adjust-charge charge true
                        (editor/bracket-shortcut-item state)) true)
@@ -5179,16 +5180,17 @@
                   :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
          (if layout-overlap? "Allow overlap" "Allow arrow overlap")])]]))
 
-(defn- linker-preview-controls [{:keys [app-state] :as session}
-                                {:keys [base selection title apply-label insertion removal preview before?
-                                        resize-obstacles allow-overlap?]}]
-  (let [ends? (nil? (:ring-size (or insertion removal)))
+(defn- geometry-preview-controls [{:keys [app-state] :as session}
+                                  {:keys [base selection anchor-items title apply-label insertion removal preview before?
+                                          obstacles allow-overlap?]}]
+  (let [linker (or insertion removal)
+        ends? (and linker (nil? (:ring-size linker)))
         buttons (+ 3 (if insertion (count arrange/insertion-elements) 0)
-                   (if ends? (if insertion 2 1) 0) (if resize-obstacles 1 0))
+                   (if ends? (if insertion 2 1) 0) (if obstacles 1 0))
         width (+ 6 (* 32 buttons))
         state @app-state
         height (if (< (first (:size state)) (+ width 12)) 70 38)
-        style (artwork-formatting-style state base selection width height 38
+        style (artwork-formatting-style state base (or anchor-items selection) width height 38
                                        {:comparison preview :top-positioned? true
                                         :ink (delay (into (formatting-ink base) (when preview (formatting-ink preview))))})
         finish! (partial finish-structure-preview! session)]
@@ -5220,7 +5222,7 @@
                  :aria-pressed (boolean before?) :disabled (nil? preview)
                  :on-click #(swap! app-state update-in [:structure-preview :before?] not)}
         (tool-icons/icon :compare)]
-       (when resize-obstacles
+       (when obstacles
          [:button {:type "button" :aria-label "Allow overlap" :title "Allow overlap"
                    :aria-pressed (boolean allow-overlap?)
                    :on-click #(swap! app-state update-in [:structure-preview :allow-overlap?] not)}
@@ -5228,7 +5230,7 @@
        [:button {:type "button" :title "Cancel · Esc" :aria-label "Cancel" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :title (str apply-label " · Enter") :aria-label apply-label
-                 :disabled (or (nil? preview) (and resize-obstacles (not allow-overlap?)))}
+                 :disabled (or (nil? preview) (and obstacles (not allow-overlap?)))}
         (tool-icons/icon :apply)]]]]))
 
 (defn structure-preview-controls [{:keys [app-state] :as session}
@@ -5278,8 +5280,8 @@
   (let [state @app-state
         structure-preview (:structure-preview state)
         {:keys [ring-fill-edit circle-edit]} structure-preview
-        linker-preview? (editor/linker-preview? structure-preview)
-        floating? (or linker-preview? (:floating? structure-preview))
+        geometry-preview? (editor/geometry-preview? structure-preview)
+        floating? (or geometry-preview? (:floating? structure-preview))
         curve-start (editor/curve-start-contact state)
         arrow-placement (when-not curve-start (editor/arrow-placement-preview state))
         state (assoc state :ring-preview (when-not floating? (editor/ring-preview state))
@@ -5555,12 +5557,15 @@
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
                      (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])
-          (when-let [obstacles (when-not (get-in state [:structure-preview :before?])
-                                 (get-in state [:structure-preview :resize-obstacles]))]
-            [:g {:pointer-events "none"}
-             (obstruction-overlay document obstacles :data-ring-resize-label :data-ring-resize-artwork zoom)
-             (for [id (:bonds obstacles)]
-               ^{:key id} [:g {:data-ring-resize-bond id} (bond-highlight document id "#A86B00" true)])])
+          (let [{:keys [before? expansion obstacles]} structure-preview]
+            (when (and obstacles (not before?))
+              (let [[label artwork bond] (if expansion
+                                           [:data-expansion-label :data-expansion-artwork :data-expansion-bond]
+                                           [:data-ring-resize-label :data-ring-resize-artwork :data-ring-resize-bond])]
+                [:g {:pointer-events "none"}
+                 (obstruction-overlay document obstacles label artwork zoom)
+                 (for [id (:bonds obstacles)]
+                   ^{:key id} [:g {bond id} (bond-highlight document id "#A86B00" true)])])))
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]
       (when arrow-placement
@@ -5574,7 +5579,7 @@
       (when-let [edit (:bond-edit state)] [bond-editor session edit])
       (when ring-fill-edit [ring-fill-editor session (:structure-preview state)])
       (when circle-edit [circle-editor session structure-preview])
-      (when linker-preview? [linker-preview-controls session structure-preview])
+      (when geometry-preview? [geometry-preview-controls session structure-preview])
       (when-let [edit (:style-edit state)] [drawing-style-editor session edit])
       (when-let [edit (:repeat-edit state)] [repeat-editor session edit])
       (when (= :reflect transform-kind)

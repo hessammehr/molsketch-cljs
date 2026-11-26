@@ -588,13 +588,8 @@
       (when-let [[edge legs] (subdivided-bond after before)]
         {edge legs})))
 
-(defn ring-resize-obstacles [before after]
-  (let [position (fn [document id] (get-in document [:nodes id :pos]))
-        moved (into #{} (keep (fn [[id node]]
-                                 (when (not= (:pos node) (position before id)) id)))
-                    (:nodes after))
-        stationary-atoms (remove moved (keys (:nodes after)))
-        sources (ring-bond-sources before after)
+(defn- changed-ink-obstacles [before after moved sources]
+  (let [stationary-atoms (remove moved (keys (:nodes after)))
         originals #(get sources % [%])
         ink (fn [candidate [kind id]]
               (when (get-in candidate [kind id])
@@ -628,6 +623,22 @@
         stationary (into #{} (filter #(= (get-in before [:objects %]) (get-in after [:objects %]))) objects)]
     (when (or (seq nodes) (seq bonds) (seq stationary))
       {:nodes nodes :bonds bonds :objects stationary})))
+
+(defn ring-resize-obstacles [before after]
+  (let [moved (into #{} (keep (fn [[id node]]
+                               (when (not= (:pos node) (get-in before [:nodes id :pos])) id)))
+                    (:nodes after))]
+    (changed-ink-obstacles before after moved (ring-bond-sources before after))))
+
+(defn expansion-obstacles [before after]
+  (let [changed (into #{} (keep (fn [[id node]] (when (not= node (get-in before [:nodes id])) id)))
+                      (:nodes after))
+        obstacles (changed-ink-obstacles before after changed nil)
+        arrow (try (mechanism-arrows/check-arrow-clearance before after)
+                   (catch cljs.core.ExceptionInfo error
+                     (let [{:keys [feature arrow]} (ex-data error)]
+                       (if (= :mechanism-clearance feature) arrow (throw error)))))]
+    (cond-> obstacles arrow (assoc :mechanism-arrows #{arrow}))))
 
 (defn- insert-on-side [document id element {:keys [fixed moving atoms]} bend previous-crossings]
   (let [a (get-in document [:nodes fixed :pos])

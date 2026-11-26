@@ -382,7 +382,7 @@
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
    "stereochemistry" [:items :show]
-   "condense" [:id :items :label :atom] "expand" [:items] "replace-group" [:id :label]
+   "condense" [:id :items :label :atom] "expand" [:items :allow-overlap] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :arrow :side :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
    "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width :side]
@@ -1234,14 +1234,15 @@
                                                              document (reaction-geometry/follow-edited-participants reaction-base document)]
                                                          (when (#{"join" "fuse-rings"} (:op command))
                                                            (mechanism-arrows/check-arrow-clearance previous document))
-                                                         (when (:ring-resize? result)
-                                                           (let [allow? (:allow-overlap command false)]
-                                                             (require! (boolean? allow?) "allow-overlap must be true or false")
-                                                             (when-not allow?
-                                                               (when-let [obstacle (arrange/branch-obstruction
-                                                                                    (arrange/ring-resize-obstacles previous document))]
-                                                                 (throw (ex-info (str "Ring resize would overlap " obstacle ". Set allow-overlap to true to proceed.")
-                                                                                 {:feature :ring-resize-clearance}))))))
+                                                         (when-let [[check subject feature] (cond
+                                                                                           (:ring-resize? result)
+                                                                                           [arrange/ring-resize-obstacles "Ring resize" :ring-resize-clearance]
+                                                                                           (= "expand" (:op command))
+                                                                                           [arrange/expansion-obstacles "Expansion" :abbreviation-clearance])]
+                                                           (when-not (:allow-overlap? (layout-options command))
+                                                             (when-let [obstacle (arrange/branch-obstruction (check previous document))]
+                                                               (throw (ex-info (str subject " would overlap " obstacle ". Set allow-overlap to true to proceed.")
+                                                                               {:feature feature})))))
                                                          (cond-> (assoc (dissoc result :ring-resize?) :document document)
                                                            bonds-changed?
                                                            (update :selection #(m/expand-selection document %))))))

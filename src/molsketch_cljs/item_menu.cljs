@@ -132,6 +132,7 @@
           shift? (.-shiftKey event)
           alt? (.-altKey event)
           shortcut (cond
+                     (and (not shift?) (not alt?) (= key "e")) "E"
                      (and (not shift?) (not alt?) (= key "t")) "T"
                      (and alt? (not shift?) (or (= key "s") (= "KeyS" (.-code event)))) "Alt+S"
                      (and shift? (not alt?) (= key "i")) "Shift+I")]
@@ -409,7 +410,7 @@
         "Define R-group…"])
      (when abbreviation
        [:<>
-        [:button {:type "button" :role "menuitem" :title "E"
+        [:button {:type "button" :role "menuitem" :title "E" :aria-keyshortcuts "E"
                   :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
          "Expand abbreviation"]
         (when (and counted (not multiple?))
