@@ -135,7 +135,7 @@
     nil))
 
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
-                     attachment-warning bond-review role-preview copy-feedback fragment-edit] :as draft}
+                     attachment-warning bond-review role-preview copy-feedback fragment-edit merge-schemes] :as draft}
              gesture {:keys [change! finish! fit! undo! redo! history-key! review! focus! copy! caption! help! guide]}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
@@ -148,7 +148,10 @@
                         (.preventDefault event)
                         (change! edit/choose-role role)
                         (focus!))))
-        message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft)) attachment-warning)
+        message (or layout-error (:message copy-feedback) error (when bond-review (bond-review-message draft))
+                    (when merge-schemes "Both schemes highlighted · Enter joins")
+                    attachment-warning)
+        apply-label (if merge-schemes "Join both schemes" "Apply scheme")
         grouping? (= :group (:mode fragment-edit))
         group-ready? (next (:picked fragment-edit))
         shifted? (and layout-offset (not= [0 0] layout-offset))
@@ -221,6 +224,7 @@
                                     "copy-step-cdxml" (copy! :step :cdxml)
                                     "copy-route-svg" (copy! :route :svg)
                                     "copy-route-cdxml" (copy! :route :cdxml)
+                                    "keep-separate" (finish! true nil :separate)
                                     "fit-route" (fit! :route)
                                     "fit" (fit! :drawing)
                                     "help" (help!)
@@ -250,6 +254,8 @@
                ^{:key pair} [:option {:value (str "remove-map-" index)}
                              (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))])])
           (when (> (count steps) 1) [:option {:value "fit-route"} "Fit route"])
+          (when merge-schemes
+            [:option {:value "keep-separate" :disabled (boolean layout-error)} "Keep schemes separate"])
           [:option {:value "fit"} "Fit drawing"]
           [:optgroup {:label "Copy draft" :disabled (or (not step) (some? layout-error) (:pending? copy-feedback))}
            [:option {:value "copy-step-svg"} "Copy step artwork"]
@@ -283,11 +289,11 @@
           [tool-button :cancel "Cancel atom pick" "Cancel the pending atom pick (Esc)"
            (act #(change! edit/cancel-map-pick)) {:aria-keyshortcuts "Escape"}]
           [tool-button :cancel "Cancel" "Cancel scheme (Esc)" #(finish! false) {:aria-keyshortcuts "Escape"}])
-        [:button.scheme-apply {:type "button" :aria-label "Apply scheme" :title "Apply scheme (Enter)"
+        [:button.scheme-apply {:type "button" :aria-label apply-label :title (str apply-label " (Enter)")
                                :aria-keyshortcuts "Enter"
                                :disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))
                                :on-click #(finish! true)}
-         [icons/icon :apply] [:span "Apply"]]]]]
+         [icons/icon (if merge-schemes :apply-all :apply)] [:span (if merge-schemes "Join" "Apply")]]]]]
      (when-let [feedback (or pointer-hint prompt)]
        [:div.reaction-feedback
         [:p.reaction-prompt {:role "status" :title feedback} [:span feedback]]
@@ -313,7 +319,7 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover fragment-edit] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover fragment-edit merge-schemes] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -326,6 +332,11 @@
         map-colour (if (= :blocked (:action preview)) "#A86B00" "#784F86")
         role-colour (some (fn [[slot _ colour]] (when (= slot role) colour)) role-controls)]
     [:g {:pointer-events "none" :aria-hidden true :stroke-width (/ 1.4 zoom)}
+     (when merge-schemes
+       [destination-overlay document
+        {:choices (mapv (fn [id] [id (distinct (mapcat :arrows (get-in document [:schemes id])))]) merge-schemes)
+         :merge-schemes merge-schemes :candidate :merge}
+        zoom])
      (for [[slot _ color] role-controls
            :when (not= :atom-map slot)
            [i entry] (map-indexed vector (get step slot))

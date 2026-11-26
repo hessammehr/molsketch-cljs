@@ -561,6 +561,17 @@
                    (remove #(some #{id} (:arrows %)) (get-in document [:schemes scheme])))]
     (reactions/apply-draft document source (concat (existing source) [step] (existing target)))))
 
+(defn draft-merge-schemes [{:keys [base scheme steps]}]
+  (let [[step & more] steps
+        [arrow & other-arrows] (:arrows step)]
+    (when (and (nil? scheme) (empty? more) arrow (empty? other-arrows)
+               (nil? (reactions/linked-step base arrow)))
+      (bridge-schemes base step nil nil))))
+
+(defn merge-draft-schemes [document {:keys [steps]} merge-schemes]
+  (let [step (first steps)]
+    (merge-bridged-schemes document (first (:arrows step)) step merge-schemes)))
+
 (defn apply-direct-link [document id {:keys [arrow roles] positioned :document} & [destination]]
   (let [{previous-scheme :scheme previous :step original-steps :steps active :active} (open-arrow-step document id)
         document (or positioned (assoc-in document [:objects id] arrow))

@@ -2314,6 +2314,10 @@
         left (get-in document [:schemes source 0])
         right (get-in document [:schemes target 0])
         link {:arrow (get-in document [:objects 12]) :roles {:reactants [[2]] :products [[3]]}}
+        draft {:base document :steps [(assoc (:roles link) :arrows [12])]}
+        staged (assoc (editor/create document) :reaction-edit draft)
+        authored (editor/document (editor/finish-reaction staged true))
+        separate (editor/document (editor/finish-reaction staged true nil :separate))
         offered (edit/apply-direct-link document 12 link)
         joined (:document (edit/apply-direct-link document 12 link :merge))
         [a connector c] (get-in joined [:schemes source])
@@ -2322,6 +2326,11 @@
         completed (edit/apply-direct-link partial 12 link)
         all (:document (edit/apply-direct-link partial 12 link :merge))]
     (is (= [source target] (:merge-schemes offered) (:merge-schemes completed)))
+    (is (= [source target] (edit/draft-merge-schemes draft)))
+    (is (= [source] (keys (:schemes authored))))
+    (is (= [11 12 13] (mapv (comp first :arrows) (get-in authored [:schemes source]))))
+    (is (= (:objects document) (:objects authored) (:objects separate)))
+    (is (= 3 (count (:schemes separate))))
     (is (= [source target] (:candidate-schemes offered)))
     (is (nil? (:candidate-schemes completed)))
     (is (= [source] (keys (:schemes joined))))
@@ -2336,6 +2345,7 @@
           result (edit/apply-direct-link ambiguous 12 link)]
       (is (= [source target third] (:candidate-schemes result)))
       (is (nil? (:merge-schemes result)))
+      (is (nil? (edit/draft-merge-schemes (assoc draft :base ambiguous))))
       (is (string? (:error (edit/apply-direct-link ambiguous 12 link :merge)))))))
 
 (deftest requires-review-before-attaching-ambiguous-or-disconnected-steps

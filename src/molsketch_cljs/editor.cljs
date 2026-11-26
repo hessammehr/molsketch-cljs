@@ -805,7 +805,7 @@
 
 (declare change-reaction)
 
-(defn finish-reaction [state apply? & [mark-changes?]]
+(defn finish-reaction [state apply? & [mark-changes? destination]]
   (let [grouping? (= :group (get-in state [:reaction-edit :fragment-edit :mode]))
         state (if (and apply? grouping?) (change-reaction state reaction-edit/finish-fragment-group) state)
         {:keys [base scheme steps layout-preview layout-error return-tool destination-choice] :as draft} (:reaction-edit state)]
@@ -824,15 +824,20 @@
       (if-let [error (reaction-edit/validation-error draft)]
         (assoc-in state [:reaction-edit :error] error)
         (let [marks (if mark-changes? (reaction-edit/reviewed-centres draft) {})
-              document (-> (reactions/apply-draft (or layout-preview (reaction-edit/preview-artwork draft)) scheme steps)
-                           (m/split-disconnected-schemes base))
+              merge-schemes (when-not (= destination :separate) (reaction-edit/draft-merge-schemes draft))
+              artwork (or layout-preview (reaction-edit/preview-artwork draft))
+              document (if merge-schemes
+                         (reaction-edit/merge-draft-schemes artwork draft merge-schemes)
+                         (m/split-disconnected-schemes (reactions/apply-draft artwork scheme steps) base))
+              selected-steps (if merge-schemes (get-in document [:schemes (first merge-schemes)]) steps)
               document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
               mark-count (count marks)]
           (-> state (commit document)
-              (assoc :selection (reactions/scoped-items document steps) :hover nil
+              (assoc :selection (reactions/scoped-items document selected-steps) :hover nil
                      :message (str (when (pos? mark-count)
                                      (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
                                    (cond
+                                     merge-schemes "Reaction schemes joined"
                                      (and scheme (> (count (:schemes document)) (count (:schemes base))))
                                      "Reaction scheme saved · Route split"
                                      (seq steps) "Reaction scheme saved"

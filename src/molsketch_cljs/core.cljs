@@ -768,8 +768,8 @@
   (swap! app-state editor/begin-reaction infer?)
   (some-> @svg-element .focus))
 
-(defn finish-reaction! [{:keys [app-state svg-element]} apply? & [mark-changes?]]
-  (swap! app-state editor/finish-reaction apply? mark-changes?)
+(defn finish-reaction! [{:keys [app-state svg-element]} apply? & [mark-changes? destination]]
+  (swap! app-state editor/finish-reaction apply? mark-changes? destination)
   (when-not (:reaction-edit @app-state) (some-> @svg-element .focus)))
 
 (defn review-reaction-bonds! [{:keys [app-state]} scope]
@@ -5544,7 +5544,8 @@
         aligned (:preview alignment)
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]
-                   (merge draft (editor/reaction-pick-preview state)))
+                   (assoc (merge draft (editor/reaction-pick-preview state))
+                          :merge-schemes (reaction-edit/draft-merge-schemes draft)))
         destination-choice (:destination-choice reaction)
         placement (:reaction-extension state)
         picking-participant? (boolean (:target placement))
