@@ -41,7 +41,7 @@
   (when (seq (str/trim (or source "")))
     (mapv js/Number (str/split (str/trim source) #"[\s,]+"))))
 
-(defn- length-in [value basis]
+(defn length-in [value basis]
   (cond
     (nil? value) 0
     (number? value) value
@@ -154,6 +154,11 @@
       :circle (let [r (length-in (:r attrs) (/ (v/len [width height]) (js/Math.sqrt 2)))]
                 (path (ellipse-path (x :cx) (y :cy) r r))))))
 
+(defn graphic-bounds [tag attrs viewport]
+  (when (#{:path :line :polygon :polyline :rect :ellipse :circle} tag)
+    (when-let [segments (seq (geometry tag attrs viewport false))]
+      (path-bounds identity-matrix segments))))
+
 (def inherited-style
   [:color :fill :fill-opacity :fill-rule :clip-rule :stroke :stroke-opacity :stroke-width
    :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit :paint-order
@@ -206,7 +211,7 @@
   (merge style (into {} (remove (comp #{"inherit"} val))
                          (select-keys attrs [:color :color-interpolation :stop-color :stop-opacity]))))
 
-(defn- gradient-definition [ids id visiting]
+(defn gradient-definition [ids id visiting]
   (when (visiting id) (throw (ex-info "circular SVG gradient references" {})))
   (when-let [{:keys [node style]} (ids id)]
     (let [[tag attrs children] (node-parts node)]
@@ -253,28 +258,32 @@
       (throw (ex-info "SVG radial gradients with focal circles outside the outer circle" {})))
     [[from start] [to end]]))
 
+(defn- gradient-geometry [{:keys [tag attrs]} viewport paint-box]
+  (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
+        [w h :as space] (if object-space? [1 1] viewport)
+        geometry (if (= tag :radialGradient)
+                   {:circles (radial-circles attrs space)}
+                   {:axis [[(length-in (:x1 attrs "0%") w) (length-in (:y1 attrs "0%") h)]
+                           [(length-in (:x2 attrs "100%") w) (length-in (:y2 attrs "0%") h)]]})
+        gradient-transform (transform (:gradientTransform attrs))
+        matrix (if object-space?
+                 (let [[l t r b] (force paint-box)]
+                   (when (and l (< l r) (< t b))
+                     (multiply [(- r l) 0 0 (- b t) l t] gradient-transform)))
+                 gradient-transform)]
+    (when matrix
+      (if (inverse matrix)
+        (assoc geometry :matrix matrix)
+        (throw (ex-info "singular SVG gradient transforms" {}))))))
+
 (defn- gradient-paint [{:keys [ids viewport paint-box]} id opacity]
-  (let [{:keys [tag attrs stops interpolation]} (gradient-definition ids id #{})
+  (let [{:keys [tag attrs stops interpolation] :as definition} (gradient-definition ids id #{})
         spread (:spreadMethod attrs "pad")]
     (when-not (and tag (#{"pad" "repeat" "reflect"} spread) (#{"sRGB" "linearRGB" "auto"} interpolation))
       (throw (ex-info "unsupported SVG gradient settings" {})))
-    (let [object-space? (not= "userSpaceOnUse" (:gradientUnits attrs))
-          [w h :as space] (if object-space? [1 1] viewport)
-          geometry (if (= tag :radialGradient)
-                     {:circles (radial-circles attrs space)}
-                     {:axis [[(length-in (:x1 attrs "0%") w) (length-in (:y1 attrs "0%") h)]
-                             [(length-in (:x2 attrs "100%") w) (length-in (:y2 attrs "0%") h)]]})
-          gradient-transform (transform (:gradientTransform attrs))
-          context (if object-space?
-                    (let [[l t r b] (force paint-box)]
-                      (when (and l (< l r) (< t b))
-                        (multiply [(- r l) 0 0 (- b t) l t] gradient-transform)))
-                    gradient-transform)]
-      (when context
-        (if (inverse context)
-          (merge geometry {:matrix context :spread spread :interpolation interpolation}
-                 (gradient-paint-stops (gradient-stops stops (min 1 opacity))))
-          (throw (ex-info "singular SVG gradient transforms" {})))))))
+    (when-let [geometry (gradient-geometry definition viewport paint-box)]
+      (merge geometry {:spread spread :interpolation interpolation}
+             (gradient-paint-stops (gradient-stops stops (min 1 opacity)))))))
 
 (defn srgb->linear [channel]
   (let [value (/ channel 255)]
@@ -287,22 +296,33 @@
            (* 12.92 value)
            (- (* 1.055 (js/Math.pow value (/ 1 2.4))) 0.055))))
 
+(defn- linear-parameter [matrix [start end]]
+  (let [direction (v/displacement start end)
+        length (v/len-squared direction)]
+    (when (pos? length)
+      (let [[a b c d e f] (inverse matrix)
+            [dx dy] (v/scale direction (/ 1 length))]
+        [[(+ (* a dx) (* b dy)) (+ (* c dx) (* d dy))]
+         (v/inner-product (v/displacement start [e f]) [dx dy])]))))
+
+(defn linear-axis-in-user-space [definition viewport bounds]
+  (when-let [{:keys [matrix axis]} (gradient-geometry definition viewport bounds)]
+    (let [start (project matrix (first axis))]
+      ;; The inverse transpose preserves the level lines under shear or nonuniform scaling.
+      (if-let [[normal] (linear-parameter matrix axis)]
+        [start (v/translate start (v/scale normal (/ 1 (v/len-squared normal))))]
+        [start start]))))
+
 (defn- gradient-parameter [{:keys [matrix axis circles spread]}]
-  (let [[a b c d e f] (inverse matrix)]
-    (if axis
-      (let [[[x y :as start] end] axis
-            direction (v/displacement start end)
-            length (v/len-squared direction)]
-        (if (zero? length) :last
-          (let [[dx dy] (v/scale direction (/ 1 length))
-                tx (+ (* a dx) (* b dy))
-                ty (+ (* c dx) (* d dy))
-                origin (+ (* (- e x) dx) (* (- f y) dy))]
-            (fn [x y] (+ (* tx x) (* ty y) origin)))))
-      (let [[[[sx sy :as start] r0] [end r1]] circles
-            [dx dy :as direction] (v/displacement start end)
-            growth (- r1 r0)
-            quadratic (- (* growth growth) (v/len-squared direction))]
+  (if axis
+    (if-let [[[tx ty] origin] (linear-parameter matrix axis)]
+      (fn [x y] (+ (* tx x) (* ty y) origin))
+      :last)
+    (let [[a b c d e f] (inverse matrix)
+          [[[sx sy :as start] r0] [end r1]] circles
+          [dx dy :as direction] (v/displacement start end)
+          growth (- r1 r0)
+          quadratic (- (* growth growth) (v/len-squared direction))]
         (cond
           (zero? r1) :last
           (= (first circles) (peek circles)) nil
@@ -321,7 +341,7 @@
                 (pos? quadratic) (let [root (js/Math.sqrt (max 0 (+ (* linear linear) (* quadratic constant))))]
                                    (if (pos? linear) (/ constant (+ root linear)) (/ (- root linear) quadratic)))
                 (pos? linear) (/ constant (* 2 linear))
-                :else js/Infinity))))))))
+                :else js/Infinity)))))))
 
 (defn- upper-stop [stops offset]
   (loop [left 0 right (count stops)]
@@ -373,7 +393,7 @@
       (assoc (if (seq own-content) {:items own-content :style style} template)
              :attrs (merge (:attrs template) (select-keys attrs pattern-attributes))))))
 
-(defn- view-box [attrs]
+(defn view-box [attrs]
   (when-let [box (numbers (:viewBox attrs))]
     (when-not (and (= 4 (count box)) (every? js/Number.isFinite box) (every? pos? (drop 2 box)))
       (throw (ex-info "invalid SVG viewports" {})))
@@ -813,14 +833,18 @@
           (warn! (ex-message error)))))))
 
 (defn- references [style node]
-  (when (vector? node)
-    (let [[tag attrs children] (node-parts node)
+  (if (and (vector? node) (keyword? (first node)))
+    (let [[_ attrs children] (node-parts node)
           style (gradient-style (inherit style attrs) attrs)]
       (concat (when-let [id (:id attrs)] [[id {:node node :style style}]])
-              (mapcat #(references style %) children)))))
+              (mapcat #(references style %) children)))
+    (when (sequential? node) (mapcat #(references style %) node))))
+
+(defn reference-index [node]
+  (into {} (references {} node)))
 
 (defn scene [node warn! measure-text]
-  (walk {:matrix identity-matrix :viewport [300 150] :ids (into {} (references {} node)) :visiting #{} :clip-stack #{}
+  (walk {:matrix identity-matrix :viewport [300 150] :ids (reference-index node) :visiting #{} :clip-stack #{}
          :pattern-stack #{} :mask-stack #{}
          :warn! warn! :measure-text measure-text
          :style default-style} node))

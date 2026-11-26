@@ -1504,11 +1504,17 @@ test("export portable vector alpha masks alongside editable benzene", async t =>
       const index = 4 * (x * 4 + y * 4 * 1440);
       return Math.max(...[0,1,2,3].map(channel => Math.abs(before[index+channel] - after[index+channel])));
     });
+    const gradients = Array.from(chart.querySelectorAll('linearGradient[id^="molsketch-gradient-"]'));
     return { differences, filters: chart.querySelectorAll("filter").length,
-      crops: chart.querySelectorAll('clipPath[id^="molsketch-mask-"]').length };
+      crops: chart.querySelectorAll('clipPath[id^="molsketch-mask-"]').length,
+      axes: gradients.map(g => [g.getAttribute("gradientUnits"), g.hasAttribute("gradientTransform")]),
+      stopCounts: gradients.map(g => g.querySelectorAll("stop").length) };
   }, { original, downloaded });
   assert.equal(pixels.filters, 0);
   assert.equal(pixels.crops, 4);
+  assert.equal(pixels.axes.length, 3);
+  assert.ok(pixels.axes.every(([units, transformed]) => units === "userSpaceOnUse" && !transformed));
+  assert.ok(pixels.stopCounts.some(count => count > 2));
   assert.ok(pixels.differences.every(value => value <= 2), JSON.stringify(pixels.differences));
   const file = tools.getByLabel("File", { exact: true });
   await file.click();

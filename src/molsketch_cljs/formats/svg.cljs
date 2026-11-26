@@ -6,6 +6,7 @@
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg-gradients :as gradients]
             [molsketch-cljs.formats.svg-masks :as masks]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
@@ -126,8 +127,11 @@
         structure (drawing/structure document)
         [defs structure] (if embedded?
                            (let [[masks structure] (masks/portable (portable-image-clips structure))
-                                 [paints [masks structure]] (portable-paints [masks structure])]
-                             [(when (or masks paints) (into [:defs] (mapcat #(drop 1 %) [masks paints]))) structure])
+                                 [paints tree] (portable-paints [masks structure])
+                                 [gradients [masks structure]] (gradients/portable tree)]
+                             [(when (or masks paints gradients)
+                                (into [:defs] (mapcat #(drop 1 %) [masks paints gradients])))
+                              structure])
                            [nil structure])]
     (cond-> [:svg (cond-> {:xmlns svg-artwork/svg-uri :version "1.1"
                            :width (str width "pt") :height (str height "pt")

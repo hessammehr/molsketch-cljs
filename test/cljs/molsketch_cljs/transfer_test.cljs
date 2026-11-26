@@ -268,6 +268,44 @@
     (is (not (.hasAttribute visible "filter")))
     (is (= url (.getAttribute generated "xlink:href") (.getAttribute visible "xlink:href")))))
 
+(deftest portable-svg-projects-linear-gradient-level-lines-and-retains-hard-stops
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='90' viewBox='0 0 200 90'>"
+                    "<defs><linearGradient id='ramp' gradientTransform='matrix(1 0 1 1 0 0)'>"
+                    "<stop offset='0' stop-color='#000000' stop-opacity='.15'/>"
+                    "<stop offset='.4' stop-color='#ff8000'/><stop offset='.4' stop-color='#205080'/>"
+                    "<stop offset='1' stop-color='#205080'/></linearGradient>"
+                    "<linearGradient id='light' href='#ramp' color-interpolation='linearRGB'/>"
+                    "<rect id='relative' width='50%' height='20' fill='url(#ramp)'/></defs>"
+                    "<g fill='url(#ramp)'><path d='M16 32H96V72H16Z'/>"
+                    "<ellipse cx='146' cy='52' rx='30' ry='20' fill='none' stroke='url(#ramp)'/></g>"
+                    "<svg viewBox='0 0 40 20'><use href='#relative'/></svg></svg>")
+        document (svg/read source)
+        output (svg/write document)
+        tree (xml/element-tree (.-documentElement (xml/parse output)))
+        nodes (filter map? (tree-seq map? :children tree))
+        generated (filter #(str/starts-with? (get-in % [:attrs "id"] "") "molsketch-gradient-") nodes)
+        path (first (filter #(= "path" (:name %)) nodes))
+        ellipse (first (filter #(= "ellipse" (:name %)) nodes))
+        rect (first (filter #(= "rect" (:name %)) nodes))
+        [outline stroke] generated
+        authored (drop 2 (filter #(= "linearGradient" (:name %)) nodes))
+        first-intermediate (fn [gradient] (get-in (second (:children gradient)) [:attrs "stop-color"]))
+        axis (fn [node] (mapv #(js/Number (get-in node [:attrs %])) ["x1" "y1" "x2" "y2"]))
+        stops (filter #(= "stop" (:name %)) (:children outline))]
+    (is (= document (svg/read output)))
+    (is (= 2 (count generated)))
+    (is (every? #(< % 1e-8) (map #(abs (- %1 %2)) (axis outline) [16 32 32 0])))
+    (is (every? #(< % 1e-8) (map #(abs (- %1 %2)) (axis stroke) [116 32 134.46153846 4.30769231])))
+    (is (= "url(#molsketch-gradient-0)" (get-in path [:attrs "fill"])))
+    (is (= "url(#molsketch-gradient-1)" (get-in ellipse [:attrs "stroke"])))
+    (is (str/starts-with? (get-in rect [:attrs "fill"]) "url(#svg-artwork"))
+    (is (= ["#110900" "#492000"] (mapv first-intermediate authored)))
+    (is (every? #(= "userSpaceOnUse" (get-in % [:attrs "gradientUnits"])) generated))
+    (is (every? #(nil? (get-in % [:attrs "gradientTransform"])) generated))
+    (is (< 4 (count stops)))
+    (is (= ["#ff8000" "#205080"] (mapv #(get-in % [:attrs "stop-color"])
+                                     (filter #(= "0.4" (get-in % [:attrs "offset"])) stops))))))
+
 (deftest portable-svg-encodes-literal-alpha-without-changing-the-source
   (let [source (fs/readFileSync "test/fixtures/transfer/transparent-vector-artwork.svg" "utf8")
         document (svg/read source)
@@ -278,14 +316,15 @@
         rects (.getElementsByTagName parsed "rect")
         groups (.getElementsByTagName parsed "g")
         attribute (fn [nodes index key] (.getAttribute (.item nodes index) key))
+        authored-stops (filter #(#{0 0.5 1} (js/Number (attribute stops % "offset"))) (range (.-length stops)))
         paint-ref (str "url(#" (attribute gradients 0 "id") ")")]
     (is (empty? (:warnings document)))
     (is (= 2 (.-length gradients)))
     (is (= "userSpaceOnUse" (attribute gradients 0 "gradientUnits")))
     (is (= ["#ff0000" "#ff0000" "#000000" "#ff0000" "#ff8800"]
-           (mapv #(attribute stops % "stop-color") (range 5))))
-    (is (= ["0.4" "0.4" "0" "0.2" nil]
-           (mapv #(attribute stops % "stop-opacity") (range 5))))
+           (mapv #(attribute stops % "stop-color") authored-stops)))
+    (is (= ["0.4" "0.4" "0" "0.2" "1"]
+           (mapv #(attribute stops % "stop-opacity") authored-stops)))
     (is (= ["none" "none" "none"] (mapv #(attribute rects % "fill") [1 2 3])))
     (is (= "none" (attribute rects 4 "stroke")))
     (is (= "0.5" (attribute rects 5 "fill-opacity")))
