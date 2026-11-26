@@ -4148,7 +4148,12 @@
       [:button browse [tool-icons/icon :templates]])))
 
 (defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
-  (let [arrow-selected? (seq (reaction-edit/selected-arrows document (:selection state)))]
+  (let [selection (:selection state)
+        arrow-selected? (seq (reaction-edit/selected-arrows document selection))
+        aromatic-disabled? (if (seq selection)
+                             (empty? (m/selection-nodes document selection))
+                             (empty? (:nodes document)))
+        aromatic-scope (if (seq selection) "for selected molecules" "for the whole drawing")]
     [toolbox-menu [tool-icons/icon :more] "tools-menu"
      [:div.toolbox-popover.toolbox-columns
       (when compact?
@@ -4199,8 +4204,10 @@
           [:input {:type "checkbox" :checked (boolean (:chemdraw-circles? state))
                    :on-change #(swap! app-state assoc :chemdraw-circles? (.. % -target -checked))}]
           "Keep circles in ChemDraw saves"])
-       [menu-choice "Aromatic bonds" "" [["" "Choose…"] ["circle" "Delocalised rings"] ["bonds" "Bond lines"]]
-        #(when (seq %) (depict-aromatic! session (keyword %)))]
+       [menu-action session "Show aromatic circles" #(depict-aromatic! session :circle)
+        {:title (str "Show aromatic circles " aromatic-scope) :disabled aromatic-disabled?}]
+       [menu-action session "Show aromatic bond lines" #(depict-aromatic! session :bonds)
+        {:title (str "Show aromatic bond lines " aromatic-scope) :disabled aromatic-disabled?}]
        (when (seq (m/native-aromatic-warnings (editor/document state)))
          [menu-action session "Review aromatic bonds…" #(review-aromatic! session) {}])
        [:div.toolbox-rule]
@@ -4284,8 +4291,18 @@
                                          "PageUp" (- (.-scrollTop target) (.-clientHeight target))
                                          "PageDown" (+ (.-scrollTop target) (.-clientHeight target)))))))))}])))
 
+(defn- toolbox-key-down! [event]
+  (let [target (.-target event)]
+    (when (.closest target "details.toolbox-menu[open]")
+      ;; WebKit can navigate back when Backspace is pressed on a menu action.
+      (when (and (= "Backspace" (.-key event))
+                 (or (not (editing-text? event)) (.matches target "input[type=checkbox], select")))
+        (.preventDefault event))
+      (.stopPropagation event))))
+
 (defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar?]
   [:nav.toolbox {:aria-label "Drawing tools"
+                 :on-key-down toolbox-key-down!
                  ;; React 18 and 19 treat the inert attribute differently.
                  :ref #(when % (set! (.-inert %) (boolean inert?)))
                  ;; Use the measured canvas instead of the surrounding web page.

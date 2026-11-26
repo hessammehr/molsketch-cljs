@@ -17161,7 +17161,7 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await file.press("Escape");
   await panel.waitFor({ state: "hidden" });
 
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.context().grantPermissions(["clipboard-read"]);
   for (const [branch, bonds] of [[copySelection, 1], [copy, 2]]) {
     await file.click();
     await branch.hover();
@@ -34093,6 +34093,11 @@ test("preserve the circle colour of pasted aromatic artwork and recolour it with
 
 test("keep separate aromatic circles through CDX and CDXML", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const more = tools.getByLabel("Tools", { exact: true });
+  const circles = tools.getByRole("button", { name: "Show aromatic circles", exact: true });
+  const bondLines = tools.getByRole("button", { name: "Show aromatic bond lines", exact: true });
+  const save = format => saveChainFixture(page, tools, "aromatic-appearance", format);
   const marks = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
   const geometry = () => marks.evaluateAll(circles => circles
     .map(circle => [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value])
@@ -34126,12 +34131,76 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
   await countBonds(22);
   await insert([785, 505], "c1ccc2[nH]ccc2c1");
   await countBonds(32);
-  await canvas.press("Control+a");
-  await tools.getByLabel("Tools", { exact: true }).click();
-  await tools.getByLabel("Aromatic bonds", { exact: true }).selectOption("circle");
+
+  await click(1080, 690);
+  const chemistry = (await save("smiles")).buffer;
+  const alternating = (await save("cdx")).buffer;
+  const strokes = await lineGeometry(canvas);
+  await page.setViewportSize({ width: 360, height: 340 });
+  await page.locator('.molsketch-editor[data-pane-size="[360 340]"]').waitFor();
+  const toolbar = await tools.boundingBox();
+  await more.click();
+  await circles.focus();
+  await page.keyboard.press("d");
+  await page.keyboard.press("Tab");
+  assert.ok(await bondLines.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("b");
+  assert.equal(await tools.getByRole("button", { name: "Select", exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await marks.count(), 0);
+  assert.equal((await tools.boundingBox()).height, toolbar.height);
+  await screenshot(page, "aromatic-commands-compact.png");
+  await page.keyboard.press("Escape");
+  await circles.waitFor({ state: "hidden" });
+  assert.deepEqual((await save("cdx")).buffer, alternating);
+
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.locator('.molsketch-editor[data-pane-size="[1280 850]"]').waitFor();
+  const selectFused = async () => {
+    const bond = canvas.locator("[data-bond]").nth(6).locator("line").first();
+    const midpoint = await bond.evaluate(line => {
+      const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+      const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+      const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.dblclick(...midpoint);
+    await canvas.locator("[data-transform-frame]").waitFor();
+  };
+  await selectFused();
+  await more.click();
+  assert.match(await circles.getAttribute("title"), /for selected molecules$/);
+  await circles.focus();
+  await page.keyboard.press("Backspace");
+  assert.equal(await canvas.locator("[data-bond]").count(), 32);
+  await page.keyboard.press("Enter");
+  await status.getByText("Delocalised depiction enabled", { exact: true }).waitFor();
+  const selectedCircles = await geometry();
+  assert.equal(selectedCircles.length, 2);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 9), strokes.slice(0, 9));
+
+  await click(1080, 690);
+  await more.click();
+  assert.match(await circles.getAttribute("title"), /for the whole drawing$/);
+  await circles.click();
   await marks.nth(5).waitFor();
   const original = await geometry();
   assert.equal(original.length, 6);
+  const otherCircles = original.filter(([x, y]) => !selectedCircles.some(([sx, sy]) => sx === x && sy === y));
+  assert.equal(otherCircles.length, 4);
+  await selectFused();
+  await more.click();
+  await bondLines.click();
+  await status.getByText("Bond-line depiction restored", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), otherCircles);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), otherCircles);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("smiles")).buffer, chemistry);
   await click(1080, 690);
   await screenshot(page, "aromatic-roundtrip.png");
 
@@ -34161,6 +34230,7 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
     const reopened = await geometry();
     assert.equal(reopened.length, 6);
     reopened.forEach((circle, i) => circle.forEach((value, j) => near(value, original[i][j], 0.02)));
+    assert.deepEqual((await save("smiles")).buffer, chemistry);
   }
   await tools.getByLabel("Tools", { exact: true }).click();
   const circular = tools.getByRole("checkbox", { name: "Keep circles in ChemDraw saves", exact: true });
@@ -34189,8 +34259,8 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
     assert.equal(restored.length, 6);
     restored.forEach((circle, i) => circle.forEach((value, j) => near(value, original[i][j], 0.02)));
   }
-  await canvas.press("Control+a");
-  await canvas.press("m");
+  await more.click();
+  await bondLines.click();
   await marks.first().waitFor({ state: "detached" });
   await canvas.press("Control+z");
   await marks.nth(5).waitFor();
