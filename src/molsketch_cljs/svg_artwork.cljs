@@ -236,12 +236,12 @@
       (.set painted-outlines object outline)
       outline)))
 
-(defn- text-boundary? [tree]
+(defn- sampled-boundary? [tree]
   (let [nodes (tree-seq map? :children tree)
         definitions (into {} (keep (fn [node] (when-let [id (get-in node [:attrs "id"])] [id node]))) nodes)]
     (loop [pending (filter #(#{"clipPath" "mask"} (:name %)) nodes) seen #{}]
       (when-let [{:keys [name attrs children]} (first pending)]
-        (if (= "text" name) true
+        (if (#{"mask" "text"} name) true
           (let [href (some-> (or (get attrs "href") (get attrs "xlink:href")) local-ref)
                 links (remove seen (into (if href [href] [])
                                          (keep #(some-> (get attrs %) paint-ref)) reference-attributes))]
@@ -249,10 +249,10 @@
                    (into seen links))))))))
 
 (defn ink-sample-source
-  "Return a viewport-sized SVG image for picking artwork with text-dependent clips or masks."
+  "Return a viewport-sized SVG image when vector geometry cannot describe a clip or mask."
   [object sample-size]
   (let [{:keys [tree size]} (parse-artwork (:artwork object))]
-    (when (and (text-boundary? tree) (nil? (painted-outline object)))
+    (when (and (sampled-boundary? tree) (nil? (painted-outline object)))
       (let [[width height] (sample-size size)
             [_ _ svg] (render object "ink-sample-")
             source (xml/hiccup [:svg {:xmlns svg-uri :xmlns:xlink "http://www.w3.org/1999/xlink"

@@ -220,8 +220,8 @@
              (bitmap-records frame placed))
     :sampled-paint (do (sampled-paint! (:effect item))
                        (bitmap-records frame (bitmap/prepare-paint item warn!)))
-    :opacity-group (when-let [placed (bitmap/prepare-group item images warn!)]
-                     (sampled-paint! :group)
+    (:opacity-group :soft-mask) (when-let [placed (bitmap/prepare-group item images warn!)]
+                     (sampled-paint! (if (= kind :soft-mask) :mask :group))
                      (bitmap-records frame placed))
     :clip (let [identity embedded-svg/identity-matrix
                 untransformed (transform-record (assoc frame :origin identity) identity)
@@ -294,6 +294,7 @@
                          (@sampled-paints :gradient) (conj "EMF sampled partly transparent SVG gradients into transparent images. Save SVG to retain the vector gradients.")
                          (@sampled-paints :solid) (conj "EMF sampled partly transparent SVG solid paint into transparent images. Save SVG to retain the vector artwork.")
                          (@sampled-paints :group) (conj "EMF composited SVG opacity groups into transparent images. Save SVG to retain their vector artwork.")
+                         (@sampled-paints :mask) (conj "EMF composited soft SVG masks into transparent images. Save SVG to retain their vector artwork.")
                          (seq @omitted) (conj (str "EMF could not fully preserve " (str/join ", " (sort @omitted))
                                                    ". Save SVG for the complete artwork.")))}
       @needs-outlines (assoc :needs-outlines? true))))

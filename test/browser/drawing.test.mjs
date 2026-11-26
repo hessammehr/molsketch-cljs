@@ -1444,6 +1444,13 @@ test("export isolated SVG group opacity with vector chemistry and live labels", 
   alphaImages: 1, textRuns: ["Overlapping panels"], dropAt: [750, 320],
 }));
 
+test("export soft SVG masks with vector chemistry and live labels", t => checkVectorClipExport(t, {
+  fixture: "soft-mask-artwork.svg", filename: "Benzene with soft masks",
+  sourceSelector: "mask rect[fill^='url(']", clipCount: 1, fillColours: [0xe0e9e6],
+  emfNotice: "EMF composited soft SVG masks into transparent images. Save SVG to retain their vector artwork.",
+  alphaImages: 2, textRuns: ["Alpha mask", "Luminance mask"], dropAt: [750, 320],
+}));
+
 test("export clipped linear gradients as vector fills beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "linear-gradient-artwork.svg", filename: "Benzene with gradient artwork",
   sourceSelector: "linearGradient[href]", clipCount: 2, fillColours: [0x887d40], minimumColours: 35,
@@ -1648,6 +1655,69 @@ async function checkGlyphBoundary(t, boundary) {
 
 test("edit a bond through the hole of an SVG glyph clip", t => checkGlyphBoundary(t, "clip"));
 test("edit a bond through the hole of an SVG glyph mask", t => checkGlyphBoundary(t, "mask"));
+
+async function checkSoftMaskBand(t, type) {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  const paint = type === "alpha" ? "black" : "white";
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40">
+    <defs>
+      <linearGradient id="fade">
+        <stop offset=".22" stop-color="${paint}"/>
+        <stop offset=".42" stop-color="${paint}" stop-opacity="0"/>
+        <stop offset=".58" stop-color="${paint}" stop-opacity="0"/>
+        <stop offset=".78" stop-color="${paint}"/>
+      </linearGradient>
+      <mask id="window" mask-type="${type}"><rect width="64" height="40" fill="url(#fade)"/></mask>
+    </defs>
+    <rect width="64" height="40" rx="6" fill="#407d88" mask="url(#window)"/>
+  </svg>`;
+  await tool("Bond");
+  await drag([382, 332], [418, 332]);
+  await countBonds(1);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond]");
+  const junction = await bond.locator("line").evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const transferred = await page.evaluateHandle(text => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([text], "soft-window.svg", { type: "image/svg+xml" }));
+    return transfer;
+  }, source);
+  const [clientX, clientY] = junction;
+  await canvas.dispatchEvent("drop", { dataTransfer: transferred, clientX, clientY });
+  await transferred.dispose();
+  const artwork = canvas.locator("[data-svg-artwork] svg");
+  await artwork.locator("mask").waitFor({ state: "attached" });
+  const painted = await artwork.evaluate(svg => {
+    const { x, y } = new DOMPoint(14, 16).matrixTransform(svg.getScreenCTM());
+    return [x, y];
+  });
+  await page.mouse.click(...painted, { button: "right" });
+  const artworkMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
+  await artworkMenu.waitFor();
+  await page.keyboard.press("Escape");
+  await artworkMenu.waitFor({ state: "detached" });
+  await page.mouse.click(...junction, { button: "right" });
+  await page.getByRole("menu", { name: "Bond options", exact: true })
+    .getByRole("menuitem", { name: "Double", exact: true }).click();
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await bond.locator("line").nth(1).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  const filename = type === "alpha" ? "bond-through-soft-mask" : "bond-through-soft-luminance-mask";
+  const saved = await saveChainFixture(page, tools, filename, "svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await bond.locator("line").nth(1).waitFor({ state: "attached" });
+  await artwork.locator("mask").waitFor({ state: "attached" });
+}
+
+test("edit a bond through the clear band of a soft alpha mask", t => checkSoftMaskBand(t, "alpha"));
+test("edit a bond through the clear band of a soft luminance mask", t => checkSoftMaskBand(t, "luminance"));
 
 test("edit a carbonyl through an SVG mask and export the open window as vectors", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);

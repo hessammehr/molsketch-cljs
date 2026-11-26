@@ -401,23 +401,26 @@
 
 (declare mask-region mask-layers)
 
+(defn- soft-mask [description]
+  (throw (ex-info description {:soft-mask? true})))
+
 (defn- mask-operation [type colour]
   (if (= type :alpha)
     (.. clipper -ClipType -ctUnion)
     (case colour
       "#ffffff" (.. clipper -ClipType -ctUnion)
       "#000000" (.. clipper -ClipType -ctDifference)
-      (throw (ex-info "SVG luminance masks with intermediate colours" {})))))
+      (soft-mask "SVG luminance masks with intermediate colours"))))
 
 (defn- mask-gradient [{:keys [stops] :as gradient} type]
   (when (:alpha-stops gradient)
-    (throw (ex-info "SVG masks with gradual gradient opacity" {})))
+    (soft-mask "SVG masks with gradual gradient opacity"))
   (if (= type :alpha)
     (assoc gradient :stops (mapv (fn [[offset colour]] [offset (when colour [255 255 255])]) stops))
     (do
       (when (or (some (fn [[_ colour]] (and colour (not (#{[0 0 0] [255 255 255]} colour)))) stops)
                 (some (fn [[[left a] [right b]]] (and (< left right) (not= a b))) (partition 2 1 stops)))
-        (throw (ex-info "SVG luminance masks with intermediate gradient colours" {})))
+        (soft-mask "SVG luminance masks with intermediate gradient colours"))
       gradient)))
 
 (defn- composite-mask [layers]
@@ -443,7 +446,7 @@
 
 (defn- mask-paint-layers [polygons matrix colour gradient pattern type options]
   (cond
-    (map? colour) (throw (ex-info "SVG masks with partly transparent solid paint" {}))
+    (map? colour) (soft-mask "SVG masks with partly transparent solid paint")
     colour [[(mask-operation type colour) polygons]]
     gradient (mapcat #(mask-layers % type options)
                      (gradient-ink polygons (mask-gradient gradient type) matrix))
@@ -463,12 +466,12 @@
     :text (if outline-mask-text
             (when-let [path (outline-mask-text item)] (mask-path-layers path type options))
             (throw (ex-info "SVG text masks require font outlines" {})))
-    :opacity-group (throw (ex-info "SVG masks with partly transparent groups" {}))
+    :opacity-group (soft-mask "SVG masks with partly transparent groups")
     (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-mask-text) (mask-region item options))]
                     (for [child items
                           [operation polygons] (mask-layers child type options)]
                       [operation (intersection polygons extent nil)]))
-    (throw (ex-info "SVG masks with raster content" {}))))
+    :image (soft-mask "SVG masks with raster content")))
 
 (defn- mask-region [{:keys [type mask-items area]} options]
   (let [visible (composite-mask (mapcat #(mask-layers % type options) mask-items))]
@@ -642,13 +645,31 @@
           (v/boxes-intersect? (:bounds clip) bounds)
           (outline-or-live item measurement clip outlined? options))))))
 
+(defn- soft-mask-items [{:keys [items mask-items area] :as item} clip options]
+  (let [extent (clipped-region (region-paths area) clip)
+        options (assoc options :sample-paints? true)]
+    (when (seq extent)
+      ;; Enforce the mask's extent on the matte only, so its edge coverage is applied once.
+      (let [matte (clip-items mask-items (region extent) options)
+            content (when (seq matte) (clip-items items nil options))]
+        (when (seq content)
+          [(assoc item :kind :soft-mask :mask-items matte :items content)])))))
+
+(defn- mask-items [item clip options]
+  (try
+    (let [mask (mask-region item (assoc options :outline-mask-text #(outline-clip-text % options true)))]
+      (clip-group (:items item) mask nil clip options))
+    (catch cljs.core.ExceptionInfo error
+      (if (:soft-mask? (ex-data error))
+        (soft-mask-items item clip options)
+        (throw error)))))
+
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
     :opacity-group (let [children (clip-items items clip (assoc options :sample-paints? true))]
                      (when (seq children) [(assoc item :items children)]))
     :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
-    :mask (let [mask (mask-region item (assoc options :outline-mask-text #(outline-clip-text % options true)))]
-            (clip-group items mask nil clip options))
+    :mask (mask-items item clip options)
     :path (path-items item clip options)
     :image [(assoc item :clip clip)]
     :text (text-ink item clip options)))
@@ -665,6 +686,16 @@
   (clip-items items nil (assoc options :warn! warn! :measure-text measure-text :pattern-budget (volatile! pattern-tile-limit))))
 
 (declare painted-region)
+
+(defn- painted-mask-region [{:keys [type mask-items area] :as item} pattern-budget]
+  (try
+    (mask-region item {:pattern-budget pattern-budget})
+    (catch cljs.core.ExceptionInfo error
+      (if (and (= type :alpha) (:soft-mask? (ex-data error))
+               ;; Leave glyph counters and image transparency to the image sampler.
+               (not-any? #(and (map? %) (#{:text :image} (:kind %))) (tree-seq coll? seq mask-items)))
+        (intersection (painted-region mask-items pattern-budget) (region-paths area) nil)
+        (throw error)))))
 
 (defn- gradient-coverage [{:keys [stops alpha-stops] :as gradient}]
   (let [white [255 255 255]]
@@ -688,8 +719,8 @@
   (case kind
     :opacity-group (array-seq (painted-region items pattern-budget))
     :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths nil) nil))
-    :mask (array-seq (intersection (painted-region items pattern-budget)
-                                  (mask-region item {:pattern-budget pattern-budget}) nil))
+    :mask (let [mask (painted-mask-region item pattern-budget)]
+            (array-seq (intersection (painted-region items pattern-budget) mask nil)))
     :path (let [paint (fn [polygons pattern gradient]
                         (cond
                           pattern

@@ -203,6 +203,21 @@
 (defn- group-bounds [layers]
   (v/points-box (mapcat (comp v/box-corners :bounds) layers)))
 
+(defn- overlap-bounds [[left top right bottom] [l t r b]]
+  (let [x (max left l) y (max top t) end-x (min right r) end-y (min bottom b)]
+    (when (and (< x end-x) (< y end-y)) [x y end-x end-y])))
+
+(declare group-layers)
+
+(defn- composite-layer [{:keys [kind items mask-items] :as item} images warn!]
+  (when-let [layers (seq (group-layers items images warn!))]
+    (let [layer (assoc (dissoc item :items :area :mask-items) :layers layers :bounds (group-bounds layers))]
+      (if (= :soft-mask kind)
+        (when-let [matte (seq (group-layers mask-items images warn!))]
+          (when-let [bounds (overlap-bounds (:bounds layer) (group-bounds matte))]
+            (assoc layer :matte matte :bounds bounds)))
+        layer))))
+
 (defn- group-layers [items images warn!]
   (into [] (mapcat (fn [{:keys [kind items region] :as item}]
                     (case kind
@@ -210,23 +225,45 @@
                       :clip (group-layers items images warn!)
                       :image (when-let [image (prepare-image item images warn!)] [image])
                       :sampled-paint [(assoc item :bounds (:bounds region))]
-                      :opacity-group (let [layers (group-layers items images warn!)]
-                                       (when (seq layers)
-                                         [(assoc (dissoc item :items) :layers layers :bounds (group-bounds layers))])))))
+                      (:opacity-group :soft-mask) (when-let [layer (composite-layer item images warn!)] [layer]))))
         items))
 
-(defn- render-group [{:keys [bounds layers opacity]} warn!]
-  (let [grid (paint-grid bounds "the full resolution of large SVG opacity groups" warn!)]
-    (doseq [layer layers]
+(defn- luminance [r g b]
+  (+ (* 0.2126 r) (* 0.7152 g) (* 0.0722 b)))
+
+(defn- mask-opacity [type linear? pixel]
+  (let [alpha (channel pixel 24)]
+    (cond
+      (or (= :alpha type) (zero? alpha)) (/ alpha 255)
+      linear? (let [linear #(svg/srgb->linear (* (/ 255 alpha) (channel pixel %)))]
+                (* (/ alpha 255) (luminance (linear 16) (linear 8) (linear 0))))
+      ;; The stored sRGB channels already include alpha.
+      :else (/ (luminance (channel pixel 16) (channel pixel 8) (channel pixel 0)) 255))))
+
+(declare render-group)
+
+(defn- render-layers! [grid layers warn!]
+  (doseq [layer layers]
+    (when (v/boxes-intersect? (:bounds grid) (:bounds layer))
       (case (:kind layer)
         :sampled-paint (paint-on-grid! grid layer)
-        :opacity-group (place-on-grid! grid (render-group layer warn!))
-        (place-on-grid! grid layer)))
-    ;; SVG opacity is applied to the finished group. Scale colour and alpha together.
-    (apply-opacity! (:pixels grid) opacity)
+        (:opacity-group :soft-mask) (place-on-grid! grid (render-group layer warn!))
+        (place-on-grid! grid layer)))))
+
+(defn- render-group [{:keys [bounds layers opacity matte type linear?]} warn!]
+  (let [{:keys [pixels width height] :as grid} (paint-grid bounds (if matte
+                                                                   "the full resolution of large SVG masks"
+                                                                   "the full resolution of large SVG opacity groups") warn!)]
+    (render-layers! grid layers warn!)
+    ;; Both operations apply after the contents have been composited in paint order.
+    (if matte
+      (let [mask (js/Uint32Array. (* width height))]
+        (render-layers! (assoc grid :pixels mask) matte warn!)
+        (dotimes [index (.-length pixels)]
+          (aset pixels index (pixel-opacity (aget pixels index) (mask-opacity type linear? (aget mask index))))))
+      (apply-opacity! pixels opacity))
     grid))
 
-(defn prepare-group [{:keys [items opacity]} images warn!]
-  (let [layers (group-layers items images warn!)]
-    (when (seq layers)
-      (render-group {:layers layers :opacity opacity :bounds (group-bounds layers)} warn!))))
+(defn prepare-group [item images warn!]
+  (when-let [layer (composite-layer item images warn!)]
+    (render-group layer warn!)))

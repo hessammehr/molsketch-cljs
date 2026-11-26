@@ -728,6 +728,7 @@
               (when (seq content)
                 [{:kind :mask :area area :mask-items content
                   :type (if (= "alpha" (or (get-in attrs [:style :mask-type]) (:mask-type attrs))) :alpha :luminance)
+                  :linear? (= "linearRGB" (:color-interpolation style))
                   :items items}]))))))))
 
 (defn- with-paint-boundaries [context attrs render]

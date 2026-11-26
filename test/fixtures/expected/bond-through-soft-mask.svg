@@ -1,0 +1,12 @@
+<svg height="42pt" viewBox="109.60000000000002 91.8 60 42" width="60pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-bond="3"><line fill="none" stroke="#000000" stroke-linecap="butt" stroke-linejoin="miter" stroke-width="0.907073974609375" x1="132.8" x2="147.1984375" y1="111.504140625" y2="111.504140625"></line><line fill="none" stroke="#000000" stroke-linecap="butt" stroke-linejoin="miter" stroke-width="0.907073974609375" x1="132.8" x2="147.1984375" y1="114.09585937500002" y2="114.09585937500002"></line></g><g data-svg-artwork="4" transform="matrix(0.75 0 0 0.75 115.60000000000002 97.8)"><svg height="40" viewBox="0 0 64 40" width="64" x="0" y="0">
+    <defs>
+      <linearGradient id="svg-artwork--4-0">
+        <stop offset=".22" stop-color="black"></stop>
+        <stop offset=".42" stop-color="black" stop-opacity="0"></stop>
+        <stop offset=".58" stop-color="black" stop-opacity="0"></stop>
+        <stop offset=".78" stop-color="black"></stop>
+      </linearGradient>
+      <mask id="svg-artwork--4-1" style="mask-type:alpha"><rect fill="url(#svg-artwork--4-0)" height="40" width="64"></rect></mask>
+    </defs>
+    <rect fill="#407d88" height="40" mask="url(#svg-artwork--4-1)" rx="6" width="64"></rect>
+  </svg></g></g></svg>

@@ -37,10 +37,12 @@
                  (js/String.fromCharCode (.getUint16 view (+ offset (* i 2)) true))))))
 
 (defn- pixel-at [{[left top right bottom] :bounds :keys [width height pixels]} [x y]]
-  (let [column (js/Math.floor (* width (/ (- x left) (- right left))))
-        row (js/Math.floor (* height (/ (- y top) (- bottom top))))
-        pixel (aget pixels (+ (* row width) column))]
-    (mapv #(bit-and 255 (unsigned-bit-shift-right pixel %)) [16 8 0 24])))
+  (if (and (<= left x) (< x right) (<= top y) (< y bottom))
+    (let [column (js/Math.floor (* width (/ (- x left) (- right left))))
+          row (js/Math.floor (* height (/ (- y top) (- bottom top))))
+          pixel (aget pixels (+ (* row width) column))]
+      (mapv #(bit-and 255 (unsigned-bit-shift-right pixel %)) [16 8 0 24]))
+    [0 0 0 0]))
 
 (deftest svg-group-opacity-composites-children-once-in-paint-order
   (let [source [:svg {:width 88 :height 28 :overflow "visible"}
@@ -611,7 +613,7 @@
       (is (= colour (paint position)) (str position))
       (is (= (some? colour) (v/inside-polygon? edges position)) (str position)))))
 
-(deftest luminance-masks-report-gradual-grayscale-while-alpha-ignores-hue
+(deftest luminance-masks-apply-gradual-grayscale-while-alpha-ignores-hue
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'><defs>"
                     "<linearGradient id='gray'><stop stop-color='black'/><stop offset='1' stop-color='white'/></linearGradient>"
                     "<mask id='luma'><rect width='30' height='25' fill='url(#gray)'/></mask>"
@@ -619,12 +621,14 @@
                     "</defs><rect width='30' height='25' fill='#407d88' mask='url(#luma)'/>"
                     "<rect x='36' width='30' height='25' fill='#ad7c24' mask='url(#alpha)'/></svg>")
         {:keys [bytes warnings]} (emf/export (svg/read source))
-        brushes (for [[tag view] (records bytes) :when (= tag (emf/record-types :brush))]
+        packets (records bytes)
+        brushes (for [[tag view] packets :when (= tag (emf/record-types :brush))]
                   (.getUint32 view 16 true))]
     (is (= [(emf/color-ref "#ad7c24")] brushes))
-    (is (some #(str/includes? % "SVG luminance masks with intermediate gradient colours") warnings))))
+    (is (= 1 (count (filter #(= (emf/record-types :alpha-blend) (first %)) packets))))
+    (is (= ["EMF composited soft SVG masks into transparent images. Save SVG to retain their vector artwork."] warnings))))
 
-(deftest unsupported-mask-paint-reports-a-specific-vector-export-omission
+(deftest soft-mask-paint-survives-while-a-circular-reference-reports-an-omission
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='40'><defs>"
                     "<mask id='gray'><rect width='50' height='40' fill='#808080'/></mask>"
                     "<mask id='fade' mask-type='alpha'><rect width='50' height='40' opacity='.5'/></mask>"
@@ -637,10 +641,51 @@
                     "<rect x='70' width='30' height='40' fill='#ad7c24'/></svg>")
         {:keys [bytes warnings]} (emf/export (svg/read source))
         types (map first (records bytes))]
-    (is (= 1 (count warnings)))
-    (doseq [reason ["intermediate colours" "partly transparent groups" "partly transparent solid paint" "circular SVG mask references"]]
-      (is (some #(str/includes? % reason) warnings) reason))
+    (is (= 2 (count warnings)))
+    (is (some #(str/includes? % "circular SVG mask references") warnings))
+    (is (= 3 (count (filter #{(emf/record-types :alpha-blend)} types))))
     (is (= 1 (count (filter #{(emf/record-types :fill-path)} types))))))
+
+(deftest soft-masks-apply-after-the-matte-and-contents-have-composited
+  (let [source [:svg {:width 96 :height 20 :overflow "visible"}
+                [:defs
+                 [:mask {:id "alpha" :mask-type "alpha" :maskUnits "userSpaceOnUse"
+                         :x 0 :y 0 :width 20 :height 20}
+                  [:g {:opacity ".5"}
+                   [:rect {:x 2 :width 16 :height 20 :fill "black"}]
+                   [:rect {:x 5 :width 15 :height 20 :fill "white"}]]]
+                 [:mask {:id "luma" :maskUnits "userSpaceOnUse" :x 24 :y 0 :width 20 :height 20}
+                  [:rect {:x 24 :width 20 :height 20 :fill "#808080"}]
+                  [:rect {:x 27 :width 4 :height 20 :fill "black" :fill-opacity ".5"}]
+                  [:rect {:x 33 :width 4 :height 20 :fill "black"}]]
+                 [:mask {:id "linear" :color-interpolation "linearRGB"
+                         :maskUnits "userSpaceOnUse" :x 48 :y 0 :width 20 :height 20}
+                  [:rect {:x 48 :width 20 :height 20 :fill "#808080"}]]
+                 [:mask {:id "raster" :mask-type "alpha" :maskUnits "userSpaceOnUse" :x 72 :y 0 :width 20 :height 20}
+                  [:image {:href "mask-image" :x 72 :width 20 :height 20 :preserveAspectRatio "none"}]]]
+                [:g {:mask "url(#alpha)"}
+                 [:rect {:width 24 :height 20 :fill "#ff0000"}]
+                 [:rect {:x 6 :width 20 :height 20 :fill "#0000ff"}]]
+                [:rect {:x 24 :width 20 :height 20 :fill "#00ff00" :mask "url(#luma)"}]
+                [:rect {:x 48 :width 20 :height 20 :fill "#00ff00" :mask "url(#linear)"}]
+                [:rect {:x 72 :width 20 :height 20 :fill "#ff0000" :mask "url(#raster)"}]]
+        reject! #(throw (js/Error. %))
+        scene (emf-svg/scene source reject! emf-svg/measure-text)
+        groups (emf-clip/prepare scene reject! emf-svg/measure-text)
+        image {:width 2 :height 1 :rgba (js/Uint8ClampedArray. #js [255 255 255 0 0 0 0 128])}
+        [alpha luma linear raster] (map #(emf-bitmap/prepare-group % {"mask-image" image} reject!) groups)]
+    (is (= (repeat 4 :soft-mask) (map :kind groups)))
+    (is (= [2 0 20 20] (:bounds alpha)))
+    (is (= [0 0 0 0] (pixel-at alpha [1 10]) (pixel-at alpha [20 10])))
+    (is (= [128 0 0 128] (pixel-at alpha [4 10])))
+    (is (= [0 0 128 128] (pixel-at alpha [8 10])))
+    (is (= [0 0 128 128] (pixel-at alpha [19 10])))
+    (is (= [0 128 0 128] (pixel-at luma [25 10])))
+    (is (= [0 64 0 64] (pixel-at luma [29 10])))
+    (is (= [0 0 0 0] (pixel-at luma [35 10])))
+    (is (= [0 55 0 55] (pixel-at linear [55 10])))
+    (is (= [0 0 0 0] (pixel-at raster [74 10])))
+    (is (= [128 0 0 128] (pixel-at raster [90 10])))))
 
 (deftest svg-patterns-repeat-in-their-own-space-and-retain-transparent-gaps
   (let [source [:svg {:width 270 :height 100 :viewBox "0 0 270 100" :overflow "visible"}
