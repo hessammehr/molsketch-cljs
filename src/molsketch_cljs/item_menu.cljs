@@ -12,6 +12,7 @@
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
+            [molsketch-cljs.tool-icons :as tool-icons]
             [molsketch-cljs.util :as v]))
 
 (def elements
@@ -168,8 +169,11 @@
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-reaction-step id)) false)}
         "Unlink reaction step"])]))
 
-(defn- bond-types [bond options previews choose]
-  [:div.item-bond-types {:role "group" :aria-label "Bond type"}
+(defn- bond-types [bond options previews choose & [edit selected-edit]]
+  [:div.item-bond-types {:role "group" :class (when edit "item-common-bonds")
+                         :aria-label (if edit "Common bond actions" "Other bond types")}
+   selected-edit
+   edit
    (for [[label properties shortcut] options]
      ^{:key label}
      [:button {:type "button" :role "menuitem"
@@ -265,24 +269,29 @@
                        stereocentre #{[:nodes stereocentre]}
                        :else #{target})
         condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
-        choose #(choose! session #{target} %1 %2)]
+        choose #(choose! session #{target} %1 %2)
+        edit-label (cond counted "Edit counted linker…"
+                         abbreviation "Rename abbreviation…"
+                         (:element-list entity) "Edit atom list…"
+                         atom? "Edit atom…"
+                         :else "Edit bond…")
+        edit-key (cond abbreviation "T" (not selected-edit) "Enter")
+        edit [:button {:type "button" :role "menuitem" :aria-label edit-label
+                       :title (cond-> edit-label edit-key (str " · " edit-key))
+                       :auto-focus (not (or multiple? selected-edit)) :on-click #(choose edit! true)}
+              (if atom? edit-label (tool-icons/icon :edit))]
+        edit-selection (when-let [[label change] selected-edit]
+                         [:button {:type "button" :role "menuitem" :aria-label label :title (str label " · Enter")
+                                   :auto-focus (not multiple?)
+                                   :on-click #(choose! session nil (fn [] (swap! app-state change)) true)}
+                          (if atom? label (tool-icons/icon :overlap))])]
     [:<>
-     (when-let [[label change] selected-edit]
-       [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus (not multiple?)
-                 :on-click #(choose! session nil (fn [] (swap! app-state change)) true)}
-        label])
-     [:button {:type "button" :role "menuitem" :title (cond abbreviation "T" (not selected-edit) "Enter")
-               :auto-focus (not (or multiple? selected-edit)) :on-click #(choose edit! true)}
-      (cond counted "Edit counted linker…"
-            abbreviation "Rename abbreviation…"
-            (:element-list entity) "Edit atom list…"
-            atom? "Edit atom…"
-            :else "Edit bond…")]
+     (when atom? edit-selection)
+     (when atom? edit)
      (when (and atom? (editor/text-sample-size document target))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/begin-text-size-match)) false)}
         "Match text size…"])
-     order-actions
      (cond
        (:ports abbreviation) nil
        atom?
@@ -293,11 +302,14 @@
                     :aria-current (when (= element (:elem entity :C)) true)
                     :on-click #(choose (fn [] (swap! app-state editor/set-element element)) false)}
            (name element)])]
-       :else (let [style! (fn [change] (choose #(swap! app-state change) false))]
+       :else (let [[common other] (split-at 5 options)
+                   style! (fn [change] (choose #(swap! app-state change) false))]
                [:<>
-                [bond-types entity options previews style!]
+                [bond-types entity common previews style! edit edit-selection]
+                order-actions
                 (when (m/positionable-double? entity)
-                  [second-stroke-positions app-state document target entity style!])]))
+                  [second-stroke-positions app-state document target entity style!])
+                [bond-types entity other previews style!]]))
      (when (and atom? (nil? abbreviation) (atoms/simple-label? entity))
        [:div.item-charges {:role "none"}
         (for [[delta sign action] [[1 "+" "Increase charge"] [-1 "−" "Decrease charge"]]]

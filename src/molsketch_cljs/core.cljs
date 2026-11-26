@@ -2634,7 +2634,7 @@
                    preferred)]
     (assoc layout :width (:max-width layout width))))
 
-(defn- item-menu-style [{:keys [view size]} document {:keys [anchor targets branch-preview-box reaction-caption]}]
+(defn- item-menu-style [{:keys [view size]} document {:keys [anchor target targets branch-preview-box reaction-caption]}]
   (let [[canvas-width canvas-height] size
         gap 4
         width (max 0 (min 238 (- canvas-width (* 2 gap))))
@@ -2643,25 +2643,28 @@
         [x y] (mapv (fn [value dimension] (max gap (min (- dimension gap) value)))
                     (screen (into anchor anchor)) size)
         point [x y]
-        [_ top _ bottom :as target] (if branch-preview-box
-                                     (v/points-box (conj (v/box-corners (screen branch-preview-box)) point))
-                                     (into point point))
+        [_ top _ bottom :as ink] (if branch-preview-box
+                                   (v/points-box (conj (v/box-corners (screen branch-preview-box)) point))
+                                   (into point point))
         above (- top (* 2 gap))
         below (- canvas-height bottom (* 2 gap))
         [top bottom] (if (< (max above below) 45) [y y] [top bottom])
         above? (> top (- canvas-height bottom))
         edge (if above? (- canvas-height top) bottom)
         room (max 0 (- canvas-height edge (* 2 gap)))
+        ;; A 32 px bond action row with the menu's padding and border.
+        bond-row (when (= :bonds (first target)) 46)
+        inset (max 0 (- (min height (or bond-row 0)) room))
         preferred {:left (max gap (min (+ x gap) (- canvas-width width gap)))
-                   (if above? :bottom :top) (+ edge gap)
+                   (if above? :bottom :top) (- (+ edge gap) inset)
                    :max-height height}
         fit (fn [boxes]
-              (let [layout (clear-inline-controls size preferred [width height] target (mapv screen boxes)
-                                                  {:gap gap :minimum-height (if (next targets) 105 45)})]
+              (let [layout (clear-inline-controls size preferred [width height] ink (mapv screen boxes)
+                                                  {:gap gap :minimum-height (if (next targets) 105 (or bond-row 45))})]
                 (when (:max-width layout) layout)))
         layout (or (fit (inline-control-boxes document nil))
                    (fit (formatting-ink document))
-                   (assoc preferred :max-height (min height room 140)))]
+                   (assoc preferred :max-height (min height (+ room inset) 140)))]
     (assoc layout :width width)))
 
 (defn- focus-inline-button! [app-state edit-key event]

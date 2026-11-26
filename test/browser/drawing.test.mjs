@@ -10463,8 +10463,51 @@ test("finish a caption or bond edit by opening another item's context menu", asy
   await page.mouse.click(...await atEdge(), { button: "right" });
   await field.waitFor({ state: "detached" });
   await caption("Warm").waitFor();
-  await menu("Edit bond…").waitFor();
+  const edit = menu("Edit bond…");
+  await edit.waitFor();
+  const checkFirstRow = async () => {
+    const actions = page.getByRole("group", { name: "Common bond actions", exact: true });
+    const buttons = await actions.evaluate(async row => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const popup = row.closest("[role=menu]");
+      const clip = popup.getBoundingClientRect().bottom;
+      return [...row.querySelectorAll("button")].map(button => {
+        const { x, y, width, height, bottom } = button.getBoundingClientRect();
+        return { name: button.getAttribute("aria-label"), top: y, width, height,
+          reachable: popup.scrollTop === 0 && bottom <= clip &&
+            button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
+      });
+    });
+    assert.deepEqual(buttons.map(button => button.name), ["Edit bond…", "Single", "Double", "Triple", "Bold", "Wedge"]);
+    assert.ok(buttons.every(button => button.top === buttons[0].top),
+      "Edit and the five common bond styles should share one row");
+    assert.ok(buttons.every(button => button.reachable && button.width >= 28 && button.height >= 32),
+      `All six buttons should be reachable without scrolling. ${JSON.stringify(buttons)}`);
+  };
+  await checkFirstRow();
   await screenshot(page, "context-click-compact-menu.png");
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  await checkFirstRow();
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await menu("Single").evaluate(button => button === document.activeElement));
+  await page.keyboard.press("ArrowLeft");
+  assert.ok(await edit.evaluate(button => button === document.activeElement));
+  await screenshot(page, "bond-menu-280-by-184.png");
+  await menu("Single").click();
+  await edit.waitFor({ state: "detached" });
+  await edge.locator("line").nth(1).waitFor({ state: "detached" });
+  assert.equal(await chemistry(), original);
+  const single = await saveChainFixture(page, tools, "compact-bond-action", "cdx");
+  await canvas.press("ControlOrMeta+z");
+  await edge.locator("line").nth(1).waitFor();
+  await caption("Warm").waitFor();
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(single);
+  await status.getByText(`Opened ${single.name}`, { exact: false }).waitFor();
+  await countBonds(17);
+  await caption("Warm").waitFor();
+  assert.equal(await chemistry(), original);
 });
 
 test("style a selected range in a linked caption and preserve it on reopen", async t => {
@@ -35636,8 +35679,8 @@ test("preview changing two selected bonds to carbonyls in a mapped route", async
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
-  await hydroxyl.first().click();
-  await hydroxyl.nth(1).click();
+  await page.mouse.click(...await svgGlyphPoint(hydroxyl.first()));
+  await page.mouse.click(...await svgGlyphPoint(hydroxyl.nth(1)));
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
   await scheme.waitFor({ state: "detached" });
 
