@@ -867,9 +867,13 @@
         button? (= "BUTTON" (.-tagName target))
         role (reaction-panel/shortcuts key)]
     (cond
-      (= key "Escape") (do (if (:fragment-edit draft)
-                             (swap! app-state editor/change-reaction reaction-edit/cancel-fragment-edit)
-                             (finish-reaction! session false)) true)
+      (= key "Escape")
+      (do (when-not (.-repeat event)
+            (cond
+              (:fragment-edit draft) (swap! app-state editor/change-reaction reaction-edit/cancel-fragment-edit)
+              (:map-start draft) (swap! app-state editor/change-reaction reaction-edit/cancel-map-pick)
+              :else (finish-reaction! session false)))
+          true)
       (and command (= "z" lower)) (do (history! session (if (.-shiftKey event) editor/redo editor/undo)) true)
       (and command (not (.-shiftKey event)) (not (:destination-choice draft))
            (or (= lower "c") (= "KeyC" (.-code event))))

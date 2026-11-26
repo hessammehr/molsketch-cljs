@@ -629,12 +629,15 @@
         (when-let [preview (preview-map draft map-start atom)]
           (assoc preview :target atom))))))
 
+(defn cancel-map-pick [draft]
+  (dissoc draft :map-start :error))
+
 (defn pick-map [{:keys [map-start] :as draft} atom]
   (let [step (current-step draft)
         side (atom-side step atom)]
     (cond
       (nil? side) (assoc draft :error "Choose an atom in a reactant or product")
-      (= atom map-start) (dissoc draft :map-start)
+      (= atom map-start) (cancel-map-pick draft)
       (or (nil? map-start) (= side (atom-side step map-start))) (assoc draft :map-start atom)
       :else (apply-map draft (preview-map draft map-start atom)))))
 

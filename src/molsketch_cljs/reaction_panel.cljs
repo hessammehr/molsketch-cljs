@@ -149,8 +149,8 @@
                  fragment-edit "Click a grouped participant in this role · Esc cancels"
                  (= role :new-step) "Click an arrow to add a step"
                  map-start (if (some #(some #{map-start} %) (:reactants step))
-                             "Click the corresponding product atom"
-                             "Click the corresponding reactant atom")
+                             "Click the corresponding product atom · Esc clears the pick"
+                             "Click the corresponding reactant atom · Esc clears the pick")
                  shifted? "Shifted to clear nearby artwork · Apply scheme to keep it"
                  suggestion suggestion
                  layout? "Arrangement preview · Apply scheme to keep it"
@@ -260,7 +260,10 @@
          [tool-button :arrange-reaction "Arrange reaction" "Preview an arrangement of the reaction (L)"
           (act #(change! edit/toggle-layout)) (assoc (pressed (boolean layout?)) :aria-keyshortcuts "L")])
        [:div.scheme-finish
-        [tool-button :cancel "Cancel" "Cancel (Esc)" #(finish! false) {:aria-keyshortcuts "Escape"}]
+        (if map-start
+          [tool-button :cancel "Cancel atom pick" "Cancel the pending atom pick (Esc)"
+           (act #(change! edit/cancel-map-pick)) {:aria-keyshortcuts "Escape"}]
+          [tool-button :cancel "Cancel" "Cancel scheme (Esc)" #(finish! false) {:aria-keyshortcuts "Escape"}])
         [:button.scheme-apply {:type "button" :aria-label "Apply scheme" :title "Apply scheme (Enter)"
                                :aria-keyshortcuts "Enter"
                                :disabled (or (some? layout-error) (and (empty? steps) (nil? scheme)))

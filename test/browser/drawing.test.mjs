@@ -41976,7 +41976,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   assert.equal(editStatus, "Incompatible atom maps removed");
   await openMaps();
   await click(centres[0] + 36, y);
-  await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+  await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
   await canvas.press("ArrowRight");
   await pickStep.locator('option[value="1"]:checked').waitFor({ state: "attached" });
   assert.equal(await pickStep.inputValue(), "1");
@@ -42178,6 +42178,28 @@ test("preview, cancel and correct atom maps by dragging either way across a reac
   await markerCount(2);
   await switchStep(0);
   await markerCount(4);
+  await page.mouse.click(...await screen(a.at(-1)));
+  const pendingSource = canvas.locator("[data-map-source]");
+  await pendingSource.waitFor();
+  await panel.getByRole("status").getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
+  await page.mouse.click(...await screen(b[2]));
+  await panel.getByRole("status").getByText("Map atoms of the same element", { exact: true }).waitFor();
+  await page.keyboard.down("Escape");
+  await pendingSource.waitFor({ state: "detached" });
+  assert.equal(await panel.isVisible(), true, "Escape clears the pending pick and keeps the scheme draft");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await markerCount(4);
+  assert.equal(await step.inputValue(), "0");
+  await roles.getByRole("button", { name: "Atom maps", exact: true, pressed: true }).waitFor();
+  await panel.getByRole("status").getByText("Click or drag from this product atom", { exact: true }).waitFor();
+  await page.mouse.click(...await screen(b.at(-1)));
+  await pendingSource.waitFor();
+  await panel.getByRole("button", { name: "Cancel atom pick", exact: true }).click();
+  await pendingSource.waitFor({ state: "detached" });
+  await markerCount(4);
+  await panel.getByRole("button", { name: "Cancel", exact: true }).waitFor();
+
   await mapDrag(a.at(-1), b[2], "blocked");
   await panel.getByRole("status").getByText("Map atoms of the same element", { exact: true }).waitFor();
   await page.mouse.up();
@@ -42519,7 +42541,7 @@ test("remove exactly one imported atom map by picking its ends or using Step act
   await openMaps();
   const [leftCarbon, rightCarbon, leftOxygen, rightNitrogen] = await centresOfMappedAtoms();
   await page.mouse.click(...rightCarbon);
-  await hint.getByText("Click the corresponding reactant atom", { exact: true }).waitFor();
+  await hint.getByText("Click the corresponding reactant atom · Esc clears the pick", { exact: true }).waitFor();
   await page.mouse.click(...rightCarbon);
   await canvas.locator("[data-map-source]").waitFor({ state: "detached" });
   await hint.getByText("Click or drag from this product atom", { exact: true }).waitFor();
@@ -42532,7 +42554,7 @@ test("remove exactly one imported atom map by picking its ends or using Step act
   await waitForCount(2);
 
   await page.mouse.click(...rightCarbon);
-  await hint.getByText("Click the corresponding reactant atom", { exact: true }).waitFor();
+  await hint.getByText("Click the corresponding reactant atom · Esc clears the pick", { exact: true }).waitFor();
   await page.mouse.click(...leftCarbon);
   await waitForCount(0);
   await page.mouse.click(...rightCarbon);
@@ -46627,7 +46649,8 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
   const step = scheme.getByRole("combobox", { name: "Reaction step" });
   const before = ["Pd/C", "Heat"];
   const conditions = ["H2SO4", "NaHCO3"];
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const permissions = browser.browserType().name() === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(permissions);
 
   async function open() {
     await tool("Select");
@@ -46669,19 +46692,25 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
   async function draftBoth(checkTyping) {
     await open();
     await page.mouse.click(...await lineEnd(canvas, 0, 1));
-    await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+    await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
     await button("Add condition…").click();
     if (checkTyping) {
       await typeDraft("Cold", before);
       await field.press("Escape");
       await dialog.waitFor({ state: "detached" });
-      await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+      await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
       await button("Add condition…").click();
     }
     await typeDraft(conditions[0], before);
     await field.press("Enter");
     await newCaption(conditions[0]).waitFor();
-    await scheme.getByText("Click the corresponding product atom", { exact: true }).waitFor();
+    await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
+    if (checkTyping) {
+      await canvas.press("Escape");
+      await canvas.locator("[data-map-source]").waitFor({ state: "detached" });
+      await newCaption(conditions[0]).waitFor();
+      await page.mouse.click(...await lineEnd(canvas, 0, 1));
+    }
     await page.mouse.click(...await lineEnd(canvas, 9, 1));
 
     await page.mouse.click(...await midpoint(1));
@@ -46694,10 +46723,10 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
     await field.press("Enter");
     const placed = newCaption(conditions[1]);
     await placed.waitFor();
-    const box = await placed.boundingBox();
+    const box = await svgScreenBox(placed);
     assert.ok(box.y > (await midpoint(1))[1], "The second step has its own condition below the arrow");
     if (checkTyping) {
-      await placed.hover();
+      await page.mouse.move(...await svgGlyphPoint(placed));
       await canvas.press("t");
       const revision = page.getByRole("dialog", { name: "Edit caption", exact: true });
       const text = revision.getByRole("textbox", { name: "Caption", exact: true });
@@ -46755,7 +46784,7 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   const button = name => scheme.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
-  const waiting = scheme.getByText("Click the corresponding product atom", { exact: true });
+  const waiting = scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true });
   const waitForBelow = () => page.waitForFunction(() => {
     const canvas = document.querySelector("svg.canvas");
     const condition = [...canvas.querySelectorAll("text")].find(text => text.textContent === "H2O");
