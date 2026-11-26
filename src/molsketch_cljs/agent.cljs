@@ -437,9 +437,9 @@
    "duplicate" [:items :offset] "reflect" [:items :axis :allow-overlap] "align" [:items :mode :to :allow-overlap]
    "distribute" [:items :axis :gap :anchor :allow-overlap]
    "layer-artwork" [:items :direction]
-   "orient-bond" [:bond :mode :to]
+   "orient-bond" [:bond :mode :to :angle :allow-overlap]
    "align-by-atom" [:atom :axis :to :allow-overlap]
-   "match-bond-length" [:bond :to] "match-bond-style" [:bond :to]
+   "match-bond-length" [:bond :to :allow-overlap] "match-bond-style" [:bond :to]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps]
    "clean" [:items] "clean-branch" [:bond :fixed] "set-sdf-data" [:atom :title :fields]})
 
@@ -1181,18 +1181,22 @@
                       (choice (:mode command) #{:left :center :right :top :middle :bottom} "alignment")
                       (when (contains? command :to) (items context [(:to command)]))
                       (layout-options command))
-      "orient-bond" (let [mode (choice (:mode command) #{:horizontal :vertical :parallel} "orientation")
-                          bond (reference context :bonds (:bond command))
-                          target (when (contains? command :to) (reference context :bonds (:to command)))]
-                      (require! (= (= :parallel mode) (some? target)) "Supply a stationary bond only for parallel orientation")
-                      (assoc context :document (:document (arrange/bond-alignment document bond mode target))))
+      "orient-bond" (let [mode (choice (:mode command) (conj arrange/bond-axis-modes :parallel) "orientation")
+                          bond (reference context :bonds (:bond command))]
+                      (require! (= (= :parallel mode) (contains? command :to)) "Supply a stationary bond only for parallel orientation")
+                      (require! (= (= :angle mode) (contains? command :angle)) "Supply an angle in degrees for exact orientation")
+                      (let [target (case mode
+                                     :angle (finite-number (:angle command) "Angle")
+                                     :parallel (reference context :bonds (:to command))
+                                     nil)]
+                        (update context :document arrange/align-bond bond mode target (layout-options command))))
       "align-by-atom" (let [atom (reference context :nodes (:atom command))
                             target (reference context :nodes (:to command))
                             axis (choice (:axis command) #{:x :y} "alignment axis")]
                         (update context :document arrange/align-atom atom axis target (layout-options command)))
       "match-bond-length" (let [bond (reference context :bonds (:bond command))
                                 target (reference context :bonds (:to command))]
-                            (assoc context :document (:document (arrange/bond-alignment document bond :length target))))
+                            (update context :document arrange/align-bond bond :length target (layout-options command)))
       "match-bond-style" (update context :document m/match-bond-style (reference context :bonds (:bond command))
                                  (reference context :bonds (:to command)))
       "distribute" (update context :document arrange/distribute (targets context command)

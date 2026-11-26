@@ -1205,6 +1205,22 @@
     (is (not= (get-in document [:objects 13 :pos]) (get-in oriented [:objects 13 :pos])))
     (is (thrown-with-msg? js/Error #"stationary" (arrange/bond-alignment document 8 :parallel 10)))))
 
+(deftest exact-bond-orientation-uses-the-shorter-turn-and-checks-new-paint
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [26 0]}
+                                        3 {:pos [18 -6.5]} 4 {:pos [30 -6.5]}}
+                                :bonds {5 {:ends [1 2] :nodes #{1 2}} 6 {:ends [3 4] :nodes #{3 4}}})
+        preview (arrange/bond-alignment document 5 :angle -150)
+        error (arrange/layout-error preview)
+        permitted (arrange/align-bond document 5 :angle 30 {:allow-overlap? true})
+        [a b] (mapv #(get-in permitted [:nodes % :pos]) [1 2])]
+    (is (= :molecule-overlap (:feature (ex-data error))))
+    (is (thrown-with-msg? js/Error #"would overlap" (arrange/align-bond document 5 :angle 30)))
+    (is (= permitted (:document preview)))
+    (is (close? 30 (v/angle (v/displacement a b))))
+    (is (close? 26 (v/distance a b)))
+    (is (= [13 0] (v/scale (v/translate a b) 0.5)))
+    (is (= (select-keys (:nodes document) [3 4]) (select-keys (:nodes permitted) [3 4])))))
+
 (deftest matching-a-bond-length-scales-the-group-and-keeps-double-stroke-spacing
   (let [document (assoc m/blank
                         :nodes {1 {:pos [0 0]} 2 {:pos [6 8]} 3 {:pos [38 0]} 4 {:pos [48 0]}

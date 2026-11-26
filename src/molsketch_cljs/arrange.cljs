@@ -299,32 +299,6 @@
         {:midpoint (v/scale (v/translate a b) 0.5)
          :angle (v/angle axis) :ends [a b] :axis axis :length length}))))
 
-(def bond-reference-modes #{:parallel :length})
-
-(declare scale)
-
-(defn bond-alignment [document bond mode reference]
-  (let [{:keys [midpoint angle axis length] :as source} (bond-frame document bond)
-        target (when (bond-reference-modes mode) (bond-frame document reference))
-        components (m/components document)
-        selected (complete-bond-artwork document bond components)
-        stationary (when target (complete-bond-artwork document reference components))]
-    (when-not source (throw (ex-info "Choose a bond with a visible length" {})))
-    (when (and (bond-reference-modes mode) (or (nil? target) (some selected stationary)))
-      (throw (ex-info "Choose a bond in stationary artwork outside the moving molecule" {})))
-    (let [direction (case mode :horizontal 0 :vertical 90 :parallel (:angle target) :length angle)
-          ;; A bond axis is undirected. Rotate by the nearer of two angles 180° apart.
-          turn (/ (v/signed-angle (* 2 (- direction angle))) 2)
-          factor (if (= :length mode) (/ (:length target) length) 1)
-          reach (-> axis (v/rotate-degrees turn) (v/scale (* factor 0.8)))
-          aligned (cond
-                    (> (abs (- factor 1)) 1e-9) (scale document selected factor midpoint {:stationary stationary})
-                    (> (abs turn) 1e-9) (rotate document selected turn midpoint {:stationary stationary})
-                    :else document)]
-      (cond-> {:document aligned :selection selected :reference-bond (:ends target)
-               :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}}
-        (= :length mode) (assoc :lengths [length (:length target)])))))
-
 (defn rotation-limits [document fixed moving margin]
   (let [pivot (get-in document [:nodes fixed :pos])
         direction #(v/angle (v/displacement pivot (get-in document [:nodes % :pos])))
@@ -1655,6 +1629,41 @@
 
 (defn transform [document selection options]
   (apply-layout (transform-layout document selection options)))
+
+(def bond-axis-modes #{:horizontal :vertical :angle})
+(def ^:private bond-reference-modes #{:parallel :length})
+
+(defn bond-alignment [document bond mode reference & [options]]
+  (let [{:keys [midpoint angle axis length] :as source} (bond-frame document bond)
+        target (when (bond-reference-modes mode) (bond-frame document reference))
+        components (m/components document)
+        selected (complete-bond-artwork document bond components)
+        stationary (when target (complete-bond-artwork document reference components))]
+    (when-not source (throw (ex-info "Choose a bond with a visible length" {})))
+    (when (and (bond-reference-modes mode) (or (nil? target) (some selected stationary)))
+      (throw (ex-info "Choose a bond in stationary artwork outside the moving molecule" {})))
+    (when (and (= :angle mode) (not (js/Number.isFinite reference)))
+      (throw (ex-info "Enter an angle in degrees." {})))
+    (let [direction (case mode :horizontal 0 :vertical 90 :parallel (:angle target)
+                               :angle (v/signed-angle reference) :length angle)
+          ;; A bond axis is undirected. Rotate by the nearer of two angles 180° apart.
+          turn (/ (v/signed-angle (* 2 (- direction angle))) 2)
+          factor (if (= :length mode) (/ (:length target) length) 1)
+          reach (-> axis (v/rotate-degrees turn) (v/scale (* factor 0.8)))
+          aligned (cond
+                    (> (abs (- factor 1)) 1e-9)
+                    (scale document selected factor midpoint {:stationary stationary :allow-overlap? true})
+                    (> (abs turn) 1e-9) (rotate-artwork document selected turn midpoint stationary)
+                    :else document)
+          layout (cond-> {:document aligned :selection selected :reference-bond (:ends target)
+                          :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}}
+                   (= :length mode) (assoc :lengths [length (:length target)]))]
+      (check-layout-clearance document layout options
+                              "The alignment would overlap another molecule"
+                              "The alignment would put a molecule under foreground artwork"))))
+
+(defn align-bond [document bond mode reference & [options]]
+  (apply-layout (bond-alignment document bond mode reference options)))
 
 (defn atom-alignment [document atom axis reference & [options]]
   (let [source [:nodes atom]

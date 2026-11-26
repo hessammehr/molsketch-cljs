@@ -149,7 +149,7 @@
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
-                :structure-search :bond-preview-paused :blocked-arrow-message)
+                :structure-search :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -215,7 +215,7 @@
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
-                  :paste-placement? :bond-preview-paused :import-drop :blocked-arrow-message)
+                  :paste-placement? :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?)
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -1052,7 +1052,7 @@
 (defn arm-arrow
   ([state type shape] (arm-arrow state type shape nil))
   ([state type shape head]
-   (assoc (dissoc state :blocked-arrow-message) :tool :arrow :arrow-style type :curve-shape shape
+   (assoc (dissoc state :blocked-arrow-message :arrow-preview-paused?) :tool :arrow :arrow-style type :curve-shape shape
           :arrow-head head :message nil)))
 
 (defn selected-fishhook [state]
@@ -1628,12 +1628,14 @@
      :reference-box (drawing/bond-ink-box (get (drawing/bond-artwork document) reference))
      :stroke-style? true}))
 
+(declare transform-number)
+
 (defn- alignment-target [state point]
   (let [{:keys [base mode bond atom text-items align-selection?]} (:alignment state)
         radius (pointer-radius (:view state))]
     (cond
       align-selection? :selection
-      (and bond (#{:horizontal :vertical} mode)) :axis
+      (and bond (arrange/bond-axis-modes mode)) :axis
       (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
       (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
       (and text-items point) (text-sample-at base point)
@@ -1641,7 +1643,7 @@
              state point (hit base point radius (complement selection/painted-artwork-outline))))))
 
 (defn- preview-alignment-target [state pointed]
-  (let [{:keys [base selection mode target bond atom text-items allow-overlap?] :as draft} (:alignment state)]
+  (let [{:keys [base selection mode target bond angle-input atom text-items allow-overlap?] :as draft} (:alignment state)]
     (if (= pointed target)
       state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
@@ -1653,7 +1655,11 @@
                          preview (cond
                                    (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
                                    text-items (preview-text-size base selection text-items pointed)
-                                   bond (arrange/bond-alignment base bond mode (when (vector? pointed) (second pointed)))
+                                   bond (arrange/bond-alignment base bond mode
+                                                               (if (= :angle mode)
+                                                                 (transform-number :angle angle-input)
+                                                                 (when (vector? pointed) (second pointed)))
+                                                               options)
                                    atom (arrange/atom-alignment base atom mode (second pointed) options)
                                    :else (arrange/alignment base selection mode (when (vector? pointed) #{pointed}) options))]
                      (cond-> (assoc draft :preview preview)
@@ -1690,9 +1696,12 @@
 (defn set-alignment-mode [state mode]
   (let [target (get-in state [:alignment :target])
         changed (update state :alignment #(assoc (dissoc % :target :preview :error) :mode mode))]
-    (if (and (vector? target) (not (#{:horizontal :vertical} mode)))
+    (if (and (vector? target) (not (arrange/bond-axis-modes mode)))
       (preview-alignment-target changed target)
       (preview-alignment changed (pointer-position state)))))
+
+(defn set-alignment-angle [state input]
+  (set-alignment-mode (assoc-in state [:alignment :angle-input] input) :angle))
 
 (defn allow-alignment-overlap [state allow?]
   (let [target (get-in state [:alignment :target])
@@ -3630,7 +3639,7 @@
 (defn arrow-placement-preview [state]
   (or (get-in state [:gesture :blocked-arrow])
       (when (and (= :arrow (:tool state)) (not (editing? state))
-                 (not-any? state [:touch :space :item-menu :agent-edit]))
+                 (not-any? state [:touch :space :item-menu :agent-edit :arrow-preview-paused?]))
         (when-let [start (pointer-position state)]
           (let [document (document state)
                 hovered (:hover state)]
@@ -4200,7 +4209,8 @@
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
                   (not (:ring-preview-paused? state)) (dissoc :message))
-          :arrow (cond-> (assoc (dissoc state :blocked-arrow-message) :hover (target state point) :cursor point)
+          :arrow (cond-> (assoc (dissoc state :blocked-arrow-message :arrow-preview-paused?)
+                                :hover (target state point) :cursor point)
                    (= crowded-curve (:message state)) (dissoc :message))
           (assoc state :hover (target state point) :cursor point))))))
 
@@ -4504,9 +4514,10 @@
                  (:error reaction-link) (assoc (cancel state) :message (:error reaction-link))
                  :else (let [curved? (curved-arrow-tool? state)
                              placed (if reaction-link (commit-reaction-arrow state doc id reaction-link) (commit state doc))]
-                         (repoint (cond-> placed
-                                    (or curved? (:partial? reaction-link)) (assoc :selection #{[:objects id]})
-                                    (and curved? (not reaction-link)) (dissoc :message))))))
+                         (cond-> (repoint (cond-> placed
+                                           (or curved? (:partial? reaction-link)) (assoc :selection #{[:objects id]})
+                                           (and curved? (not reaction-link)) (dissoc :message)))
+                           reaction-link (assoc :arrow-preview-paused? true)))))
       :arrow-handle (let [[id end] (:handle gesture)
                           {:keys [from to] :as arrow} (get-in doc [:objects id])
                           link (get-in state [:gesture :reaction-link])

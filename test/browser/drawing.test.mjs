@@ -23470,6 +23470,7 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   await tool("Arrow");
   await drag([280, 280], [795, 280]);
   await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-arrow-placement-blocked]").count(), 0);
   await tool("Select");
   const moving = bonds.nth(3);
   const fixed = bonds.nth(7);
@@ -47754,6 +47755,146 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   await tool("Select");
   return { shafts, midpoint, caption };
 }
+
+test("set an exact bond angle and preview the linked reaction before applying", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, countBonds } = session;
+  const { shafts, caption } = await drawCaptionedRoute(session);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "exact-bond-angle", format);
+  const controls = page.getByRole("toolbar", { name: "Orient by bond" });
+  const angle = controls.getByRole("spinbutton", { name: "Bond angle (°)" });
+  const apply = controls.getByRole("button", { name: "Apply", exact: true });
+  const guide = canvas.locator("[data-alignment-guide]");
+  const original = (await save("cdx")).buffer;
+  const shaftGeometry = () => shafts.evaluateAll(paths => paths.slice(0, 2).map(path => path.getAttribute("d")));
+  const initialShafts = await shaftGeometry();
+  const intermediate = canvas.locator("[data-bond]");
+  const source = await canvas.evaluate(svg => {
+    const ring = Array.from(svg.querySelectorAll("[data-bond]")).slice(6, 12);
+    return ring.filter(group => {
+      const line = group.querySelector("line");
+      return line.y1.baseVal.value === line.y2.baseVal.value;
+    }).sort((a, b) => a.querySelector("line").y1.baseVal.value - b.querySelector("line").y1.baseVal.value)[0]
+      .getAttribute("data-bond");
+  });
+  const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (artifacts) {
+    await writeFile(resolve(artifacts, "before-exact-bond-angle.cdx"), original);
+    await writeFile(resolve(artifacts, "exact-bond-angle-plan.json"), JSON.stringify({
+      version: 1, commands: [{ op: "orient-bond", bond: Number(source), mode: "angle", angle: 32.5 }],
+    }));
+  }
+  const movingBond = canvas.locator(`[data-bond="${source}"] line`).first();
+  const middle = ([x1, y1, x2, y2]) => [(x1+x2)/2, (y1+y2)/2];
+  const waitForAngle = requested => page.waitForFunction(({ source, requested }) => {
+    const line = document.querySelector(`svg.canvas [data-bond="${source}"] line`);
+    if (!line) return false;
+    const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value);
+    const measured = 180 * Math.atan2(y1 - y2, x2 - x1) / Math.PI;
+    return Math.abs(((measured - requested + 270) % 180) - 90) < 0.008;
+  }, { source, requested });
+  const measure = async () => (await lineGeometry(canvas, [source]))[0];
+  const initial = await measure();
+  const fixed = () => intermediate.evaluateAll(groups => groups.filter((_, i) => i < 6 || i >= 12).map(group => group.outerHTML));
+  const untouched = await fixed();
+  const open = async () => {
+    const at = await movingBond.evaluate(line => {
+      const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+        (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+      return [p.x,p.y];
+    });
+    await page.mouse.click(...at, { button: "right" });
+    await page.getByRole("menuitem", { name: "Orient by this bond…", exact: true }).click();
+    await controls.waitFor();
+    await canvas.press("a");
+    await angle.evaluate(input => { if (input !== document.activeElement) throw Error("Angle should take keyboard focus"); });
+  };
+  await open();
+  await angle.fill("32.5");
+  await guide.waitFor({ state: "attached" });
+  await waitForAngle(32.5);
+  const expected = await measure();
+  for (const [i, value] of middle(expected).entries()) near(value, middle(initial)[i]);
+  near(bondLength(expected), bondLength(initial));
+  assert.deepEqual(await fixed(), untouched);
+  assert.notDeepEqual(await shaftGeometry(), initialShafts);
+  const obstacle = await intermediate.evaluateAll(groups => groups.slice(6, 12).flatMap(group => {
+    const line = group.querySelector("line");
+    return [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]]
+      .map(([x,y]) => new DOMPoint(x,y).matrixTransform(line.getScreenCTM()))
+      .map(({x,y}) => [x,y]);
+  }).sort(([a], [b]) => b-a)[0]);
+
+  await page.setViewportSize({ width: 320, height: 360 });
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[aria-label="Orient by bond"]');
+    const bounds = row?.getBoundingClientRect();
+    return bounds && bounds.left >= 0 && bounds.right <= 320;
+  });
+  const panelBox = await controls.boundingBox();
+  assert.ok(panelBox.x >= 0 && panelBox.x + panelBox.width <= 320);
+  assert.ok(panelBox.height < 42, "Angle, axis shortcuts and actions fit on one row");
+  assert.equal(await angle.inputValue(), "32.5");
+  await angle.fill("");
+  await angle.and(page.locator('[aria-invalid="true"]')).waitFor();
+  assert.equal(await angle.getAttribute("aria-invalid"), "true");
+  assert.equal(await apply.isDisabled(), true);
+  await angle.press("Enter");
+  await controls.waitFor();
+  await angle.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await measure(), initial);
+  await page.setViewportSize({ width: 1280, height: 850 });
+
+  await dropTemplatePanel(page, canvas, obstacle, 8, 8, false);
+  const withObstacle = (await save("cdx")).buffer;
+  await open();
+  await angle.fill("32.5");
+  await canvas.locator("[data-layout-artwork-overlap]").waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await screenshot(page, "exact-bond-angle-over-obstacle.png");
+  await angle.press("Enter");
+  await controls.waitFor();
+  await canvas.locator("[data-layout-artwork-overlap]").waitFor();
+  const overlap = page.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  await overlap.click();
+  await apply.and(page.locator(":enabled")).waitFor();
+  assert.equal(await overlap.isChecked(), true);
+  await overlap.click();
+  await apply.and(page.locator(":disabled")).waitFor();
+  assert.equal(await overlap.isChecked(), false);
+  await controls.getByRole("button", { name: "Cancel", exact: true }).click();
+  await controls.waitFor({ state: "detached" });
+  assert.ok(withObstacle.equals((await save("cdx")).buffer));
+  await canvas.press("ControlOrMeta+z");
+  assert.ok(original.equals((await save("cdx")).buffer));
+
+  await open();
+  await angle.fill("-147.5");
+  await waitForAngle(32.5);
+  await screenshot(page, "exact-bond-angle-preview.png");
+  await angle.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  await waitForAngle(32.5);
+  assert.deepEqual(await fixed(), untouched);
+  await canvas.press("ControlOrMeta+z");
+  assert.ok(original.equals((await save("cdx")).buffer));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await waitForAngle(32.5);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await waitForAngle(32.5);
+    for (const label of ["Pd/C", "Heat"]) await caption(label).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+});
 
 test("keep atom-only shortcuts off bonds and captions in a drawn reaction", async t => {
   const session = await drawing(t);

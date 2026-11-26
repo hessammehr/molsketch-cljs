@@ -240,6 +240,9 @@
 :where(.molsketch-editor) .caption-controls button[type=submit] { color: #23544e; }
 :where(.molsketch-editor) :is(.bond-tools, .arrow-edit-tools, .ring-fill-edit-tools, .circle-edit-tools, .repeat-edit-tools, .exact-transform-tools, .spacing-tools, .alignment-tools, .branch-tools, .linker-preview-tools) { box-sizing: border-box; overscroll-behavior: contain; }
 :where(.molsketch-editor) .alignment-measure { flex: 1; padding-inline: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.molsketch-editor) .bond-angle-field { display: flex; align-items: center; gap: 3px; color: #526865; }
+:where(.molsketch-editor) .bond-angle-field input { appearance: textfield; box-sizing: border-box; width: 56px; min-height: 27px; padding: 3px; border: 1px solid #cdd6d2; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+:where(.molsketch-editor) .bond-angle-field input::-webkit-inner-spin-button { appearance: none; }
 :where(.molsketch-editor) .reaction-placement-tools { box-sizing: border-box; overscroll-behavior: contain; z-index: 2; }
 :where(.molsketch-editor) .floating-formatting-toolbar { position: sticky; top: 0; z-index: 1; background: #fff; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[aria-pressed=mixed] { color: #23544e; background: linear-gradient(135deg, #e1ece6 50%, #fff 50%); }

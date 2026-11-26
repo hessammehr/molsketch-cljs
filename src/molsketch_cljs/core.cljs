@@ -1085,14 +1085,20 @@
             (let [replace? (= :replace-participant (get-in state [:reaction-extension :operation]))]
               (placement-key session event key lower (and command (not (and replace? (= key "Enter")))) finish-extension!))
             (:alignment state)
-            (if-let [orientation (when-not command
-                                   (let [{:keys [atom bond mode]} (:alignment state)]
-                                     (cond
-                                       atom ({"h" :y "v" :x} lower)
-                                       (and bond (not (editor/bond-match-modes mode)))
-                                       ({"h" :horizontal "v" :vertical "p" :parallel} lower))))]
-              (do (swap! app-state editor/set-alignment-mode orientation) true)
-              (placement-key session event key lower command finish-alignment!))
+            (let [{:keys [atom bond mode]} (:alignment state)
+                  orient? (and bond (not (editor/bond-match-modes mode)))
+                  orientation (when-not command
+                                (cond atom ({"h" :y "v" :x} lower)
+                                      orient? ({"h" :horizontal "v" :vertical "p" :parallel} lower)))]
+              (cond
+                orientation (do (swap! app-state editor/set-alignment-mode orientation) true)
+                (and orient? (not (or command alt?)) (= "a" lower))
+                (do (when-let [input (some-> @(:svg-element session) (.closest ".molsketch-editor")
+                                              (.querySelector "[data-bond-angle-input]"))]
+                      (.focus input #js {:preventScroll true})
+                      (.select input))
+                    true)
+                :else (placement-key session event key lower command finish-alignment!)))
             (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
             (:number-edit state) (placement-key session event key lower command finish-numbering!)
             (:branch-edit state)
@@ -4313,9 +4319,11 @@
 
 (defn- alignment-controls [{:keys [app-state] :as session}
                            {:keys [base mode bond atom selection text-items preview includes-labels?
-                                   align-selection? allow-overlap?]} docked?]
+                                   align-selection? allow-overlap? angle-input error]} docked?]
   (let [size-match? (= mode :text-size)
         bond-match? (editor/bond-match-modes mode)
+        orient? (and bond (not bond-match?))
+        exact? (= :angle mode)
         modes (cond
                 (or size-match? bond-match?) nil
                 atom [[:y :horizontal "Same row" "H"] [:x :vertical "Same column" "V"]]
@@ -4331,11 +4339,11 @@
                     :else "Align to artwork")
         targets (cond bond [[:bonds bond]] atom [[:nodes atom]] size-match? text-items :else selection)
         document (if (#{:horizontal :vertical} mode) (or (:document preview) base) base)
-        width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes))))
+        width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes)) (if orient? 72 0)))
         state @app-state
         blocked (arrange/layout-error preview)
         placement-warning (arrange/layout-overlap-message preview)
-        issue (or (some-> blocked .-message) placement-warning)
+        issue (or (when exact? error) (some-> blocked .-message) placement-warning)
         overlap? (or blocked allow-overlap?)
         height (+ (if (< (first (:size state)) (+ width 12)) 70 38)
                   (if issue 40 0) (if overlap? 24 0))
@@ -4364,6 +4372,15 @@
           (if (#{:top :middle :bottom} axis)
             [:span {:style {:transform "rotate(90deg)"}} (tool-icons/icon icon)]
             (tool-icons/icon icon))])
+       (when orient?
+         [:label.bond-angle-field {:title "Bond angle counterclockwise from horizontal · A"}
+          [:input {:type "number" :step "any" :input-mode "decimal" :aria-label "Bond angle (°)"
+                   :aria-keyshortcuts "A" :aria-invalid (boolean (and exact? error))
+                   :data-bond-angle-input true
+                   :placeholder (case mode :horizontal "0" :vertical "90" "Angle")
+                   :value (if exact? angle-input "")
+                   :on-change #(swap! app-state editor/set-alignment-angle (.. % -target -value))}]
+          [:span {:aria-hidden true} "°"]])
        (when size-match?
          (when-let [size (:text-size preview)]
            [:output.alignment-measure (str (js/Number (.toFixed size 2)) " pt")]))
@@ -4373,7 +4390,7 @@
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (or (nil? preview) (some? blocked))}
         (tool-icons/icon :apply)]]
-      (when issue [:p.atom-error {:role (when blocked "alert")} issue])
+      (when issue [:p.atom-error {:role (when (or blocked (and exact? error)) "alert")} issue])
       (when overlap?
         [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
@@ -5880,7 +5897,7 @@
                  (if aligned "Click or press Enter to align the atoms · Esc cancels"
                      (if (= :y (:mode alignment)) "Point at a stationary atom to align to its row"
                          "Point at a stationary atom to align to its column"))
-                 (#{:horizontal :vertical} (:mode alignment)) "Apply or press Enter to orient the molecule"
+                 (arrange/bond-axis-modes (:mode alignment)) "Apply or press Enter to orient the molecule"
                  aligned "Click or press Enter to align · Esc cancels"
                  (:bond alignment) "Point at a stationary bond to preview matching its angle"
                  :else "Point at a molecule, ring interior or drawing object to preview alignment"))
