@@ -56,6 +56,23 @@ async function chooseDrawingTool(tools, name, action = "click") {
   } else if (/^(Save |Print (selection )?\/ PDF)/.test(name)) {
     await openFileSubmenu(tools, /^(Save|Print) selection\b/.test(name) ? "Save selection" : "Save", action);
   }
+  if (name === "Chain" || name === "Build bridge") {
+    const custom = name === "Build bridge";
+    const drawer = tools.getByLabel("Chain options", { exact: true });
+    const title = custom ? "Fixed count and elements (Shift+B)" : "Carbon chain (J)";
+    if (await drawer.isVisible()) {
+      if (await button("Chain").getAttribute("title") === title) {
+        await button("Chain")[action]();
+      } else {
+        await drawer[action]();
+        await button(custom ? "Fixed count and elements" : "Carbon chain")[action]();
+      }
+    } else {
+      await openFileSubmenu(tools, "Tools", action);
+      await button(custom ? "Chain with fixed count and elements" : "Chain")[action]();
+    }
+    return;
+  }
   const size = { "Ring": 6, "5-ring": 5 }[name];
   if (size) {
     const current = button("Ring");
@@ -3629,6 +3646,119 @@ test("pivot one terminal bond clear of a neighbouring atom label", async t => {
     reopened.forEach((line, i) => line.forEach((coordinate, j) => near(coordinate, after[i][j], 0.005)));
     assert.equal(await chemistry(), "CC1CCCCC1.O");
   }
+});
+
+test("drag an amine onto a chain vertex or a manually drawn branch tip", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "amine-vertex-join", format);
+  const open = async drawing => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText("Opened " + drawing.name, { exact: false }).waitFor();
+  };
+  const source = { name: "amine-and-chain.cdxml", mimeType: "application/xml", buffer: Buffer.from(
+    `<CDXML BondLength="36"><page><fragment id="1">
+      <n id="2" p="54 120"/><n id="3" p="85 138" Element="7" NumHydrogens="2"/>
+      <b id="4" B="2" E="3"/>
+    </fragment><fragment id="5">
+      <n id="6" p="210 220"/><n id="7" p="241 238"/><n id="8" p="272 220"/><n id="9" p="303 238"/>
+      <b id="10" B="6" E="7"/><b id="11" B="7" E="8"/><b id="12" B="8" E="9"/>
+    </fragment></page></CDXML>`) };
+  const screen = async ([x, y]) => {
+    const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+    return [a * x + c * y + e, b * x + d * y + f];
+  };
+  const parse = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+  const position = node => node.getAttribute("p").split(" ").map(Number);
+  const inspect = async () => {
+    const xml = parse(await save("cdxml"));
+    const nodes = Array.from(xml.getElementsByTagName("n"));
+    const n = nodes.find(node => node.getAttribute("Element") === "7");
+    const bonds = Array.from(xml.getElementsByTagName("b"), bond => [bond.getAttribute("B"), bond.getAttribute("E")]);
+    const nId = n.getAttribute("id");
+    const neighbours = bonds.filter(ends => ends.includes(nId)).map(ends => ends.find(id => id !== nId));
+    return { n, nodes, neighbours, fragments: xml.getElementsByTagName("fragment").length };
+  };
+  const join = async (from, to) => {
+    await page.mouse.move(...await screen(from));
+    await page.mouse.down();
+    await page.mouse.move(...await screen(to), { steps: 8 });
+    await canvas.locator('[data-atom-join="ready"]').waitFor();
+    await status.getByText(/Release to join at N/).waitFor();
+    const preview = await lineGeometry(canvas);
+    await page.mouse.up();
+    await status.getByText("Atoms joined", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), preview);
+  };
+
+  await open(source);
+  await tool("Select");
+  await countBonds(4);
+  const original = await lineGeometry(canvas);
+  await join([85, 138], [241, 238]);
+  let merged = await inspect();
+  assert.equal(merged.fragments, 1);
+  assert.equal(merged.nodes.length, 5);
+  assert.equal(merged.neighbours.length, 3);
+  assert.deepEqual(position(merged.n), [241, 238]);
+  const backboneSmiles = (await save("smiles")).buffer.toString().trim();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    await countBonds(4);
+    assert.equal((await save("smiles")).buffer.toString().trim(), backboneSmiles);
+  }
+
+  await open(source);
+  await countBonds(4);
+  await page.mouse.move(...await screen([241, 238]));
+  await canvas.press("0");
+  await countBonds(5);
+  await tool("Select");
+  const branch = await inspect();
+  const tips = branch.nodes.map(position).filter(([x, y]) =>
+    ![[54, 120], [85, 138], [210, 220], [241, 238], [272, 220], [303, 238]]
+      .some(([px, py]) => Math.hypot(px - x, py - y) < 0.1));
+  assert.equal(tips.length, 1);
+  await join([85, 138], tips[0]);
+  merged = await inspect();
+  assert.equal(merged.fragments, 1);
+  assert.equal(merged.nodes.length, 6);
+  assert.equal(merged.neighbours.length, 2);
+  assert.deepEqual(position(merged.n), tips[0]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await countBonds(5);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(4);
+  assert.deepEqual(await lineGeometry(canvas), original);
+});
+
+test("bond drawing leaves shortcuts aimed at the next hovered item", async t => {
+  const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([190, 210], [226, 210]);
+  await drag([335, 235], [371, 235]);
+  await drag([371, 235], [389, 266]);
+  await countBonds(3);
+  await page.mouse.move(...await point([290, 400]));
+  await canvas.locator("[data-atom-highlight], [data-bond-highlight]").waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-atom-highlight]").count(), 0);
+  const [first, second] = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.map(bond => bond.getAttribute("data-bond")));
+  const centre = await canvas.locator(`[data-bond="${first}"] line`).evaluate(line => {
+    const point = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...centre);
+  await canvas.locator(`[data-bond-highlight="${first}"]`).waitFor({ state: "attached" });
+  await canvas.press("2");
+  await page.mouse.move(...await point([290, 400]));
+  await canvas.locator(`[data-bond="${first}"] line`).nth(1).waitFor({ state: "attached" });
+  assert.equal(await canvas.locator(`[data-bond="${first}"] line`).count(), 2);
+  assert.equal(await canvas.locator(`[data-bond="${second}"] line`).count(), 1);
 });
 
 test("join a length-locked terminal bond at a hand-placed atom", async t => {
@@ -14020,7 +14150,7 @@ test("fit a fused reaction product as the host shrinks before resize delivery", 
   const narrow = () => page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight >= 90);
   const expand = async () => {
     await page.setViewportSize({ width: 740, height: 460 });
-    await tools.getByRole("button", { name: "Build bridge", exact: true }).waitFor();
+    await tools.getByLabel("Chain options", { exact: true }).waitFor();
   };
   const fitsMatch = (actual, expected) => actual.forEach((value, i) => near(value, expected[i], 0.001));
 
@@ -15268,7 +15398,10 @@ test("keep drawer tools ready from their toolbar buttons", async t => {
   await primary("Templates…").click();
   await page.getByRole("dialog", { name: "Drawing templates", exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await primary("Build bridge").click();
+  await tool("Build bridge");
+  await tool("Select");
+  await primary("Chain").click();
+  assert.equal(await primary("Chain").getAttribute("title"), "Fixed count and elements (Shift+B)");
   const options = page.getByRole("group", { name: "Bridge options", exact: true });
   await options.getByLabel("New atoms", { exact: true }).waitFor();
   assert.equal(await options.evaluate(node => node.closest(".canvas-wrap") !== null), true);
@@ -17217,7 +17350,7 @@ test("open, draw and map a reaction in a 280 by 184 editor pane", async t => {
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
   await tools.getByLabel("Tools", { exact: true }).click();
-  for (const action of ["Chain", "Build bridge", "Templates…"]) {
+  for (const action of ["Chain", "Chain with fixed count and elements", "Templates…"]) {
     await tools.getByRole("button", { name: action, exact: true }).waitFor();
   }
   await tools.getByRole("button", { name: "Chain", exact: true }).click();
@@ -17354,7 +17487,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await page.setViewportSize({ width: 720, height: 540 });
   await checkToolbar(720, 75);
   const primaryTools = ["Select", "Lasso", "Eraser", "Bond", "Double bond", "Wedge bond", "Chain", "Nitrogen (N)",
-    "Oxygen (O)", "Chemical symbols", "Ring", "Benzene", "Ring fill", "Build bridge", "Templates…", "Arrow", "Shapes and brackets", "Text"];
+    "Oxygen (O)", "Chemical symbols", "Ring", "Benzene", "Ring fill", "Templates…", "Arrow", "Shapes and brackets", "Text"];
   for (const name of primaryTools) {
     const button = tools.getByRole("button", { name, exact: true });
     const box = await button.boundingBox();
@@ -19328,7 +19461,7 @@ test("keep ring colours while drawing and removing an internal link", async t =>
   await check(6, [blue]);
 
   await tool("Ring");
-  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await tool("Build bridge");
   await click(...left);
   await page.mouse.move(...await point(right));
   const preview = canvas.locator("[data-bridge-preview]");
@@ -27903,7 +28036,7 @@ test("link three imported rings through two oxygen atoms", async t => {
   const unchanged = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.outerHTML));
   const [left, centreLeft, centreRight, right] = await transformSites(anchors, false);
 
-  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await tool("Build bridge");
   await page.mouse.move(...left);
   await page.mouse.down();
   await page.mouse.move(...centreLeft, { steps: 4 });
@@ -28125,7 +28258,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await tool("Ring");
   await click(365, 250);
   await countBonds(6);
-  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await tool("Build bridge");
   const bridge = page.getByRole("group", { name: "Bridge options" });
   const place = bridge.getByRole("button", { name: "Place bridge" });
   assert.ok(await place.isDisabled());
@@ -28275,10 +28408,7 @@ test("pick both bridgeheads and adjust an oxygen bridge in a 280 by 184 pane", a
   await canvas.press("Shift+f");
 
   const file = tools.getByLabel("File", { exact: true });
-  const openBridge = async () => {
-    await tools.getByLabel("Tools", { exact: true }).click();
-    await tool("Build bridge");
-  };
+  const openBridge = () => tool("Build bridge");
   const vertices = async () => {
     const points = await Promise.all(Array.from({ length: 6 }, (_, n) => lineEnd(canvas, 12 + n, 1)));
     points.sort((a, b) => Math.abs(a[1] - b[1]) < 1 ? a[0] - b[0] : a[1] - b[1]);
@@ -28350,7 +28480,6 @@ test("pick both bridgeheads and adjust an oxygen bridge in a 280 by 184 pane", a
 test("close a diaryl ether macrocycle with three consecutive Bridge drags", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 720, height: 580 } });
   const status = page.getByRole("status");
-  const builder = tools.getByRole("button", { name: "Build bridge", exact: true });
   const options = page.getByRole("group", { name: "Bridge options" });
   const preview = canvas.locator("[data-bridge-preview]");
   const fills = canvas.locator("[data-ring-fill]");
@@ -28362,7 +28491,7 @@ test("close a diaryl ether macrocycle with three consecutive Bridge drags", asyn
   }
   await countBonds(18);
   const rings = await lineGeometry(canvas);
-  await builder.click();
+  await tool("Build bridge");
   await canvas.press("o");
   await page.waitForFunction(() => document.querySelector('select[aria-label="Bridge element"]')?.value === "O");
   const links = [
@@ -28444,7 +28573,7 @@ test("fit a bridge on the clear side of an imported foreground panel", async t =
   const blocked = canvas.locator("[data-bridge-artwork]");
   const arm = async () => {
     await tool("Ring");
-    await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+    await tool("Build bridge");
   };
   const begin = async () => {
     await page.mouse.move(...start);
@@ -28535,7 +28664,7 @@ test("bridge two explicit NH labels and retain both nitrogen bridgeheads", async
   }).sort(([a], [b]) => a - b));
 
   await tool("Ring");
-  await page.getByRole("button", { name: "Build bridge", exact: true }).click();
+  await tool("Build bridge");
   await page.mouse.click(...centres[0]);
   await canvas.locator('[data-bridgehead="start"]').waitFor();
   await page.mouse.move(...centres[1]);

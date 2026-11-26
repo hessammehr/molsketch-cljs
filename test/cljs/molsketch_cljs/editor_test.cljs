@@ -875,8 +875,9 @@
     (is (= result (e/document (e/redo (e/undo joined)))))
     (is (= 1 (count (get-in joined [:history :past]))))))
 
-(deftest an-incompatible-drop-cancels-without-altering-the-graph
-  (let [base (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :N :pos [25 0]}})
+(deftest a-drop-onto-a-saturated-different-element-leaves-the-graph-unchanged
+  (let [base (-> (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :F :pos [25 0]} 3 {:pos [55 0]}})
+                 (m/connect 2 3))
         held (e/pointer-down (e/create base) [0 0] {})
         preview (e/pointer-move held [25 0] {})
         released (e/pointer-up preview [25 0] {})]
@@ -884,6 +885,41 @@
     (is (= "The atoms have different chemical properties" (e/join-status preview) (:message released)))
     (is (= base (e/document released)))
     (is (empty? (get-in released [:history :past])))))
+
+(deftest a-primary-amine-fits-a-skeletal-vertex-and-preserves-its-substituent
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [54 120]}
+                                        2 {:pos [85 138] :elem :N :hydrogen-count 2}
+                                        3 {:pos [210 220]} 4 {:pos [241 238]}
+                                        5 {:pos [272 220]} 6 {:pos [303 238]}})
+                 (m/connect 1 2) (m/connect 3 4) (m/connect 4 5) (m/connect 5 6))
+        position #(get-in %1 [:nodes %2 :pos])
+        length (v/distance (position base 2) (position base 1))
+        initial (e/create base)
+        held (e/pointer-down initial (position base 2) {})
+        vertex (position base 4)
+        midpoint (v/scale (v/translate vertex (position base 5)) 0.5)
+        preview (e/pointer-move held vertex {})
+        result (e/pointer-up preview vertex {})
+        edited (e/document result)]
+    (is (nil? (get-in (e/pointer-move held midpoint {}) [:gesture :join-preview])))
+    (is (nil? (get-in (e/refresh-modifiers preview {:alt true}) [:gesture :join-preview])))
+    (is (= 2 (get-in preview [:gesture :join-preview :vertex])))
+    (is (= edited (e/document preview)))
+    (is (= base (e/document (e/cancel preview)) (e/document (e/undo result))))
+    (is (= edited (e/document (e/redo (e/undo result)))))
+    (is (= #{1 2 3 5 6} (set (keys (:nodes edited)))))
+    (is (= #{1 3 5} (m/neighbours edited 2)))
+    (is (zero? (m/hydrogens edited 2)))
+    (is (= (set (keys (:bonds base))) (set (keys (:bonds edited)))))
+    (is (= 1 (count (m/components edited))))
+    (is (= 1 (count (get-in result [:history :past]))))
+    (is (= vertex (position edited 2)))
+    (is (= (select-keys (:nodes base) [3 5 6]) (select-keys (:nodes edited) [3 5 6])))
+    (is (< (abs (- length (v/distance (position edited 2) (position edited 1)))) 1e-6))
+    (doseq [neighbour [3 5]]
+      (let [incoming (v/angle (v/displacement vertex (position edited 1)))
+            outgoing (v/angle (v/displacement vertex (position edited neighbour)))]
+        (is (< (abs (- 120 (abs (v/signed-angle (- incoming outgoing))))) 0.5))))))
 
 (deftest terminal-join-respects-the-locked-alkene-side
   (let [rise (* 10 (js/Math.sqrt 3))

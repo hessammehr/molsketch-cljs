@@ -486,6 +486,47 @@
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
        :replaced-hydrogens replaced})))
 
+(defn skeletal-carbon-site? [document id]
+  (let [node (get-in document [:nodes id])
+        bonds (m/incident-bonds document id)]
+    (and (m/skeletal-carbon? node)
+         (empty? (:chemical-symbols node))
+         (seq bonds)
+         (every? m/plain-single-bond? bonds)
+         (branch-junction? document id))))
+
+(defn- fit-shared-vertex [document atoms source target]
+  (let [items (m/molecular-items document atoms)
+        fragment (m/selected-document document items)
+        stationary (-> document (update :nodes #(apply dissoc % atoms))
+                       (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
+        {:keys [transform ring-collision]}
+        (attachment-placement stationary fragment target source {:turn 0 :clear? true :share? true})]
+    (when-not transform
+      (throw (ex-info (stroke-obstruction-message "The joined group" ring-collision
+                                                  "There is no clear orientation for the joined group")
+                      {:ring-collision ring-collision})))
+    (m/transform-selection document items transform false)))
+
+(defn join-at-skeletal-carbon
+  "Fit a moving fragment onto a skeletal vertex. The incoming atom occupies the vertex."
+  [document source target]
+  (let [atoms (m/component document source)
+        added-order (m/bond-order document target)]
+    (when (and (not (atoms target))
+               (not= :C (get-in document [:nodes source :elem] :C))
+               (skeletal-carbon-site? document target)
+               (branch-junction? document source)
+               (>= (construction/substitutable-bond-room document source) added-order))
+      (let [replacements (construction/hydrogen-replacements document {source added-order})
+            moved (fit-shared-vertex document atoms source target)
+            joined (-> (m/join-atoms moved target source)
+                       (construction/consume-hydrogens source (get replacements source 0)))
+            joined (drawing/reflow-imported-labels document joined [source])]
+        (doseq [end (m/neighbours document target)]
+          (require-visible-attachment! joined (construction/edge-id joined source end) source))
+        joined))))
+
 (defn move-branch
   "Rotate and reattach a branch, retaining its atom and bond IDs."
   [document id root target {:keys [angle turn] :or {turn 0}}]

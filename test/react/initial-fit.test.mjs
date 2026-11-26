@@ -76,7 +76,8 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
       await alternating.waitFor({ state: "hidden" });
 
       await page.locator("main").evaluate(host => { host.style.width = "320px"; });
-      await tools.getByRole("button", { name: "Build bridge", exact: true }).waitFor();
+      await tools.getByLabel("Chain options", { exact: true }).click();
+      await tools.getByRole("button", { name: "Fixed count and elements", exact: true }).waitFor();
       assert.equal((await tools.boundingBox()).height, 73);
       assert.equal(await page.evaluate(() => window.drawingChanges), 0);
     });

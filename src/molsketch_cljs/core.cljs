@@ -1210,7 +1210,7 @@
             (= lower "u") (do (swap! app-state assoc :tool :lasso) true)
             (and (= lower "b") (.-shiftKey event)) (do (swap! app-state editor/arm-bridge) true)
             (= lower "b") (do (swap! app-state assoc :tool :bond :bond-properties {:order 1 :display :solid}) true)
-            (= lower "j") (do (swap! app-state assoc :tool :chain :message nil) true)
+            (= lower "j") (do (swap! app-state editor/arm-chain) true)
             (= lower "a") (do (swap! app-state editor/arm-arrow (cond (.-shiftKey event) :equilibrium
                                                                      (.-altKey event) :wavy :else :normal) nil) true)
             (= lower "q") (do (swap! app-state editor/arm-arrow (if (.-shiftKey event) :fishhook :normal) :circular) true)
@@ -1823,7 +1823,7 @@
                          :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding)))])
          (let [[x y] (get-in document [:nodes id :pos])]
            [:circle (assoc marker :cx x :cy y :r (/ 7 zoom))]))))
-   (when-let [{:keys [target error kind]} (get-in state [:gesture :join-preview])]
+   (when-let [{:keys [target error kind vertex]} (get-in state [:gesture :join-preview])]
      (let [zoom (get-in state [:view :zoom])
            stroke (if error "#E54438" "#367d80")
            status (if error "invalid" "ready")]
@@ -1831,7 +1831,7 @@
          (let [[a b] (m/ends (get-in document [:bonds target]))
                from (get-in document [:nodes a :pos]) to (get-in document [:nodes b :pos])]
            (drawing/line from to {:stroke stroke :stroke-width (/ 4 zoom) :opacity 0.85 :data-ring-join status}))
-         (let [[x y] (get-in document [:nodes target :pos])]
+         (let [[x y] (get-in document [:nodes (or vertex target) :pos])]
            [:circle {:cx x :cy y :r (/ 8 zoom) :stroke stroke :data-atom-join status}]))))
    (for [{:keys [axis ends]} (get-in state [:gesture :guides])
          :let [[a b] ends zoom (get-in state [:view :zoom])]]
@@ -3947,6 +3947,24 @@
     :on-key-down (partial icon-drawer-keys! columns)}
    content])
 
+(defn chain-tool [{:keys [app-state] :as session} state]
+  (let [custom? (= :bridge (:chain-mode state))]
+    [:div.toolbox-split {:role "group" :aria-label "Chain tool"}
+     [toolbar-button session [tool-icons/icon (if custom? :bridge :chain)] nil (#{:chain :bridge} (:tool state))
+      (if custom? editor/arm-bridge editor/arm-chain)
+      {:description "Chain" :options? true
+       :title (if custom? "Fixed count and elements (Shift+B)" "Carbon chain (J)")}]
+     [toolbox-menu nil "tool-variants"
+      [icon-drawer "Chain modes" "chain-picker"
+       [:<>
+        [menu-action session [tool-icons/icon :chain] #(swap! app-state editor/arm-chain)
+         {:aria-label "Carbon chain" :title "Carbon chain (J)" :pressed (not custom?)}]
+        [menu-action session [tool-icons/icon :bridge] #(swap! app-state editor/arm-bridge)
+         {:aria-label "Fixed count and elements" :title "Fixed count and elements (Shift+B)" :pressed custom?}]]
+       2]
+      {:aria-label "Chain options" :title "Chain options (↓)"
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
+
 (defn arrow-tool [{:keys [app-state] :as session} state]
   (let [active? (fn [[_ type shape head]]
                   (and (= type (:arrow-style state :normal)) (= shape (:curve-shape state))
@@ -4098,8 +4116,9 @@
        [:h3 "Draw"]
        (when narrow-toolbar?
          [:<>
-          [menu-action session "Chain" #(swap! app-state select-tool :chain) {:title "Chain (J)"}]
-          [menu-action session "Build bridge" #(swap! app-state editor/arm-bridge) {:title "Build bridge (Shift+B)"}]
+          [menu-action session "Chain" #(swap! app-state editor/arm-chain) {:title "Carbon chain (J)"}]
+          [menu-action session "Chain with fixed count and elements" #(swap! app-state editor/arm-bridge)
+           {:title "Fixed count and elements (Shift+B)"}]
           (when-let [label (template-use-label state)]
             [menu-action session label #(swap! app-state editor/reuse-template)])])
        (when (or narrow-toolbar? (and (template-use-label state) (compact-template-tool? state)))
@@ -4239,7 +4258,7 @@
       {:description "Double bond" :title "Double bond (2)"}]
      [bond-tool session state [tool-icons/icon :wedge] {:order 1 :display :wedge}
       {:description "Wedge bond" :title "Wedge bond (W)"}]
-     (when-not narrow-toolbar? [tool-button session :chain "Chain" "J"])]
+     (when-not narrow-toolbar? [chain-tool session state])]
     [:div.toolbox-group {:role "group" :aria-label "Atoms"}
      (when-not narrow-toolbar? [element-tool session state :N "Nitrogen (N)"])
      [element-picker session state]
@@ -4249,11 +4268,7 @@
      [ring-drawer session state]
      [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
      [ring-fill-tool session state]
-     (when-not narrow-toolbar?
-       [:<>
-        [toolbar-button session [tool-icons/icon :bridge] nil (= :bridge (:tool state)) editor/arm-bridge
-         {:description "Build bridge" :title "Build bridge (Shift+B)"}]
-        [template-tool session state]])]
+     (when-not narrow-toolbar? [template-tool session state])]
     [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
      [arrow-tool session state]
      [shape-tool session state]

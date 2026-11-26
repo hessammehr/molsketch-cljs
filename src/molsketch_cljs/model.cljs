@@ -840,7 +840,7 @@
         (reconcile-schemes document)
         (split-disconnected-schemes document))))
 
-(defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
+(defn skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
   (and (= :C (or elem :C))
        (zero? (or charge 0))
        (zero? (or radical 0))

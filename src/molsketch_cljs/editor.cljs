@@ -2066,11 +2066,15 @@
            :bridge (assoc draft :point point :modifiers modifiers
                           :result (bridge-result state base start end modifiers result)))))
 
+(defn arm-chain [state]
+  (assoc (cancel state) :tool :chain :chain-mode :chain :message nil))
+
 (defn arm-bridge [state]
   (let [state (cancel state)
         atoms (sort (keep bridge-atom (:selection state)))
         [start end] (when (and (= 2 (count atoms)) (= 2 (count (:selection state)))) atoms)]
-    (-> state (assoc :tool :bridge :bridge {:start start :end end} :hover nil :message nil :bridge-flip? false)
+    (-> state (assoc :tool :bridge :chain-mode :bridge :bridge {:start start :end end}
+                     :hover nil :message nil :bridge-flip? false)
         (preview-bridge (:cursor state) {}))))
 
 (defn drag-bridge [state {:keys [base bridge-start start dragged?] previous :bridge-result} point modifiers]
@@ -2343,6 +2347,7 @@
                    :else :box)
         subtracting? (and (#{:box :lasso} mode) (:alt modifiers))
         selection (cond (or (:pan modifiers) grip subtracting? near-selection-start? (= :bridge (:tool state))) (:selection state)
+                        (and (= :bond mode) (not= :bonds (first target))) #{}
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
                         (= :shape (:tool state)) #{}
                         ring-selected? (:selection state)
@@ -2964,32 +2969,55 @@
       ring-collision (assoc :ring-collision ring-collision)
       (= :mechanism-clearance feature) (assoc :mechanism-error error))))
 
+(defn- join-dragged-fragment [document source target permitted?]
+  (when permitted?
+    (try
+      (when-let [joined (templates/join-at-skeletal-carbon document source target)]
+        (let [joined (mechanism-arrows/refit-merged-anchors document joined #{source})]
+          (prepare-join document {:target target :vertex source :document joined
+                                  :selection (m/molecular-items joined (m/component joined source))})))
+      (catch :default error (join-failure {:target target} error)))))
+
+(defn- terminal-join-reachable? [{:keys [pivot length position] :as terminal} destination]
+  (or (nil? terminal)
+      (and (<= (abs (- (v/distance pivot destination) length)) 0.01)
+           (not (:limited? (pivot-motion terminal (v/displacement position destination)))))))
+
 (defn preview-join [document selection anchor delta zoom fixed-axis previous terminal]
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
           proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
-          target (->> (:nodes document)
-                      (keep (fn [[id {:keys [pos]}]]
-                              (let [distance (v/distance proposed pos)
-                                    on-axis? (or (nil? fixed-axis)
-                                                 (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
-                                    ;; Hand-placed and imported coordinates can differ by a fraction of a point.
-                                    reachable? (or (nil? terminal)
-                                                   (and (<= (abs (- (v/distance (:pivot terminal) pos) (:length terminal))) 0.01)
-                                                        (or (nil? (:limits terminal))
-                                                            (not (:limited? (pivot-motion terminal (v/displacement (:position terminal) pos)))))))]
-                                (when (and (not (moving id)) on-axis? reachable? (<= (* distance zoom) 8)
-                                           (not (covering-object document proposed [:nodes id]))
-                                           (not (covering-object document pos [:nodes id])))
-                                  [distance id]))))
-                      sort first second)]
+          skeletal-join? (not= :C (get-in document [:nodes anchor :elem] :C))
+          component (delay (m/component document anchor))
+          candidates (for [[id {:keys [pos]}] (:nodes document)
+                           :when (not (moving id))
+                           :let [distance (v/distance proposed pos)]
+                           :when (and (<= (* distance zoom) 8)
+                                      (or (nil? fixed-axis)
+                                          (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
+                                      (not (covering-object document proposed [:nodes id]))
+                                      (not (covering-object document pos [:nodes id])))
+                           :let [reachable? (terminal-join-reachable? terminal pos)]
+                           :when (or reachable?
+                                     (and skeletal-join? (not (@component id))
+                                          (templates/skeletal-carbon-site? document id)))]
+                       [distance id reachable?])
+          [_ target reachable?] (first (sort candidates))]
       (when target
         (if (= target (:target previous)) previous
-          (try
-            (let [joined (construction/join-atoms document anchor target selection)]
-              (prepare-join document {:target target :document joined
-                                      :selection (m/molecular-items joined (m/component joined target))}))
-            (catch :default error (join-failure {:target target} error))))))))
+          (let [fit #(join-dragged-fragment document anchor target
+                                          (and skeletal-join?
+                                               (not-any? (fn [[kind]] (= :objects kind)) selection)
+                                               (or terminal (= @component moving))))]
+            (if reachable?
+              (try
+                (let [joined (construction/join-atoms document anchor target selection)]
+                  (prepare-join document {:target target :document joined
+                                          :selection (m/molecular-items joined (m/component joined target))}))
+                (catch :default error
+                  (or (when (= :incompatible-atoms (:reason (ex-data error))) (fit))
+                      (join-failure {:target target} error))))
+              (fit))))))))
 
 (defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} start delta zoom previous]
   (when (> (* zoom (v/len delta)) 3)
@@ -3135,14 +3163,18 @@
                              "Rotating branch · Shift snaps · Alt duplicates")))))
 
 (defn join-status [state]
-  (when-let [{:keys [error kind rephased? fit-scale]} (get-in state [:gesture :join-preview])]
-    (if (= kind :bonds)
+  (when-let [{:keys [error kind rephased? fit-scale vertex]} (get-in state [:gesture :join-preview])]
+    (case kind
+      :bonds
       (if error (str error " · Shift moves without fusing")
         (str "Release to fuse rings"
              (when fit-scale (str " · Scale moving ring to " (js/Number (.toFixed (* 100 fit-scale) 2)) "%"))
              (when rephased? " · Alternating bonds adjust")
              " · Esc cancels"))
-      (or error "Release to join atoms · Alt for free placement"))))
+      (or error (if vertex
+                  (str "Release to join at " (name (get-in (document state) [:nodes vertex :elem]))
+                       " · Alt for free placement")
+                  "Release to join atoms · Alt for free placement")))))
 
 (defn- snapped-end [document start atom point order free?]
   (if free? point

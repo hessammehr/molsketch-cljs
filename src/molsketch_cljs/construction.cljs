@@ -395,7 +395,7 @@
           touched #{[:nodes from] [:nodes to]}]
       (when-not (or placeholder? (and (= identity (join-identity target))
                                      (compatible-join-hydrogens? document from to)))
-        (throw (ex-info "The atoms have different chemical properties" {})))
+        (throw (ex-info "The atoms have different chemical properties" {:reason :incompatible-atoms})))
       (when (or (some #(or (:mol-parity %) (:tetrahedral-order %)) [source target])
                 (some #(#{from to} (m/wedged-atom %)) (concat (vals outgoing) (vals incoming))))
         (throw (ex-info "Join at an atom without assigned tetrahedral stereochemistry" {})))
