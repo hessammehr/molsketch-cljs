@@ -189,6 +189,12 @@
         {:keys [steps active] :as linked} (reactions/linked-step document id)
         step (get steps active)
         open-end (reaction-edit/open-participant-end document id)
+        endpoints (for [end [:from :to]
+                        :let [opening (when (= end (:end open-end)) open-end)
+                              participant (or opening (reaction-geometry/reaction-end document id end))]
+                        :when participant]
+                    [end (if opening :connect-participant :replace-participant)
+                     (str (if opening "Connect " "Replace ") (name (:side participant)) "…")])
         pick! (fn [scope]
                 (choose! session #{target}
                          #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
@@ -197,10 +203,6 @@
      [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus autofocus?
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]
-     (when open-end
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :connect-participant)) false)}
-        (str "Connect " (name (:side open-end)) "…")])
      (when linked
        [:button {:type "button" :role "menuitem" :title "Space over the arrow"
                  :on-click #(pick! :step)}
@@ -209,6 +211,13 @@
        [:button {:type "button" :role "menuitem" :title "Shift+Space over the arrow"
                  :on-click #(pick! :route)}
         "Select reaction route"])
+     (when (seq endpoints)
+       [:div.item-arrow-ends {:role "group" :aria-label "Reaction endpoints"}
+        (for [[end operation label] endpoints]
+          ^{:key end}
+          [:button {:type "button" :role "menuitem"
+                    :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id operation end)) false)}
+           label])])
      (when (and (seq (:reactants step)) (seq (:products step)))
        [:button {:type "button" :role "menuitem" :title "R, then 7 over the arrow"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-atom-maps id)) false)}

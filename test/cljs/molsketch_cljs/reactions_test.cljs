@@ -1517,13 +1517,14 @@
                            :atom-map [[3 5]] :manual-map [[3 5]]}])
         path [:schemes scheme]
         target (geometry/reaction-end base 10 :to)
-        {changed :document :keys [route-count error]} (geometry/retarget-end base target #{4} :route)
+        {changed :document :keys [route-count error cleared-pairs]} (geometry/retarget-end base target #{4} :route)
         [first-step second-step third-step] (get-in changed path)
         blocked (assoc-in base [:nodes 6] {:elem :Cl :pos [143 107]})
         failed (geometry/retarget-end blocked (geometry/reaction-end blocked 10 :to) #{4} :route)
         single (geometry/retarget-end blocked (geometry/reaction-end blocked 10 :to) #{4})]
     (is (nil? error))
     (is (= 2 route-count))
+    (is (= 2 cleared-pairs))
     (is (= (:nodes base) (:nodes changed)))
     (is (= (get-in base (conj path 2)) third-step))
     (is (= [[4]] (:products first-step) (:reactants second-step)))
@@ -1538,6 +1539,7 @@
     (is (= (get-in base (conj path 0 :above)) (:above first-step)))
     (is (= (get-in base (conj path 1 :above)) (:above second-step)))
     (is (nil? (:error single)))
+    (is (= 1 (:cleared-pairs single)))
     (is (re-find #"Another molecule is between" (:error failed)))
     (is (identical? blocked (:document failed)))))
 

@@ -1059,7 +1059,9 @@
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
             (:structure-preview state) (structure-preview-key! session event key lower command)
             (:reaction-edit state) (reaction-key session event state key lower command)
-            (:reaction-extension state) (placement-key session event key lower command finish-extension!)
+            (:reaction-extension state)
+            (let [replace? (= :replace-participant (get-in state [:reaction-extension :operation]))]
+              (placement-key session event key lower (and command (not (and replace? (= key "Enter")))) finish-extension!))
             (:alignment state)
             (if-let [orientation (when-not command
                                    (let [{:keys [atom bond mode]} (:alignment state)]
@@ -1550,6 +1552,17 @@
       :objects (when-let [shape (item-highlight document item zoom false true)]
                  ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")]))))
 
+(defn- participant-outlines [highlights error zoom]
+  (for [{:keys [kind item] [l t r b] :box} highlights
+        :let [padding (/ 4 zoom)]]
+    ^{:key [kind item]}
+    [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
+            :height (+ (- b t) (* 2 padding)) :rx padding
+            :data-arrow-participant (when (#{:reactant :product} kind) (name kind))
+            :data-arrow-separator (when (= :separator kind) item)
+            :data-arrow-condition (when (#{:above :below} kind) (name kind))
+            :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
+
 (defn overlay [document state fill-target]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -1743,15 +1756,7 @@
        [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)
                  :stroke (when blocked? "#A86B00") :data-curve-contact (if blocked? "blocked" true)}]))
    (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
-     (for [{:keys [kind item] [l t r b] :box} highlights
-           :let [padding (/ 4 zoom)]]
-       ^{:key [kind item]}
-       [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
-               :height (+ (- b t) (* 2 padding)) :rx padding
-               :data-arrow-participant (when (#{:reactant :product} kind) (name kind))
-               :data-arrow-separator (when (= :separator kind) item)
-               :data-arrow-condition (when (#{:above :below} kind) (name kind))
-               :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
+     (participant-outlines highlights error zoom))
    (arrow-obstruction-overlay document (or (get-in state [:gesture :curve-obstacles])
                                            (get-in state [:arrow-edit :obstacles])
                                            (get-in state [:nudge :obstacles])
@@ -4284,12 +4289,12 @@
         (tool-icons/icon :apply)]]]]))
 
 (defn- extension-controls [{:keys [app-state] :as session}
-                           {:keys [base target operation side sides source center direction] :as placement}]
+                           {:keys [base target operation side sides source center direction shared? scope across-route?] :as placement}]
   (let [choices? (> (count sides) 1)
         targets (if target [[:objects (:id target)]] (map #(vector :nodes %) source))
         state @app-state
         comparison (get-in placement [:last-pick :preview :document])
-        style (artwork-formatting-style state base targets (if choices? 134 70) 38 38
+        style (artwork-formatting-style state base targets (cond choices? 134 shared? 102 :else 70) 38 38
                                        {:avoid (when-not target (aiming-area state center direction))
                                         :comparison comparison :top-positioned? true
                                         :ink (delay (into (formatting-ink base)
@@ -4298,6 +4303,7 @@
                          :insert-intermediate ["Insert reaction intermediate" "Insert intermediate"]
                          :unlink-participant ["Unlink reaction participant" "Unlink participant"]
                          :connect-participant (let [name (str "Connect " (name (:side target)))] [name name])
+                         :replace-participant (let [label (str "Replace " (name (:side target)))] [label label])
                          ["Extend reaction" "Place step"])
         hold! (fn [_] (swap! app-state editor/hold-extension-preview))
         finish! (partial finish-extension! session)]
@@ -4316,6 +4322,11 @@
           [:button {:type "button" :aria-label name :title (str "Add " (str/lower-case name))
                     :aria-pressed (= choice side) :on-click #(swap! app-state editor/choose-extension-side choice)}
            (tool-icons/icon icon)]))
+      (when shared?
+        [:button {:type "button" :aria-label "Replace across the route" :title "Replace across the route · ⌘/Ctrl"
+                  :aria-pressed (boolean (or across-route? (= :route scope)))
+                  :on-click #(swap! app-state editor/toggle-replacement-scope)}
+         (tool-icons/icon :apply-all)])
       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
        (tool-icons/icon :cancel)]
       [:button {:type "submit" :aria-label action :title (str action " · Enter")
@@ -5505,13 +5516,21 @@
                 (for [item (sort items)]
                   ^{:key (pr-str item)} [item-highlight document item zoom false])]])
             placement
-            (if-let [{:keys [artwork blocked? error molecule-box detached-boxes obstructing-artwork]} (:preview placement)]
+            [:<>
+             (when-let [box (:original-box placement)]
+               [:g {:data-replacement-source true :stroke "#A86B00" :stroke-width (/ 1.5 zoom)
+                    :pointer-events "none" :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}
+                (text-highlight box zoom nil "#A86B00")])
+             (if-let [{:keys [artwork blocked? error molecule-box detached-boxes obstructing-artwork highlights]} (:preview placement)]
               (let [blocked? (or blocked? error)]
                 [:g {:pointer-events "none" :opacity (if artwork 0.55 1)
                      :data-reaction-placement (if blocked? "blocked" "ready")}
                  (when artwork (drawing/structure artwork))
                  (when (seq obstructing-artwork)
                    (obstruction-overlay document {:objects obstructing-artwork} nil :data-extension-artwork zoom))
+                 (when (and (= :replace-participant (:operation placement)) (seq highlights))
+                   [:g {:fill "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom)}
+                    (participant-outlines highlights blocked? zoom)])
                  (when (and molecule-box (or blocked? picking-participant?))
                    (let [[l t r b] molecule-box pad (/ 6 zoom)]
                      [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
@@ -5530,7 +5549,7 @@
                    [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
                            :height (+ (- b t) (* 2 pad)) :rx pad :fill "none"
                            :stroke "#367d80" :opacity 0.6 :stroke-width (/ 1.5 zoom)
-                           :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-removable-participant true}])]))
+                           :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom)) :data-removable-participant true}])]))]
             :else [:<>
                    (when-not condensation
                      [overlay (or (:document branch-placement) ring-document document)

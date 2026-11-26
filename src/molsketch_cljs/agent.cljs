@@ -891,10 +891,12 @@
                                     target (reaction-geometry/reaction-end document id end)
                                     _ (require! target "Choose a step with one reaction arrow")
                                     scope (choice (:scope command "step") #{:step :route} "reaction replacement scope")
-                                    {:keys [document error]}
-                                    (reaction-geometry/retarget-end document target (m/component document atom) scope)]
+                                    {:keys [document error cleared-pairs]}
+                                    (reaction-geometry/retarget-end document target (m/component document atom) scope)
+                                    notice (reaction-geometry/replacement-map-notice cleared-pairs)]
                                 (require! (nil? error) error)
-                                (assoc context :document document))
+                                (cond-> (assoc context :document document)
+                                  notice (update :notices (fnil conj []) notice)))
       "move-reaction-condition" (let [seeds (:atoms command)
                                        _ (require! (= 1 (count (keep command [:id :atom :atoms])))
                                                    "Supply a caption id, a reagent atom, or an array of reagent atoms")

@@ -570,7 +570,7 @@
 
 (declare movement reaction-target commit-reaction-arrow)
 
-(defn- preview-step-pick [base {:keys [id end context] :as target} operation molecule]
+(defn- preview-step-pick [base {:keys [id end context side] :as target} operation molecule scope]
   (case operation
     :connect-participant
     (let [[tail head] (if (= end :from) [molecule nil] [nil molecule])
@@ -578,23 +578,33 @@
       (-> link (dissoc :artwork)
           (assoc :molecule-box (drawing/bounds base molecule [])
                  :obstructing-artwork artwork)))
+    :replace-participant
+    (let [{:keys [artwork unchanged?] :as replacement} (reaction-geometry/retarget-end base target molecule scope)]
+      (cond-> (assoc (dissoc replacement :artwork) :obstructing-artwork artwork)
+        unchanged? (assoc :error (str "Already connected to this " (name side)))))
     :unlink-participant (reaction-geometry/unlink-participant base target molecule)
     :insert-intermediate (reaction-geometry/insert-intermediate base target molecule)))
 
 (defn preview-extension [state point {:keys [alt align shift] :as modifiers}]
-  (let [{:keys [base center target preview operation] :as plan} (:reaction-extension state)
+  (let [{:keys [base center target preview operation shared? across-route?] :as plan} (:reaction-extension state)
+        scope (when (= :replace-participant operation) (if (and shared? (or across-route? align)) :route :step))
         snap? (not (or alt align))
         preview (if-not target
                   (let [aim (if (and point shift) (v/translate center (movement center point modifiers)) point)]
                     (extension/preview plan aim snap? alt))
                   (when-let [molecule (some->> (when point (reaction-target base point (get-in state [:view :zoom])))
                                                (reaction-geometry/participant base))]
-                    (if (= molecule (:molecule preview)) preview
-                      (assoc (preview-step-pick base target operation molecule) :molecule molecule))))]
+                    (if (= [molecule scope] ((juxt :molecule :scope) preview)) preview
+                      (assoc (preview-step-pick base target operation molecule scope) :molecule molecule :scope scope))))
+        retain-pick? (and (:molecule preview)
+                          (or (= :replace-participant operation) (and (:document preview) (not (:error preview)))))]
     (cond-> (-> state (assoc :cursor point)
-                (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?))
-      (and target (:document preview)) (assoc-in [:reaction-extension :last-pick] {:point point :preview preview})
-      (and target (:molecule preview) (not (:document preview))) (update :reaction-extension dissoc :last-pick))))
+                (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?
+                        :scope scope :modifiers modifiers))
+      retain-pick?
+      (assoc-in [:reaction-extension :last-pick] {:point point :preview preview})
+      (and (:molecule preview) (not retain-pick?))
+      (update :reaction-extension dissoc :last-pick))))
 
 (defn hold-extension-preview [state]
   (if-let [{:keys [last-pick preview]} (:reaction-extension state)]
@@ -602,6 +612,11 @@
             #(cond-> (assoc % :in-toolbar? true)
                (and last-pick (nil? preview)) (merge last-pick)))
     state))
+
+(defn toggle-replacement-scope [state]
+  (let [state (-> state hold-extension-preview (update-in [:reaction-extension :across-route?] not))
+        {:keys [point modifiers]} (:reaction-extension state)]
+    (preview-extension state point modifiers)))
 
 (defn- frame-extension [{:keys [size reaction-extension] :as state}]
   (if-let [artwork (get-in reaction-extension [:preview :artwork])]
@@ -630,19 +645,29 @@
         selection (or (seq (:selection state)) (when-let [item (:hover state)] [item]))]
     (prepare-extension state (set selection) nil)))
 
-(defn begin-step-placement [state id operation]
+(defn begin-step-placement [state id operation & [end]]
   (let [state (cancel state)
         base (document state)]
     (try
-      (let [target (if (= :connect-participant operation)
-                     (if-let [end (reaction-edit/open-participant-end base id)]
-                       (assoc end :id id :context (delay (reaction-edit/direct-link-context base)))
+      (let [target (case operation
+                     :connect-participant
+                     (if-let [opening (reaction-edit/open-participant-end base id)]
+                       (assoc opening :id id :context (delay (reaction-edit/direct-link-context base)))
                        (throw (ex-info "Choose a reaction arrow with an open end" {})))
+                     :replace-participant
+                     (or (reaction-geometry/reaction-end base id end)
+                         (throw (ex-info "Choose a reaction arrow with a linked molecule at that end" {})))
                      (reaction-geometry/prepare-step-edit base id operation))
             candidates (when (= :unlink-participant operation)
                          (select-keys (:boxes @(:layout target))
-                                      (keys (reaction-geometry/removable-participants (:step target)))))]
-        (assoc state :reaction-extension {:base base :target target :operation operation :candidates candidates}
+                                      (keys (reaction-geometry/removable-participants (:step target)))))
+            replacement? (= :replace-participant operation)
+            original-box (when replacement?
+                           (let [{:keys [ends boxes]} @(:layout target)]
+                             (boxes (get ends (:index target)))))
+            shared? (and replacement? (boolean (next @(:participant-steps target))))]
+        (assoc state :reaction-extension {:base base :target target :operation operation :candidates candidates
+                                         :original-box original-box :shared? shared?}
                :tool :select :hover nil :message nil))
       (catch :default error
         (assoc state :message (.-message error))))))
@@ -651,9 +676,9 @@
   (prepare-extension state (get-in state [:reaction-extension :selection]) side))
 
 (defn extension-ready? [{:keys [target preview error]}]
-  (and (not error) (if target (:document preview) (extension/placeable? preview))))
+  (and (not (or error (:error preview))) (if target (:document preview) (extension/placeable? preview))))
 
-(defn extension-status [{:keys [target side preview error operation snap-angle?]}]
+(defn extension-status [{:keys [target side preview error operation snap-angle? shared? scope]}]
   (or error (:error preview)
       (cond
         (= :unlink-participant operation)
@@ -665,6 +690,15 @@
         (= :connect-participant operation)
         (str (if preview "Click or press Enter to connect the " "Point at a molecule to connect as the ")
              (name (:side target)) " · Esc cancels")
+        (= :replace-participant operation)
+        (str (cond
+               (:route-count preview) (str "Click or press Enter to replace the molecule in " (:route-count preview) " steps")
+               (:rejoining? preview) "Click or press Enter to refit the linked arrow"
+               preview (str "Click or press Enter to replace the " (name (:side target)))
+               :else (str "Point at a molecule to replace the " (name (:side target))))
+             (when-let [notice (reaction-geometry/replacement-map-notice (:cleared-pairs preview))] (str " · " notice))
+             (if (and shared? (not= scope :route)) " · ⌘/Ctrl spans the route" "")
+             " · Esc cancels")
         target (if preview (str (when-let [note (:mapping-notice preview)] (str note " · "))
                                 "Click or press Enter to insert this intermediate · Esc cancels")
                  "Point at a molecule to preview the two steps · Esc cancels")
@@ -674,6 +708,11 @@
                      (if snap-angle? " · 15° stops · ⌘/Ctrl frees the angle" " · Free angle") " · Esc cancels")
         :else (str "Move the pointer to choose a position for the " (name side) " · Esc cancels"))))
 
+(defn- replacement-message [{:keys [route-count]}]
+  (if route-count
+    (str "Molecule replaced in " route-count " reaction steps")
+    "Reaction endpoint reconnected"))
+
 (defn place-extension [state]
   (let [{:keys [base target preview operation] :as plan} (:reaction-extension state)]
     (cond
@@ -681,6 +720,8 @@
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
       (and (= :connect-participant operation) (extension-ready? plan))
       (commit-reaction-arrow state (:document preview) (:id target) preview)
+      (and (= :replace-participant operation) (extension-ready? plan))
+      (assoc (commit state (:document preview)) :message (replacement-message preview))
       (extension-ready? plan)
       (let [{:keys [document selection]} (if target preview (extension/place plan preview))]
         (-> state (commit document)
@@ -3578,6 +3619,7 @@
                           bend-obstacles (str "The bend would cross " (mechanism-arrows/obstruction-description obstacles))
                           obstacles (str "Arrow would cross " (mechanism-arrows/obstruction-description obstacles)))
         linked (or linked new-link)
+        map-notice (when-let [notice (reaction-geometry/replacement-map-notice (:cleared-pairs linked))] (str " · " notice))
         preview (cond
                   (or curve-error (:error new-link)) base
                   new-link (:document new-link)
@@ -3600,10 +3642,10 @@
                              (:unchanged? linked) "Release to keep this link · Alt places the endpoint freely"
                              (:rejoining? linked) "Release to refit the arrow · Alt places the endpoint freely"
                              (:route-count linked) (str "Release to replace the molecule in " (:route-count linked)
-                                                        " steps · Release ⌘/Ctrl for this step")
+                                                        " steps" map-notice " · Release ⌘/Ctrl for this step")
                              linked (str "Release to replace the "
-                                         (if (= :reactants (get (reactions/endpoint-roles arrow) (:index reaction-end)))
-                                           "reactant" "product")
+                                         (name (:side reaction-end))
+                                         map-notice
                                          (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
                              reaction-end (str "Drag onto a molecule to reconnect"
                                                (if shared? " · ⌘/Ctrl reconnects the route" " · Alt places the endpoint freely"))
@@ -4260,10 +4302,7 @@
                         error (assoc (cancel state) :message error)
                         (and moved? (:endpoints link)) (commit-reaction-arrow state doc id link)
                         (and moved? link (not (:unchanged? link)))
-                        (assoc (commit state doc) :message
-                               (if-let [steps (:route-count link)]
-                                 (str "Molecule replaced in " steps " reaction steps")
-                                 "Reaction endpoint reconnected"))
+                        (assoc (commit state doc) :message (replacement-message link))
                         (and (or moved? fine-bend?)
                              (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)

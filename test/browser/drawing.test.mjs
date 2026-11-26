@@ -49236,8 +49236,63 @@ test("replace a shared intermediate from either reaction arrow", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await paths(), both);
+  const dragged = await saveChainFixture(page, tools, "dragged-reaction-intermediate", "cdx");
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
+
+  const shaftMenu = page.getByRole("menu", { name: "Arrow options", exact: true });
+  async function startPick(index, side) {
+    await page.mouse.click(...await onShaft(index), { button: "right" });
+    await shaftMenu.getByRole("menuitem", { name: `Replace ${side}…`, exact: true }).click();
+    const placement = page.getByRole("region", { name: `Replace ${side}`, exact: true });
+    await placement.waitFor();
+    return placement;
+  }
+  const productPick = await startPick(0, "product");
+  await canvas.locator("[data-replacement-source]").waitFor();
+  await page.mouse.move(...await point([480, 265]));
+  await status.getByText(/Already connected to this product/).waitFor();
+  assert.ok(await productPick.getByRole("button", { name: "Replace product", exact: true }).isDisabled());
+  await click(480, 265);
+  await productPick.waitFor();
+  assert.deepEqual(await paths(), before);
+  const wholeRoute = productPick.getByRole("button", { name: "Replace across the route", exact: true });
+  await wholeRoute.click();
+  await status.getByText(/Already connected to this product/).waitFor();
+  assert.ok(await productPick.getByRole("button", { name: "Replace product", exact: true }).isDisabled());
+  await wholeRoute.click();
+  await page.mouse.move(...await point([480, 465]));
+  await status.getByText(/Click or press Enter to replace the product/).waitFor();
+  assert.deepEqual(await paths(), single);
+  const routePick = status.getByText(/Click or press Enter to replace the molecule in 2 steps/);
+  await page.keyboard.down("Control");
+  await routePick.waitFor();
+  assert.deepEqual(await paths(), both);
+  await page.keyboard.up("Control");
+  await routePick.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), single);
+  await wholeRoute.click();
+  await routePick.waitFor();
+  assert.deepEqual(await paths(), both);
+  assert.equal(await canvas.locator("[data-arrow-participant]").count(), 3);
+  await screenshot(page, "pick-reaction-intermediate.png");
+  await page.keyboard.press("Escape");
+  await productPick.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), before);
+  assert.equal(await identity(), originalIdentity);
+
+  const reactantPick = await startPick(1, "reactant");
+  await reactantPick.getByRole("button", { name: "Replace across the route", exact: true }).click();
+  await page.mouse.move(...await point([480, 465]));
+  await routePick.waitFor();
+  await click(480, 465);
+  await reactantPick.waitFor({ state: "detached" });
+  await status.getByText("Molecule replaced in 2 reaction steps", { exact: true }).waitFor();
+  assert.equal(await identity(), newIdentity);
+  assert.deepEqual((await save("cdx")).buffer, dragged.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), before);
   await saveChainFixture(page, tools, "replace-reaction-intermediate-before", "cdxml");
 
   await tools.getByLabel("Tools", { exact: true }).click();

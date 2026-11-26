@@ -1294,12 +1294,14 @@
   (when-let [index ({:from 0 :to 1} end)]
     (when-let [{:keys [scheme steps active]} (reactions/linked-step document id)]
       (let [step (steps active)
-            arrow (get-in document [:objects id])]
+            arrow (get-in document [:objects id])
+            role (get (reactions/endpoint-roles arrow) index)]
         (when (and (= id (reactions/participant-arrow document step))
-                   (seq (get step (get (reactions/endpoint-roles arrow) index))))
+                   (seq (get step role)))
           (let [layout (delay (let [boxes (step-participant-boxes document step (participant-boxes document))]
                                 {:boxes boxes :ends (end-molecules boxes step arrow)}))]
             {:id id :index index :arrow arrow :step step :path [:schemes scheme active]
+             :side (if (= role :reactants) :reactant :product)
              :layout layout
              :participant-steps (delay (participant-step-paths document scheme (get (:ends @layout) index)))}))))))
 
@@ -1479,11 +1481,12 @@
               {:error "Foreground artwork blocks the linked plus sign" :artwork artwork}
               {:error "Leave more space for the linked plus sign"})
             {:document (:document shifted updated)
+             :cleared-pairs (- (count (reactions/mapped-pairs step)) (count (reactions/mapped-pairs next-step)))
              :highlights (participant-highlights boxes arrow next-ends)}))))))
 
 (defn- reconnect-route [document paths previous replacement]
   (let [arrow-uses (frequencies (mapcat :arrows (mapcat val (:schemes document))))]
-    (reduce (fn [{current :document highlights :highlights} path]
+    (reduce (fn [{current :document :keys [highlights cleared-pairs]} path]
               (let [step (get-in current path)
                     id (reactions/participant-arrow current step)
                     arrow (get-in current [:objects id])
@@ -1495,8 +1498,14 @@
                              {:error "Each affected step needs its own reaction arrow"})]
                 (if (:error result)
                   (reduced (select-keys result [:error :artwork]))
-                  (update result :highlights #(into highlights %)))))
-            {:document document :highlights []} paths)))
+                  (-> result
+                      (update :highlights #(into highlights %))
+                      (update :cleared-pairs + cleared-pairs)))))
+            {:document document :highlights [] :cleared-pairs 0} paths)))
+
+(defn replacement-map-notice [count]
+  (when (and count (pos? count))
+    (str count (if (= count 1) " atom pair will be cleared" " atom pairs will be cleared"))))
 
 (defn retarget-end [document {:keys [index arrow step path layout participant-steps] :as target} picked & [scope]]
   (let [{:keys [boxes ends]} @layout
