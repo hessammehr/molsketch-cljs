@@ -1150,12 +1150,15 @@
         attached (m/attached-bracket-items document (m/selection-nodes document selection))]
     (center (bounds document (into selection attached)))))
 
-(defn- transformed-selection [document selection {:keys [at angle factor allow-overlap?] :or {angle 0 factor 1}}]
+(defn- transformed-selection [document selection {:keys [at angle factor pivot-atom allow-overlap?] :or {angle 0 factor 1}}]
   (let [selection (m/expand-selection document selection)
-        pivot (placement-center document selection)
+        _ (when (and pivot-atom (not (contains? (m/selection-nodes document selection) pivot-atom)))
+            (throw (ex-info "Choose a pivot atom in the selection" {:atom pivot-atom})))
+        anchor (if pivot-atom #(get-in % [:nodes pivot-atom :pos]) #(placement-center % selection))
+        pivot (anchor document)
         scaled (mechanism-arrows/refit-transformed-anchors document (scale-artwork document selection factor pivot nil))
         result (rotate-artwork scaled selection (mod angle 360) pivot nil)
-        delta (v/displacement (placement-center result selection) (or at pivot))]
+        delta (v/displacement (anchor result) (or at pivot))]
     (when-not (every? js/Number.isFinite delta)
       (throw (ex-info "The transform exceeds the drawing’s coordinate range" {})))
     (let [motion (if (every? zero? delta) {:document result}

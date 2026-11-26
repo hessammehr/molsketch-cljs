@@ -4785,7 +4785,7 @@
       frame-bounds (unframe-layout state :transform-edit)
       :else state)))
 
-(defn- preview-transform-draft [state {:keys [base selection fields center edited atom-id allow-overlap?] :as draft} field]
+(defn- preview-transform-draft [state {:keys [base selection fields center edited atom-id pivot-atom allow-overlap?] :as draft} field]
   (let [draft (dissoc draft :preview :error :error-field :obstacles :blocked? :notice :arrow-artwork
                       :molecule-overlap :artwork-overlap)]
     (try
@@ -4802,7 +4802,8 @@
                                    (throw (ex-info "The position exceeds the drawing’s coordinate range" {:field field})))
                                  (arrange/translation-placement base (arrange/translation base selection delta options) options))
                                (arrange/transform-layout base selection
-                                                         (assoc options :at at :angle (transform-number :angle (:angle fields))
+                                                         (assoc options :at at :pivot-atom pivot-atom
+                                                                :angle (transform-number :angle (:angle fields))
                                                                 :factor (/ (transform-number :percent (:percent fields)) 100))))
                       error (arrange/layout-error layout)]
                   (cond-> (merge draft (select-keys layout [:molecule-overlap :artwork-overlap :arrow-artwork])
@@ -4852,19 +4853,29 @@
   (let [[[kind id] & more] (m/expand-selection document selection)]
     (when (and (= :nodes kind) (empty? more) (get-in document [:nodes id :pos])) id)))
 
-(defn begin-transform-edit [state & [focus-field atom-position?]]
+(defn begin-transform-edit [state & [focus-field atom-position? pivot-atom]]
   (let [state (cancel state)
         base (document state)
         selection (:selection state)]
     (if (empty? selection) (assoc state :message "Select artwork to transform")
       (let [atom-id (when atom-position? (positionable-atom base selection))
-            [x y :as center] (if atom-id (get-in base [:nodes atom-id :pos])
-                                (arrange/placement-center base selection))
+            [x y :as center] (if-let [anchor (or atom-id pivot-atom)]
+                              (get-in base [:nodes anchor :pos])
+                              (arrange/placement-center base selection))
             display #(str (js/Number (.toFixed % 3)))]
         (assoc state :transform-edit {:kind :transform :base base :selection selection :preview base :atom-id atom-id
-                                     :focus-field (or focus-field :x) :center center :edited #{}
+                                     :pivot-atom pivot-atom :focus-field (or focus-field :x) :center center :edited #{}
                                      :fields {:x (display x) :y (display y) :angle "0" :percent "100"}}
                :tool :select :hover nil)))))
+
+(defn begin-atom-transform [state atom]
+  (let [base (document state)
+        selection (m/expand-selection base (:selection state))
+        items (if (and (not= selection #{[:nodes atom]})
+                       (contains? (m/selection-nodes base selection) atom))
+                selection
+                (molecule-selection base atom))]
+    (begin-transform-edit (assoc state :selection items :message nil) :angle false atom)))
 
 (defn preview-spacing-edit [state value]
   (let [{:keys [base selection axis anchor allow-overlap?] :as draft} (:transform-edit state)

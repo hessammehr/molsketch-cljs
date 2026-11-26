@@ -5429,7 +5429,7 @@
          (if placement-warning "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- transform-editor [{:keys [app-state] :as session}
-                         {:keys [kind base selection fields focus-field atom-id preview error error-field obstacles
+                         {:keys [kind base selection fields focus-field atom-id pivot-atom preview error error-field obstacles
                                  allow-overlap? ratio blocked? molecule-overlap artwork-overlap notice]}
                          docked?]
   (let [state @app-state
@@ -5448,6 +5448,8 @@
         (cond
           sizing? ["Size artwork" "Artwork dimensions" [[:width "Width (pt)" "W"] [:height "Height (pt)" "H"]]]
           atom-id ["Position atom" "Atom position" [[:x "X (pt)" "X"] [:y "Y (pt)" "Y"]]]
+          pivot-atom ["Transform around atom" "Atom pivot transform" [[:x "Pivot X (pt)" "X"] [:y "Pivot Y (pt)" "Y"]
+                                                                     [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]]]
           :else ["Transform selection" "Exact transform" [[:x "Centre X (pt)" "X"] [:y "Centre Y (pt)" "Y"]
                                                           [:angle "Rotation (°)" "°"] [:percent "Scale (%)" "%"]]])
         finish! (partial finish-transform! session)]
@@ -5751,6 +5753,10 @@
                                       :omit-label (when (:preview condensation) (:id condensation))
                                       :omit-caption (when (:existing? caption-draft) (:id caption-draft))
                                       :preview-bond (:bond existing-bond-preview)}]
+          (when-let [id (get-in state [:transform-edit :pivot-atom])]
+            (let [[x y] (get-in document [:nodes id :pos])]
+              [:circle {:cx x :cy y :r (/ 5 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)
+                        :data-transform-pivot id :pointer-events "none" :aria-hidden true}]))
           (when-let [[[left top] [right bottom]] (:caption-placement caption-input)]
             [:rect {:x left :y top :width (- right left) :height (- bottom top)
                     :rx (/ 2 zoom) :fill "none" :stroke (if (:show-caption-guide? caption-input) "#367d80" "none")

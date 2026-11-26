@@ -40991,8 +40991,8 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   const ends = (screen = false) => Promise.all([endpoint(shaft, screen), endpoint(head, screen)]);
   const checkSpacing = async () => {
     const [[x1], [x2]] = await ends(true);
-    const leftBox = await firstLabel.boundingBox();
-    const rightBox = await secondLabel.boundingBox();
+    const leftBox = await svgScreenBox(firstLabel);
+    const rightBox = await svgScreenBox(secondLabel);
     assert.ok(x1 > leftBox.x + leftBox.width - 4, `the tail at ${x1} runs into the left label`);
     assert.ok(x2 < rightBox.x + 4, `the tip at ${x2} runs into the right label`);
     assert.ok(x2 - x1 > 12, "there is visible shaft between the labels");
@@ -41132,8 +41132,7 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
     await checkSpacing();
     (await ends()).flat().forEach((value, i) => near(value, scaledEnds.flat()[i], 0.007));
     const [beforeTail, beforeTip] = await ends();
-    const a = await firstLabel.boundingBox();
-    const x = a.x + a.width / 2, y = a.y + a.height / 2;
+    const [x, y] = await svgGlyphPoint(firstLabel, true);
     await page.mouse.dblclick(x, y);
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -60938,6 +60937,143 @@ test("keep an exact reaction transform visible as it leaves the original view", 
     assert.deepEqual((await save("smiles")).buffer, identity);
     (await positions()).forEach((pos, i) => pos.forEach((value, j) => near(value, expectedPositions[i][j], 0.00003)));
     (await strokes()).forEach((line, i) => line.forEach((value, j) => near(value, proposed[i][j], 0.00003)));
+  }
+});
+
+test("rotate and scale a drawn reaction about an atom in its shared intermediate", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const save = (format, name = "atom-pivot-route") => saveChainFixture(page, tools, name, format);
+  await tool("Ring");
+  await click(1050, 615);
+  await countBonds(23);
+  await tool("Select");
+  await click(1030, 528);
+  const original = await save("cdx", "atom-pivot-route-start");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("svg", "atom-pivot-route-start");
+  const originalStrokes = await lineGeometry(canvas);
+  const identity = (await save("smiles")).buffer;
+  const read = async name => new DOMParser().parseFromString((await save("cdxml", name)).buffer.toString(), "application/xml");
+  const nodes = parent => new Map(Array.from(parent.getElementsByTagName("n"), node => [
+    node.getAttribute("id"), node.getAttribute("p").split(" ").map(Number),
+  ]));
+  const before = await read("atom-pivot-route-start");
+  const starting = nodes(before);
+  const fragments = Array.from(before.getElementsByTagName("fragment"));
+  assert.equal(fragments.length, 4);
+  const control = fragments.at(-1);
+  const spectator = new Set(nodes(control).keys());
+  const dialog = page.getByRole("dialog", { name: "Transform around atom", exact: true });
+  const marker = canvas.locator("[data-transform-pivot]");
+  const x = dialog.getByRole("spinbutton", { name: "Pivot X (pt)", exact: true });
+  const y = dialog.getByRole("spinbutton", { name: "Pivot Y (pt)", exact: true });
+  const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  const markerPosition = () => marker.evaluate(el => ["cx", "cy"].map(axis => Number(el.getAttribute(axis))));
+  const open = async () => {
+    await page.mouse.click(...await point([578, 331]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Transform around this atom…", exact: true }).click();
+    await marker.waitFor();
+    assert.equal(await angle.evaluate(el => el === document.activeElement), true);
+  };
+  const close = async () => {
+    await angle.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), originalStrokes);
+  };
+
+  await open();
+  const id = await marker.getAttribute("data-transform-pivot");
+  const pivot = await markerPosition();
+  pivot.forEach((value, axis) => near(value, starting.get(id)[axis], 0.00001));
+  near(Number(await x.inputValue()), pivot[0], 0.00051);
+  near(Number(await y.inputValue()), pivot[1], 0.00051);
+  const intermediate = fragments.find(fragment => nodes(fragment).has(id));
+  const bondIds = fragment => Array.from(fragment.getElementsByTagName("b"), bond => bond.getAttribute("id"));
+  const fixed = fragments.filter(fragment => fragment !== intermediate).flatMap(bondIds);
+  const fixedStrokes = await lineGeometry(canvas, fixed);
+  const controlStrokes = await lineGeometry(canvas, bondIds(control));
+  await angle.fill("30");
+  assert.notDeepEqual(await lineGeometry(canvas), originalStrokes);
+  assert.deepEqual(await lineGeometry(canvas, fixed), fixedStrokes, "only the pivot molecule moves by default");
+  await x.fill(String(pivot[0] + 7));
+  assert.deepEqual(await markerPosition(), [pivot[0] + 7, pivot[1]]);
+  await close();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await page.mouse.move(...await midpoint(0));
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  await open();
+  await angle.fill("15");
+  await scale.fill("115");
+  assert.deepEqual(await markerPosition(), pivot);
+  await page.setViewportSize({ width: 320, height: 216 });
+  const editor = page.locator(".molsketch-editor[data-compact-inline-edit]");
+  await editor.waitFor();
+  const [controls, area] = await Promise.all([dialog.boundingBox(), canvas.boundingBox()]);
+  assert.ok(controls.y + controls.height <= area.y && area.height >= 125);
+  await screenshot(page, "atom-pivot-transform-preview.png");
+  const proposed = await lineGeometry(canvas);
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await editor.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), proposed);
+  assert.deepEqual(await lineGeometry(canvas, bondIds(control)), controlStrokes);
+  const result = await read();
+  const transformed = nodes(result);
+  // Native export shifts the whole page when a transform crosses its print margin.
+  const reference = spectator.values().next().value;
+  const pageOffset = transformed.get(reference).map((value, axis) => value - starting.get(reference)[axis]);
+  const turn = Math.PI / 12;
+  for (const [atom, origin] of starting) {
+    const [dx, dy] = origin.map((value, axis) => value - pivot[axis]);
+    const expected = spectator.has(atom) ? origin : [pivot[0] + 1.15 * (dx * Math.cos(turn) + dy * Math.sin(turn)),
+      pivot[1] + 1.15 * (-dx * Math.sin(turn) + dy * Math.cos(turn))];
+    transformed.get(atom).forEach((value, axis) => near(value - pageOffset[axis], expected[axis], 0.00004));
+  }
+  const steps = Array.from(result.getElementsByTagName("step"));
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  const placed = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx", "atom-pivot-route-undone")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, placed.buffer);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot", exact: true }).inputValue());
+  const items = [...starting.keys()].filter(atom => !spectator.has(atom)).map(atom => ["nodes", Number(atom)]);
+  items.push(...snapshot.objects.map(object => ["objects", object.id]));
+  const plan = { version: 1, base: snapshot.revision,
+    commands: [{ op: "transform", items, "pivot-atom": Number(id), angle: 15, factor: 1.15 }] };
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify(plan));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual((await save("cdx", "atom-pivot-route-commands")).buffer, placed.buffer);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await writeFile(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "atom-pivot-plan.json"), JSON.stringify(plan));
+  }
+  for (const source of [await save("svg"), placed, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+    for (const [atom, position] of nodes(await read("atom-pivot-reopened"))) {
+      position.forEach((value, axis) => near(value, transformed.get(atom)[axis], 0.00004));
+    }
   }
 });
 

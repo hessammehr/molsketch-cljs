@@ -424,7 +424,7 @@
    "insert-bond-atom" [:bond :element :fixed :bend :id :allow-overlap]
    "remove-linker" [:atom :fixed :id :allow-overlap]
    "flip-alkene" [:bond :fixed :allow-overlap]
-   "transform" [:items :at :angle :factor :allow-overlap]
+   "transform" [:items :at :angle :factor :pivot-atom :allow-overlap]
    "resize-artwork" [:id :width :height :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
    "infer-reaction" [:id :items] "layout-reaction" [:scheme] "reverse-reaction" [:scheme] "map-reaction" [:scheme :step]
@@ -1055,11 +1055,12 @@
                         angle (finite-number (:angle command 0) "Angle")
                         factor (finite-number (:factor command 1) "Scale")
                         at (when (contains? command :at) (point (:at command)))
+                        pivot-atom (when (contains? command :pivot-atom) (reference context :nodes (:pivot-atom command)))
                         allow-overlap? (:allow-overlap command false)]
                     (require! (pos? factor) "Scale must be positive")
                     (require! (boolean? allow-overlap?) "allow-overlap must be true or false")
                     (update context :document arrange/transform selection {:at at :angle angle :factor factor
-                                                                            :allow-overlap? allow-overlap?}))
+                                                                          :pivot-atom pivot-atom :allow-overlap? allow-overlap?}))
       "resize-artwork" (let [id (reference context :objects id)
                              size [(finite-number (:width command) "Width") (finite-number (:height command) "Height")]
                              allow-overlap? (:allow-overlap command false)]
