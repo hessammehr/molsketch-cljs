@@ -368,45 +368,8 @@
     (-> (apply-draft document scheme (into (subvec steps 0 active) (subvec steps (inc active))))
         (m/split-disconnected-schemes document))))
 
-(defn selection-step [document selection]
-  (let [selection (m/expand-selection document selection)
-        ids (m/selection-nodes document selection)
-        object-ids (sort (keep (fn [[kind id]] (when (= :objects kind) id)) selection))
-        arrows (filterv #(step-arrow? document %) object-ids)
-        {:keys [from to arrow-type] :as arrow} (get-in document [:objects (first arrows)])]
-    (when-not (and (= 1 (count arrows)) (participant-arrow-types (or arrow-type :normal))
-                   (> (v/distance from to) 1e-8))
-      (throw (ex-info "Select one reaction arrow with its participants" {})))
-    (let [[tail-role head-role] (endpoint-roles arrow)
-          axis (v/displacement from to) length2 (v/len-squared axis)
-          along #(/ (v/inner-product axis (v/displacement from %)) length2)
-          side (fn [point] (let [[dx dy] axis [x y] (v/displacement from point)]
-                             (if (pos? (* (above-side axis) (- (* dx y) (* dy x)))) :above :below)))
-          molecules (for [component (m/components document) :when (some ids component)
-                          :let [atoms (vec (sort component))
-                                center (v/scale (reduce v/translate [0 0] (map #(get-in document [:nodes % :pos]) atoms))
-                                                (/ 1 (count atoms)))]]
-                      [atoms center])
-          step (reduce (fn [step [atoms center]]
-                         (let [fraction (along center)]
-                           (cond
-                             (<= fraction 0) (update step tail-role conj atoms)
-                             (>= fraction 1) (update step head-role conj atoms)
-                             :else (update step (side center) conj {:atoms atoms}))))
-                       {:reactants [] :products [] :arrows arrows :above [] :below [] :pluses []}
-                       (sort-by (comp along second) molecules))]
-      (when-not (and (seq (:reactants step)) (seq (:products step)))
-        (throw (ex-info "Select a molecule past each end of the reaction arrow" {})))
-      (reduce (fn [step id]
-                (let [{:keys [pos] :as object} (get-in document [:objects id])]
-                  (cond (plus-sign? object) (update step :pluses conj id)
-                        (and pos (<= 0 (along pos) 1)) (update step (side pos) conj {:object id})
-                        :else step)))
-              step (remove (set arrows) object-ids)))))
-
-(defn link-selection [document selection]
-  (let [{:keys [arrows] :as step} (selection-step document selection)
-        linked (first (for [[scheme-id steps] (sort-by key (:schemes document))
+(defn link-step [document {:keys [arrows] :as step}]
+  (let [linked (first (for [[scheme-id steps] (sort-by key (:schemes document))
                             [index previous] (map-indexed vector steps) :when (= arrows (:arrows previous))]
                         [scheme-id index (:id previous)]))]
     (if-let [[scheme-id index id] linked]

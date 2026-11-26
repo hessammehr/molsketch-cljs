@@ -534,13 +534,15 @@
       #{hover}
       selection)))
 
-(defn- open-reaction [state infer?]
+(defn- open-reaction [state infer? & [selected-step]]
   (let [state (cancel state)
         document (document state)
         selection (reaction-selection document (:selection state) (:hover state))
         draft (reaction-edit/start document selection)
         nearby? (and (nil? (:scope draft)) (or infer? (not= selection (:selection state))))
-        proposed (if nearby? (reaction-edit/suggest-roles draft) draft)]
+        proposed (cond selected-step (assoc draft :steps [selected-step] :active 0)
+                       nearby? (reaction-edit/suggest-roles draft)
+                       :else draft)]
     (assoc state :reaction-edit (assoc (reaction-edit/attach-inferred proposed) :return-tool (:tool state))
            :tool :select :hover nil :message nil)))
 
@@ -843,6 +845,16 @@
                                      (seq steps) "Reaction scheme saved"
                                      :else "Reaction scheme removed")))))))))
 
+(defn- link-selected-step [state base selection arrow]
+  (let [step (reaction-geometry/selected-reaction-step base selection)
+        review (when-not (reactions/linked-step base arrow)
+                 (open-reaction state false step))
+        {:keys [scheme attachment-warning]} (:reaction-edit review)]
+    (cond
+      attachment-warning review
+      scheme (finish-reaction review true)
+      :else (-> state (commit (reactions/link-step base step)) (assoc :message "Linked reaction step")))))
+
 (defn link-reaction [state]
   (let [base (document state)
         selection (reaction-selection base (:selection state) (:hover state))
@@ -851,7 +863,7 @@
       (cond
         (empty? arrows) (assoc state :message "Point at an arrow or select a reaction route")
         (and (= 1 (count arrows)) (seq (m/selection-nodes base (m/expand-selection base selection))))
-        (-> state (commit (reactions/link-selection base selection)) (assoc :message "Linked reaction step"))
+        (link-selected-step state base selection (first arrows))
         :else
         (let [review (open-reaction state true)
               {:keys [steps attachment-warning] :as draft} (:reaction-edit review)]

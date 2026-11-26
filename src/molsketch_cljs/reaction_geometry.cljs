@@ -295,6 +295,47 @@
       (when (seq offsets) (apply min-key abs offsets)))
     height))
 
+(defn selected-reaction-step [document selection]
+  (let [selection (m/expand-selection document selection)
+        ids (m/selection-nodes document selection)
+        object-ids (sort (keep (fn [[kind id]] (when (= :objects kind) id)) selection))
+        arrows (filterv #(reactions/step-arrow? document %) object-ids)
+        {:keys [from to arrow-type] :as arrow} (get-in document [:objects (first arrows)])
+        {:keys [normal length above-side] :as frame} (when arrow (arrow-frame document arrow))]
+    (when-not (and (= 1 (count arrows)) (reactions/participant-arrow-types (or arrow-type :normal)) frame)
+      (throw (ex-info "Select one reaction arrow with its participants" {})))
+    (let [[tail-role head-role] (reactions/endpoint-roles arrow)
+          chord (v/displacement from to)
+          length2 (v/len-squared chord)
+          slices (shaft-slices arrow frame)
+          along #(/ (v/inner-product chord (v/displacement from %)) length2)
+          side (fn [point]
+                 (let [height (v/inner-product normal (v/displacement from point))
+                       offset (or (shaft-offset slices (* length (along point)) height) height)]
+                   (if (pos? (* above-side offset)) :above :below)))
+          molecules (for [component (m/components document) :when (some ids component)
+                          :let [atoms (vec (sort component))
+                                center (v/scale (reduce v/translate [0 0] (map #(get-in document [:nodes % :pos]) atoms))
+                                                (/ 1 (count atoms)))]]
+                      [atoms center])
+          step (reduce (fn [step [atoms center]]
+                         (let [fraction (along center)]
+                           (cond
+                             (<= fraction 0) (update step tail-role conj atoms)
+                             (>= fraction 1) (update step head-role conj atoms)
+                             :else (update step (side center) conj {:atoms atoms}))))
+                       {:reactants [] :products [] :arrows arrows :above [] :below [] :pluses []}
+                       (sort-by (comp along second) molecules))]
+      (when-not (and (seq (:reactants step)) (seq (:products step)))
+        (throw (ex-info "Select a molecule past each end of the reaction arrow" {})))
+      (reduce (fn [step id]
+                (let [{:keys [pos] :as object} (get-in document [:objects id])]
+                  (cond (reactions/plus-sign? object) (update step :pluses conj id)
+                        (and pos (<= 0 (along pos) 1))
+                        (update step (side (v/box-center (drawing/bounds document [] [id]))) conj {:object id})
+                        :else step)))
+              step (remove (set arrows) object-ids)))))
+
 (defn- overlap-along? [{[a b] :along} {[c d] :along}]
   (< (max a c) (min b d)))
 

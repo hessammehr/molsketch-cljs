@@ -1460,7 +1460,7 @@
     (is (= (dissoc step :arrows) reading))
     (is (= (select-keys step [:reactants :products :pluses])
            (suggestions/direct-roles direct 8 (reactions/endpoint-roles arrow) arrow #{2} #{3})))
-    (is (= step (reactions/selection-step document #{[:objects 8] [:objects 9] [:objects 10]
+    (is (= step (geometry/selected-reaction-step document #{[:objects 8] [:objects 9] [:objects 10]
                                                     [:nodes 1] [:nodes 2] [:nodes 3] [:nodes 6]})))
     (is (apply < (poses arranged 8)))
     (is (= (:schemes linked) (:schemes arranged)))
@@ -2263,6 +2263,9 @@
         applied (editor/link-reaction focused)
         final (editor/document applied)
         [old new] (get-in final [:schemes id])
+        picked (edit/step-items new)
+        explicit (editor/link-reaction (assoc (editor/create base) :selection picked))
+        [selected-old selected-new] (get-in (editor/document explicit) [:schemes id])
         restored (cdxml/read (cdxml/write final))]
     (is (= base (editor/document review) (editor/document (editor/undo applied))))
     (is (= id (get-in review [:reaction-edit :scheme])))
@@ -2270,6 +2273,12 @@
     (is (= original old))
     (is (= (:products old) (:reactants new)))
     (is (= [[3 4]] (:auto-map new)))
+    (is (nil? (:reaction-edit explicit)))
+    (is (= [id] (keys (:schemes (editor/document explicit)))))
+    (is (= selected-old original))
+    (is (= (select-keys new [:arrows :reactants :products])
+           (select-keys selected-new [:arrows :reactants :products])))
+    (is (= base (editor/document (editor/undo explicit))))
     (is (= (:schemes final) (:schemes restored)))
     (is (= [id] (keys (:schemes final))))))
 

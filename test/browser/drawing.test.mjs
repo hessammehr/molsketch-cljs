@@ -47553,7 +47553,21 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual((await save("cdx")).buffer, before);
 
-  await open();
+  await click(xs[1], y);
+  await page.keyboard.down("Shift");
+  await click(xs[2], y);
+  await page.mouse.click(...await midpoint());
+  await canvas.getByText("Wash", { exact: true }).click();
+  await page.keyboard.up("Shift");
+  const selected = await read();
+  const pickedAtoms = new Set(selected.selection.filter(([kind]) => kind === "nodes").map(([, id]) => id));
+  assert.deepEqual(pickedAtoms, new Set([
+    ...original.schemes[0].steps[0].products[0], ...original.schemes[1].steps[0].reactants[0],
+  ]));
+  await canvas.press("Shift+r");
+  await scheme.getByRole("button", { name: "Join both schemes", exact: true }).waitFor();
+  await canvas.locator("[data-reaction-scheme-active]").nth(1).waitFor();
+  assert.deepEqual(await ink(), originalInk);
   await page.setViewportSize({ width: 320, height: 550 });
   await page.waitForFunction(() => document.querySelector("svg.canvas")?.clientWidth === 320);
   await canvas.press("f");
@@ -47569,7 +47583,8 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
   assert.deepEqual(last, original.schemes[1].steps[0]);
   assert.deepEqual(bridge.reactants, first.products);
   assert.deepEqual(bridge.products, last.reactants);
-  assert.ok(bridge.above.length + bridge.below.length > 0);
+  assert.deepEqual(bridge.above.map(item => joined.objects.find(object => object.id === item.object)?.text), ["Wash"]);
+  assert.deepEqual(bridge.below, []);
   assert.deepEqual(joined.nodes, original.nodes);
   assert.deepEqual(joined.bonds, original.bonds);
   for (const object of original.objects) {
@@ -47594,7 +47609,8 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
     assert.equal(reopened.schemes[0].steps.length, 3);
     const reopenedBridge = reopened.schemes[0].steps[1];
     const objects = new Map(reopened.objects.map(object => [object.id, object]));
-    assert.deepEqual([...reopenedBridge.above, ...reopenedBridge.below].map(item => objects.get(item.object)?.text), ["Wash"]);
+    assert.deepEqual(reopenedBridge.above.map(item => objects.get(item.object)?.text), ["Wash"]);
+    assert.deepEqual(reopenedBridge.below, []);
     near(objects.get(reopenedBridge.arrows[0]).arc.angle, joined.objects.find(object => object.id === bridge.arrows[0]).arc.angle, 0.01);
   }
 });
