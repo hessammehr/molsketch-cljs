@@ -59,6 +59,79 @@
     (is (= ["#407d88" "#ad7c24"] (mapv #(get-in % [1 :fill]) rectangles)))
     (is (not-any? #(or (= :filter (first %)) (get-in % [1 :filter])) nodes))))
 
+(deftest svg-shadow-composites-source-alpha-in-primitive-space
+  (let [blur [:feGaussianBlur {:in "SourceAlpha" :stdDeviation "0"}]
+        offset [:feOffset {:dx ".75" :dy ".25" :result "offset"}]
+        flood [:feFlood {:flood-color "#4080c0" :flood-opacity ".75" :result "paint"}]
+        filter-props {:id "shadow" :filterUnits "userSpaceOnUse" :primitiveUnits "objectBoundingBox"
+                      :x 0 :y 0 :width 45 :height 45}
+        sequence-a [blur offset flood [:feComposite {:in2 "offset" :operator "in" :result "shadow"}]
+                    [:feMerge {} [:feMergeNode {:in "shadow"}] [:feMergeNode {:in "SourceGraphic"}]]]
+        sequence-b [flood [:feComposite {:in "paint" :in2 "SourceGraphic" :operator "in" :result "tinted"}]
+                    (assoc-in blur [1 :in] "tinted") offset
+                    [:feComposite {:in "SourceGraphic" :in2 "offset" :operator "over"}]]
+        source (fn [steps]
+                 [:svg {:width 90 :height 90}
+                  [:defs (into [:filter filter-props] steps)]
+                  [:g {:filter "url(#shadow)" :transform "translate(70 5) rotate(90)"}
+                   [:rect {:x 10 :y 10 :width 25 :height 20 :fill "#ee8800" :fill-opacity 0.5}]
+                   [:rect {:x 20 :y 10 :width 20 :height 20 :fill "#ccaaff" :fill-opacity 0.5}]]])
+        reject! (fn [warning] (throw (js/Error. warning)))
+        prepare (fn [steps]
+                  (let [scene (emf-svg/scene (source steps) reject! (constantly {}))
+                        shadow (first (filter #(= :svg-shadow (:kind %))
+                                              (tree-seq :items :items (first (emf-clip/prepare scene reject! (constantly {}))))))]
+                    (emf-bitmap/prepare-shadow shadow {} reject!)))
+        bitmap (prepare sequence-a)
+        sample (partial pixel-at bitmap)
+        equivalent (prepare sequence-b)]
+    (is (= (:bounds bitmap) (:bounds equivalent)))
+    (is (every? true? (map = (array-seq (:pixels bitmap)) (array-seq (:pixels equivalent)))))
+    (is (= [24 48 72 96] (sample [48 40])))
+    (is (= [36 72 108 144] (sample [48 49])))
+    (is (= [0 0 0 0] (sample [48 51])))
+    (is (= [0 0 0 0] (sample [57 48])))))
+
+(deftest unrecognised-static-svg-filter-still-exports-its-source-paths
+  (let [[artwork] (svg-artwork/from-source
+                   "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'><defs><filter id='blur'><feGaussianBlur stdDeviation='1'/></filter></defs><rect width='50' height='25' fill='#407d88' filter='url(#blur)'/></svg>")
+        {:keys [bytes warnings]} (emf/export (assoc m/blank :objects {1 artwork}))
+        tags (set (map first (records bytes)))]
+    (is (= ["EMF could not fully preserve SVG filter effects. Save SVG for the complete artwork."] warnings))
+    (is (contains? tags (emf/record-types :fill-path)))
+    (is (not (contains? tags (emf/record-types :alpha-blend))))))
+
+(deftest a-degenerate-object-bounds-filter-leaves-the-stroke-visible
+  (let [original "<svg xmlns='http://www.w3.org/2000/svg' width='65' height='30'><defs><filter id='shadow'><feDropShadow/></filter></defs><line x1='10' y1='15' x2='50' y2='15' fill='none' stroke='#407d88' stroke-width='2' filter='url(#shadow)'/></svg>"
+        write (fn [source]
+                (let [[artwork] (svg-artwork/from-source source)]
+                  (emf/export (assoc m/blank :objects {1 artwork}))))
+        baseline (:bytes (write (str/replace original " filter='url(#shadow)'" "")))
+        {:keys [bytes warnings]} (write original)]
+    (is (empty? warnings))
+    (is (some #(= (emf/record-types :stroke-path) (first %)) (records bytes)))
+    (is (= (.-length baseline) (.-length bytes)))
+    (is (nil? (first (remove #(= (aget baseline %) (aget bytes %)) (range (.-length bytes))))))))
+
+(deftest svg-image-opacity-applies-after-the-image-and-its-shadow-composite
+  (let [source [:svg {:width 30 :height 20 :overflow "visible"}
+                [:defs
+                 [:filter {:id "shadow" :x "-50%" :width "225%"}
+                  [:feGaussianBlur {:in "SourceAlpha"}]
+                  [:feOffset {:dx "5" :result "offset"}]
+                  [:feFlood {}]
+                  [:feComposite {:in2 "offset" :operator "in"}]
+                  [:feMerge {} [:feMergeNode {}] [:feMergeNode {:in "SourceGraphic"}]]]]
+                [:image {:href "test-image" :x 5 :y 5 :width 10 :height 10
+                         :filter "url(#shadow)" :opacity ".5"}]]
+        reject! (fn [warning] (throw (js/Error. warning)))
+        [group] (emf-clip/prepare (emf-svg/scene source reject! (constantly {})) reject! (constantly {}))
+        image {:width 1 :height 1 :rgba (js/Uint8ClampedArray. #js [255 0 0 128])}
+        sample (partial pixel-at (emf-bitmap/prepare-group group {"test-image" image} reject!))]
+    (is (= [64 0 0 64] (sample [8 9])))
+    (is (= [64 0 0 96] (sample [12 9])))
+    (is (= [0 0 0 64] (sample [17 9])))))
+
 (deftest svg-group-opacity-composites-children-once-in-paint-order
   (let [source [:svg {:width 88 :height 28 :overflow "visible"}
                 [:defs

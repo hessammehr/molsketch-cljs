@@ -207,7 +207,7 @@
   (let [x (max left l) y (max top t) end-x (min right r) end-y (min bottom b)]
     (when (and (< x end-x) (< y end-y)) [x y end-x end-y])))
 
-(declare group-layers)
+(declare group-layers prepare-shadow)
 
 (defn- composite-layer [{:keys [kind items mask-items] :as item} images warn!]
   (when-let [layers (seq (group-layers items images warn!))]
@@ -225,6 +225,7 @@
                       :clip (group-layers items images warn!)
                       :image (when-let [image (prepare-image item images warn!)] [image])
                       :sampled-paint [(assoc item :bounds (:bounds region))]
+                      :svg-shadow (when-let [shadow (prepare-shadow item images warn!)] [shadow])
                       (:opacity-group :soft-mask) (when-let [layer (composite-layer item images warn!)] [layer]))))
         items))
 
@@ -267,3 +268,67 @@
 (defn prepare-group [item images warn!]
   (when-let [layer (composite-layer item images warn!)]
     (render-group layer warn!)))
+
+(defn- blur-pass! [source target line-length line-count step line-step radius edge]
+  (let [divisor (+ (* 2 radius) 1 (* 2 edge))]
+    (dotimes [line line-count]
+      (let [start (* line line-step)
+            read-at (fn [i] (if (<= 0 i (dec line-length)) (aget source (+ start (* i step))) 0))
+            initial (loop [i 0 sum 0]
+                      (if (> i (min radius (dec line-length))) sum
+                        (recur (inc i) (+ sum (read-at i)))))]
+        (loop [i 0 sum initial]
+          (when (< i line-length)
+            (let [left (- i radius) after (+ i radius 1)
+                  entering (read-at after)
+                  extended (+ sum (* edge (+ (read-at (dec left)) entering)))]
+              (aset target (+ start (* i step)) (/ extended divisor))
+              (recur (inc i) (+ (- sum (read-at left)) entering)))))))))
+
+(defn- blur-axis! [alpha scratch line-length line-count step line-step deviation]
+  (when (pos? deviation)
+    ;; Three box passes approximate a Gaussian. Fractional endpoints match the
+    ;; requested variance even when a complete additional pixel would be too wide.
+    (let [variance (* deviation deviation)
+          radius (js/Math.floor (/ (- (js/Math.sqrt (+ 1 (* 4 variance))) 1) 2))
+          edge (/ (* (+ (* 2 radius) 1) (- variance (* radius (inc radius))))
+                  (- (* 6 (inc radius) (inc radius)) (* 2 variance)))]
+      (blur-pass! alpha scratch line-length line-count step line-step radius edge)
+      (blur-pass! scratch alpha line-length line-count step line-step radius edge)
+      (blur-pass! alpha scratch line-length line-count step line-step radius edge)
+      (.set alpha scratch))))
+
+(defn- tint-shadow! [{:keys [pixels width height] :as grid} [sx sy] [r g b] opacity]
+  (let [[dx dy] (pixel-size grid)
+        count (.-length pixels)
+        matte (js/Float32Array. count)
+        scratch (js/Float32Array. count)]
+    (dotimes [i count]
+      (aset matte i (channel (aget pixels i) 24)))
+    (blur-axis! matte scratch width height 1 width (/ sx dx))
+    (blur-axis! matte scratch height width width 1 (/ sy dy))
+    (dotimes [i count]
+      (let [alpha (* opacity (max 0 (aget matte i)))
+            dim (fn [value] (js/Math.round (* value (/ alpha 255))))]
+        (aset pixels i (pack (dim b) (dim g) (dim r) (js/Math.round alpha)))))))
+
+(defn prepare-shadow [{:keys [items matrix clip offset deviation rgb opacity]} images warn!]
+  (when-let [layers (seq (group-layers items images warn!))]
+    (let [[sx sy] deviation
+          [left top :as bounds] (mapv + (group-bounds layers)
+                                      [(- (+ 0.75 (* 4 sx))) (- (+ 0.75 (* 4 sy)))
+                                       (+ 0.75 (* 4 sx)) (+ 0.75 (* 4 sy))])
+          [x y] (v/translate [left top] offset)
+          output (v/points-box (map #(svg/project matrix (v/translate % offset)) (v/box-corners bounds)))]
+      (if-not (every? js/Number.isFinite (concat (map #(* 4 %) bounds) output))
+        (warn! "SVG shadows outside the supported coordinate range")
+        (when-let [window (clipping/raster-window clip output)]
+          (let [{:keys [pixels width height] :as grid} (paint-grid bounds "the full resolution of large SVG shadows" warn!)
+                [dx dy] (pixel-size grid)
+                [a b c d :as placement] (svg/multiply matrix [dx 0 0 dy x y])]
+            (render-layers! grid layers warn!)
+            (tint-shadow! grid deviation rgb opacity)
+            (if (and (pos? a) (pos? d) (< (abs b) 1e-10) (< (abs c) 1e-10)
+                     (= output (:bounds window)) (nil? (:includes? window)))
+              (assoc grid :bounds output)
+              (resample pixels width height placement window warn!))))))))

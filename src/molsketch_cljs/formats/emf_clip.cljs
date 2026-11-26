@@ -359,6 +359,8 @@
       :opacity-group (update item :items transform-all)
       :clip (-> item (update :paths transform-all) (update :items transform-all))
       :mask (-> item (update :area transform) (update :mask-items transform-all) (update :items transform-all))
+      :svg-shadow (-> item (update :matrix #(svg/multiply matrix %))
+                      (update :area transform) (update :items transform-all))
       (update item :matrix #(svg/multiply matrix %)))))
 
 (defn- pattern-tiles [polygons {:keys [size items] :as pattern} parent budget]
@@ -471,6 +473,7 @@
             (when-let [path (outline-mask-text item)] (mask-path-layers path type options))
             (throw (ex-info "SVG text masks require font outlines" {})))
     :opacity-group (soft-mask "SVG masks with partly transparent groups")
+    :svg-shadow (soft-mask "SVG masks with drop shadows")
     (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-mask-text) (mask-region item options))]
                     (for [child items
                           [operation polygons] (mask-layers child type options)]
@@ -668,12 +671,30 @@
         (soft-mask-items item clip options)
         (throw error)))))
 
+(defn- shadow-items [{[a b c d :as primitive] :matrix :keys [area items offset deviation] :as item} clip options]
+  (let [sx (js/Math.hypot a b) sy (js/Math.hypot c d)
+        ;; Work in the filter axes at approximately the final physical scale.
+        matrix (when (and (pos? sx) (pos? sy)) (svg/multiply primitive [(/ 1 sx) 0 0 (/ 1 sy) 0 0]))
+        offset (mapv * offset [sx sy])
+        deviation (mapv * deviation [sx sy])]
+    (when-let [local (and matrix (svg/inverse matrix))]
+      (when-not (every? js/Number.isFinite (concat local offset deviation))
+        (throw (ex-info "SVG shadows outside the supported coordinate range" {})))
+      (let [transform (partial transform-item local)
+            input (region (region-paths (transform area)))
+            content (when (:bounds input)
+                      (clip-items (mapv transform items) input (assoc options :sample-paints? true)))]
+        (when (seq content)
+          [(assoc (dissoc item :area) :items content :matrix matrix
+                  :clip clip :offset offset :deviation deviation)])))))
+
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
     :opacity-group (let [children (clip-items items clip (assoc options :sample-paints? true))]
                      (when (seq children) [(assoc item :items children)]))
     :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
     :mask (mask-items item clip options)
+    :svg-shadow (shadow-items item clip options)
     :path (path-items item clip options)
     :image [(assoc item :clip clip)]
     :text (text-ink item clip options)))
@@ -722,6 +743,7 @@
 (defn- painted-item-paths [{:keys [kind paths items matrix style ink-box size] :as item} pattern-budget]
   (case kind
     :opacity-group (array-seq (painted-region items pattern-budget))
+    :svg-shadow (throw (ex-info "SVG shadows require sampled coverage" {}))
     :clip (array-seq (intersection (painted-region items pattern-budget) (clip-region paths nil) nil))
     :mask (let [mask (painted-mask-region item pattern-budget)]
             (array-seq (intersection (painted-region items pattern-budget) mask nil)))

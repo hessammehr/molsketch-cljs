@@ -776,7 +776,7 @@
                 paths (with-clip clip-context (:clip-path attrs) #(child-items % children))]
             (when (seq paths) [{:kind :clip :paths paths :items items}])))))))
 
-(defn- mask-area [matrix [width height] attrs]
+(defn- effect-area [matrix [width height] attrs]
   (let [x (length-in (:x attrs "-10%") width)
         y (length-in (:y attrs "-10%") height)
         w (length-in (:width attrs "120%") width)
@@ -803,7 +803,7 @@
             opacity (alpha (:opacity attrs))]
         (when-not (= tag :mask) (throw (ex-info "missing SVG mask" {})))
         (when (and extent-matrix content-matrix (pos? opacity))
-          (when-let [area (mask-area extent-matrix (if extent-relative? [1 1] viewport) attrs)]
+          (when-let [area (effect-area extent-matrix (if extent-relative? [1 1] viewport) attrs)]
             (when (< opacity 1)
               (throw (ex-info "partial SVG mask opacity" {})))
             (let [mask-context (assoc context :matrix content-matrix
@@ -821,12 +821,88 @@
                   :linear? (= "linearRGB" (:color-interpolation style))
                   :items items}]))))))))
 
-(defn- with-paint-boundaries [{:keys [measure? clip-shape? warn!] :as context} attrs render]
-  (let [items (with-mask context (:mask attrs) #(with-clip % (:clip-path attrs) render))]
-    (when (and (seq items) (not (or measure? clip-shape?))
-               (some->> (:filter attrs) (re-matches #"url\(#[^)]+\)")))
-      (warn! "SVG filter effects"))
-    items))
+(defn- takes-output? [consumer input producer previous?]
+  (if-let [reference (consumer input)]
+    (= reference (:result producer))
+    previous?))
+
+(defn- drop-shadow-operations [children]
+  (let [steps (mapv node-parts (filter vector? children))
+        tags (mapv first steps)
+        names (keep (comp :result second) steps)]
+    (when (and (= (count names) (count (set names)))
+               (not-any? #{"SourceGraphic" "SourceAlpha"} names)
+               (not-any? #(some (second %) [:x :y :width :height]) steps))
+      (case tags
+        [:feGaussianBlur :feOffset :feFlood :feComposite :feMerge]
+        (let [[blur offset flood composite] (mapv second steps)
+              merge-nodes (mapv node-parts (filter vector? (get-in steps [4 2])))
+              [back front] (mapv second merge-nodes)]
+          (when (and (contains? #{nil "SourceAlpha" "SourceGraphic"} (:in blur))
+                     (takes-output? offset :in blur true)
+                     (= "in" (:operator composite))
+                     (takes-output? composite :in flood true)
+                     (takes-output? composite :in2 offset false)
+                     (= [:feMergeNode :feMergeNode] (mapv first merge-nodes))
+                     (takes-output? back :in composite true)
+                     (= "SourceGraphic" (:in front)))
+            [blur offset flood]))
+
+        [:feFlood :feComposite :feGaussianBlur :feOffset :feComposite]
+        (let [[flood matte blur offset over] (mapv second steps)]
+          (when (and (= "in" (:operator matte))
+                     (takes-output? matte :in flood true)
+                     (#{"SourceAlpha" "SourceGraphic"} (:in2 matte))
+                     (takes-output? blur :in matte true)
+                     (takes-output? offset :in blur true)
+                     (contains? #{nil "over"} (:operator over))
+                     (= "SourceGraphic" (:in over))
+                     (takes-output? over :in2 offset false))
+            [blur offset flood]))
+        nil))))
+
+(defn- drop-shadow-parameters [[blur offset flood] color]
+  (let [[sx sy :as values] (or (numbers (:stdDeviation blur)) [0])
+        delta (mapv #(if-let [value (offset %)] (unitless (str value)) 0) [:dx :dy])
+        color (:color flood color)
+        tint (:flood-color flood "#000000")
+        tint (if (= "currentcolor" (str/lower-case tint)) (or color "#000000") tint)
+        paint (colour/colord tint)]
+    (when (and (contains? #{nil "none"} (:edgeMode blur))
+               (<= 1 (count values) 2) (every? #(and (js/Number.isFinite %) (<= 0 %)) values)
+               (every? js/Number.isFinite delta) (.isValid paint))
+      {:deviation [sx (or sy sx)] :offset delta :rgb (rgb-channels paint)
+       :opacity (* (.alpha paint) (alpha (:flood-opacity flood)))})))
+
+(defn- with-filter [{:keys [ids matrix viewport measure? clip-shape? warn!] :as context} source render]
+  (let [items (render context)
+        [_ id] (when (and (seq items) (not (or measure? clip-shape?)))
+                 (some->> source (re-matches #"url\(#([^)]+)\)")))]
+    (if-not id items
+      (let [{:keys [node style]} (ids id)
+            [tag attrs children] (some-> node node-parts)
+            extent-relative? (not= "userSpaceOnUse" (:filterUnits attrs))
+            primitive-relative? (= "objectBoundingBox" (:primitiveUnits attrs))
+            parameters (when (= tag :filter)
+                         (some-> (drop-shadow-operations children) (drop-shadow-parameters (:color style))))]
+        (if-not parameters
+          (do (warn! "SVG filter effects") items)
+          (let [bounds (when (or extent-relative? primitive-relative?)
+                         (some->> (bounding-box-matrix context render) (multiply matrix)))
+                extent (if extent-relative? bounds matrix)
+                primitive (if primitive-relative? bounds matrix)]
+            (if (and extent primitive)
+              (when-let [area (effect-area extent (if extent-relative? [1 1] viewport) attrs)]
+                [{:kind :clip :paths [area]
+                  :items (if (pos? (:opacity parameters))
+                           (into [(assoc parameters :kind :svg-shadow :items items :area area :matrix primitive)] items)
+                           items)}])
+              ;; A widthless or heightless object has no objectBoundingBox coordinate system.
+              items)))))))
+
+(defn- with-paint-boundaries [context attrs render]
+  (with-mask context (:mask attrs)
+             #(with-clip % (:clip-path attrs) (fn [local] (with-filter local (:filter attrs) render)))))
 
 (def ^:private shapes #{:path :line :polygon :polyline :rect :ellipse :circle})
 (def ^:private clip-shapes (conj shapes :text))
@@ -920,7 +996,9 @@
           opacity (alpha (:opacity attrs))]
       (try
         (when (and (not= "none" (:display attrs)) (or measure? clip-shape? (pos? opacity)))
-          (let [element-attrs (if (= :text tag) (dissoc attrs :opacity) attrs)
+          (let [image-opacity? (and (= :image tag) (contains? #{nil "none"} (:filter attrs)))
+                element-attrs (if (or (= :text tag) (and (= :image tag) (not image-opacity?)))
+                                (dissoc attrs :opacity) attrs)
                 render #(element-items % tag element-attrs children)
                 context (assoc context :style (inherit style attrs))
                 step (element-transform context attrs render)
@@ -932,7 +1010,7 @@
                 context (assoc context :matrix local)
                 items (if (= :svg tag) (render context)
                         (with-paint-boundaries context attrs render))]
-            (if (or measure? clip-shape? (= :image tag)) items
+            (if (or measure? clip-shape? image-opacity?) items
               (opacity-items items opacity))))
         (catch cljs.core.ExceptionInfo error
           (warn! (ex-message error)))))))

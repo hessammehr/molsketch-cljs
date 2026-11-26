@@ -1447,8 +1447,8 @@ test("export object-relative clipping as vectors beside editable chemistry", t =
 
 test("retain a dropped SVG shadow beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "svg-drop-shadow.svg", filename: "benzene-with-shadowed-figure",
-  sourceSelector: "filter > feGaussianBlur", clipCount: 1, fillColours: [0x887d40, 0x247cad],
-  emfNotice: "EMF could not fully preserve SVG filter effects. Save SVG for the complete artwork.",
+  sourceSelector: "filter > feGaussianBlur", clipCount: 2, fillColours: [0x887d40, 0x247cad], alphaImages: 1,
+  emfNotice: "EMF sampled SVG drop shadows into transparent images. The source artwork stays vector where supported.",
   pixelCheck: { reference: "svg-drop-shadow-portable.svg", size: [200, 120] },
 }));
 
