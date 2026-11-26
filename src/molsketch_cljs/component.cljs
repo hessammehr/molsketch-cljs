@@ -177,7 +177,8 @@
 
 (defn listen-for-edit-dismissal! [{:keys [app-state svg-element caption-element]}]
   (let [dismiss (fn [event]
-                  (when-let [canvas (when (= 0 (.-button event)) @svg-element)]
+                  (when-let [canvas (when (or (= 0 (.-button event)) (= "contextmenu" (.-type event)))
+                                      @svg-element)]
                     (let [state @app-state]
                       (when-let [key (editor/item-edit-key state)]
                         (let [target (.-target event)
@@ -201,8 +202,11 @@
                                          (identical? target (.-parentElement canvas)))
                                 (.preventDefault event)
                                 (.focus canvas #js {:preventScroll true})))))))))]
-    (.addEventListener js/document "pointerdown" dismiss true)
-    #(.removeEventListener js/document "pointerdown" dismiss true)))
+    (doseq [type ["pointerdown" "contextmenu"]]
+      (.addEventListener js/document type dismiss true))
+    (fn []
+      (doseq [type ["pointerdown" "contextmenu"]]
+        (.removeEventListener js/document type dismiss true)))))
 
 (defn editor-component [^js props]
   (let [id-prefix (react/useId)

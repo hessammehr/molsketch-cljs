@@ -10369,6 +10369,104 @@ test("retain style and undo the original range after composing text in a conditi
   }
 });
 
+test("finish a caption or bond edit by opening another item's context menu", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  const status = page.getByRole("status");
+  const menu = name => page.getByRole("menuitem", { name, exact: true });
+  const edge = canvas.locator("[data-bond]").nth(6);
+  const atEdge = () => edge.locator("line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const right = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2, { button: "right" });
+  };
+
+  await caption("Pd/C").dblclick();
+  await field.fill("H2O");
+  await field.locator('[data-text-face="32"]').filter({ hasText: "2" }).waitFor();
+  await right(field);
+  await field.waitFor();
+  assert.equal(await field.innerText(), "H2O");
+  await page.mouse.click(...await atEdge(), { button: "right" });
+  await field.waitFor({ state: "detached" });
+  await caption("H2O").waitFor();
+  await menu("Edit bond…").click();
+  const bond = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await bond.getByRole("button", { name: "Double bond", exact: true }).click();
+  await edge.locator("line").nth(1).waitFor();
+  await right(caption("Heat"));
+  await bond.waitFor({ state: "detached" });
+  await menu("Edit caption…").click();
+  await field.waitFor();
+  assert.equal(await field.innerText(), "Heat");
+  await field.press("Escape");
+  await field.waitFor({ state: "detached" });
+
+  const save = format => saveChainFixture(page, tools, "context-click-edits", format);
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim();
+  const original = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  const edited = "c1ccccc1>>C1=CCCCC1\nC1=CCCCC1>>C1CCCC1";
+  assert.equal(await chemistry(), edited);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await caption("H2O").waitFor();
+  assert.equal(await chemistry(), original);
+  await canvas.press("ControlOrMeta+z");
+  await caption("Pd/C").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption("H2O").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await edge.locator("line").nth(1).waitFor();
+  await screenshot(page, "context-click-edits.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("H2O").waitFor();
+    assert.equal(await chemistry(), edited);
+  }
+  const checkConditions = async water => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second] = [...xml.getElementsByTagName("step")];
+    const condition = step => [...xml.getElementsByTagName("t")].find(node =>
+      node.getAttribute("id") === step.getAttribute("ReactionStepObjectsAboveArrow"));
+    assert.equal(condition(first).textContent, water);
+    assert.equal(condition(second).textContent, "Heat");
+    assert.ok([...condition(first).getElementsByTagName("s")].some(run =>
+      run.textContent === "2" && (Number(run.getAttribute("face")) & 96) === 32));
+  };
+  await checkConditions("H2O");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "chemdraw-context-click-edits.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/context-click-edits.cdx", import.meta.url)),
+  });
+  await caption("H2O!").waitFor();
+  await countBonds(17);
+  assert.equal(await chemistry(), edited);
+  await checkConditions("H2O!");
+
+  await page.setViewportSize({ width: 360, height: 244 });
+  await canvas.press("f");
+  await caption("Heat").dblclick();
+  await field.fill("Warm");
+  await screenshot(page, "context-click-compact-editor.png");
+  await page.mouse.click(...await atEdge(), { button: "right" });
+  await field.waitFor({ state: "detached" });
+  await caption("Warm").waitFor();
+  await menu("Edit bond…").waitFor();
+  await screenshot(page, "context-click-compact-menu.png");
+});
+
 test("style a selected range in a linked caption and preserve it on reopen", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 640, height: 560 } });
   await tool("Ring");
@@ -28814,7 +28912,8 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
 
 test("choose a hidden crossing bond and a caption from the same point", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const permissions = browser.browserType().name() === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(permissions);
   const file = tools.getByLabel("File", { exact: true });
   const popup = page.locator(".item-menu");
   const bondOptions = page.getByRole("menu", { name: "Bond options", exact: true });

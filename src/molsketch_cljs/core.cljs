@@ -2316,7 +2316,8 @@
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 72
                                    {:prefer-above? (= :above (:side condition))
-                                    :control-height (if settings? 196 40)
+                                    ;; A 27 px action row plus 6 px padding and 2 px border.
+                                    :control-height (if settings? 196 35)
                                     :control-width (if settings? 336 246)
                                     :control-obstacles (inline-control-boxes base id)
                                     :compact-control-widths (when settings? [246 218 172 132 104])
@@ -4711,7 +4712,8 @@
   (.preventDefault event)
   (let [native (.-nativeEvent event)
         state @app-state]
-    (when-not (or (:touch state) (touch-event? native) (some-> native .-sourceCapabilities .-firesTouchEvents)
+    (when-not (or (:structure-search state) (:touch state) (touch-event? native)
+                  (some-> native .-sourceCapabilities .-firesTouchEvents)
                   (get-in state [:reaction-edit :destination-choice]))
       ;; A mouse contextmenu can truncate the fractional coordinates from pointerdown.
       (let [client (get-in state [:pointer-modifiers :client])
@@ -5209,7 +5211,13 @@
      (when spacing [spacing-editor session spacing compact-inline?])
      (when exact-transform? [transform-editor session (:transform-edit state) compact-inline?])
      (when alignment [alignment-controls session alignment docked-alignment?])
-     [:div.canvas-wrap {:on-drag-over #(hover-caption-drop! session %)
+     [:div.canvas-wrap {:on-context-menu (fn [event]
+                                          (let [target (.-target event)]
+                                            ;; During a floating edit the canvas does not receive pointer events.
+                                            (when (or (identical? target (.-currentTarget event))
+                                                      (some-> @svg-element (.contains target)))
+                                              (canvas-context-menu! session event))))
+                        :on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
                         :on-drop #(drop-caption! session %)}
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
@@ -5241,8 +5249,6 @@
                                                             :text-edit :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
-                    :on-context-menu #(if (:structure-search @app-state) (.preventDefault %)
-                                        (canvas-context-menu! session %))
                     :on-pointer-down #(when-not (:structure-search @app-state) (canvas-pointer-down! session %))
                     :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
