@@ -4918,8 +4918,8 @@
         (assoc state :selection (if extend? (into (:selection state) picked) picked)
                      :tool (if (= :lasso (:tool state)) :lasso :select)
                      :hover nil :message (if (= scope :route) "Reaction route selected" "Reaction step selected")))
-      (cond ambiguous? (assoc state :message "This artwork belongs to several routes. Pick an arrow to select one.")
-            route (assoc state :message "This artwork belongs to several steps. Pick an arrow to select one.")))))
+      (cond ambiguous? (assoc state :message "This artwork belongs to several routes. Pick a reaction arrow to select one.")
+            route (assoc state :message "Pick a reaction arrow to select a single step.")))))
 
 (defn release-space [state]
   (let [{:keys [last drag-pan]} (:gesture state)]

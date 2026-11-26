@@ -85,44 +85,55 @@
     (concat (map #(vector :nodes %) atoms)
             (map #(vector :objects %) (m/step-objects step)))))
 
+(defn- claimed-atoms [document steps]
+  (m/selection-nodes document (mapcat step-item-claims steps)))
+
+(defn- mechanism-atoms [document {:keys [kind anchors]}]
+  (when (= :arrow kind)
+    (let [from (m/anchor-atoms document (:from anchors))
+          to (m/anchor-atoms document (:to anchors))]
+      (when (and (seq from) (seq to))
+        (into (set from) to)))))
+
 (defn scoped-items
   "Include standalone mechanism arrows with both attachments inside the requested steps."
   [document steps]
   (let [items (into #{} (mapcat step-items) steps)
-        atoms (m/selection-nodes document (mapcat step-item-claims steps))
-        assigned (into #{} (mapcat :arrows) (mapcat val (:schemes document)))
-        inside? (fn [anchor]
-                  (let [ends (m/anchor-atoms document anchor)]
-                    (and (seq ends) (every? atoms ends))))]
+        atoms (claimed-atoms document steps)
+        assigned (into #{} (mapcat :arrows) (mapcat val (:schemes document)))]
     (into items
-          (keep (fn [[id {:keys [kind anchors]}]]
-                  (when (and (= kind :arrow) (not (assigned id))
-                             (inside? (:from anchors)) (inside? (:to anchors)))
-                    [:objects id])))
+          (keep (fn [[id object]]
+                  (when-let [anchors (when-not (assigned id) (mechanism-atoms document object))]
+                    (when (set/subset? anchors atoms)
+                      [:objects id]))))
           (:objects document))))
 
 (defn artwork-scopes [document [kind id]]
-  (if (and (= kind :objects) (= :arrow (get-in document [:objects id :kind])))
-    (when-let [{:keys [steps active]} (linked-step document id)]
-      {:route steps :step [(steps active)]})
-    (let [atoms (case kind :nodes [id] :bonds (get-in document [:bonds id :nodes]) nil)
-          matches? (cond
-                     (= kind :objects) #(some #{id} (m/step-objects %))
-                     (seq atoms) (fn [step]
-                                   (some #(every? (set %) atoms) (step-molecules step))))]
-      (when matches?
-        (let [[match other] (keep (fn [steps]
-                                   (let [matched (filterv matches? steps)]
-                                     (when (seq matched)
-                                       (cond-> {:route steps}
-                                         (= 1 (count matched)) (assoc :step matched)))))
-                                 (vals (:schemes document)))]
-          (if other {:ambiguous? true} match))))))
+  (let [object (when (= kind :objects) (get-in document [:objects id]))
+        arrow? (= :arrow (:kind object))]
+    (if-let [{:keys [steps active]} (when arrow? (linked-step document id))]
+      {:route steps :step [(steps active)]}
+      (let [atoms (case kind :nodes [id] :bonds (get-in document [:bonds id :nodes]) nil)
+            anchors (mechanism-atoms document object)
+            includes-mechanism? (when anchors #(set/subset? anchors (claimed-atoms document %)))
+            matches? (cond
+                       includes-mechanism? #(includes-mechanism? [%])
+                       (and (= kind :objects) (not arrow?)) #(some #{id} (m/step-objects %))
+                       (seq atoms) (fn [step]
+                                     (some #(every? (set %) atoms) (step-molecules step))))]
+        (when matches?
+          (let [[match other] (keep (fn [steps]
+                                     (let [matched (filterv matches? steps)]
+                                       (when (or (seq matched) (and includes-mechanism? (includes-mechanism? steps)))
+                                         (cond-> {:route steps}
+                                           (= 1 (count matched)) (assoc :step matched)))))
+                                   (vals (:schemes document)))]
+            (if other {:ambiguous? true} match)))))))
 
 (defn linked-items [document arrow scope]
-  (when-let [{:keys [steps active]} (linked-step document arrow)]
-    (m/expand-selection document
-                        (scoped-items document (if (= scope :route) steps [(steps active)])))))
+  (when (= :arrow (get-in document [:objects arrow :kind]))
+    (when-let [steps (get (artwork-scopes document [:objects arrow]) scope)]
+      (m/expand-selection document (scoped-items document steps)))))
 
 (def participant-arrow-types #{:normal :equilibrium :retrosynthetic})
 

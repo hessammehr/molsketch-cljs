@@ -64,7 +64,19 @@
     (is (= #{10 12} (set (keys (:objects copied-step)))))
     (is (= #{10 11 12 13} (set (keys (:objects copied-route)))))
     (is (= {:from (node 1) :to bond} (get-in copied-step [:objects 12 :anchors])))
-    (is (= #{20} (set (keys (:schemes copied-route)))))))
+    (is (= #{20} (set (keys (:schemes copied-route)))))
+    (let [single-route (update document :schemes dissoc 30)
+          route (get-in document [:schemes 20])]
+      (is (= {:route route :step [(first route)]}
+             (reactions/artwork-scopes single-route [:objects 12])))
+      (is (= (reactions/linked-items single-route 10 :step)
+             (reactions/linked-items single-route 12 :step)))
+      (is (= {:route route} (reactions/artwork-scopes document [:objects 13])))
+      (is (= (reactions/linked-items document 10 :route) (reactions/linked-items document 13 :route)))
+      (is (nil? (reactions/linked-items document 13 :step)))
+      (is (= {:ambiguous? true} (reactions/artwork-scopes document [:objects 12])))
+      (doseq [id [14 15 17]]
+        (is (nil? (reactions/artwork-scopes document [:objects id])))))))
 
 (deftest select-a-reaction-from-its-participants-and-conditions
   (let [first-step {:id 21 :reactants [[1 2]] :products [[3]] :arrows [10]

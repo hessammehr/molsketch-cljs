@@ -49182,7 +49182,8 @@ test("copy the previewed reaction step or route without applying its edits", asy
   const save = format => saveChainFixture(page, tools, "copy-draft-reaction", format);
   const before = (await save("cdx")).buffer;
   await tool("Select");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.context().grantPermissions(browser.browserType().name() === "webkit"
+    ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"]);
   await page.mouse.click(...await midpoint(0), { button: "right" });
   await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
@@ -49859,7 +49860,7 @@ test("copy a reaction selection with its chosen captions and both editable steps
   assert.ok(steps.every(step => !step.getAttribute("ReactionStepObjectsAboveArrow")));
 });
 
-test("copy and duplicate a reaction with its attached mechanism arrow", async t => {
+test("select, copy and duplicate a reaction through its attached mechanism arrow", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;
   const { midpoint } = await drawCaptionedRoute(session);
@@ -49915,7 +49916,7 @@ test("copy and duplicate a reaction with its attached mechanism arrow", async t 
     await canvas.press(route ? "Shift+Space" : "Space");
     await status.getByText(route ? "Reaction route selected" : "Reaction step selected", { exact: true }).waitFor();
   };
-  await selection(0);
+  await selection(2);
   await exported(1, 1, true);
   await page.context().grantPermissions(process.env.MOLSKETCH_BROWSER_ENGINE === "webkit"
     ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"]);
@@ -49924,9 +49925,32 @@ test("copy and duplicate a reaction with its attached mechanism arrow", async t 
   inspect(await page.evaluate(() => navigator.clipboard.readText()), 1, 1);
   await selection(1);
   await exported(1, 0, true);
-  await selection(1, true);
+  await selection(2, true);
+  const keyboardRoute = (await save("cdxml", true, "mechanism-selected-route")).buffer;
+  inspect(keyboardRoute.toString(), 2, 1);
+  await click(1090, 430);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const mechanism = snapshot.objects.find(object => object.anchors?.from && object.anchors?.to);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision,
+    commands: [{ op: "select-reaction", arrow: mechanism.id, scope: "route" }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await commands.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdxml", true, "mechanism-command-route")).buffer, keyboardRoute);
+  await click(1090, 430);
+  await page.mouse.click(...await midpoint(2), { button: "right" });
+  const menu = page.getByRole("menu", { name: "Arrow options" });
+  await menu.getByRole("menuitem", { name: "Select reaction step", exact: true }).waitFor();
+  await screenshot(page, "mechanism-reaction-menu.png");
+  await menu.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
   await exported(2, 1, true);
-  const [x, y] = await midpoint(1);
+  const [x, y] = await midpoint(2);
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.keyboard.down("Alt");

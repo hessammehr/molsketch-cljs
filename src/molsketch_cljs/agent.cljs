@@ -465,7 +465,7 @@
       "select-reaction" (let [arrow (reference context :objects (:arrow command))
                               scope (choice (:scope command "step") #{:step :route} "reaction selection scope")
                               selection (reactions/linked-items document arrow scope)]
-                          (require! selection "Choose a linked reaction arrow")
+                          (require! selection (str "Choose an arrow that identifies one reaction " (name scope)))
                           (assoc context :selection selection))
       "join" (let [from (reference context :nodes (:from command))
                    to (reference context :nodes (:to command))
