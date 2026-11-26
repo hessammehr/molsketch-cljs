@@ -1375,10 +1375,12 @@ async function changedSvgPixels(page, original, portable, size) {
 }
 
 async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
-  minimumColours = 0, textRuns, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320], pixelCheck }) {
+  minimumColours = 0, textRuns, opaqueImages = 0, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320], pixelCheck }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
-  const reference = pixelCheck && await readFile(new URL(`../fixtures/transfer/${pixelCheck.reference}`, import.meta.url), "utf8");
+  const reference = pixelCheck && (pixelCheck.reference
+    ? await readFile(new URL(`../fixtures/transfer/${pixelCheck.reference}`, import.meta.url), "utf8")
+    : source);
   // WebKit ignores a transform placed directly on a nested SVG viewport.
   if (reference && browser.browserType().name() === "chromium") {
     assert.equal(await changedSvgPixels(page, source, reference, pixelCheck.size), 0);
@@ -1421,7 +1423,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   const colours = emf.filter(record => record.kind === 39).map(record => record.bytes.readUInt32LE(16));
   assert.ok(fillColours.every(colour => colours.includes(colour)), "Cropped fills remain vector brushes");
   assert.ok(new Set(colours).size >= minimumColours);
-  assert.equal(emf.filter(record => record.kind === 81).length, 0);
+  assert.equal(emf.filter(record => record.kind === 81).length, opaqueImages);
   assert.equal(emf.filter(record => record.kind === 114).length, alphaImages);
   if (textRuns) {
     assert.deepEqual(emf.filter(record => record.kind === 84).map(({ bytes }) => {
@@ -1450,6 +1452,13 @@ test("retain a dropped SVG shadow beside editable chemistry", t => checkVectorCl
   sourceSelector: "filter > feGaussianBlur", clipCount: 2, fillColours: [0x887d40, 0x247cad], alphaImages: 1,
   emfNotice: "EMF sampled SVG drop shadows into transparent images. The source artwork stays vector where supported.",
   pixelCheck: { reference: "svg-drop-shadow-portable.svg", size: [200, 120] },
+}));
+
+test("transfer SVG colour filters beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "svg-colour-matrix.svg", filename: "benzene-with-colour-filtered-chart",
+  sourceSelector: "filter > feColorMatrix", clipCount: 3, fillColours: [0xe7f2ef, 0x6f6f6f], minimumColours: 12,
+  emfNotice: "EMF sampled SVG colour filters into transparent images. Save SVG to retain the vector artwork.",
+  opaqueImages: 1, alphaImages: 2, textRuns: ["RGB response"], dropAt: [730, 320], pixelCheck: { size: [368, 120] },
 }));
 
 test("export reused and nested clipping outlines as vectors beside editable chemistry", t => checkVectorClipExport(t, {

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="368" height="120" viewBox="0 0 368 120">
+  <defs>
+    <linearGradient id="spectrum">
+      <stop stop-color="#ad4933"/>
+      <stop offset=".55" stop-color="#269284"/>
+      <stop offset="1" stop-color="#5141a1"/>
+    </linearGradient>
+    <filter id="neutral" color-interpolation-filters="sRGB">
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <filter id="rotated">
+      <feColorMatrix type="hueRotate" values="95"/>
+    </filter>
+    <filter id="tint" filterUnits="userSpaceOnUse" x="187" y="21" width="79" height="72" color-interpolation-filters="sRGB">
+      <feColorMatrix values="0 0 0 0 .8 0 0 0 0 .19 0 0 0 0 .1 0 0 0 .5 .2"/>
+    </filter>
+    <filter id="density" color-interpolation-filters="sRGB">
+      <feColorMatrix type="luminanceToAlpha"/>
+    </filter>
+    <clipPath id="cut">
+      <path d="M188 20H267V94H188Z M214 56H240V78H214Z" clip-rule="evenodd"/>
+    </clipPath>
+  </defs>
+  <rect x="8" y="6" width="352" height="108" rx="2" fill="#eff2e7"/>
+  <g filter="url(#neutral)">
+    <rect x="19" y="22" width="70" height="70" fill="url(#spectrum)"/>
+    <circle cx="41" cy="61" r="17" fill="#4973bc"/>
+  </g>
+  <rect x="103" y="22" width="70" height="70" fill="url(#spectrum)" filter="url(#rotated)"/>
+  <g clip-path="url(#cut)" filter="url(#tint)">
+    <rect x="191" y="24" width="70" height="30" fill="#8a3d96"/>
+    <circle cx="226" cy="66" r="20" fill="#8a3d96" opacity=".45"/>
+  </g>
+  <rect x="278" y="22" width="70" height="70" fill="url(#spectrum)" filter="url(#density)"/>
+  <text x="18" y="106" font-family="Arial" font-size="9" fill="#343e4d">RGB response</text>
+</svg>

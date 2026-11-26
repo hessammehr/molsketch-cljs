@@ -12,7 +12,7 @@
 (def svg-uri "http://www.w3.org/2000/svg")
 
 (def ^:private filter-primitives
-  #{"feDropShadow" "feGaussianBlur" "feOffset" "feFlood" "feComposite" "feMerge" "feMergeNode"})
+  #{"feDropShadow" "feGaussianBlur" "feOffset" "feFlood" "feComposite" "feMerge" "feMergeNode" "feColorMatrix"})
 
 (def ^:private elements
   (into #{"svg" "g" "defs" "symbol" "use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline"
@@ -62,6 +62,11 @@
     (= key "filter") (or (= "none" value) (paint-ref value))
     (#{"filterUnits" "primitiveUnits"} key) (#{"objectBoundingBox" "userSpaceOnUse"} value)
     (#{"in" "in2" "result"} key) (re-matches fragment-id value)
+    (= key "type") (#{"matrix" "saturate" "hueRotate" "luminanceToAlpha"} value)
+    (= key "values") (let [numbers (str/split value #"[,\s]+")]
+                       (and (<= (count numbers) 20)
+                            (every? #(and (re-matches number-pattern %)
+                                          (js/Number.isFinite (js/Number %))) numbers)))
     (= key "operator") (#{"over" "in" "out" "atop" "xor"} value)
     (= key "edgeMode") (#{"none" "duplicate" "wrap"} value)
     (= key "stdDeviation") (let [numbers (str/split value #"[,\s]+")]
@@ -114,7 +119,12 @@
         [primitive & others] primitives]
     (and (valid-filter-attributes? attrs)
          (seq primitives)
-         (every? #(valid-filter-attributes? (:attrs % {})) primitives)
+         (every? (fn [{:keys [name attrs] :or {attrs {}}}]
+                   (and (valid-filter-attributes? attrs)
+                        (or (not= name "feColorMatrix")
+                            (every? (fn [[key value]] (safe-value? key (str/trim value)))
+                                    (select-keys attrs ["type" "values"])))))
+                 primitives)
          (if (some #(= "feDropShadow" (:name %)) primitives)
            (and (empty? others) (empty? (filter-children (:children primitive)))
                 (contains? #{nil "SourceGraphic" "SourceAlpha"} (some-> (get-in primitive [:attrs "in"]) str/trim)))

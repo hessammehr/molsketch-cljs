@@ -1,0 +1,36 @@
+<svg height="102pt" viewBox="-6 -6 288 102" width="288pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="120" viewBox="0 0 368 120" width="368" x="0" y="0">
+  <defs>
+    <linearGradient id="svg-artwork--1-0">
+      <stop stop-color="#ad4933"></stop>
+      <stop offset=".55" stop-color="#269284"></stop>
+      <stop offset="1" stop-color="#5141a1"></stop>
+    </linearGradient>
+    <filter color-interpolation-filters="sRGB" id="svg-artwork--1-1">
+      <feColorMatrix type="saturate" values="0"></feColorMatrix>
+    </filter>
+    <filter id="svg-artwork--1-2">
+      <feColorMatrix type="hueRotate" values="95"></feColorMatrix>
+    </filter>
+    <filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="72" id="svg-artwork--1-3" width="79" x="187" y="21">
+      <feColorMatrix values="0 0 0 0 .8 0 0 0 0 .19 0 0 0 0 .1 0 0 0 .5 .2"></feColorMatrix>
+    </filter>
+    <filter color-interpolation-filters="sRGB" id="svg-artwork--1-4">
+      <feColorMatrix type="luminanceToAlpha"></feColorMatrix>
+    </filter>
+    <clipPath id="svg-artwork--1-5">
+      <path clip-rule="evenodd" d="M188 20H267V94H188Z M214 56H240V78H214Z"></path>
+    </clipPath>
+  </defs>
+  <rect fill="#eff2e7" height="108" rx="2" width="352" x="8" y="6"></rect>
+  <g filter="url(#svg-artwork--1-1)">
+    <rect fill="url(#svg-artwork--1-0)" height="70" width="70" x="19" y="22"></rect>
+    <circle cx="41" cy="61" fill="#4973bc" r="17"></circle>
+  </g>
+  <rect fill="url(#svg-artwork--1-0)" filter="url(#svg-artwork--1-2)" height="70" width="70" x="103" y="22"></rect>
+  <g clip-path="url(#svg-artwork--1-5)" filter="url(#svg-artwork--1-3)">
+    <rect fill="#8a3d96" height="30" width="70" x="191" y="24"></rect>
+    <circle cx="226" cy="66" fill="#8a3d96" opacity=".45" r="20"></circle>
+  </g>
+  <rect fill="url(#svg-artwork--1-0)" filter="url(#svg-artwork--1-4)" height="70" width="70" x="278" y="22"></rect>
+  <text fill="#343e4d" font-family="Arial" font-size="9" x="18" y="106">RGB response</text>
+</svg></g></g></svg>

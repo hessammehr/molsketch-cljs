@@ -229,7 +229,7 @@
 (def inherited-style
   [:color :fill :fill-opacity :fill-rule :clip-rule :stroke :stroke-opacity :stroke-width
    :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit :paint-order
-   :marker-start :marker-mid :marker-end
+   :marker-start :marker-mid :marker-end :color-interpolation-filters
    :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :visibility :xml-space])
 
 (def ^:private default-style
@@ -874,29 +874,117 @@
       {:deviation [sx (or sy sx)] :offset delta :rgb (rgb-channels paint)
        :opacity (* (.alpha paint) (alpha (:flood-opacity flood)))})))
 
+(def ^:private identity-colour [[1 0 0 0 0] [0 1 0 0 0] [0 0 1 0 0] [0 0 0 1 0]])
+
+(defn- hue-matrix [angle]
+  (let [cosine (js/Math.cos angle)
+        sine (js/Math.sin angle)]
+    (conj (mapv (fn [diagonal extra]
+                  (into (mapv (fn [weight identity shift]
+                                (+ weight (* cosine (- identity weight)) (* sine shift)))
+                              [0.213 0.715 0.072] diagonal extra)
+                        [0 0]))
+                [[1 0 0] [0 1 0] [0 0 1]]
+                [[-0.213 -0.715 0.928] [0.143 0.140 -0.283] [-0.787 0.715 0.072]])
+          (peek identity-colour))))
+
+(defn- color-matrix-rows [{:keys [type values]}]
+  (let [[amount :as values] (numbers values)
+        angle (* (or amount 0) (/ js/Math.PI 180))]
+    (when (every? js/Number.isFinite values)
+      (case type
+        (nil "matrix") (if (= 20 (count values)) (mapv vec (partition 5 values)) identity-colour)
+        "saturate" (if (= 1 (count values))
+                     (conj (mapv (fn [diagonal]
+                                   (into (mapv #(+ (* (- 1 amount) %1) (* amount %2))
+                                               [0.213 0.715 0.072] diagonal) [0 0]))
+                               [[1 0 0] [0 1 0] [0 0 1]])
+                           (peek identity-colour))
+                     identity-colour)
+        "hueRotate" (if (= 1 (count values)) (hue-matrix angle) identity-colour)
+        "luminanceToAlpha" [[0 0 0 0 0] [0 0 0 0 0] [0 0 0 0 0] [0.2126 0.7152 0.0722 0 0]]
+        nil))))
+
+(defn- color-matrix-parameters [children style]
+  (let [[[tag attrs] :as steps] (mapv node-parts (filter vector? children))]
+    (when (and (= :feColorMatrix tag) (= 1 (count steps))
+               (contains? #{nil "SourceGraphic" "SourceAlpha"} (:in attrs))
+               (not-any? attrs [:x :y :width :height]))
+      (when-let [rows (color-matrix-rows attrs)]
+        (let [space (:color-interpolation-filters (inherit style attrs))]
+          {:kind :svg-color-matrix :rows rows
+           :preserves-alpha? (= (peek rows) (peek identity-colour))
+           :source-alpha? (= "SourceAlpha" (:in attrs)) :linear? (not= "sRGB" space)})))))
+
+(defn color-matrix-channel [[ar ag ab aa bias] r g b a]
+  (max 0 (min 1 (+ (* ar r) (* ag g) (* ab b) (* aa a) bias))))
+
+(defn- affine-srgb? [{:keys [rows preserves-alpha? linear?]}]
+  ;; An unclamped affine RGB conversion commutes with source-over and sRGB interpolation.
+  (and preserves-alpha? (not linear?)
+       (every? (fn [[r g b a bias]]
+                 (and (zero? a)
+                      (<= -1e-12 (+ bias (min 0 r) (min 0 g) (min 0 b)))
+                      (<= (+ bias (max 0 r) (max 0 g) (max 0 b)) (+ 1 1e-12))))
+               (pop rows))))
+
+(defn- recolor-items [items {:keys [rows source-alpha?] :as parameters}]
+  (let [recolor (fn [[r g b]]
+                  (let [[r g b] (if source-alpha? [0 0 0] [(/ r 255) (/ g 255) (/ b 255)])]
+                    (mapv #(* 255 (color-matrix-channel % r g b 1)) (pop rows))))
+        solid (fn [paint]
+                (if (map? paint) (update paint :rgb recolor)
+                  (let [[r g b] (recolor (rgb-channels (colour/colord paint)))]
+                    (.toHex (colour/colord #js {:r r :g g :b b})))))
+        gradient (fn [paint]
+                   (let [key (if (:alpha-stops paint) :alpha-stops :stops)]
+                     (update paint key #(mapv (fn [stop] (update stop 1 (fn [rgb] (some-> rgb recolor)))) %))))
+        recolor-item (fn recolor-item [{:keys [kind style] :as item}]
+                       (case kind
+                         (:clip :opacity-group :mask) (update item :items #(mapv recolor-item %))
+                         (:path :text)
+                         (if (or (some style [:fill-pattern :stroke-pattern])
+                                 (some #(= "linearRGB" (:interpolation (style %))) [:fill-gradient :stroke-gradient]))
+                           (throw (ex-info "SVG paint requires compositing before colour conversion" {}))
+                           (update item :style #(cond-> %
+                                                 (:fill %) (update :fill solid)
+                                                 (:stroke %) (update :stroke solid)
+                                                 (:fill-gradient %) (update :fill-gradient gradient)
+                                                 (:stroke-gradient %) (update :stroke-gradient gradient))))
+                         (throw (ex-info "SVG source requires compositing before colour conversion" {}))))]
+    (cond
+      (and (= rows identity-colour) (not source-alpha?)) items
+      (affine-srgb? parameters)
+      (try (mapv recolor-item items) (catch cljs.core.ExceptionInfo _ nil)))))
+
 (defn- with-filter [{:keys [ids matrix viewport measure? clip-shape? warn!] :as context} source render]
   (let [items (render context)
-        [_ id] (when (and (seq items) (not (or measure? clip-shape?)))
+        [_ id] (when-not (or measure? clip-shape?)
                  (some->> source (re-matches #"url\(#([^)]+)\)")))]
     (if-not id items
       (let [{:keys [node style]} (ids id)
             [tag attrs children] (some-> node node-parts)
             extent-relative? (not= "userSpaceOnUse" (:filterUnits attrs))
             primitive-relative? (= "objectBoundingBox" (:primitiveUnits attrs))
-            parameters (when (= tag :filter)
-                         (some-> (drop-shadow-operations children) (drop-shadow-parameters (:color style))))]
-        (if-not parameters
-          (do (warn! "SVG filter effects") items)
-          (let [bounds (when (or extent-relative? primitive-relative?)
+            color-matrix (when (= tag :filter) (color-matrix-parameters children style))
+            shadow (when (and (= tag :filter) (seq items))
+                     (some-> (drop-shadow-operations children) (drop-shadow-parameters (:color style))))]
+        (if-not (or color-matrix shadow)
+          (do (when (seq items) (warn! "SVG filter effects")) items)
+          (let [bounds (when (or extent-relative? (and shadow primitive-relative?))
                          (some->> (bounding-box-matrix context render) (multiply matrix)))
                 extent (if extent-relative? bounds matrix)
                 primitive (if primitive-relative? bounds matrix)]
-            (if (and extent primitive)
+            (if (and extent (or color-matrix primitive))
               (when-let [area (effect-area extent (if extent-relative? [1 1] viewport) attrs)]
-                [{:kind :clip :paths [area]
-                  :items (if (pos? (:opacity parameters))
-                           (into [(assoc parameters :kind :svg-shadow :items items :area area :matrix primitive)] items)
-                           items)}])
+                (if color-matrix
+                  (if-let [vectors (recolor-items items color-matrix)]
+                    [{:kind :clip :paths [area] :items vectors}]
+                    [(assoc color-matrix :items items :area area)])
+                  [{:kind :clip :paths [area]
+                    :items (if (pos? (:opacity shadow))
+                             (into [(assoc shadow :kind :svg-shadow :items items :area area :matrix primitive)] items)
+                             items)}]))
               ;; A widthless or heightless object has no objectBoundingBox coordinate system.
               items)))))))
 

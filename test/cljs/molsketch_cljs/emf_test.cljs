@@ -92,6 +92,26 @@
     (is (= [0 0 0 0] (sample [48 51])))
     (is (= [0 0 0 0] (sample [57 48])))))
 
+(deftest svg-color-matrix-uses-unpremultiplied-source-and-crops-the-result
+  (let [source [:svg {:width 36 :height 24 :overflow "visible"}
+                [:defs {:color-interpolation-filters "sRGB"}
+                 [:filter {:id "tone" :filterUnits "userSpaceOnUse" :x 2 :y 2 :width 28 :height 16}
+                  [:feColorMatrix {:in "SourceGraphic"
+                                   :values "0 1 0 0 0, 0 0 0 0 0, 0 0 0 0 0, 0 0 0 .5 .25"}]]
+                 [:clipPath {:id "hole"}
+                  [:path {:d "M1 1H32V20H1Z M14 5H16V10H14Z" :clip-rule "evenodd"}]]]
+                [:g {:filter "url(#tone)" :clip-path "url(#hole)"}
+                 [:rect {:x 6 :y 4 :width 18 :height 9 :fill "#008000" :fill-opacity ".5"}]]]
+        reject! (fn [warning] (throw (js/Error. warning)))
+        [cropped] (emf-clip/prepare (emf-svg/scene source reject! (constantly {})) reject! (constantly {}))
+        [filter-item] (:items cropped)
+        sample (partial pixel-at (emf-bitmap/prepare-color-matrix filter-item {} reject!))]
+    (is (= :svg-color-matrix (:kind filter-item)))
+    (is (= [64 0 0 128] (sample [8 6])))
+    (is (= [0 0 0 0] (sample [15 6])))
+    (is (= [0 0 0 64] (sample [28 6])))
+    (is (= [0 0 0 0] (sample [31 6])))))
+
 (deftest unrecognised-static-svg-filter-still-exports-its-source-paths
   (let [[artwork] (svg-artwork/from-source
                    "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'><defs><filter id='blur'><feGaussianBlur stdDeviation='1'/></filter></defs><rect width='50' height='25' fill='#407d88' filter='url(#blur)'/></svg>")

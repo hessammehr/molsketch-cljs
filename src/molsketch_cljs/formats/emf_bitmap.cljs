@@ -207,7 +207,7 @@
   (let [x (max left l) y (max top t) end-x (min right r) end-y (min bottom b)]
     (when (and (< x end-x) (< y end-y)) [x y end-x end-y])))
 
-(declare group-layers prepare-shadow)
+(declare group-layers prepare-shadow prepare-color-matrix)
 
 (defn- composite-layer [{:keys [kind items mask-items] :as item} images warn!]
   (when-let [layers (seq (group-layers items images warn!))]
@@ -226,6 +226,7 @@
                       :image (when-let [image (prepare-image item images warn!)] [image])
                       :sampled-paint [(assoc item :bounds (:bounds region))]
                       :svg-shadow (when-let [shadow (prepare-shadow item images warn!)] [shadow])
+                      :svg-color-matrix (when-let [filtered (prepare-color-matrix item images warn!)] [filtered])
                       (:opacity-group :soft-mask) (when-let [layer (composite-layer item images warn!)] [layer]))))
         items))
 
@@ -268,6 +269,36 @@
 (defn prepare-group [item images warn!]
   (when-let [layer (composite-layer item images warn!)]
     (render-group layer warn!)))
+
+(defn- color-matrix-pixel [pixel [red green blue alpha] source-alpha? linear?]
+  (let [a (channel pixel 24)]
+    (if (and (zero? a) (not (pos? (peek alpha)))) 0
+      (let [input (fn [shift]
+                    (if (or source-alpha? (zero? a)) 0
+                      (let [value (min 1 (/ (channel pixel shift) a))]
+                        (if linear? (svg/srgb->linear (* 255 value)) value))))
+            r (input 16) g (input 8) b (input 0)
+            source-opacity (/ a 255)
+            opacity (svg/color-matrix-channel alpha r g b source-opacity)
+            output (fn [row]
+                     (let [value (svg/color-matrix-channel row r g b source-opacity)]
+                       (js/Math.round (* opacity (if linear? (svg/linear->srgb value) (* 255 value))))))]
+        (pack (output blue) (output green) (output red) (js/Math.round (* 255 opacity)))))))
+
+(defn prepare-color-matrix [{:keys [items clip rows source-alpha? linear?]} images warn!]
+  (let [layers (group-layers items images warn!)
+        ;; A positive constant term creates paint even where SourceGraphic was transparent.
+        bounds (if (pos? (peek (peek rows))) (:bounds clip) (group-bounds layers))]
+    (when-let [{:keys [bounds includes?]} (and bounds (clipping/raster-window clip bounds))]
+      (let [{:keys [pixels] :as grid} (paint-grid bounds "the full resolution of large SVG colour filters" warn!)
+            matte (when includes? (js/Uint32Array. (.-length pixels)))]
+        (render-layers! grid layers warn!)
+        (when matte
+          (paint-on-grid! (assoc grid :pixels matte) {:region clip :sample (constantly [[255 255 255] 1])}))
+        (dotimes [index (.-length pixels)]
+          (let [filtered (color-matrix-pixel (aget pixels index) rows source-alpha? linear?)]
+            (aset pixels index (if matte (pixel-opacity filtered (/ (channel (aget matte index) 24) 255)) filtered))))
+        grid))))
 
 (defn- blur-pass! [source target line-length line-count step line-step radius edge]
   (let [divisor (+ (* 2 radius) 1 (* 2 edge))]
