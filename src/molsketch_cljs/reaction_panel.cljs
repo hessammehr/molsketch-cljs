@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.command-menu :as command-menu]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as edit]
@@ -77,41 +78,10 @@
   (let [{:keys [elem isotope] :or {elem :C}} (get-in document [:nodes id])]
     (str isotope (name elem))))
 
-(defn- action-items [menu]
-  (vec (array-seq (.querySelectorAll menu "button[role=menuitem]:not(:disabled)"))))
-
-(defn- open-actions! [menu last?]
-  (set! (.-open menu) true)
-  (some-> ((if last? peek first) (action-items menu)) .focus))
-
-(defn- action-menu-key! [picker-key! close-menu! ^js event]
-  (let [menu (.-currentTarget event)
-        key (.-key event)
-        arrow ({"ArrowDown" 1 "ArrowUp" -1} key)]
-    (if (.-open menu)
-      (do
-        (.stopPropagation event)
-        (cond
-          (= key "Escape") (do (.preventDefault event) (close-menu! menu))
-          (= key "Tab") (close-menu! menu)
-          (or arrow (#{"Home" "End"} key))
-          (let [items (action-items menu)
-                index (.indexOf (to-array items) (.-target event))]
-            (.preventDefault event)
-            (when (seq items)
-              (let [to (case key "Home" 0 "End" (dec (count items))
-                             (if (neg? index)
-                               (if (pos? arrow) 0 (dec (count items)))
-                               (mod (+ index arrow) (count items))))]
-                (.focus (items to)))))))
-      (if arrow
-        (do (.preventDefault event) (.stopPropagation event) (open-actions! menu (neg? arrow)))
-        (picker-key! event)))))
-
 (defn- action-menu
   [{:keys [base steps active role bond-review layout-error copy-feedback merge-schemes] :as draft}
    {:keys [change! finish! fit! undo! redo! picker-key! review! focus! copy! help!
-           close-menu! focus-pressed! menu-height]}]
+           focus-pressed! menu-height]}]
   (let [step (edit/current-step draft)
         pairs (when step (reactions/mapped-pairs step))
         route? (> (count steps) 1)
@@ -119,66 +89,51 @@
         action (fn [label run disabled?]
                  [:button {:type "button" :role "menuitem" :tab-index -1 :disabled (boolean disabled?)
                            :on-click (fn [event]
-                                       (close-menu! (.closest (.-currentTarget event) "details"))
+                                       (command-menu/close! (.closest (.-currentTarget event) "details"))
                                        (run))}
                   label])]
-    [:details.toolbox-menu.scheme-action-menu
-     {:on-key-down #(action-menu-key! picker-key! close-menu! %)
-      :on-toggle (fn [event]
-                   (let [menu (.-currentTarget event)]
-                     (.setAttribute (.querySelector menu "summary") "aria-expanded" (str (.-open menu)))))
-      :on-blur (fn [event]
-                 (let [menu (.-currentTarget event)
-                       target (.-relatedTarget event)]
-                   (when-not (and (instance? js/Node target) (.contains menu target))
-                     (set! (.-open menu) false))))}
-     [:summary {:role "button" :aria-label "Reaction step actions" :title "Reaction step actions"
-                :aria-haspopup "menu" :aria-expanded false
-                :on-click (fn [event]
-                            (.preventDefault event)
-                            (let [menu (.-parentElement (.-currentTarget event))]
-                              (if (.-open menu) (close-menu! menu) (open-actions! menu false))))}
-      [icons/icon :more]]
-     [:div.toolbox-popover.scheme-action-list
-      {:role "menu" :aria-label "Reaction step actions" :style {"--toolbox-room" (str menu-height "px")}
-       :on-mouse-down focus-pressed!}
-      (action "Undo draft edit" undo! (not (edit/undo-available? draft)))
-      (action "Redo draft edit" redo! (not (edit/redo-available? draft)))
-      (when step
-        [:<>
-         (action "Move earlier" #(change! edit/move-step -1) (zero? active))
-         (action "Move later" #(change! edit/move-step 1) (= active (dec (count steps))))
-         (when (edit/reversible-route? draft)
-           (action "Reverse route" #(change! edit/reverse-route) false))
-         (action "Remove step" #(change! edit/remove-step) false)
-         (action "Group fragments (Shift-G)" #(do (change! edit/start-fragment-edit :group) (focus!))
-                 (not (edit/member-roles role)))
-         (action "Separate fragments (Shift-U)" #(do (change! edit/start-fragment-edit :split) (focus!))
-                 (not (edit/member-roles role)))
-         (action "Suggest atom maps (M)" #(change! edit/suggest-maps) (not (edit/mappable? step)))])
+    [command-menu/menu
+     {:class "toolbox-menu scheme-action-menu" :label "Reaction step actions" :trigger [icons/icon :more]
+      :closed-key! picker-key!
+      :panel {:class "toolbox-popover scheme-action-list" :style {"--toolbox-room" (str menu-height "px")}
+              :on-mouse-down focus-pressed!}}
+     (action "Undo draft edit" undo! (not (edit/undo-available? draft)))
+     (action "Redo draft edit" redo! (not (edit/redo-available? draft)))
+     (when step
+       [:<>
+        (action "Move earlier" #(change! edit/move-step -1) (zero? active))
+        (action "Move later" #(change! edit/move-step 1) (= active (dec (count steps))))
+        (when (edit/reversible-route? draft)
+          (action "Reverse route" #(change! edit/reverse-route) false))
+        (action "Remove step" #(change! edit/remove-step) false)
+        (action "Group fragments (Shift-G)" #(do (change! edit/start-fragment-edit :group) (focus!))
+                (not (edit/member-roles role)))
+        (action "Separate fragments (Shift-U)" #(do (change! edit/start-fragment-edit :split) (focus!))
+                (not (edit/member-roles role)))
+        (action "Suggest atom maps (M)" #(change! edit/suggest-maps) (not (edit/mappable? step)))])
+     (when route?
+       [:<>
+        (action "Suggest maps for all steps (Shift-M)" #(change! edit/suggest-all-maps) (not-any? edit/mappable? steps))
+        (action "Review bond changes for all steps" #(review! :scheme) (not-any? edit/reviewable? steps))])
+     (when (and (= role :atom-map) (seq pairs))
+       [:div.scheme-action-section {:role "group" :aria-label "Remove atom map"}
+        [:h3 {:aria-hidden true} "Remove atom map"]
+        (for [[index [a b :as pair]] (map-indexed vector pairs)]
+          ^{:key pair}
+          (action (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))
+                  #(change! edit/remove-map pair) false))])
+     (when route? (action "Fit route" #(fit! :route) false))
+     (when merge-schemes (action "Keep schemes separate" #(finish! true nil :separate) layout-error))
+     (action "Fit drawing" #(fit! :drawing) false)
+     [:div.scheme-action-section {:role "group" :aria-label "Copy draft"}
+      [:h3 {:aria-hidden true} "Copy draft"]
+      (action "Copy step artwork" #(copy! :step :svg) copy-disabled?)
+      (action "Copy step for ChemDraw" #(copy! :step :cdxml) copy-disabled?)
       (when route?
         [:<>
-         (action "Suggest maps for all steps (Shift-M)" #(change! edit/suggest-all-maps) (not-any? edit/mappable? steps))
-         (action "Review bond changes for all steps" #(review! :scheme) (not-any? edit/reviewable? steps))])
-      (when (and (= role :atom-map) (seq pairs))
-        [:div.scheme-action-section {:role "group" :aria-label "Remove atom map"}
-         [:h3 {:aria-hidden true} "Remove atom map"]
-         (for [[index [a b :as pair]] (map-indexed vector pairs)]
-           ^{:key pair}
-           (action (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))
-                   #(change! edit/remove-map pair) false))])
-      (when route? (action "Fit route" #(fit! :route) false))
-      (when merge-schemes (action "Keep schemes separate" #(finish! true nil :separate) layout-error))
-      (action "Fit drawing" #(fit! :drawing) false)
-      [:div.scheme-action-section {:role "group" :aria-label "Copy draft"}
-       [:h3 {:aria-hidden true} "Copy draft"]
-       (action "Copy step artwork" #(copy! :step :svg) copy-disabled?)
-       (action "Copy step for ChemDraw" #(copy! :step :cdxml) copy-disabled?)
-       (when route?
-         [:<>
-          (action "Copy route artwork" #(copy! :route :svg) copy-disabled?)
-          (action "Copy route for ChemDraw" #(copy! :route :cdxml) copy-disabled?)])]
-      (action "Keyboard shortcuts…" help! false)]]))
+         (action "Copy route artwork" #(copy! :route :svg) copy-disabled?)
+         (action "Copy route for ChemDraw" #(copy! :route :cdxml) copy-disabled?)])]
+     (action "Keyboard shortcuts…" help! false)]))
 
 (defn- step-change-message [{:keys [changes compared unchecked]}]
   (let [counts (frequencies (map :kind changes))

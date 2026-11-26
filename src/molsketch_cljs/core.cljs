@@ -16,6 +16,7 @@
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.circle-style :as circle-style]
+            [molsketch-cljs.command-menu :as command-menu]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.agent-panel :as agent-panel]
@@ -1894,17 +1895,6 @@
      (selection-region :polygon {:points (drawing/points (get-in state [:gesture :points])) :fill-rule "evenodd"}
                        region-colour))]))
 
-(def arrangement-options
-  [["duplicate" "Duplicate" :duplicate nil] ["group" "Group" :group nil] ["ungroup" "Ungroup" :ungroup nil]
-   ["bring-front" "Bring to front" :layer :front] ["send-back" "Send to back" :layer :back]
-   ["transform" "Transform…" :transform nil]
-   ["align-to" "Align to artwork…" :align-to nil]
-   ["flip-x" "Flip horizontally" :reflect :x] ["flip-y" "Flip vertically" :reflect :y]
-   ["larger" "Scale up 10%" :scale 1.1] ["smaller" "Scale down" :scale (/ 1 1.1)]
-   ["left" "Align left" :align :left] ["center" "Align centres" :align :center] ["right" "Align right" :align :right]
-   ["top" "Align top" :align :top] ["middle" "Align middles" :align :middle] ["bottom" "Align bottom" :align :bottom]
-   ["space-x" "Space horizontally" :distribute :x] ["space-y" "Space vertically" :distribute :y]])
-
 (defn select-tool [state tool]
   (if (= tool :bridge)
     (editor/arm-bridge state)
@@ -3385,17 +3375,13 @@
                        (editor/set-drawing-colour state colour))
                custom? (assoc :custom-drawing-colour colour))))))
 
-(defn close-menu! [menu]
-  (set! (.-open menu) false)
-  (some-> (.querySelector menu "summary") .focus))
-
 (defn toolbox-menu [label class content & [summary-attrs details-attrs]]
   [:details.toolbox-menu (merge {:class class
                                  :on-key-down (fn [event]
                                                 (when (= "Escape" (.-key event))
                                                   (.preventDefault event)
                                                   (.stopPropagation event)
-                                                  (close-menu! (.-currentTarget event))))}
+                                                  (command-menu/close! (.-currentTarget event))))}
                                 details-attrs)
    [:summary summary-attrs label] content])
 
@@ -3407,7 +3393,7 @@
 (defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut]}]]
   [:button {:type "button" :disabled (boolean disabled) :title title :aria-label aria-label :aria-pressed pressed
             :on-click (fn [event]
-                        (close-menu! (.closest (.-currentTarget event) "details.toolbox-menu"))
+                        (command-menu/close! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
                         (when-not dialog? (some-> @svg-element .focus)))}
    label (when shortcut [:kbd.toolbox-narrowcut {:aria-hidden true} shortcut])])
@@ -3515,7 +3501,7 @@
                     (show! (ring-fills/hex-colour value)))
           choose! (fn [event colour custom?]
                     (clear!)
-                    (close-menu! (.closest (.-currentTarget event) "details"))
+                    (command-menu/close! (.closest (.-currentTarget event) "details"))
                     (apply! colour custom?)
                     (some-> @svg-element .focus))
           submit! (fn [event]
@@ -3634,7 +3620,7 @@
                      (when (and (.-open menu) (#{"Escape" "ArrowLeft"} key))
                        (.preventDefault event)
                        (.stopPropagation event)
-                       (close-menu! menu))))}
+                       (command-menu/close! menu))))}
    [:summary {:aria-label label
               :on-click (fn [event]
                           (.preventDefault event)
@@ -3692,7 +3678,7 @@
                               (set! (.-value input) "")
                               (set! (.-multiple input) false)
                               (when (seq files)
-                                (close-menu! (.closest input "details"))
+                                (command-menu/close! (.closest input "details"))
                                 (if import?
                                   (do (some-> @svg-element .focus)
                                       (receive-import! session (transfer/read-files files (:style (current session)))
@@ -3716,7 +3702,38 @@
                          (set! (.-open branch) false)))))}]
     (finally (clear-file-hover! hover))))
 
-(defn- edit-actions [{:keys [app-state svg-element] :as session} state document]
+(def ^:private arrangement-options
+  [[["Transform…" :transform nil] ["Align to artwork…" :align-to nil]]
+   [["Align left" :align :left] ["Align centres" :align :center] ["Align right" :align :right]
+    ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]
+    ["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]
+   [["Flip horizontally" :reflect :x] ["Flip vertically" :reflect :y]
+    ["Scale up 10%" :scale 1.1] ["Scale down" :scale (/ 1 1.1)]]
+   [["Duplicate" :duplicate nil] ["Group" :group nil] ["Ungroup" :ungroup nil]
+    ["Bring to front" :layer :front] ["Send to back" :layer :back]]])
+
+(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection]
+  (let [layerable? (m/artwork-layer-items document selection)]
+    [command-menu/menu
+     {:class "arrange-menu" :label "Arrange selection" :trigger "Arrange selection"
+      :nested? true :disabled? (empty? selection)
+      :panel {:class "arrange-commands" :on-mouse-down focus-pressed-button!}}
+     (for [options arrangement-options]
+       ^{:key (ffirst options)}
+       [:div.arrange-command-group {:role "group"}
+        (for [[label operation argument] options]
+          ^{:key label}
+          [:button {:type "button" :role "menuitem" :tab-index -1
+                    :disabled (and (= :layer operation) (not layerable?))
+                    :on-click (fn [event]
+                                (let [button (.-currentTarget event)]
+                                  (set! (.-open (.closest button "details.arrange-menu")) false)
+                                  (command-menu/close! (.closest button "details.toolbox-menu")))
+                                (arrange! session operation argument)
+                                (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
+           label])])]))
+
+(defn- edit-actions [{:keys [app-state] :as session} state document]
   (let [selected? (seq (:selection state))
         selected-atoms (editor/selected-label-atoms state)
         atoms? (seq selected-atoms)
@@ -3748,20 +3765,6 @@
       [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
        {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]
       [:div.toolbox-rule]
-      [:label.toolbox-choice [:span "Arrange selection"]
-       [:select {:aria-label "Arrange selection" :value "" :disabled (not selected?)
-                 :on-change (fn [event]
-                              (let [input (.-target event)
-                                    value (.-value input)
-                                    [_ _ operation argument] (first (filter (fn [[key]] (= key value)) arrangement-options))]
-                                (close-menu! (.closest input "details"))
-                                (when operation (arrange! session operation argument))
-                                (when-not (:transform-edit @app-state) (some-> @svg-element .focus))))}
-        [:option {:value ""} "Choose…"]
-        (for [[key text operation] arrangement-options]
-          ^{:key key} [:option {:value key
-                                :disabled (and (= :layer operation)
-                                               (not (m/artwork-layer-items document (:selection state))))} text])]]
       (when atoms?
         [:<>
          (let [items (:selection state)
@@ -3777,10 +3780,30 @@
          (when expandable?
            [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]))
 
+(defn- edit-menu-content [session state document]
+  [:<>
+   [arrange-menu session document (:selection state)]
+   [:div.edit-commands [edit-actions session state document]]])
+
+(defn- open-edit-menu! [event]
+  (when (= "ArrowDown" (.-key event))
+    (.preventDefault event)
+    (let [menu (.-parentElement (.-currentTarget event))]
+      (set! (.-open menu) true)
+      (some-> (.querySelector menu ".toolbox-popover :is(summary:not([aria-disabled='true']), button:not(:disabled))")
+              .focus))))
+
+(defn- reset-arrange-menu! [event]
+  (let [menu (.-currentTarget event)]
+    (when-not (.-open menu)
+      (when-let [submenu (.querySelector menu "details.arrange-menu")]
+        (set! (.-open submenu) false)))))
+
 (defn edit-menu [session state document]
   [toolbox-menu [tool-icons/icon :edit] "edit-menu"
-   [:div.toolbox-popover [edit-actions session state document]]
-   {:aria-label "Edit" :title "Edit"}])
+   [:div.toolbox-popover [edit-menu-content session state document]]
+   {:aria-label "Edit" :title "Edit" :on-key-down open-edit-menu!}
+   {:on-toggle reset-arrange-menu!}])
 
 (def brush-options
   [["Single" {:order 1 :display :solid} "1"]
@@ -3853,7 +3876,7 @@
                        size (.-valueAsNumber (.namedItem (.-elements form) "size"))]
                    (when (construction/ring-size? size)
                      (swap! app-state choose-ring-size size)
-                     (close-menu! (.closest form "details.toolbox-menu"))
+                     (command-menu/close! (.closest form "details.toolbox-menu"))
                      (some-> @svg-element .focus))))}
    [:label "Ring size"
     [:input {:name "size" :type "number" :required true :step 1
@@ -4131,7 +4154,7 @@
       (when compact?
         [:div.toolbox-section.compact-edit-actions
          [:h3 "Edit"]
-         [edit-actions session state document]])
+         [edit-menu-content session state document]])
       [:div.toolbox-section
        (when compact?
          [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
@@ -4182,7 +4205,9 @@
          [menu-action session "Review aromatic bonds…" #(review-aromatic! session) {}])
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
-     {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")}]))
+     {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")
+      :on-key-down (when compact? open-edit-menu!)}
+     {:on-toggle (when compact? reset-arrange-menu!)}]))
 
 (defn shortcuts-menu [{:keys [svg-element]} overlay-height & [default-context]]
   (r/with-let [query (r/atom "") context (r/atom default-context) origin (volatile! nil)]
@@ -5606,7 +5631,7 @@
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :undo! #(history! session editor/undo) :redo! #(history! session editor/redo)
          :picker-key! (partial reaction-picker-key! session)
-         :close-menu! close-menu! :focus-pressed! focus-pressed-button!
+         :focus-pressed! focus-pressed-button!
          :menu-height (max 0 (- (second (:size state)) 8))
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
@@ -6004,6 +6029,6 @@
         (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
           [:button.review-aromatic {:type "button"
                                     :on-click (fn [event]
-                                                (some-> (.-currentTarget event) (.closest "details") close-menu!)
+                                                (some-> (.-currentTarget event) (.closest "details") command-menu/close!)
                                                 (review-aromatic! session))}
            "Review aromatic bonds…"])])]))
