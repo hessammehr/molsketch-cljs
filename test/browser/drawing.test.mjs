@@ -64935,6 +64935,107 @@ test("find drawn mixed generic queries by their bonds and exclusion", async t =>
   await close();
 });
 
+test("find whole alkyl, aryl, heteroaryl and cycloalkyl substituents from drawn labels", async t => {
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const search = page.getByRole("search", { name: "Find structure" });
+  const label = name => canvas.getByText(name, { exact: true });
+  const setLabel = async (at, value) => {
+    await page.mouse.move(...await point(at));
+    await canvas.press("t");
+    await input.fill(value);
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+  };
+  const find = async expectedBonds => {
+    await tool("Select");
+    const mid = await canvas.locator("[data-bond]").first().locator("line").first().evaluate(line => {
+      const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+        (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...mid);
+    await canvas.press("ControlOrMeta+f");
+    await search.getByText("1 of 1 matches", { exact: true }).waitFor();
+    const bonds = await canvas.locator("[data-bond-highlight]").evaluateAll(items =>
+      items.map(item => item.getAttribute("data-bond-highlight")));
+    assert.equal(bonds.length, expectedBonds);
+    return bonds;
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+  };
+  const save = format => saveChainFixture(page, tools, "drawn-substituent-query", format);
+
+  await tool("Bond");
+  await drag([120, 230], [156, 230]);
+  await drag([282, 250], [318, 250]);
+  await drag([318, 250], [336, 219]);
+  await drag([282, 430], [318, 430]);
+  await drag([318, 430], [336, 399]);
+  await drag([336, 399], [372, 399]);
+  await tool("Select");
+  for (const at of [[120, 230], [282, 250], [282, 430]]) await setLabel(at, "Cl");
+  await setLabel([372, 399], "O");
+  await setLabel([156, 230], "ALK");
+  await label("ALK").waitFor();
+
+  for (const [name, x] of [["Ring", 470], ["Benzene", 685], ["Benzene", 900]]) {
+    await tool(name);
+    await click(x, 230);
+    await tool("Bond");
+    await click(x + 36, 230);
+    await tool("Select");
+    await setLabel([x + 72, 230], "Cl");
+  }
+  await setLabel([864, 230], "N");
+  await countBonds(27);
+
+  const seen = [await find(2)];
+  await close();
+  for (const name of ["CAL", "ARY", "HAR"]) {
+    await setLabel([156, 230], name);
+    await label(name).waitFor();
+    const bonds = await find(7);
+    assert.ok(seen.every(match => match.every(id => !bonds.includes(id))), "different queries highlight different full substituents");
+    seen.push(bonds);
+    if (name === "HAR") await screenshot(page, "whole-heteroaryl-match.png");
+    await close();
+  }
+  await canvas.press("ControlOrMeta+z");
+  await label("ARY").waitFor();
+  assert.deepEqual(await find(7), seen[2]);
+  await close();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label("HAR").waitFor();
+  assert.deepEqual(await find(7), seen[3]);
+  await close();
+
+  const copies = [];
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) {
+    const saved = await save(format);
+    if (format === "cdxml") assert.match(saved.buffer.toString(), /GenericNickname="HAR"/);
+    if (format === "mol" || format === "sdf") {
+      assert.match(saved.buffer.toString(), /V3000/);
+      assert.match(saved.buffer.toString().replace(/-\nM  V30 /g, ""), /SUP 0 ATOMS=.*LABEL="HAR"/);
+    }
+    copies.push([format, saved]);
+  }
+  copies.push(["native", { name: "generic-substituent-resaved.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/generic-substituent-resaved.cdxml", import.meta.url)) }]);
+  for (const [format, saved] of copies) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(27);
+    await label("HAR").waitFor();
+    const found = await find(7);
+    if (["svg", "cdx", "cdxml"].includes(format)) assert.deepEqual(found, seen[3]);
+    await close();
+  }
+});
+
 test("edit legacy MOL aliases in place and keep their underlying atoms on export", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

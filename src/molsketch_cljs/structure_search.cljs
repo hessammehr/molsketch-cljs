@@ -7,6 +7,7 @@
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
+            [molsketch-cljs.generic-substituents :as generic-substituents]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.rdkit :as rdkit]
             [molsketch-cljs.util :as v]))
@@ -22,8 +23,12 @@
             (abbreviations/expandable-ids document items))))
 
 (def ^:private match-limit 1000)
-(def ^:private match-options
-  (js/JSON.stringify #js {:useChirality true :useEnhancedStereo true :maxMatches (inc match-limit)}))
+(def ^:private generic-error "Find Structure cannot match these generic groups: ")
+
+(defn- match-options [substituents]
+  ;; A symmetric scaffold can have different substituent predicates at its ends.
+  (js/JSON.stringify #js {:useChirality true :useEnhancedStereo true :maxMatches (inc match-limit)
+                         :uniquify (empty? substituents)}))
 
 (defn- formal-charges [molecule]
   (mapv #(:chg % 0) (chemistry/molecule-atoms molecule)))
@@ -107,18 +112,50 @@
             (rdkit/use-molecule toolkit (js/JSON.stringify (clj->js data)) f))
           (f query))))))
 
-(defn- query-input [toolkit graph mode]
-  (let [graph (chemistry/check-expanded-graph graph mode)
-        classes (when (some atoms/generic-atom-list? (vals (:nodes graph)))
-                  (chemistry/generic-atom-classes toolkit))
-        expand-list (partial chemistry/expand-generic-atom-list classes "Find Structure cannot match these generic groups: ")]
-    ;; The temporary MOL supplies predicates that can be replaced in RDKit's query tree.
-    (molfile/write (update (dissoc graph :mol-source) :nodes update-vals
-                           #(cond-> % (atoms/generic-atom-list? %) (update :element-list expand-list)
-                                      (= :saturated (:unsaturation %)) (assoc :unsaturation :unsaturated)
-                                      (:substitution-count %) (assoc :substitution-count {:exact 1}))))))
+(defn- substituent-queries [graph classes]
+  (into []
+        (keep-indexed
+         (fn [index [id node]]
+           (let [{:keys [elements generic-names exclude?] :as query} (:element-list node)
+                 labels (filterv generic-substituents/labels generic-names)]
+             (when (seq labels)
+               (when (> (count (m/neighbours graph id)) 1)
+                 (throw (ex-info "Place each generic substituent at the end of the query fragment" {:atom id})))
+               (let [atom-names (remove generic-substituents/labels generic-names)]
+                 (when (some (complement classes) atom-names)
+                   (chemistry/expand-generic-atom-list classes generic-error (assoc query :generic-names atom-names)))
+                 {:id id :index index :labels labels :exclude? exclude?
+                  :elements (into #{} (map atoms/atomic-numbers) (into elements (mapcat classes) atom-names))})))))
+        (sort-by key (:nodes graph))))
 
-(defn- match-component [toolkit document component query query-charges]
+(defn- query-input [graph mode classes substituents]
+  (let [graph (chemistry/check-expanded-graph graph mode)
+        whole-groups (into #{} (map :id) substituents)
+        expand-list (partial chemistry/expand-generic-atom-list classes generic-error)]
+    ;; The temporary MOL supplies predicates that can be replaced in RDKit's query tree.
+    (let [all-elements (atoms/element-list (rest atoms/elements) false)
+          atom (fn [[id node]]
+                 (let [list (cond (whole-groups id) all-elements
+                                  (atoms/generic-atom-list? node) (expand-list (:element-list node)))]
+                   [id (cond-> node
+                         list (assoc :element-list list)
+                         (= :saturated (:unsaturation node)) (assoc :unsaturation :unsaturated)
+                         (:substitution-count node) (assoc :substitution-count {:exact 1}))]))]
+      (molfile/write (assoc (dissoc graph :mol-source) :nodes (into {} (map atom) (:nodes graph)))))))
+
+(defn- expand-substituent-match [target {:keys [atoms bonds]} substituents]
+  (let [matched (set atoms)]
+    (reduce (fn [result {:keys [index elements labels exclude?]}]
+              (let [root (atoms index)
+                    empty-part {:atoms #{} :bonds #{}}
+                    found (if (elements (get-in target [:elements root])) empty-part
+                            (some #(generic-substituents/match target root matched %) labels))]
+                (if-let [part (if exclude? (when-not found empty-part) found)]
+                  (merge-with into result part)
+                  (reduced nil))))
+            {:atoms matched :bonds (set bonds)} substituents)))
+
+(defn- match-component [toolkit document component query query-charges substituents options]
   (try
     (let [{:keys [graph owners visible-bonds]} (expanded-component document component)]
       (when-not (query-graph? graph)
@@ -129,15 +166,18 @@
               unknown (into #{} (filter #(= :* (:elem (get-in graph [:nodes %])))) atom-ids)]
           (rdkit/use-molecule toolkit (molfile/write graph)
             (fn [^js target]
-              (let [raw (js/JSON.parse (.get_substruct_matches target query match-options))
+              (let [raw (js/JSON.parse (.get_substruct_matches target query options))
                     matches (when (array? raw) (js->clj raw :keywordize-keys true))
                     charges (formal-charges target)
-                    items (fn [{:keys [atoms bonds]}]
+                    target-graph (when (and (seq matches) (seq substituents))
+                                   (generic-substituents/target (molecule-json target)))
+                    items (fn [{:keys [atoms] :as hit}]
                             (let [ids (mapv atom-ids atoms)]
                               (when (and (not-any? unknown ids)
                                          (every? true? (map #(or (nil? %1) (= %1 (charges %2))) query-charges atoms)))
-                                (into (into #{} (map #(vector :nodes (get owners % %))) ids)
-                                      (comp (map bond-ids) (filter visible-bonds) (map #(vector :bonds %))) bonds))))]
+                                (when-let [{:keys [atoms bonds]} (if target-graph (expand-substituent-match target-graph hit substituents) hit)]
+                                  (into (into #{} (map #(let [id (atom-ids %)] [:nodes (get owners id id)])) atoms)
+                                        (comp (map bond-ids) (filter visible-bonds) (map #(vector :bonds %))) bonds)))))]
                 {:matches (into [] (keep items) (take match-limit matches))
                  :limited? (> (count matches) match-limit)}))))))
     (catch cljs.core/ExceptionInfo _
@@ -166,8 +206,12 @@
                              (throw (ex-info "Select a molecular fragment or enter SMILES" {})))
                            (:graph (expanded-component document atoms)))
                    drawn-query? (query-graph? graph)
+                   classes (when (some atoms/generic-atom-list? (vals (:nodes graph)))
+                             (chemistry/generic-atom-classes toolkit))
+                   substituents (substituent-queries graph classes)
+                   options (match-options substituents)
                    input (if graph
-                           (query-input toolkit graph (if drawn-query? :ctfile :chemical))
+                           (query-input graph (if drawn-query? :ctfile :chemical) classes substituents)
                            text)]
                (use-search-query toolkit graph input
                  (fn [^js query]
@@ -175,7 +219,7 @@
                          charges (search-charges graph query)]
                      (when (or (empty? charges) (str/includes? smiles "."))
                        (throw (ex-info "Search for one connected molecular fragment at a time" {})))
-                     (let [parts (mapv #(match-component toolkit document % query charges) (m/components document))]
+                     (let [parts (mapv #(match-component toolkit document % query charges substituents options) (m/components document))]
                        {:matches (ordered-matches document (mapcat :matches parts))
                         :skipped (reduce + (keep :skipped parts))
                         :limited? (boolean (some :limited? parts))

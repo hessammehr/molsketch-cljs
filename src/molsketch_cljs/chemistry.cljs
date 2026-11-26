@@ -11,6 +11,7 @@
             [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.generic-substituents :as generic-substituents]
             [molsketch-cljs.hydrogens :as hydrogens]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
@@ -84,12 +85,18 @@
 
 (defn- display-mol-groups [document groups]
   (let [[displayed vectors] (reduce (fn [[doc pending] {:keys [type label atoms vectors] :as group}]
-                                      (case type
-                                        "SRU" [(mol-repeats/display doc group) pending]
-                                        "DAT" [(display-mol-data doc group) pending]
-                                        (let [selection (into #{} (map #(vector :nodes %)) atoms)
-                                              [doc id] (abbreviations/condense doc selection label nil)]
-                                          [doc (cond-> pending (seq vectors) (assoc id vectors))])))
+                                      (let [id (first atoms)
+                                            member (get-in doc [:nodes id])]
+                                        (cond
+                                          (= "SRU" type) [(mol-repeats/display doc group) pending]
+                                          (= "DAT" type) [(display-mol-data doc group) pending]
+                                          (and (= :v3000 (:mol-version doc)) (= 1 (count atoms)) (nil? vectors)
+                                               (generic-substituents/labels label) (= :* (:elem member))
+                                               (or (nil? (:element-list member)) (= "A" (atoms/ctfile-generic-atom (:element-list member)))))
+                                          [(update-in doc [:nodes id] atoms/update-node (atoms/parse-label label)) pending]
+                                          :else (let [selection (into #{} (map #(vector :nodes %)) atoms)
+                                                      [doc id] (abbreviations/condense doc selection label nil)]
+                                                  [doc (cond-> pending (seq vectors) (assoc id vectors))]))))
                                     [document {}] groups)]
     (reduce-kv store-abbreviation-vectors displayed vectors)))
 
@@ -1225,6 +1232,15 @@
                         (seq bonds) (assoc :bonds bonds))))))
           (sort-by key (:objects document)))))
 
+(defn- mol-substituents [document]
+  (reduce (fn [[graph groups] [id node]]
+            (if-let [label (atoms/substituent-name (:element-list node))]
+              (if (<= (count (m/neighbours document id)) 1)
+                [(update-in graph [:nodes id] assoc :label nil :element-list (atoms/element-list [] ["A"] false))
+                 (conj groups {:type "SUP" :label label :atoms #{id} :generic-substituent? true})]
+                (throw (ex-info "A V3000 generic substituent requires a terminal attachment" {:atom id})))
+              [graph groups])) [document []] (sort-by key (:nodes document))))
+
 (defn mol-graph [document]
   (let [[record & other] (m/drawing-records document)
         document (cond-> document
@@ -1245,7 +1261,8 @@
             (throw (ex-info "MOL/SDF cannot retain this bracketed chemistry. Check the repeat's brackets and crossing bonds, or use the drawing format." {})))
         expanded (update expanded :warnings #(filterv (fn [warning] (not= :bracketed-group (:feature warning))) %))
         graph (check-expanded-graph expanded :ctfile)
-        groups (into (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) groups)
+        [graph substituents] (mol-substituents graph)
+        groups (into (mapv #(assoc % :bonds (sgroups/crossing-bonds graph (:atoms %))) (into groups substituents))
                      (concat repeats (mol-data-groups graph)))]
     (cond-> graph
       (seq groups) (assoc :mol-sgroups groups))))

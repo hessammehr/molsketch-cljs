@@ -256,7 +256,7 @@
        (not-any? #(prop object %) [0x403 0x404 0x432 0x434 0x435 0x436 0x438 0x43d 0x43e 0x441])))
 
 (def ^:private generic-atom-labels
-  (into {} (map (fn [label] [(into [0 0] (text/utf8 label)) label])) atoms/ctfile-generic-atoms))
+  (into {} (map (fn [label] [(into [0 0] (text/utf8 label)) label])) atoms/native-generic-names))
 
 (defn- native-generic-atom [object]
   (when (and (= 7 (number-prop object 0x400 0))
@@ -282,6 +282,7 @@
   (let [generic (native-generic-atom object)
         query (or (native-element-list object)
                   (when generic (assoc (atoms/element-list [] [generic] false) :nickname? true)))
+        hydrogens (when (prop object 0x42b) (number-prop object 0x42b 0))
         ring-bond-count (atom-query/cdx-count (signed-prop object 0x425 -1))
         unsaturation (atom-query/cdx-unsaturation (signed-prop object 0x426 0))
         substitution (cond-> {} (= 1 (count (prop object 0x435))) (assoc :maximum (number-prop object 0x435 0))
@@ -297,7 +298,9 @@
       (prop object 0x421) (assoc :charge (signed-prop object 0x421 0))
       (prop object 0x420) (assoc :isotope (number-prop object 0x420 0))
       (prop object 0x422) (assoc :radical (number-prop object 0x422 0))
-      (prop object 0x42b) (assoc :hydrogen-count (number-prop object 0x42b 0)))))
+      ;; ChemDraw saves zero hydrogens on a generic nickname's placeholder.
+      (and (some? hydrogens) (not (and (zero? hydrogens) (atoms/substituent-name query))))
+      (assoc :hydrogen-count hydrogens))))
 
 (defn- atom-number-data [object tree fonts colors]
   (when-let [data (prop object 0x439)]
@@ -1059,7 +1062,7 @@
 
 (defn node-properties [document resources id node]
   (let [{:keys [elements generic-names exclude? nickname?] :as query} (:element-list node)
-        generic (when nickname? (atoms/ctfile-generic-atom query))
+        generic (when nickname? (atoms/native-generic-atom query))
         bare-generic? (and generic (= generic (:label node)))
         {:keys [exact maximum as-drawn]} (:substitution-count node)
         exact (if as-drawn (atom-query/heavy-degree document id) exact)

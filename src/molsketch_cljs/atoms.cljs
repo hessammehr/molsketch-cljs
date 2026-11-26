@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atom-query :as atom-query]
+            [molsketch-cljs.generic-substituents :as generic-substituents]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.typography :as typography]))
@@ -52,9 +53,20 @@
 (def ctfile-generic-atoms ["A" "M" "Q" "X"])
 (def ^:private ctfile-generic-atom-set (set ctfile-generic-atoms))
 
-(defn ctfile-generic-atom [{:keys [elements generic-names exclude?]}]
+(defn- single-generic-name [{:keys [elements generic-names exclude?]}]
   (when (and (not exclude?) (empty? elements) (= 1 (count generic-names)))
-    (ctfile-generic-atom-set (first generic-names))))
+    (first generic-names)))
+
+(defn ctfile-generic-atom [query]
+  (ctfile-generic-atom-set (single-generic-name query)))
+
+(def native-generic-names (into ctfile-generic-atom-set generic-substituents/labels))
+
+(defn native-generic-atom [query]
+  (native-generic-names (single-generic-name query)))
+
+(defn substituent-name [query]
+  (generic-substituents/labels (single-generic-name query)))
 
 (defn- split-list-symbols [symbols]
   (let [{elements true generics false} (group-by #(contains? element-set (keyword %)) symbols)]
@@ -154,7 +166,7 @@
         body (subs text 0 (- (count text) (count suffix)))]
     (cond-> (parse-body body formula-parts) radical (assoc :radical radical))))
 
-(def ^:private singleton-generic-names (conj ctfile-generic-atom-set "R"))
+(def ^:private singleton-generic-names (conj native-generic-names "R"))
 
 (defn- parse-query-list [text]
   (when-let [[exclude? symbols] (list-parts text)]
@@ -175,12 +187,16 @@
 
 (defn parse-label [text]
   (let [text (str/trim text)]
-    (if-let [query (parse-query-list text)]
-      {:elem :* :element-list query}
-      (if (or (re-find #"(?i)^NOT\s+\[" text)
-              (and (str/starts-with? text "[") (or (str/includes? text ",") (str/starts-with? text "[@"))))
-        (throw (ex-info "Enter elements as [F,Cl], or include generic groups as [F,X] or NOT [F,X]" {}))
-        (parse-text-label text atom-formula-parts)))))
+    (cond
+      (generic-substituents/labels text)
+      {:elem :* :label text :element-list (assoc (element-list [] [text] false) :nickname? true)}
+      :else
+      (if-let [query (parse-query-list text)]
+        {:elem :* :element-list query}
+        (if (or (re-find #"(?i)^NOT\s+\[" text)
+                (and (str/starts-with? text "[") (or (str/includes? text ",") (str/starts-with? text "[@"))))
+          (throw (ex-info "Enter elements as [F,Cl], or include generic groups as [F,X] or NOT [F,X]" {}))
+          (parse-text-label text atom-formula-parts))))))
 
 (defn- hydrogen-first-formula? [{:keys [label elem hydrogen-count label-runs] :or {elem :C}}]
   ;; A native label stored in reading order must agree with the atom's own hydrogen count.

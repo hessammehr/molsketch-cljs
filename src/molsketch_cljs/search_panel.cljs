@@ -116,10 +116,13 @@
                                  (fn [search]
                                    (-> search (assoc :text (.. % -target -value))
                                        (dissoc :token :pending? :error :result :hover-index))))}]
-      [:button {:type "submit" :aria-label "Find" :title "Find · Enter" :disabled (str/blank? text)} (icons/icon :search)]
+      [:button {:type "submit" :aria-label "Find" :title "Find · Enter" :disabled (str/blank? text)
+                :on-mouse-down #(.preventDefault %)} (icons/icon :search)]
       [:button {:type "button" :aria-label "Previous match" :title "Previous match · ↑" :disabled (< n 2)
+                :on-mouse-down #(.preventDefault %)
                 :on-click #(move! app-state -1)} (icons/icon :previous)]
       [:button {:type "button" :aria-label "Next match" :title "Next match · ↓" :disabled (< n 2)
+                :on-mouse-down #(.preventDefault %)
                 :on-click #(move! app-state 1)} (icons/icon :next)]
       [:button {:type "button" :aria-label "Select match" :disabled (zero? n) :title "Select match · ⌘/Ctrl+Enter"
                 :on-click #(finish! session index)} (icons/icon :apply)]

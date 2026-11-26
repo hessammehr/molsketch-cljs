@@ -1,11 +1,64 @@
 (ns molsketch-cljs.structure-search-test
-  (:require [cljs.test :refer-macros [deftest is async]]
+  (:require ["node:fs" :as fs]
+            [cljs.test :refer-macros [deftest is async]]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.agent :as agent]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.structure-search :as search]))
+
+(deftest drawn-substituents-match-and-highlight-the-complete-side-chain
+  (async done
+    (-> (chemistry/read-smiles "CCl.CC(C)Cl.OCCCl.C=CCl.C#CCl.COCl.Oc1ccc(Cl)cc1.Clc1ccncc1.Clc1ccc2ncccc2c1.ClC1CCCCC1.ClC1=CCCCC1.ClC1CCOCC1.ClF")
+        (.then (fn [document]
+                 (let [[document chlorine] (m/add-atom document [170 190] {:elem :Cl})
+                       [document group] (m/add-atom document [184 190] (atoms/parse-label "ALK"))
+                       document (m/connect document chlorine group)
+                       selection #{[:nodes chlorine] [:nodes group]}
+                       names ["ALK" "AEL" "AYL" "AOX" "ARY" "HAR" "CAL" "[F,ALK]" "NOT [F,ALK]"]]
+                   (js/Promise.all
+                    (into-array (for [name names]
+                                  (search/find-matches (assoc-in document [:nodes group]
+                                                               (assoc (atoms/parse-label name) :pos [184 190]))
+                                                       selection "")))))))
+        (.then (fn [results]
+                 (let [results (array-seq results)
+                       counts #(sort (map (fn [{:keys [items]}] (count (filter (comp #{:nodes} first) items))) (:matches %)))]
+                   (is (= [[2 4] [3] [3] [3] [7] [7 11] [7] [2 2 4] (repeat 10 2)] (mapv counts results)))
+                   (is (every? :drawn-query? results)))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
+(deftest whole-substituents-check-both-directions-of-a-symmetric-scaffold
+  (async done
+    (-> (chemistry/read-smiles "c1ccccc1OCC.CCOCC.O(c1ccccc1)c1ccccc1")
+        (.then (fn [document]
+                 (let [[document aryl] (m/add-atom document [50 180] (atoms/parse-label "ARY"))
+                       [document oxygen] (m/add-atom document [65 180] {:elem :O})
+                       [document alkyl] (m/add-atom document [80 180] (atoms/parse-label "ALK"))
+                       document (-> document (m/connect aryl oxygen) (m/connect oxygen alkyl))]
+                   (search/find-matches document #{[:nodes aryl] [:nodes oxygen] [:nodes alkyl]} ""))))
+        (.then (fn [{:keys [matches]}]
+                 (is (= 1 (count matches)))
+                 (is (= 9 (count (filter (comp #{:nodes} first) (:items (first matches))))))))
+        (.catch (fn [error] (is false (str error))))
+        (.finally done))))
+
+(deftest a-chemdraw-resaved-substituent-remains-searchable
+  (async done
+    (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/generic-substituent-resaved.cdxml" "utf8"))
+          [id query] (first (filter (fn [[_ node]] (= "HAR" (atoms/substituent-name (:element-list node)))) (:nodes document)))
+          bond (first (keep (fn [[bond {:keys [nodes]}]] (when (nodes id) bond)) (:bonds document)))]
+      (is (= 27 (count (:bonds document))))
+      (is (nil? (:hydrogen-count query)))
+      (-> (search/find-matches document #{[:bonds bond]} "")
+          (.then (fn [{:keys [matches]}]
+                   (is (= 1 (count matches)))
+                   (is (= 7 (count (filter (comp #{:bonds} first) (:items (first matches))))))))
+          (.catch (fn [error] (is false (str error))))
+          (.finally done)))))
 
 (deftest drawn-unsaturation-queries-distinguish-aromatic-and-aliphatic-carbons
   (async done

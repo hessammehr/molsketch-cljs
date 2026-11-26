@@ -319,6 +319,8 @@
         list-lines (fn [code id values]
                      (for [entries (partition-all 15 values)]
                        (str "M  " code (pad id 4) (pad (count entries) 3) (apply str (map #(pad % 4) entries)))))]
+    (when (some :generic-substituent? groups)
+      (throw (ex-info "Use V3000 to retain generic substituents" {})))
     (when (some #(or (seq (:head-bonds %)) (seq (:bond-pairs %))) groups)
       (throw (ex-info "Use V3000 to retain the repeat bond correspondence" {})))
     (when (some v3000-vectors? groups)
