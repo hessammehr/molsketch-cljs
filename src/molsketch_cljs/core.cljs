@@ -3199,6 +3199,22 @@
         atoms (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) items)]
     (if (seq atoms) (into items (m/molecular-items document atoms)) items)))
 
+(defn- preview-selection-colour! [{:keys [app-state]} colour]
+  (swap! app-state
+         (fn [{:keys [history selection] :as state}]
+           (if (and colour (seq selection))
+             (let [base (:present history)
+                   items (selection-colour-items base selection)]
+               (assoc state :selection-colour-preview
+                      {:history history :selection selection :document (m/style-items base items {:color colour})}))
+             (dissoc state :selection-colour-preview)))))
+
+(defn- previewed-colour-document [{:keys [history selection selection-colour-preview]} document]
+  (when (and (identical? history (:history selection-colour-preview))
+             (identical? document (:present history))
+             (= selection (:selection selection-colour-preview)))
+    (:document selection-colour-preview)))
+
 (defn apply-colour! [{:keys [app-state]} colour custom?]
   (swap! app-state
          (fn [state]
@@ -3297,7 +3313,7 @@
          (when error [:small.atom-error {:role "alert"} error])])]]))
 
 (defn colour-menu [{:keys [svg-element]}
-                   {:keys [label trigger class colours current recent clear? scope apply!]}]
+                   {:keys [label trigger class colours current recent clear? scope apply! preview!]}]
   (r/with-let [draft (r/atom nil)]
     (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
           hex (ring-fills/hex-colour value)
@@ -3305,7 +3321,16 @@
                                (ring-fills/colour? current) (conj current)
                                recent (conj recent)
                                clear? (conj nil)))
+          show! #(when preview! (preview! %))
+          restore! (fn [_] (show! (some-> @draft ring-fills/hex-colour)))
+          clear! (fn []
+                   (reset! draft nil)
+                   (show! nil))
+          change! (fn [value]
+                    (reset! draft value)
+                    (show! (ring-fills/hex-colour value)))
           choose! (fn [event colour custom?]
+                    (clear!)
                     (close-menu! (.closest (.-currentTarget event) "details"))
                     (apply! colour custom?)
                     (some-> @svg-element .focus))
@@ -3321,20 +3346,26 @@
            ^{:key (or colour "clear")}
            [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
                                    :aria-pressed (= colour current) :title (or colour "Clear fill")
+                                   :on-pointer-enter (when preview! #(show! colour))
+                                   :on-pointer-leave (when preview! restore!)
+                                   :on-focus (when preview! #(show! colour))
+                                   :on-blur (when preview! restore!)
                                    :on-click #(choose! % colour false)}
             [colour-chip colour (when-not colour "clear-colour")]])]
         [:form.custom-colour {:on-submit submit!}
          [:span.custom-colour-label "Custom"]
          [:input {:type "color" :aria-label "Custom colour" :title "Choose a custom colour"
                   :value (or hex (first colours))
-                  :on-input #(reset! draft (.-value (.-currentTarget %)))}]
+                  :on-input #(change! (.-value (.-currentTarget %)))}]
          [:input {:type "text" :aria-label "Hex colour" :placeholder "#RRGGBB" :spell-check false
                   :auto-capitalize "none" :auto-complete "off" :value value
-                  :on-change #(reset! draft (.-value (.-currentTarget %)))
+                  :on-change #(change! (.-value (.-currentTarget %)))
                   :on-key-down #(when (= "Enter" (.-key %)) (submit! %))}]
          [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
        {:aria-label label :title label}
-       {:on-toggle #(when-not (.-open (.-currentTarget %)) (reset! draft nil))}])))
+       {:on-key-down-capture #(when (= "Escape" (.-key %)) (clear!))
+        :on-toggle #(when-not (.-open (.-currentTarget %)) (clear!))}])
+    (finally (when preview! (preview! nil)))))
 
 (defn selection-colour-menu [session state document]
   (let [items (selection-colour-items document (:selection state))
@@ -3347,6 +3378,7 @@
                           :scope (if (seq items) "Selected artwork" "New artwork")
                           :trigger chip
                           :colours (cons foreground (map second m/drawing-colours)) :current current
+                          :preview! #(preview-selection-colour! session %)
                           :recent (:custom-drawing-colour state) :apply! #(apply-colour! session %1 %2)}]))
 
 (defn ring-fill-tool [{:keys [app-state] :as session} state]
@@ -5211,6 +5243,7 @@
                      :caption-condition (editor/caption-condition-hover state))
         caption-draft (:text-edit state)
         document (editor/document state)
+        colour-document (previewed-colour-document state document)
         existing-bond-preview (when (get-in state [:bond-hover-preview :existing?]) (:bond-hover-preview state))
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
@@ -5340,7 +5373,7 @@
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform canvas-transform}
           [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document
-                                 (:document existing-bond-preview) (:preview condensation) (:preview stereo) document)
+                                 (:document existing-bond-preview) (:preview condensation) (:preview stereo) colour-document document)
            (or (:base alignment) (:base branch) (:base spacing) (when picking-participant? (:base placement))
                (when (:preview condensation) (:base condensation))
                (when (:preview stereo) (:base stereo))

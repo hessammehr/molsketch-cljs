@@ -17723,8 +17723,10 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
   await hex(oneBond).fill("invalid");
   await oneBond.locator("button[type=submit]:disabled").waitFor();
   await hex(oneBond).fill("#ABCDE0");
+  await colourCount("#ABCDE0", 1);
   await hex(oneBond).press("Escape");
   await oneBond.waitFor({ state: "hidden" });
+  await colourCount("#ABCDE0", 0);
   assert.equal(await colourOf(6), "#000000");
 
   const customStroke = await selectionPalette();
@@ -17782,6 +17784,96 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
     await colourCount("#000000", 5);
     await fill("#DFC9EF").waitFor();
     await fill("#E7EEE1").waitFor();
+  }
+});
+
+test("preview palette colours on a selected route before applying an edit", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  await tool("Ring");
+  await click(200, 520);
+  await countBonds(23);
+  await fillColour(tools, "#E7EEE1");
+  await click(200, 300);
+  const fill = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
+  await fill.waitFor();
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+
+  const palette = () => openColours(tools, "Selection colour");
+  const colourCount = (colour, count) => page.waitForFunction(([colour, count]) => {
+    return [...document.querySelectorAll("svg.canvas [data-bond] :is(line,[data-joined-bond])")]
+      .filter(node => (node.getAttribute("stroke") ?? node.getAttribute("fill"))?.toUpperCase() === colour).length === count;
+  }, [colour, count]);
+  const ink = label => caption(label).evaluate(node => {
+    const text = node.closest("text");
+    const run = text.querySelector("tspan");
+    return (run?.getAttribute("fill") ?? text.getAttribute("fill")).toUpperCase();
+  });
+  const baseline = (await saveChainFixture(page, tools, "uncoloured-route", "cdx")).buffer;
+  const saveNative = async target => {
+    const [download] = await Promise.all([page.waitForEvent("download"), target.press("ControlOrMeta+s")]);
+    return readFile(await download.path());
+  };
+  const originalNative = await saveNative(canvas);
+  const swatch = (menu, colour) => menu.getByRole("button", { name: colour, exact: true });
+  let menu = await palette();
+  const red = swatch(menu, "#E54438");
+  await red.hover();
+  await colourCount("#E54438", 20);
+  await colourCount("#000000", 6);
+  assert.equal(await ink("Pd/C"), "#E54438");
+  await fill.waitFor();
+  await screenshot(page, "preview-colour-on-route.png");
+  await menu.getByText("Selected artwork", { exact: true }).hover();
+  await colourCount("#E54438", 0);
+
+  const custom = "#183C78";
+  const input = menu.getByRole("textbox", { name: "Hex colour", exact: true });
+  await red.focus();
+  await colourCount("#E54438", 20);
+  assert.deepEqual(await saveNative(red), originalNative);
+  await input.focus();
+  await colourCount("#E54438", 0);
+  await input.fill(custom);
+  await colourCount(custom, 20);
+  await input.fill("invalid");
+  await colourCount(custom, 0);
+  await input.fill(custom);
+  await input.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await colourCount(custom, 0);
+  assert.deepEqual((await saveChainFixture(page, tools, "unapplied-route", "cdx")).buffer, baseline);
+
+  menu = await palette();
+  await menu.getByRole("textbox", { name: "Hex colour", exact: true }).fill(custom);
+  await colourCount(custom, 20);
+  await menu.getByRole("button", { name: "Apply", exact: true }).click();
+  await menu.waitFor({ state: "hidden" });
+  await colourCount(custom, 20);
+  assert.equal(await ink("Heat"), custom);
+  await canvas.press("ControlOrMeta+z");
+  await colourCount(custom, 0);
+  assert.deepEqual((await saveChainFixture(page, tools, "undone-colour-route", "cdx")).buffer, baseline);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await colourCount(custom, 20);
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "coloured-route", format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await countBonds(23);
+    await colourCount(custom, 20);
+    await colourCount("#000000", 6);
+    await fill.waitFor();
+    assert.equal(await ink("Heat"), custom);
+    assert.equal((await saveChainFixture(page, tools, "coloured-route", "smiles")).buffer.toString().trim(),
+      "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1\nC1CCCCC1");
   }
 });
 
