@@ -16,6 +16,26 @@
             [molsketch-cljs.util :as v]
             [molsketch-cljs.model-test :refer [ethanol]]))
 
+(deftest history-keeps-a-selection-while-its-items-still-match
+  (let [picked #{[:nodes 1] [:bonds 4]}
+        initial (assoc (e/create ethanol) :selection picked)
+        painted (e/commit initial (assoc-in ethanol [:bonds 4 :style :line-width] 2))
+        back (e/undo painted)
+        forward (e/redo back)
+        reconnected (e/commit initial (m/connect ethanol 1 3))
+        grouped (e/arrange-selection initial :group nil)
+        ungrouped (-> grouped e/undo (assoc :selection #{[:bonds 4]}))
+        opened (-> initial (e/replace-document (assoc-in ethanol [:nodes 1 :pos] [-400 250]))
+                   (assoc :selection picked))]
+    (is (= picked (:selection (e/undo initial)) (:selection back) (:selection forward)))
+    (is (= ethanol (e/document back)))
+    (is (= (e/document painted) (e/document forward)))
+    (is (= "Selection grouped" (:message grouped)))
+    (is (seq (:groups (e/document grouped))))
+    (is (empty? (:selection (e/undo reconnected))))
+    (is (empty? (:selection (e/redo ungrouped))))
+    (is (empty? (:selection (e/undo opened))))))
+
 (deftest the-finger-left-after-a-pinch-continues-panning
   (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N :selection #{[:nodes 1]})
         two-fingers (-> initial (touch/press 4 [100 120] {}) (touch/press 6 [240 120] {}))

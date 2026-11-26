@@ -4941,7 +4941,7 @@
             [result selected reveal]
             (case operation
               :duplicate (duplicate-selection state doc selection argument)
-              :group (m/group-items doc selection)
+              :group (take 2 (m/group-items doc selection))
               :ungroup (m/ungroup-items doc selection)
               :layer [(arrange/layer-artwork doc selection argument) selection]
               :reflect [(arrange/reflect doc selection argument) selection]
@@ -4964,14 +4964,29 @@
                     :arrow arrow :obstacles obstacles :error (.-message error)})
             (assoc state :message (.-message error))))))))
 
+(defn- selection-after-history [before after selection]
+  (let [items (m/expand-selection before selection)]
+    (if (and (= items (m/expand-selection after selection))
+             (every? (fn [[kind id :as item]]
+                       (when-let [restored (get-in after item)]
+                         (case kind
+                           :nodes (= (m/neighbours before id) (m/neighbours after id))
+                           :bonds (= (:nodes restored) (get-in before (conj item :nodes)))
+                           :objects (= (:kind restored) (get-in before (conj item :kind)))
+                           false))) items))
+      items #{})))
+
 (defn- resume-history [{:keys [drawing-views history size] :as state} previous message]
   (let [from (drawing-start drawing-views (:history previous))
         to (drawing-start drawing-views history)]
     (if (= from to)
-      (assoc state :message message)
+      (-> state
+          (update :selection #(selection-after-history (get-in previous [:history :present]) (:present history) %))
+          (assoc :message message))
       (let [{:keys [center zoom]} (get drawing-views to)]
         (-> state
             clear-drawing-imports
+            (assoc :selection #{})
             (assoc-in [:drawing-views from] (view-bookmark previous))
             (cond-> center (change-view (centered-view center zoom size) size))
             (assoc :message (str message
@@ -4985,7 +5000,7 @@
         cancel-formula? (and moved? (some :formula-draft (:pending-imports state)))
         next (-> (if (import-placement? state) (disarm-template state) (cancel state))
                  (dissoc :reaction-edit :bridge :reaction-spacing-message :ring-preview-paused?)
-                 (assoc :history updated :selection #{} :hover nil))]
+                 (assoc :history updated :hover nil))]
     (cond-> next
       cancel-formula? (update :pending-imports #(filterv (complement :formula-draft) %))
       moved? (resume-history state (cond-> message cancel-formula? (str " · Pending formula cancelled")))

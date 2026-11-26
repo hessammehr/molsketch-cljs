@@ -9642,7 +9642,8 @@ test("format the bonds of a selected fused molecule without leaving the canvas",
   await page.keyboard.press("Enter");
   await batch.waitFor({ state: "detached" });
   assert.deepEqual(await ink(), preview);
-  const xml = new DOMParser().parseFromString((await save("cdxml", true)).buffer.toString(), "application/xml");
+  const selectedCDXML = (await save("cdxml", true)).buffer;
+  const xml = new DOMParser().parseFromString(selectedCDXML.toString(), "application/xml");
   assert.equal(xml.getElementsByTagName("b").length, 10);
   assert.equal(xml.getElementsByTagName("n").length, 9);
   assert.ok(Array.from(xml.getElementsByTagName("b")).every(bond =>
@@ -9650,9 +9651,17 @@ test("format the bonds of a selected fused molecule without leaving the canvas",
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await ink(), original);
+  await frame.waitFor();
+  await page.mouse.move(...first);
+  await canvas.press("Enter");
+  await batch.waitFor();
+  await page.keyboard.press("Escape");
+  await batch.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await ink(), preview);
+  await frame.waitFor();
+  assert.deepEqual((await save("cdxml", true)).buffer, selectedCDXML);
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const source = await save(format);
@@ -13212,13 +13221,18 @@ test("undo and redo an Open or New drawing with the view of each drawing", async
   await countBonds(2);
   await navigate(0, 260);
   const chainView = await camera();
+  const selection = canvas.locator("[data-transform-frame] polygon");
+  await canvas.press("ControlOrMeta+a");
+  await selection.waitFor();
 
   await step();
   await countBonds(12);
+  await selection.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), original);
   await expectCamera(routeView);
   await step(true);
   await countBonds(2);
+  await selection.waitFor({ state: "detached" });
   await expectCamera(chainView);
 
   await file.click();
@@ -13241,13 +13255,13 @@ test("undo and redo an Open or New drawing with the view of each drawing", async
   await countBonds(3);
   await navigate(80, 0);
   const editedView = await camera();
-  await step();
+  await canvas.press("ControlOrMeta+z");
   await countBonds(2);
   await expectCamera(editedView);
-  await step(true);
+  await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(3);
   await expectCamera(editedView);
-  await step();
+  await canvas.press("ControlOrMeta+z");
   await countBonds(2);
 
   await page.setViewportSize({ width: 970, height: 720 });
@@ -51314,9 +51328,11 @@ test("invert a mapped route selection and move only the grouped artwork outside 
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.equal(await labelPosition(), captionX);
   assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await complement();
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.equal(await labelPosition(), movedX);
+  await complement();
   await screenshot(page, "invert-selection-grouped-control.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const saved = await save(format);
