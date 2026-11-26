@@ -17994,6 +17994,91 @@ test("recolour a bond without opening a notch at the carbon junction", async t =
   }
 });
 
+test("recolour four bonds with clean seams at their shared carbon", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "four-colour-carbon-junction", format);
+  const centre = [402, 330];
+  const tips = [-135, -75, -15, 105].map(degrees => {
+    const angle = degrees * Math.PI / 180;
+    return [centre[0] + 36 * Math.cos(angle), centre[1] + 36 * Math.sin(angle)];
+  });
+  await tool("Bond");
+  for (const tip of tips) await drag(centre, tip);
+  await countBonds(4);
+  await tool("Select");
+  const hits = await canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value);
+    const point = new DOMPoint((x1 + x2) / 2, (y1 + y2) / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  }));
+  const coordinates = await lineGeometry(canvas);
+  const common = coordinates[0].slice(0, 2);
+  const colours = ["#21773F", "#E54438", "#355CAB", "#000000"];
+  async function recolour(index) {
+    await page.mouse.click(...hits[index]);
+    await (await openColours(tools, "Selection colour")).getByRole("button", {
+      name: colours[index], exact: true,
+    }).click();
+  }
+  await recolour(0);
+  await recolour(1);
+  const before = await save("cdx");
+  await recolour(2);
+  const after = await save("cdx");
+  await save("cdxml");
+
+  const painted = canvas.locator("[data-canvas-layer] [data-bond] [data-joined-bond]");
+  async function check(expected = colours) {
+    await painted.nth(expected.length - 1).waitFor({ state: "attached" });
+    const contours = await painted.evaluateAll(shapes => shapes.map(shape => ({
+      points: shape.getAttribute("points").split(/\s+/).map(pair => pair.split(",").map(Number)),
+      colour: shape.getAttribute("fill").toUpperCase(),
+    })));
+    assert.deepEqual(contours.map(shape => shape.colour), expected);
+    const corners = new Map();
+    for (const { points } of contours) {
+      assert.equal(points.length, 5);
+      const nearJoin = points.filter(([x, y]) => Math.hypot(x - common[0], y - common[1]) < 2);
+      assert.equal(nearJoin.length, 3);
+      for (const point of nearJoin.filter(([x, y]) => Math.hypot(x - common[0], y - common[1]) > 0.05)) {
+        const key = point.join(",");
+        corners.set(key, (corners.get(key) ?? 0) + 1);
+      }
+    }
+    assert.deepEqual([...corners.values()], expected.map(() => 2));
+  }
+  await check();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  await check();
+  await page.mouse.click(...hits[3]);
+  await canvas.press("Backspace");
+  await countBonds(3);
+  await check(colours.slice(0, 3));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(4);
+  await check();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  await click(625, 470);
+  await page.mouse.move(...await point(centre));
+  await page.mouse.wheel(0, -1450);
+  await screenshot(page, "four-colour-carbon-junction.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+    await check();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC(C)(C)C");
+  }
+});
+
 test("keep an offset double bond connected to a differently coloured bond", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Bond");
@@ -24074,10 +24159,19 @@ test("paste and place a copied ring onto a drawn seam", async t => {
     const [a, b] = await Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)]);
     return a.map((coordinate, axis) => (coordinate + b[axis]) / 2);
   };
+  async function bondAxes() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+    await panel.waitFor({ state: "detached" });
+    const positions = new Map(snapshot.nodes.map(node => [node.id, node.pos]));
+    return snapshot.bonds.map(bond => bond.ends.flatMap(id => positions.get(id)));
+  }
   await tool("Ring");
   await click(340, 325);
   await countBonds(6);
-  const original = await lineGeometry(canvas);
+  const original = await bondAxes();
   const seam = await centre(3);
   await tool("5-ring");
   await click(710, 300);
@@ -24117,7 +24211,7 @@ test("paste and place a copied ring onto a drawn seam", async t => {
   await canvas.press("Escape");
   await page.keyboard.up("Shift");
   await countBonds(6);
-  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual(await bondAxes(), original);
 
   await page.mouse.move(...seam);
   await canvas.press("ControlOrMeta+Shift+v");
@@ -24128,15 +24222,15 @@ test("paste and place a copied ring onto a drawn seam", async t => {
   await page.keyboard.up("Shift");
   await fusion.waitFor({ state: "detached" });
   await countBonds(10);
-  const joined = await lineGeometry(canvas);
+  const joined = await bondAxes();
   assert.deepEqual(joined.slice(0, 6), original);
   assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCCC2C1");
   await canvas.press("ControlOrMeta+z");
   await countBonds(6);
-  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual(await bondAxes(), original);
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(10);
-  assert.deepEqual(await lineGeometry(canvas), joined);
+  assert.deepEqual(await bondAxes(), joined);
 
   for (const format of ["svg", "cdx", "cdxml"]) {
     const drawing = await save(format);
@@ -24147,7 +24241,7 @@ test("paste and place a copied ring onto a drawn seam", async t => {
     await tools.locator("input[type=file]").setInputFiles(drawing);
     await countBonds(10);
     assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2CCCC2C1");
-    assert.equal(await canvas.locator(`[data-bond] line[stroke="${swatch}" i]`).count(), 4);
+    assert.equal(await canvas.locator(`[data-bond] :is(line[stroke="${swatch}" i], [data-joined-bond][fill="${swatch}" i])`).count(), 4);
   }
 });
 

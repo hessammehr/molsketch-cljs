@@ -856,14 +856,14 @@
   (let [normal (v/scale (arrows/normal axis) side)]
     [(v/scale normal width) (v/translate axis (v/scale normal slope))]))
 
-(defn- junction-corner [left right]
+(defn- junction-corner [extended-miter? left right]
   (let [[a d] (junction-edge left 1)
         [b e] (junction-edge right -1)
         cross (crossings/cross d e)
         delta (v/displacement a b)
         limit (fn [profile]
                 (let [reach (* 0.45 (:length profile))]
-                  (if (or (:wedge? left) (:wedge? right)) reach
+                  (if (or extended-miter? (:wedge? left) (:wedge? right)) reach
                     (min reach (* 2 (max (:width left) (:width right)))))))]
     (if (> (abs cross) 1e-8)
       (let [t (/ (crossings/cross delta e) cross)
@@ -872,8 +872,8 @@
           (v/translate a (v/scale d t))))
       (when (< (v/len delta) 1e-8) a))))
 
-(defn- junction-seam [origin left right]
-  (if-let [intersection (junction-corner left right)]
+(defn- junction-seam [origin extended-miter? left right]
+  (if-let [intersection (junction-corner extended-miter? left right)]
     (let [corner (v/translate origin intersection)]
       {:left [corner] :right [corner] :corner corner})
     (let [a (v/translate origin (first (junction-edge left 1)))
@@ -938,13 +938,19 @@
            (with-meta [:path {:fill color :d (str/join " " paths)}] {:key (str key)})))]
       {::seam-patches patches})))
 
+(defn- mixed-axial-junction? [document bonds]
+  (and (<= 3 (count bonds))
+       (every? #(and (= 1 (bond-draw-order %)) (#{:solid :bold} (axial-display %))) bonds)
+       (not (apply = (map #(:color (style document %)) bonds)))))
+
 (defn- bond-junction [document atom]
   (cached-geometry bond-junction-cache document atom
     #(let [incident (m/incident-bonds document atom)
            painted (remove :hidden? incident)
            stereo? (some (comp (some-fn filled-wedges hashed-wedges) :display) painted)
+           mixed-axial? (mixed-axial-junction? document painted)
            hidden-branch? (and (not stereo?) (= 3 (count incident)) (= 2 (count painted)))]
-       (when (and (or (and stereo? (next painted)) hidden-branch?)
+       (when (and (or (and stereo? (next painted)) hidden-branch? mixed-axial?)
                   (empty? (atom-runs document atom)))
          (let [origin (get-in document [:nodes atom :pos])
                ;; The hidden ray determines the cap corners of its neighbours.
@@ -953,8 +959,10 @@
                            (sort-by (fn [{[x y] :axis}] (js/Math.atan2 y x)))
                            vec)
                n (count spokes)]
-           (when (or (and stereo? (> n 1)) (and (= n 3) (not-any? :wedge? spokes)))
-             (let [seams (mapv (partial junction-seam origin) spokes (concat (rest spokes) [(first spokes)]))
+           (when (or (and stereo? (> n 1))
+                     (and mixed-axial? (<= 3 n))
+                     (and hidden-branch? (= n 3) (not-any? :wedge? spokes)))
+             (let [seams (mapv (partial junction-seam origin mixed-axial?) spokes (concat (rest spokes) [(first spokes)]))
                    bevel? (some (comp nil? :corner) seams)
                    through-atom? (or bevel? (> n 2) (some :narrow? spokes))
                    caps (into {} (keep-indexed
