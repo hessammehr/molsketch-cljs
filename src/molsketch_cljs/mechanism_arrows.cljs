@@ -30,10 +30,20 @@
       (let [fraction (/ (v/inner-product axis (v/displacement a ink-point)) length)]
         (when (< 0 fraction 1)
           (when-let [contact (bond-contact document item ends fraction point)]
-            (let [offset (v/inner-product (get-in contact [:ink :axis]) (v/displacement (:point contact) ink-point))
-                  width (:line-width (drawing/style document (get-in document item)))]
-              (cond-> (assoc contact :visible-point ink-point)
-                (> (abs offset) (+ (/ width 2) 1e-8)) (assoc :stroke-side (js/Math.sign offset))))))))))
+            (let [{:keys [axis low high]} (:ink contact)
+                  offset (crossings/projection (:point contact) axis ink-point)
+                  pointer-offset (crossings/projection (:point contact) axis point)
+                  bond (get-in document item)
+                  width (:line-width (drawing/style document bond))
+                  exposed? (fn [offset]
+                             (let [edge (v/translate (:point contact) (v/scale axis offset))]
+                               (not (selection/covering-object document edge item))))
+                  ;; A pick between exposed parallel strokes leaves the departure side to the curve.
+                  in-gap? (and (>= (:order bond) 2) (not= point ink-point)
+                               (< low pointer-offset high) (exposed? low) (exposed? high))]
+              (cond-> (assoc contact :visible-point (if in-gap? point ink-point))
+                (and (not in-gap?) (> (abs offset) (+ (/ width 2) 1e-8)))
+                (assoc :stroke-side (js/Math.sign offset))))))))))
 
 (defn atom-contact [document [_ id :as item]]
   (when-let [point (get-in document [:nodes id :pos])]

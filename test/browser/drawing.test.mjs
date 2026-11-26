@@ -39843,13 +39843,24 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   assert.deepEqual(await pathData(), [snapped]);
   assert.equal(await tools.getByRole("button", { name: "Arrow", exact: true }).getAttribute("aria-pressed"), "true");
 
+  await bend.fill("-45");
   await startCurve(piBond, oxygen);
-  await contacts.nth(1).waitFor();
+  const attached = canvas.locator('[data-curve-contact="true"]');
+  await attached.nth(1).waitFor();
+  await status.getByText(/Bent away from another arrow · Release to place the arrow/).waitFor();
+  const [carbonX] = await point(carbon);
+  const arrowStart = async () => shafts.nth(1).evaluate(path =>
+    path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x);
+  const preview = await pathData();
+  assert.equal(preview.length, 2);
+  assert.equal(preview[0], snapped);
+  assert.ok(await arrowStart() > carbonX + 6, "aiming between the carbonyl strokes leaves the far side available");
+  await screenshot(page, "carbonyl-mechanism-two-arrows-preview.png");
   await page.mouse.up();
   await contacts.first().waitFor({ state: "detached" });
   await countShafts(2);
   const paths = await pathData();
-  assert.equal(paths[0], snapped);
+  assert.deepEqual(paths, preview);
   const labelBox = await label.boundingBox();
   assert.ok(await handleX("to") > labelBox.x + labelBox.width + 1);
   assert.ok(await handleX("from") > (await point(piBond))[0] + 6);
@@ -39907,6 +39918,11 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   assert.ok(sweeps[0] * sweeps[1] < 0);
   const chargedOxygen = Array.from(xml.getElementsByTagName("n")).find(node => node.getAttribute("Charge") === "-1");
   const donorPosition = chargedOxygen.getAttribute("p").split(" ").map(Number);
+  files.push({
+    name: "carbonyl-mechanism-chemdraw.cdx",
+    mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/carbonyl-mechanism-chemdraw.cdx", import.meta.url)),
+  });
   for (const file of files) {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
