@@ -3715,11 +3715,12 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   assert.equal(merged.nodes.length, 5);
   assert.equal(merged.neighbours.length, 3);
   assert.deepEqual(position(merged.n), [241, 238]);
-  const backboneSmiles = (await save("smiles")).buffer.toString().trim();
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await smiles(), "CCN(C)C");
   for (const format of ["svg", "cdx", "cdxml"]) {
     await open(await save(format));
     await countBonds(4);
-    assert.equal((await save("smiles")).buffer.toString().trim(), backboneSmiles);
+    assert.equal(await smiles(), "CCN(C)C");
   }
 
   await open(source);
@@ -3729,8 +3730,9 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   await countBonds(5);
   await tool("Select");
   const branch = await inspect();
+  const backbone = [[210, 220], [241, 238], [272, 220], [303, 238]];
   const tips = branch.nodes.map(position).filter(([x, y]) =>
-    ![[54, 120], [85, 138], [210, 220], [241, 238], [272, 220], [303, 238]]
+    ![[54, 120], [85, 138], ...backbone]
       .some(([px, py]) => Math.hypot(px - x, py - y) < 0.1));
   assert.equal(tips.length, 1);
   await join([85, 138], tips[0]);
@@ -3739,12 +3741,29 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   assert.equal(merged.nodes.length, 6);
   assert.equal(merged.neighbours.length, 2);
   assert.deepEqual(position(merged.n), tips[0]);
+  const joinedPositions = merged.nodes.map(position);
+  for (const [x, y] of backbone) {
+    assert.ok(joinedPositions.some(([px, py]) => px === x && py === y), `backbone atom moved from ${x}, ${y}`);
+  }
+  const joinedBranch = await lineGeometry(canvas);
+  assert.equal(await smiles(), "CCC(C)NC");
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   await countBonds(5);
   await canvas.press("ControlOrMeta+z");
   await countBonds(4);
   assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(5);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await smiles(), "CCC(C)NC");
+  assert.deepEqual(await lineGeometry(canvas), joinedBranch);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    await countBonds(5);
+    assert.equal(await smiles(), "CCC(C)NC");
+  }
 });
 
 async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogens, identity = "CCOC" }) {
