@@ -183,6 +183,23 @@
                                         (.contains (.closest root ".molsketch-editor") to))))
                   (swap! app-state dissoc :item-menu))))})
 
+(defn- reaction-selection-actions [{:keys [app-state] :as session} document target]
+  (let [{:keys [step route]} (reactions/artwork-scopes document target)
+        pick! (fn [scope]
+                (choose! session nil
+                         #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state target scope false) state)))
+                         false))]
+    [:<>
+     (when step
+       [:button {:type "button" :role "menuitem"
+                 :title (when (= :objects (first target)) "Space over the artwork")
+                 :on-click #(pick! :step)}
+        "Select reaction step"])
+     (when (> (count route) 1)
+       [:button {:type "button" :role "menuitem" :title "Shift+Space over the artwork"
+                 :on-click #(pick! :route)}
+        "Select reaction route"])]))
+
 (defn- arrow-actions [{:keys [app-state] :as session} target autofocus? edit!]
   (let [id (second target)
         document (editor/document @app-state)
@@ -194,23 +211,12 @@
                               participant (or opening (reaction-geometry/reaction-end document id end))]
                         :when participant]
                     [end (if opening :connect-participant :replace-participant)
-                     (str (if opening "Connect " "Replace ") (name (:side participant)) "…")])
-        pick! (fn [scope]
-                (choose! session #{target}
-                         #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
-                         false))]
+                     (str (if opening "Connect " "Replace ") (name (:side participant)) "…")])]
     [:<>
      [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus autofocus?
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]
-     (when linked
-       [:button {:type "button" :role "menuitem" :title "Space over the arrow"
-                 :on-click #(pick! :step)}
-        "Select reaction step"])
-     (when (> (count (:steps linked)) 1)
-       [:button {:type "button" :role "menuitem" :title "Shift+Space over the arrow"
-                 :on-click #(pick! :route)}
-        "Select reaction route"])
+     [reaction-selection-actions session document target]
      (when (seq endpoints)
        [:div.item-arrow-ends {:role "group" :aria-label "Reaction endpoints"}
         (for [[end operation label] endpoints]
@@ -297,6 +303,7 @@
      [:button {:type "button" :role "menuitem" :class "item-inspector" :auto-focus autofocus?
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]
+     [reaction-selection-actions session document target]
      [:button {:type "button" :role "menuitem"
                :on-click #(choose! session nil (fn [] (properties! #{target})) true)}
       "Molecular properties…"]
@@ -658,6 +665,7 @@
        :text [:<>
               [:button {:type "button" :role "menuitem" :auto-focus (not multiple?) :title "Enter or T" :aria-keyshortcuts "T"
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
+              [reaction-selection-actions session document target]
               (when (editor/size-match-caption? (get-in document target))
                 [:button {:type "button" :role "menuitem"
                           :on-click #(choose! session #{target}
@@ -683,9 +691,11 @@
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-spacing-edit :x)) true)}
         "Space selection…"])
      (when (pos? (or plus-link-count 0))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}
-        (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))])
+       [:<>
+        (when-not (= :text kind) [reaction-selection-actions session document target])
+        [:button {:type "button" :role "menuitem"
+                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}
+         (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))]])
      (when-let [items (m/artwork-layer-items document #{target})]
        (for [[label direction] [["Bring to front" :front] ["Send to back" :back]]]
          ^{:key direction}

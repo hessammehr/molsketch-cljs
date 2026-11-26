@@ -48870,8 +48870,8 @@ test("copy and duplicate a reaction with its attached mechanism arrow", async t 
   }
 });
 
-test("select and duplicate a linked route from its arrow", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+test("select and duplicate a linked route from its arrow, molecule or caption", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 255], ["Ring", 470, 255],
     ["5-ring", 755, 255], ["Ring", 1040, 380]]) {
     await tool(name);
@@ -48947,10 +48947,43 @@ test("select and duplicate a linked route from its arrow", async t => {
   assert.equal(selected.getElementsByTagName("fragment").length, 3);
   assert.equal(steps(selected)[0].getAttribute("ReactionStepAtomMap").trim().split(/\s+/).length, 2);
 
-  await page.mouse.move(...first);
+  const intermediate = await point([470, 255]);
+  await canvas.press("Escape");
+  await page.mouse.move(...intermediate);
+  await canvas.press("Space");
+  const molecule = parse((await save("cdxml", true)).buffer);
+  assert.equal(molecule.getElementsByTagName("fragment").length, 1);
+  assert.equal(steps(molecule).length, 0);
+
+  await page.mouse.move(...intermediate);
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor({ timeout: 2000 });
+  assert.equal(steps(parse((await save("cdxml", true)).buffer)).length, 2);
+  await canvas.press("Escape");
+  await page.mouse.click(...intermediate, { button: "right" });
+  const ringMenu = page.getByRole("menu", { name: "Ring options" });
+  assert.equal(await ringMenu.getByRole("menuitem", { name: "Select reaction step", exact: true }).count(), 0);
+  await ringMenu.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+  const selectedFromRing = parse((await save("cdxml", true)).buffer);
+  assert.equal(steps(selectedFromRing).length, 2);
+  assert.equal(selectedFromRing.getElementsByTagName("fragment").length, 3);
+
+  const caption = canvas.getByText("Water", { exact: true });
+  await caption.hover();
+  await canvas.press("Space");
+  await status.getByText("Reaction step selected", { exact: true }).waitFor();
+  assert.equal(steps(parse((await save("cdxml", true)).buffer)).length, 1);
+  await caption.click({ button: "right" });
+  await page.getByRole("menu", { name: "Caption options" })
+    .getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  await screenshot(page, "select-reaction-from-participant.png");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "route-selection-before-duplicate", "cdx");
+
+  await page.mouse.move(...intermediate);
   await page.mouse.down();
   await page.keyboard.down("Alt");
-  await page.mouse.move(first[0], first[1] + 180, { steps: 6 });
+  await page.mouse.move(intermediate[0], intermediate[1] + 180, { steps: 6 });
   await countBonds(40);
   await page.mouse.up();
   await page.keyboard.up("Alt");
@@ -48986,12 +49019,18 @@ test("select and duplicate a linked route from its arrow", async t => {
   const xml = await save("cdxml");
   checkRoutes(xml.buffer);
   const native = await readFile(new URL("../fixtures/native/duplicate-route.cdx", import.meta.url));
-  for (const { name, buffer } of [xml, await save("cdx"), { name: "duplicate-route-native.cdx", buffer: native }]) {
+  for (const { name, buffer } of [xml, await save("cdx"), await save("svg"),
+    { name: "duplicate-route-native.cdx", buffer: native }]) {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
     await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
     await countBonds(40);
     checkRoutes((await save("cdxml")).buffer);
+    await caption.first().hover();
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    assert.equal(steps(parse((await save("cdxml", true)).buffer)).length, 2);
+    await canvas.press("Escape");
   }
   await canvas.press("Control+Shift+k");
   const commands = page.getByRole("dialog", { name: "Drawing commands" });

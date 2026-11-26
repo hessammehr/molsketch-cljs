@@ -4929,7 +4929,7 @@
               (let [object-kind (when (= kind :objects) (get-in document [:objects id :kind]))
                     extend? (.-shiftKey event)
                     marker (when-not extend? (editor/stereo-label-at document at))
-                    step (when (= :arrow object-kind) (editor/select-reaction-artwork state id :step extend?))]
+                    step (when (= :arrow object-kind) (editor/select-reaction-artwork state item :step extend?))]
                 (cond
                   marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
                   (and (= :objects kind) (get-in document [:objects id :bracket-members]))

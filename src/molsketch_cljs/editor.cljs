@@ -4703,11 +4703,16 @@
                      :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
-(defn select-reaction-artwork [state arrow scope extend?]
-  (when-let [picked (reactions/linked-items (document state) arrow scope)]
-    (assoc state :selection (if extend? (into (:selection state) picked) picked)
-                 :tool (if (= :lasso (:tool state)) :lasso :select)
-                 :hover nil :message (if (= scope :route) "Reaction route selected" "Reaction step selected"))))
+(defn select-reaction-artwork [state item scope extend?]
+  (let [doc (document state)
+        {:keys [route ambiguous?] :as scopes} (reactions/artwork-scopes doc item)]
+    (if-let [steps (get scopes scope)]
+      (let [picked (m/expand-selection doc (reactions/scoped-items doc steps))]
+        (assoc state :selection (if extend? (into (:selection state) picked) picked)
+                     :tool (if (= :lasso (:tool state)) :lasso :select)
+                     :hover nil :message (if (= scope :route) "Reaction route selected" "Reaction step selected")))
+      (cond ambiguous? (assoc state :message "This artwork belongs to several routes. Pick an arrow to select one.")
+            route (assoc state :message "This artwork belongs to several steps. Pick an arrow to select one.")))))
 
 (defn release-space [state]
   (let [{:keys [last drag-pan]} (:gesture state)]
@@ -4722,11 +4727,11 @@
           (let [pointed (when-let [point (pointer-position state)]
                           (artwork-with-ring-interior state point (target state point)))
                 [single & more] (:selection state)
-                item (or pointed (when-not (seq more) single))]
-            (or (case (first item)
-                  (:nodes :bonds) (select-molecule state item false)
-                  :objects (select-reaction-artwork state (second item) scope false)
-                  nil)
+                item (or pointed (when-not (seq more) single))
+                molecule? (#{:nodes :bonds} (first item))]
+            (or (when (or (= scope :route) (= :objects (first item)))
+                  (select-reaction-artwork state item scope false))
+                (when molecule? (select-molecule state item false))
                 (assoc state :tool :select :message nil)))
           state)))))
 

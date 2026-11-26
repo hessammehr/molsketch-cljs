@@ -111,7 +111,8 @@
      ["Adjust overall charge on a bracket" "+ / −"]
      ["Toggle the transition-state mark on a bracket" "Shift + G"]]]
    [:arrow "Reactions"
-    [["Select step / route over an arrow" "Space / Shift + Space"]
+    [["Select a step over its arrow or condition" "Space"]
+     ["Select a route over its arrow, molecule or condition" "Shift + Space"]
      ["Move a molecule without snapping its reaction arrow to 15°" "⌘/Ctrl + drag"]
      ["Edit reaction steps at an arrow" "R"]
      ["Link reactions from the layout" "Shift + R"]

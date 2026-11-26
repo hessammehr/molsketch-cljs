@@ -101,6 +101,24 @@
                     [:objects id])))
           (:objects document))))
 
+(defn artwork-scopes [document [kind id]]
+  (if (and (= kind :objects) (= :arrow (get-in document [:objects id :kind])))
+    (when-let [{:keys [steps active]} (linked-step document id)]
+      {:route steps :step [(steps active)]})
+    (let [atoms (case kind :nodes [id] :bonds (get-in document [:bonds id :nodes]) nil)
+          matches? (cond
+                     (= kind :objects) #(some #{id} (m/step-objects %))
+                     (seq atoms) (fn [step]
+                                   (some #(every? (set %) atoms) (step-molecules step))))]
+      (when matches?
+        (let [[match other] (keep (fn [steps]
+                                   (let [matched (filterv matches? steps)]
+                                     (when (seq matched)
+                                       (cond-> {:route steps}
+                                         (= 1 (count matched)) (assoc :step matched)))))
+                                 (vals (:schemes document)))]
+          (if other {:ambiguous? true} match))))))
+
 (defn linked-items [document arrow scope]
   (when-let [{:keys [steps active]} (linked-step document arrow)]
     (m/expand-selection document

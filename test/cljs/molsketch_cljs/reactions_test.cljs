@@ -66,6 +66,33 @@
     (is (= {:from (node 1) :to bond} (get-in copied-step [:objects 12 :anchors])))
     (is (= #{20} (set (keys (:schemes copied-route)))))))
 
+(deftest select-a-reaction-from-its-participants-and-conditions
+  (let [first-step {:id 21 :reactants [[1 2]] :products [[3]] :arrows [10]
+                    :above [{:object 12} {:object 13}] :manual-map [[2 9]]}
+        next-step {:id 22 :reactants [[3]] :products [[4]] :arrows [11]
+                   :below [{:object 13} {:atoms [5 6]}]}
+        route [first-step next-step]
+        document (assoc m/blank :schemes {20 route}
+                        :bonds {7 {:nodes #{1 2}} 8 {:nodes #{5 6}}}
+                        :objects {10 {:kind :arrow} 11 {:kind :arrow}
+                                  12 {:kind :text} 13 {:kind :text}})
+        scopes #(reactions/artwork-scopes document %)]
+    (doseq [item [[:objects 10] [:bonds 7] [:nodes 1] [:objects 12]]]
+      (is (= {:route route :step [first-step]} (scopes item))))
+    (doseq [item [[:objects 11] [:nodes 4] [:bonds 8]]]
+      (is (= {:route route :step [next-step]} (scopes item))))
+    (is (= {:route route} (scopes [:nodes 3]) (scopes [:objects 13])))
+    (is (nil? (scopes [:nodes 9])))
+    (is (nil? (reactions/linked-items document 12 :route)))
+    (let [two-routes (assoc-in document [:schemes 25]
+                               [{:id 26 :reactants [[3]] :products [[17]] :arrows [18] :below [{:object 12}]}])
+          state (assoc (editor/create two-routes) :selection #{[:objects 10]})]
+      (doseq [item [[:nodes 3] [:objects 12]]]
+        (is (= {:ambiguous? true} (reactions/artwork-scopes two-routes item)))
+        (let [result (editor/select-reaction-artwork state item :route false)]
+          (is (= (:selection state) (:selection result)))
+          (is (str/includes? (:message result) "several routes")))))))
+
 (deftest a-route-reversal-previews-each-shaft-and-preserves-linked-separators
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-route-separators.cdxml" "utf8"))
         [scheme steps] (first (:schemes source))
