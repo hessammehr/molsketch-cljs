@@ -1,6 +1,6 @@
 # Visual fidelity checkpoints
 
-Use a local duplicate of the private ChemDraw reference. Never save changes to the original or its unsaved work, and never commit reference artwork. Native CDXML and SVG exports of the duplicate are useful measurement fixtures. Close the ChemDraw copies opened for testing as soon as that check is finished.
+Use a local duplicate of the private ChemDraw reference. Never save changes to the original or its unsaved work, and never commit reference artwork. Native CDXML and SVG exports of the duplicate are useful measurement fixtures. Close each ChemDraw test document as soon as its check is finished. Check the Window menu for any remaining test documents before moving on.
 
 Source composition now retains the full reference's 573 raw atoms, 557 bonds, 56 fragments, six reaction schemes and nine steps through insertion and a subsequent native ChemDraw CDXML export. The copied native SVG retains 754 paths and 237 text elements. Counts prove retention, not geometric equivalence. An unchanged native control exposed two important requirements: insert page contents without artificial chemical groups, and preserve native object properties when only provenance changes. Copying a complete source into a new drawing also retains its print layout; selecting a fragment does not carry the page frame. Opaque object references and merging document/table metadata still need broader coverage.
 
