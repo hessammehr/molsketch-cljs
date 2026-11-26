@@ -1517,14 +1517,18 @@
                           {:box (into [] cat (map #(v/translate pos (v/scale % scale)) box))})]))))
 
 (defn- new-placement-contact? [a b visible?]
-  (let [before-a (:before a) before-b (:before b)]
+  (let [before-a (:before a) before-b (:before b)
+        ;; Before a copy-drag, the temporary copies sit on their sources.
+        ;; Those contacts only exist in the gesture, not in the saved drawing.
+        crosses-copy? (not= (:copied? a) (:copied? b))]
     (some (fn [[item-a {:keys [ink]}]]
             (when (visible? item-a)
               (some (fn [item-b]
-                      (let [original-a (get @before-a item-a)
-                            original-b (get @before-b item-b)]
-                        (or (nil? original-a) (nil? original-b)
-                            (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b} drawing/ink-overlap?)))))
+                      (or crosses-copy?
+                          (let [original-a (get @before-a item-a)
+                                original-b (get @before-b item-b)]
+                            (or (nil? original-a) (nil? original-b)
+                                (empty? (drawing/paint-contacts (:ink original-a) {item-b original-b} drawing/ink-overlap?))))))
                     (drawing/paint-contacts ink @(:after b) drawing/ink-overlap?))))
           @(:after a))))
 
@@ -1544,7 +1548,7 @@
         (.set placement-source-cache document source)
         source)))
 
-(defn- placement-molecules [before after]
+(defn- placement-molecules [before after copied-items]
   (let [old (:nodes before) placed (:nodes after)
         original-bonds (:bonds before) proposed-bonds (:bonds after)
         same-style? (and (= (:style before) (:style after)) (= (:aromatic before) (:aromatic after)))
@@ -1559,6 +1563,7 @@
               ;; In this check the ink is measured before any crossing gaps are cut.
               ;; Other components can move without changing these stationary outlines.
               {:id id :atoms atoms :offset (when translated? offset) :moved? moved?
+               :copied? (contains? copied-items [:nodes id])
                :bounds (if unchanged? bounds (delay (placement-bounds after before atoms @bonds)))
                :before paint :after (if unchanged? paint (delay (molecule-paint after before atoms @bonds)))}))
           (placement-source before))))
@@ -1581,10 +1586,11 @@
   (when-let [paint (drawing/painted-obstacle (drawing/object-ink-regions document id))]
     {[:objects id] paint}))
 
-(defn- new-artwork-overlaps [before after molecules]
+(defn- new-artwork-overlaps [before after molecules copied-items]
   (let [artwork (vec (for [[id object] (:objects after)
                            :when (and (m/layerable-artwork? object) (not (m/background-artwork? after id)))]
                        {:id id :moved? (not= object (get-in before [:objects id]))
+                        :copied? (contains? copied-items [:objects id])
                         :bounds (delay (drawing/bounds after [] [id]))
                         :before (delay (artwork-paint before id))
                         :after (delay (artwork-paint after id))}))
@@ -1599,12 +1605,13 @@
        :objects (into #{} (map (comp :id second)) contacts)
        :moved-objects (into #{} (comp (map second) (filter :moved?) (map :id)) contacts)})))
 
-(defn- check-placement-clearance [before {:keys [document] :as layout} options molecule-message artwork-message]
+(defn- check-placement-clearance [before {:keys [document] :as layout} {:keys [copied-items] :as options}
+                                 molecule-message artwork-message]
   (let [nodes-moved? (not (identical? (:nodes before) (:nodes document)))
         molecules (when (or nodes-moved? (not (identical? (:objects before) (:objects document))))
-                    (placement-molecules before document))
+                    (placement-molecules before document copied-items))
         overlap (when nodes-moved? (new-molecule-overlaps molecules))
-        artwork (when (seq molecules) (new-artwork-overlaps before document molecules))
+        artwork (when (seq molecules) (new-artwork-overlaps before document molecules copied-items))
         result (cond-> layout
                  overlap (assoc :molecule-overlap (assoc overlap :message molecule-message))
                  artwork (assoc :artwork-overlap (assoc artwork :message artwork-message)))]
@@ -1621,9 +1628,10 @@
 
 (defn translation-placement [document motion options]
   (if (and (not (:mechanism-error motion)) (not (identical? (:nodes document) (:nodes (:document motion)))))
-    (check-placement-clearance document motion options
-                               "The move would overlap another molecule"
-                               "The move would put a molecule under foreground artwork")
+    (let [subject (if (:copied-items options) "The copy" "The move")]
+      (check-placement-clearance document motion options
+                                 (str subject " would overlap another molecule")
+                                 (str subject " would put a molecule under foreground artwork")))
     motion))
 
 (defn translate-placement [document selection offset options]

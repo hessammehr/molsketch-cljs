@@ -1486,6 +1486,27 @@
     (is (= (:nodes moving-frame) (:nodes (:document artwork-preview))))
     (is (nil? (:artwork-overlap (align-frame (:document artwork-preview)))))))
 
+(deftest a-moved-copy-preserves-its-authored-overlap-without-hiding-new-contacts
+  (let [frame [:objects 9]
+        original (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [26 0]}})
+                     (m/connect 1 2)
+                     (assoc-in frame (shapes/from-corners :rectangle [10 -4] [17 4])))
+        [staged items ids] (arrange/duplicate original (m/all-items original) [0 0])
+        copied-frame (ids frame)
+        preview (fn [delta options]
+                  (arrange/translation-placement staged (arrange/translation staged items delta)
+                                                 (assoc options :copied-items items)))
+        blocked (preview [6 0] {})
+        permitted (preview [6 0] {:allow-overlap? true})
+        clear (preview [0 15] {})]
+    (is (= #{9 copied-frame} (get-in blocked [:artwork-overlap :objects])))
+    (is (= #{copied-frame} (get-in blocked [:artwork-overlap :moved-objects])))
+    (is (= :molecule-overlap (:feature (ex-data (arrange/layout-error blocked)))))
+    (is (= (:document blocked) (:document permitted)))
+    (is (nil? (arrange/layout-error permitted)))
+    (is (nil? (arrange/layout-error clear)))
+    (is (nil? (:artwork-overlap clear)))))
+
 (deftest painted-overlap-requires-area-even-with-intersecting-bounds
   (let [triangle (fn [points]
                    (first (drawing/bond-shape-regions [:g {} [[:polygon {:fill "#000" :points points}]]])))

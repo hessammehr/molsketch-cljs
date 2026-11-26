@@ -47932,6 +47932,80 @@ test("show when a free reaction arrow would cross a figure before placing it", a
   }
 });
 
+test("show when an Option-drag copy still overlaps its source", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, drag, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const save = format => saveChainFixture(page, tools, "copy-clear-of-source", format);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([510, 490], [575, 490]);
+  await countBonds(18);
+  await tool("Select");
+  const before = (await save("cdx")).buffer;
+  const start = await point([542, 490]);
+  const overlapping = await point([562, 490]);
+  const clear = await point([562, 545]);
+  const warning = canvas.locator("[data-layout-molecule-overlap]");
+  const warningText = status.getByText(/would overlap another molecule/i);
+  const beginCopy = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.dblclick(...start);
+    await page.mouse.down();
+    await page.mouse.move(...overlapping);
+    await page.keyboard.down("Alt");
+    await countBonds(19);
+  };
+  const dropCopy = async () => {
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+  };
+
+  await beginCopy();
+  await warning.waitFor();
+  await warningText.waitFor();
+  await screenshot(page, "copy-still-overlaps-source.png");
+  await dropCopy();
+  await countBonds(18);
+  assert.ok(before.equals((await save("cdx")).buffer));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(18);
+
+  await beginCopy();
+  await warningText.waitFor();
+  await page.keyboard.down(process.platform === "darwin" ? "Meta" : "Control");
+  await warningText.waitFor({ state: "detached" });
+  await dropCopy();
+  await page.keyboard.up(process.platform === "darwin" ? "Meta" : "Control");
+  await countBonds(19);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+
+  await beginCopy();
+  await warning.waitFor();
+  await page.mouse.move(...clear, { steps: 5 });
+  await warning.waitFor({ state: "detached" });
+  await dropCopy();
+  await countBonds(19);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.ok(before.equals((await save("cdx")).buffer));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(19);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(19);
+    for (const name of ["Pd/C", "Heat"]) await caption(name).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1\nCC.CC");
+  }
+});
+
 test("edit an offset double beside a hidden ChemDraw bond without changing its native cap", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, point, countBonds } = session;

@@ -3010,7 +3010,8 @@
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
         placement (when (and (not (or drop separator join terminal)) (> (* zoom (v/len delta)) 3))
-                    (let [layout (arrange/translation-placement working motion translation-options)]
+                    (let [options (cond-> translation-options copy (assoc :copied-items (:selection copy)))
+                          layout (arrange/translation-placement working motion options)]
                       (when-let [contacts (not-empty (select-keys layout [:molecule-overlap :artwork-overlap :overlap-error]))]
                         (if (and free? atom-drag)
                           (free-atom-placement working (:document layout) contacts (second target) zoom)
