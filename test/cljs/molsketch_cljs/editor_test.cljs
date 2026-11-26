@@ -879,6 +879,26 @@
     (is (= result (e/document (e/redo (e/undo joined)))))
     (is (= 1 (count (get-in joined [:history :past]))))))
 
+(deftest a-grab-on-printed-hydrogen-follows-the-pointer-to-the-intended-atom
+  (let [source [54 80]
+        destination [155 110]
+        fragment (-> (assoc m/blank :nodes {1 {:pos [39.6 80]}
+                                           2 {:pos source :elem :O :hydrogen-count 1 :label-alignment :left}})
+                     (m/connect 1 2))
+        [{:keys [pos scale box]}] (drawing/label-glyphs fragment 2 #{72})
+        grip (v/translate pos (v/scale (v/box-center (apply into box)) scale))
+        projected (v/translate source (v/displacement grip destination))
+        base (-> fragment
+                 (assoc-in [:nodes 4] {:pos destination :elem :O})
+                 (assoc-in [:nodes 5] {:pos projected :elem :F}))
+        initial (assoc (e/create base) :selection (m/molecular-items base #{1 2}))
+        held (e/pointer-down initial grip {})
+        preview (e/pointer-move held destination {})]
+    (is (> (* (get-in initial [:view :zoom]) (v/distance grip source)) 8))
+    (is (= 4 (get-in preview [:gesture :join-preview :target])))
+    (is (nil? (get-in preview [:gesture :join-preview :error])))
+    (is (= base (e/document (e/cancel preview))))))
+
 (deftest a-drop-onto-a-saturated-different-element-leaves-the-graph-unchanged
   (let [base (-> (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :F :pos [25 0]} 3 {:pos [55 0]}})
                  (m/connect 2 3))

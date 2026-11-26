@@ -2397,6 +2397,8 @@
                         :else target-items)
         moving (if (= mode :move) (reaction-geometry/with-conditions doc selection) selection)
         atom (when (= mode :move) (atom-drag doc moving target))
+        join-anchor (when (= mode :move) (movable-join-anchor doc selection target))
+        label-grab? (boolean (when join-anchor (atom-glyph-hit doc point [[0 join-anchor]])))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
         single-object (when (and (= mode :move) (= :objects (first target)) (= #{target} moving)) (second target))
         plus-drag (when single-object (separator-drag doc single-object))
@@ -2445,7 +2447,7 @@
                                        (not-any? modifiers [:shift :alt :align]))
                                   (assoc :click-selection target-items)
                                   (= mode :move) (assoc :alignment (delay (arrange/alignment-geometry doc moving))
-                                                        :join-anchor (movable-join-anchor doc selection target)
+                                                        :join-anchor join-anchor :label-grab? label-grab?
                                                         :atom-drag atom :bond-only? bond-only?)
                                   (and (= mode :move) (= :bonds (first target)) (> (count selection) 1))
                                   (assoc :moving-ring (delay (templates/moving-ring doc (second target) moving)))
@@ -3022,32 +3024,35 @@
       (and (<= (abs (- (v/distance pivot destination) length)) 0.01)
            (not (:limited? (pivot-motion terminal (v/displacement position destination)))))))
 
-(defn preview-join [document selection anchor delta zoom fixed-axis previous terminal]
+(defn- join-hits [document moving point radius]
+  (let [labels (sort (remove (comp moving second) (atom-label-hits document point)))
+        glyph (atom-glyph-hit document point labels)
+        centres (map second (sort (atom-centre-hits document point radius false)))]
+    (if glyph (cons glyph (remove #{glyph} centres)) centres)))
+
+(defn preview-join [document selection anchor delta zoom fixed-axis previous terminal & [pointer]]
   (when (and anchor (> (* zoom (v/len delta)) 3))
     (let [moving (m/selection-nodes document selection)
           proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
-          glyph (atom-glyph-hit document proposed (sort (remove (comp moving second)
-                                                               (atom-label-hits document proposed))))
-          hits (cond->> (atom-centre-hits document proposed (/ 8 zoom) false)
-                 glyph (remove #(= glyph (second %)))
-                 glyph (cons [-1 glyph]))
           component (delay (m/component document anchor))
           fit? (delay (and (templates/fitted-join-anchor? document anchor)
                            (not-any? (fn [[kind]] (= :objects kind)) selection)
                            (or terminal (= @component moving))))
-          candidates (for [[distance id] hits
-                           :when (not (moving id))
-                           :let [pos (get-in document [:nodes id :pos])]
-                           :when (and (or (nil? fixed-axis)
-                                          (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
-                                      (not (covering-object document proposed [:nodes id]))
-                                      (not (covering-object document pos [:nodes id])))
-                           :let [reachable? (terminal-join-reachable? terminal pos)]
-                           :let [can-fit? (and @fit? (not (@component id))
-                                               (templates/fitted-join-target? document anchor id))]
-                           :when (or reachable? can-fit?)]
-                       [distance id reachable? can-fit?])
-          [_ target reachable? can-fit?] (first (sort candidates))]
+          candidate-at (fn [point]
+                         (first (for [id (join-hits document moving point (/ 8 zoom))
+                                      :when (not (moving id))
+                                      :let [pos (get-in document [:nodes id :pos])]
+                                      :when (and (or (nil? fixed-axis)
+                                                     (<= (abs (- (nth proposed fixed-axis) (nth pos fixed-axis))) 1e-8))
+                                                 (not (covering-object document point [:nodes id]))
+                                                 (not (covering-object document pos [:nodes id])))
+                                      :let [reachable? (terminal-join-reachable? terminal pos)
+                                            can-fit? (and @fit? (not (@component id))
+                                                          (templates/fitted-join-target? document anchor id))]
+                                      :when (or reachable? can-fit?)]
+                                  [id reachable? can-fit?])))
+          ;; The printed part being held leads when it reaches another atom.
+          [target reachable? can-fit?] (some candidate-at (distinct (if pointer [pointer proposed] [proposed])))]
       (when target
         (if (= target (:target previous)) previous
           (or (when (and can-fit? (or (nil? terminal) (not reachable?)))
@@ -3089,7 +3094,7 @@
     (cond-> (assoc contacts :atom-id atom)
       separate? (dissoc :overlap-error))))
 
-(defn preview-translation [state {:keys [base start target selection alignment join-anchor join-preview atom-drag bond-only?
+(defn preview-translation [state {:keys [base start target selection alignment join-anchor label-grab? join-preview atom-drag bond-only?
                                         duplicate moving-ring condition-drag plus-drag ring-interior?]} delta modifiers]
   (let [free? (:alt modifiers)
         copy (when (and free? duplicate (not= [0 0] delta)) @duplicate)
@@ -3109,7 +3114,8 @@
         ring (when (and moving-ring (not (or (:align modifiers) free? (:shift modifiers)))) @moving-ring)
         join (when-not (or (:align modifiers) free?)
                (if ring (preview-ring-join base ring start delta zoom join-preview)
-                 (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal)))
+                 (preview-join working moving join-anchor delta zoom fixed-axis join-preview terminal
+                               (when label-grab? (v/translate start delta)))))
         condition-drag (if free? (:condition-drag copy) condition-drag)
         drop? (and (or condition-drag (and plus-drag (not free?)))
                    (not (or (:align modifiers) (:shift modifiers))) (> (* zoom (v/len delta)) 3))

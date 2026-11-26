@@ -3800,16 +3800,19 @@ async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogen
 
   const from = await screen(moving.atom.position);
   const to = await screen(fixed.atom.position);
-  const hydrogen = label && await canvas.getByText(label, { exact: true }).evaluate(text => {
+  const hydrogenAt = locator => locator.evaluate(text => {
     const { x, y, width, height } = text.getExtentOfChar(text.textContent.indexOf("H"));
     const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM());
     return [p.x, p.y];
   });
+  const hydrogen = label && await hydrogenAt(canvas.getByText(label, { exact: true }));
+  const donorHydrogen = !label && await hydrogenAt(canvas.getByText("OH", { exact: true }).last());
   if (hydrogen) assert.ok(distance(to, hydrogen) > 8);
+  if (donorHydrogen) assert.ok(distance(from, donorHydrogen) > 8);
   const ready = canvas.locator('[data-atom-join="ready"]');
-  const start = async (selectMolecule, destination) => {
-    if (selectMolecule) await page.mouse.dblclick(...from);
-    await page.mouse.move(...from);
+  const start = async (selectMolecule, destination, source = from) => {
+    if (selectMolecule) await page.mouse.dblclick(...source);
+    await page.mouse.move(...source);
     await page.mouse.down();
     await page.mouse.move(...destination, { steps: 8 });
     await ready.waitFor();
@@ -3821,7 +3824,7 @@ async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogen
   await page.mouse.up();
   assert.deepEqual(await lineGeometry(canvas), before);
   await click(1000, 500);
-  await start(false, hydrogen || to);
+  await start(false, hydrogen || to, donorHydrogen || from);
   assert.deepEqual(await lineGeometry(canvas), preview);
   await screenshot(page, `${name}-preview.png`);
   await page.mouse.up();
@@ -27918,27 +27921,46 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
     await field.waitFor({ state: "detached" });
   }
   await tool("Select");
-  async function dragToJoin(from, to) {
-    await page.mouse.dblclick(...ports.get(from));
-    await page.mouse.move(...ports.get(from));
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const hydrogenAt = id => canvas.evaluate((svg, position) => {
+    const glyph = (label, letter) => {
+      const { x, y, width, height } = label.getExtentOfChar(label.textContent.indexOf(letter));
+      const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(label.getScreenCTM());
+      return [p.x, p.y];
+    };
+    const distance = ([x, y]) => Math.hypot(x - position[0], y - position[1]);
+    const labels = [...svg.querySelectorAll('[data-canvas-layer] text')].filter(text => /^(OH|HO)$/.test(text.textContent));
+    const nearest = labels.map(label => [distance(glyph(label, "O")), label]).sort(([a], [b]) => a - b)[0][1];
+    return glyph(nearest, "H");
+  }, ports.get(id));
+  async function dragToJoin(from, to, { grabHydrogen = false, dropHydrogen = false } = {}) {
+    const source = grabHydrogen ? await hydrogenAt(from) : ports.get(from);
+    const target = dropHydrogen ? await hydrogenAt(to) : ports.get(to);
+    if (grabHydrogen) assert.ok(Math.hypot(...source.map((v, i) => v - ports.get(from)[i])) > 8);
+    await page.mouse.dblclick(...source);
+    await page.mouse.move(...source);
     await page.mouse.down();
-    await page.mouse.move(...ports.get(to), { steps: 8 });
+    await page.mouse.move(...target, { steps: 8 });
+    await ready.waitFor();
     await status.getByText(/Release to join (atoms|at O)/).waitFor();
   }
   const before = await snapshot();
   await dragToJoin(29, 7);
-  await screenshot(page, "kanamycin-first-glycosidic-join.png");
+  const originalPreview = await lineGeometry(canvas);
   await canvas.press("Escape");
+  await ready.waitFor({ state: "detached" });
   await page.mouse.up();
   assert.deepEqual((await snapshot()).nodes, before.nodes);
 
-  await dragToJoin(29, 7);
+  await dragToJoin(29, 7, { grabHydrogen: true });
+  assert.deepEqual(await lineGeometry(canvas), originalPreview);
+  await screenshot(page, "kanamycin-first-glycosidic-join.png");
   await page.mouse.up();
   await status.getByText("Atoms joined", { exact: true }).waitFor();
   const firstJoin = await snapshot();
   assert.equal(firstJoin.nodes.length, 34);
   assert.equal(firstJoin.nodes.find(node => node.id === 7)["hydrogen-count"], 0);
-  await dragToJoin(53, 9);
+  await dragToJoin(53, 9, { grabHydrogen: true, dropHydrogen: true });
   await page.mouse.up();
   await status.getByText("Atoms joined", { exact: true }).waitFor();
   const assembled = await snapshot();
