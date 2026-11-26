@@ -2972,9 +2972,8 @@
 (defn- join-dragged-fragment [document source target]
   (try
     (when-let [{joined :document :keys [vertex]} (templates/join-at-skeletal-carbon document source target)]
-      (let [joined (mechanism-arrows/refit-merged-anchors document joined #{vertex})]
-        (prepare-join document {:target target :vertex vertex :document joined
-                                :selection (m/molecular-items joined (m/component joined vertex))})))
+      (prepare-join document {:target target :vertex vertex :document joined
+                              :selection (m/molecular-items joined (m/component joined vertex))}))
     (catch :default error (join-failure {:target target} error))))
 
 (defn- terminal-join-reachable? [{:keys [pivot length position] :as terminal} destination]

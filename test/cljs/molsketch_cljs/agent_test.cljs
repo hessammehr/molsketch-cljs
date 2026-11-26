@@ -1956,6 +1956,32 @@
           (.then (fn [smiles] (is (apply = (array-seq smiles))) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-fitted-join-keeps-aliases-for-the-shared-vertex
+  (async done
+    (let [target [120 78]
+          commands [{:op "add-atom" :id "methyl" :pos [27.6 67]}
+                    {:op "add-atom" :id "amine" :pos [42 67] :properties {:elem "N" :hydrogen-count 2}}
+                    {:op "add-bond" :ends ["methyl" "amine"]}
+                    {:op "ring" :at target :atoms ["site" nil nil nil nil nil]}
+                    {:op "join" :from "amine" :to "site" :fit true :id "shared"}
+                    {:op "set-atom" :id "site" :properties {:style {:color "#435F8D"}}}]]
+      (-> (agent/apply-plan m/blank #{} (plan m/blank #{} commands))
+          (.then (fn [{:keys [document ids selection]}]
+                   (let [vertex (ids "shared")
+                         id (second vertex)
+                         node (get-in document vertex)]
+                     (is (= vertex (ids "amine") (ids "site")))
+                     (is (contains? selection vertex))
+                     (is (= target (:pos node)))
+                     (is (= :N (:elem node)))
+                     (is (zero? (m/hydrogens document id)))
+                     (is (= "#435F8D" (get-in node [:style :color])))
+                     (is (< (abs (- 14.4 (v/distance target (get-in document (conj (ids "methyl") :pos))))) 1e-8))
+                     (is (= 7 (count (:nodes document)) (count (:bonds document))))
+                     (chemistry/write-smiles document))))
+          (.then (fn [smiles] (is (= "CN1CCCCC1" smiles)) (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest graft-a-template-along-an-existing-bond
   (async done
     (let [request (plan m/blank #{} [{:op "ring" :at [38 66] :angle 30

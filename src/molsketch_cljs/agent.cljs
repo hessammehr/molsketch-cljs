@@ -373,7 +373,7 @@
    "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "add-branches" [:atom :atoms :bonds :allow-overlap]
-   "join" [:from :to :id]
+   "join" [:from :to :id :fit]
    "fuse-rings" [:from :to :id :fit]
    "copy-branch" [:bond :root :atom :angle :id]
    "move-branch" [:bond :root :atom :angle :id]
@@ -469,9 +469,16 @@
                           (assoc context :selection selection))
       "join" (let [from (reference context :nodes (:from command))
                    to (reference context :nodes (:to command))
-                   joined (construction/join-atoms document from to)
-                   selection (m/molecular-items joined (m/component joined to))]
-               (-> context (assoc :document joined :selection selection) (bind-id id :nodes to)))
+                   fit? (:fit command false)
+                   _ (require! (boolean? fit?) "fit must be true or false")
+                   {joined :document :keys [vertex]} (if fit?
+                                                     (templates/join-at-skeletal-carbon document from to)
+                                                     {:document (construction/join-atoms document from to) :vertex to})
+                   _ (require! vertex "Choose separate fragments and an eligible unlabeled carbon with room for the join")
+                   discarded (if (= vertex from) to from)
+                   selection (m/molecular-items joined (m/component joined vertex))]
+               (cond-> (-> context (assoc :document joined :selection selection) (bind-id id :nodes vertex))
+                 fit? (update :ids update-vals #(if (= [:nodes discarded] %) [:nodes vertex] %))))
       "fuse-rings" (let [from (reference context :bonds (:from command))
                          to (reference context :bonds (:to command))
                          ring (templates/moving-ring document from nil)

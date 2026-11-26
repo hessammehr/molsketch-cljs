@@ -3856,6 +3856,50 @@ async function checkTerminalCarbonDrop(t, scaffold) {
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), preview);
+  if (benzene) {
+    const pointerFile = await save("cdx");
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), before);
+    if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+      await saveChainFixture(page, tools, `${prefix}-before-fit`, "svg");
+    }
+
+    await canvas.press("ControlOrMeta+Shift+k");
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const read = async label => JSON.parse(await panel.getByRole("textbox", { name: label, exact: true }).inputValue());
+    const snapshot = await read("Drawing snapshot");
+    const find = atom => {
+      const [x, y] = position(atom);
+      const result = snapshot.nodes.find(node => Math.hypot(node.pos[0] - x, node.pos[1] - y) < 0.01);
+      assert.ok(result);
+      return result.id;
+    };
+    const commands = [{ op: "join", from: find(tip), to: find(destination), fit: true }];
+    await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+      version: 1, base: snapshot.revision, commands,
+    }));
+    await panel.getByRole("button", { name: "Preview commands" }).click();
+    await panel.getByRole("img", { name: "After commands" }).waitFor();
+    await panel.getByText("Preview snapshot", { exact: true }).click();
+    const fitted = await read("Preview snapshot");
+    assert.equal(fitted.nodes.length, 12);
+    assert.equal(fitted.bonds.length, 13);
+    assert.deepEqual(fitted.aromatic, snapshot.aromatic);
+    assert.ok(fitted.selection.some(([kind, id]) => kind === "nodes" && id === commands[0].to));
+    assert.deepEqual(await lineGeometry(canvas), before);
+    await panel.getByRole("button", { name: "Apply commands" }).click();
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+    assert.deepEqual(await lineGeometry(canvas), preview);
+    assert.deepEqual(await circleInk(), hostCircles);
+    assert.deepEqual((await save("cdx")).buffer, pointerFile.buffer);
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), before);
+    await canvas.press("ControlOrMeta+Shift+z");
+    await status.getByText("Redone", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), preview);
+  }
   const identity = (await save("smiles")).buffer.toString().trim();
   assert.equal(identity, benzene ? "NCc1ccc2ccccc2c1" : "NCC1CCC2CCCCC2C1");
   const file = tools.getByLabel("File", { exact: true });

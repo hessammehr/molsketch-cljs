@@ -538,16 +538,18 @@
                (fitted-join-target? document source target)
                (fitted-join-anchor? document source)
                (>= (construction/substitutable-bond-room document source) added-order))
-      (let [moved (fit-shared-vertex document atoms source target)]
-        (if (= :C (get-in document [:nodes source :elem] :C))
-          {:document (construction/join-atoms moved source target) :vertex target}
-          (let [replacements (construction/hydrogen-replacements document {source added-order})
-                joined (-> (m/join-atoms moved target source)
-                           (construction/consume-hydrogens source (get replacements source 0)))
-                joined (drawing/reflow-imported-labels document joined [source])]
-            (doseq [end (m/neighbours document target)]
-              (require-visible-attachment! joined (construction/edge-id joined source end) source))
-            {:document joined :vertex source}))))))
+      (let [moved (fit-shared-vertex document atoms source target)
+            {joined :document :keys [vertex]}
+            (if (= :C (get-in document [:nodes source :elem] :C))
+              {:document (construction/join-atoms moved source target) :vertex target}
+              (let [replacements (construction/hydrogen-replacements document {source added-order})
+                    joined (-> (m/join-atoms moved target source)
+                               (construction/consume-hydrogens source (get replacements source 0)))
+                    joined (drawing/reflow-imported-labels document joined [source])]
+                (doseq [end (m/neighbours document target)]
+                  (require-visible-attachment! joined (construction/edge-id joined source end) source))
+                {:document joined :vertex source}))]
+        {:document (mechanism-arrows/refit-merged-anchors document joined #{vertex}) :vertex vertex}))))
 
 (defn move-branch
   "Rotate and reattach a branch, retaining its atom and bond IDs."
