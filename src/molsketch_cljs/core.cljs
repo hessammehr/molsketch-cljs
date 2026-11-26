@@ -1065,7 +1065,10 @@
           state @app-state selection (editor/active-selection state)
           atom-element (when-not (or command (.-altKey event) (:gesture state))
                          (shortcuts/atom-element key (.-shiftKey event)))
-          pointed (when atom-element (some->> (editor/pointer-position state) (editor/target state)))
+          atom-point (when (and (not command) (not (:gesture state)) (or atom-element charge (= key ".")))
+                       (editor/pointer-position state))
+          pointed (when atom-point (editor/target state atom-point))
+          use-pointed-item (fn [current] (cond-> current atom-point (assoc :hover pointed)))
           atom-item (if pointed (when (= :nodes (first pointed)) pointed)
                       (when (and (= 1 (count selection)) (= :nodes (ffirst selection))) (first selection)))
           double-side (when-not (or command (.-altKey event) (.-shiftKey event) (:gesture state))
@@ -1188,12 +1191,12 @@
             (= lower "e") (do (when-not (.-repeat event)
                                 (swap! app-state editor/expand-abbreviation-at-pointer)) true)
             charge
-            (do (swap! app-state editor/adjust-charge charge true
-                       (editor/bracket-shortcut-item state)) true)
+            (do (swap! app-state #(editor/adjust-charge (use-pointed-item %) charge true
+                                                      (editor/bracket-shortcut-item %))) true)
             (or (= key "‡") (and (= lower "g") (.-shiftKey event) (not (.-altKey event))))
             (do (when-not (.-repeat event)
                   (swap! app-state editor/toggle-transition-state (editor/bracket-shortcut-item state))) true)
-            (= key ".") (do (when-not (.-repeat event) (swap! app-state editor/cycle-radical)) true)
+            (= key ".") (do (when-not (.-repeat event) (swap! app-state #(editor/cycle-radical (use-pointed-item %)))) true)
             (and (= lower "v") (.-shiftKey event))
             (do (when-not (.-repeat event)
                   (swap! app-state editor/select-molecule (item-menu/keyboard-target state) false)) true)
@@ -1251,7 +1254,7 @@
                   (swap! app-state editor/graft-ring (js/parseInt ring-key) (.-shiftKey event) (.-altKey event))) true)
             (#{"c" "n" "o" "s" "p" "i"} lower)
             (let [element (if (and (= lower "c") (.-shiftKey event)) :Cl (keyword (str/upper-case lower)))]
-              (swap! app-state editor/set-element element (insert-position session)) true)
+              (swap! app-state #(editor/set-element (use-pointed-item %) element (insert-position session))) true)
             :else false)]
       (when handled?
         (track-held-preview-pan! session)

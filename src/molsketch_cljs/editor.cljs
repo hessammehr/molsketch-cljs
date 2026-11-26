@@ -5444,16 +5444,18 @@
                                   #{pointed}))))
 
 (defn- update-selected-atoms [state edit-atom]
-  (let [doc (document state) ids (m/selection-nodes doc (active-selection state))]
-    (try
-      (commit state (m/retain-warnings (reduce edit-atom doc ids)))
-      (catch :default error (assoc state :message (.-message error))))))
+  (let [ids (keep (fn [[kind id]] (when (= :nodes kind) id)) (active-selection state))]
+    (if (seq ids)
+      (try
+        (commit state (m/retain-warnings (reduce edit-atom (document state) ids)))
+        (catch :default error (assoc state :message (.-message error))))
+      state)))
 
 (defn change-atoms [state f]
   (update-selected-atoms state (fn [doc id] (m/edit-atom doc id (f (get-in doc [:nodes id]))))))
 
 (defn set-element [state element & [position]]
-  (if (and position (empty? (m/selection-nodes (document state) (active-selection state))))
+  (if (and position (empty? (active-selection state)))
     (let [[document id] (m/add-atom (document state) position (with-drawing-colour state {:elem element}))]
       (-> state (commit document) (assoc :selection #{[:nodes id]} :hover nil)))
     (change-atoms state #(atoms/choose-element % element))))

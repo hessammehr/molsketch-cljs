@@ -47755,6 +47755,75 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("keep atom-only shortcuts off bonds and captions in a drawn reaction", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const save = format => saveChainFixture(page, tools, "atom-shortcut-targets", format);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const atBond = (index, fraction) => canvas.locator("[data-bond]").nth(index).locator("line").first()
+    .evaluate((line, t) => {
+      const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value);
+      const p = new DOMPoint(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    }, fraction);
+  const before = (await save("cdx")).buffer;
+  const aim = async (index, fraction) => page.mouse.move(...await atBond(index, fraction));
+  const unchanged = async message => assert.ok((await save("cdx")).buffer.equals(before), message);
+
+  for (const key of ["o", "+", "."]) {
+    await aim(7, 0.5);
+    await canvas.press(key);
+    await unchanged(`${key} over a bond should leave the complete drawing unchanged`);
+  }
+  await page.mouse.move(...await svgGlyphPoint(caption("Heat"), true));
+  await canvas.press("n");
+  await unchanged("An element key over a caption should preserve the drawing");
+
+  await page.mouse.click(...await atBond(7, 0.5));
+  await page.mouse.move(...await point([1080, 560]));
+  for (const key of ["o", "+", "."]) await canvas.press(key);
+  await unchanged("A selected bond should stay chemically unchanged with the pointer away");
+
+  const oxygen = canvas.getByText("O", { exact: true });
+  await aim(7, 0);
+  await canvas.press("o");
+  await oxygen.waitFor();
+  await countBonds(17);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCOCC1\nC1CCOCC1>>C1CCCC1");
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor({ state: "detached" });
+  await unchanged("Undo should restore the original chemistry and reactions in one edit");
+
+  await aim(7, 0);
+  await canvas.press("0");
+  await countBonds(18);
+  await aim(17, 1);
+  await canvas.press("f");
+  await canvas.getByText("F", { exact: true }).waitFor();
+  const identity = "c1ccccc1>>FC1CCCCC1\nFC1CCCCC1>>C1CCCC1";
+  const inspect = async () => {
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    for (const label of ["Pd/C", "Heat"]) await caption(label).waitFor();
+  };
+  await inspect();
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("F", { exact: true }).waitFor({ state: "detached" });
+  await countBonds(18);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await canvas.getByText("F", { exact: true }).waitFor();
+  await screenshot(page, "atom-shortcut-targets.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    await inspect();
+  }
+});
+
 test("edit an offset double beside a hidden ChemDraw bond without changing its native cap", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, point, countBonds } = session;
