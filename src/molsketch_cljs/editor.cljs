@@ -824,14 +824,19 @@
       (if-let [error (reaction-edit/validation-error draft)]
         (assoc-in state [:reaction-edit :error] error)
         (let [marks (if mark-changes? (reaction-edit/reviewed-centres draft) {})
-              document (reactions/apply-draft (or layout-preview (reaction-edit/preview-artwork draft)) scheme steps)
+              document (-> (reactions/apply-draft (or layout-preview (reaction-edit/preview-artwork draft)) scheme steps)
+                           (m/split-disconnected-schemes base))
               document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
               mark-count (count marks)]
           (-> state (commit document)
               (assoc :selection (reactions/scoped-items document steps) :hover nil
                      :message (str (when (pos? mark-count)
                                      (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
-                                   (if (seq steps) "Reaction scheme saved" "Reaction scheme removed")))))))))
+                                   (cond
+                                     (and scheme (> (count (:schemes document)) (count (:schemes base))))
+                                     "Reaction scheme saved · Route split"
+                                     (seq steps) "Reaction scheme saved"
+                                     :else "Reaction scheme removed")))))))))
 
 (defn link-reaction [state]
   (let [base (document state)
@@ -5065,9 +5070,13 @@
       state)))
 
 (defn unlink-reaction-step [state arrow]
-  (if-let [updated (reactions/unlink-step (document state) arrow)]
-    (assoc (commit state updated) :message "Reaction step unlinked")
-    state))
+  (let [doc (document state)]
+    (if-let [updated (reactions/unlink-step doc arrow)]
+      (assoc (commit state updated)
+             :message (if (> (count (:schemes updated)) (count (:schemes doc)))
+                        "Reaction step unlinked · Route split"
+                        "Reaction step unlinked"))
+      state)))
 
 (defn- position-caption [base id caption {:keys [arrow side original-side contact] :as condition}]
   (cond

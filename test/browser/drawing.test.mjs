@@ -51751,6 +51751,128 @@ test("unlink a reaction step without moving or deleting its drawing", async t =>
   assert.equal(await identity(), allFree);
 });
 
+test("split a reaction scheme when removing its connecting step", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]');
+  const onShaft = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x,p.y];
+  });
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const data = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+    await panel.waitFor({ state: "detached" });
+    return data;
+  };
+  const save = (format, name = "split-reaction-scheme", selection = false) =>
+    saveChainFixture(page, tools, name, format, selection);
+  const y = 274, xs = [147,427,711,987];
+  for (const [index, name] of ["Ring", "5-ring", "Benzene", "Ring"].entries()) {
+    await tool(name);
+    await click(xs[index], y);
+  }
+  await countBonds(23);
+  await tool("Arrow");
+  for (let i = 0; i < 3; i++) await drag([xs[i], y], [xs[i+1], y]);
+  await shafts.nth(2).waitFor({state:"attached"});
+  await tool("Text");
+  for (const [index, text] of ["Base", "Heat", "Cool"].entries()) {
+    await page.mouse.click(...await onShaft(index));
+    const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+    await caption.getByRole("textbox", { name: "Reaction condition" }).fill(text);
+    await caption.getByRole("button", { name: "Place", exact: true }).click();
+    await caption.waitFor({ state: "detached" });
+    await canvas.getByText(text, { exact: true }).waitFor();
+  }
+  await tool("Select");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await page.mouse.click(...await onShaft(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
+  for (const index of [0,6]) await page.mouse.click(...await lineEnd(canvas,index,1));
+  await canvas.locator('[data-atom-map="existing"]').nth(1).waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  const before = await snapshot();
+  const ink = await lineGeometry(canvas);
+  assert.equal(before.schemes.length,1);
+  const [first, connecting, last] = before.schemes[0].steps;
+  const original = (await save("cdx", "connected-before-split")).buffer;
+  const checkSplit = async (hasArrow = true) => {
+    const result = await snapshot();
+    assert.deepEqual(result.nodes, before.nodes);
+    assert.deepEqual(result.bonds, before.bonds);
+    assert.equal(result.schemes.length,2);
+    assert.equal(result.schemes[0].id,before.schemes[0].id);
+    assert.deepEqual(result.schemes.map(s=>s.steps), [[first],[last]]);
+    assert.deepEqual(await lineGeometry(canvas),ink);
+    const [connector] = connecting.arrows;
+    const remaining = result.objects.find(object=>object.id===connector);
+    if (hasArrow) assert.equal(remaining["free-reaction-arrow?"],true);
+    else assert.equal(remaining,undefined);
+    assert.deepEqual(result.objects.filter(o=>o.id!==connector),before.objects.filter(o=>o.id!==connector));
+  };
+  const unlink = async () => {
+    await page.mouse.click(...await onShaft(1),{button:"right"});
+    await page.getByRole("menuitem",{name:"Unlink reaction step",exact:true}).click();
+  };
+  const undo = async () => {
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone",{exact:true}).waitFor();
+    assert.deepEqual((await save("cdx")).buffer,original);
+  };
+  await unlink();
+  await checkSplit();
+  for (const [index, expected, count] of [[0,"Base",11],[2,"Cool",12]]) {
+    await page.mouse.move(...await onShaft(index));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected",{exact:true}).waitFor();
+    const xml = new DOMParser().parseFromString((await save("cdxml","selected-split-route",true)).buffer.toString(),"application/xml");
+    assert.equal(xml.getElementsByTagName("step").length,1);
+    assert.equal(xml.getElementsByTagName("b").length,count);
+    assert.deepEqual([...xml.getElementsByTagName("t")].map(t=>t.textContent),[expected]);
+  }
+  await undo();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone",{exact:true}).waitFor();
+  await checkSplit();
+  await undo();
+  await tool("Select");
+  await page.mouse.click(...await onShaft(1));
+  await canvas.press("Delete");
+  await shafts.nth(2).waitFor({state:"detached"});
+  await checkSplit(false);
+  await undo();
+  await tool("Eraser");
+  await page.mouse.click(...await onShaft(1));
+  await shafts.nth(2).waitFor({state:"detached"});
+  await checkSplit(false);
+  await undo();
+  await tool("Select");
+  await page.mouse.click(...await onShaft(1));
+  await canvas.press("r");
+  await scheme.getByRole("combobox",{name:"Reaction step actions"}).selectOption("remove");
+  await scheme.getByRole("button",{name:"Apply scheme",exact:true}).click();
+  await scheme.waitFor({state:"detached"});
+  await checkSplit();
+  await screenshot(page,"split-reaction-route.png");
+  const identity = (await save("smiles")).buffer.toString().trim();
+  for (const format of ["svg","cdx","cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File",{exact:true}).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`,{exact:false}).waitFor();
+    await countBonds(23);
+    const reopened = await snapshot();
+    assert.deepEqual(reopened.schemes.map(s=>s.steps.length),[1,1]);
+    assert.equal(reopened.schemes[0].steps[0]["manual-map"].length,1);
+    assert.equal((await save("smiles")).buffer.toString().trim(),identity);
+  }
+});
+
 test("replace a shared intermediate from either reaction arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');

@@ -259,6 +259,37 @@
 (defn step-objects [step]
   (concat (mapcat step reaction-object-roles) (keep :object (mapcat step reaction-condition-roles))))
 
+(defn- step-connections [step]
+  (into (set (map #(vector :arrow %) (:arrows step)))
+        (comp (filter seq) (map #(vector :participant (set %))))
+        (mapcat step reaction-molecule-roles)))
+
+(defn- connected-reaction-steps [steps]
+  (let [parts (reduce-kv
+               (fn [parts index step]
+                 (let [links (step-connections step)
+                       {joined true separate false} (group-by #(boolean (some (:links %) links)) parts)]
+                   (conj (vec separate)
+                         {:links (into links cat (map :links joined))
+                          :indexes (into [index] cat (map :indexes joined))})))
+               [] steps)]
+    (->> parts (map #(sort (:indexes %))) (sort-by first) (mapv #(mapv steps %)))))
+
+(defn split-disconnected-schemes
+  "Separate the surviving parts of a connected scheme after a step is removed."
+  [document before]
+  (reduce (fn [updated [id original]]
+            (let [steps (get-in document [:schemes id])]
+              (if (and (next steps)
+                       (or (< (count steps) (count original))
+                           (some (complement (set (map :id steps))) (keep :id original)))
+                       (= 1 (count (connected-reaction-steps original))))
+                (let [[first-part & other-parts] (connected-reaction-steps steps)]
+                  (reduce (fn [doc part] (assoc-in doc [:schemes (next-id doc)] part))
+                          (assoc-in updated [:schemes id] first-part) other-parts))
+                updated)))
+          document (sort-by key (:schemes before))))
+
 (defn retain-detached-participant [document {:keys [detached-participant] :as step}]
   (if-let [{:keys [role atoms]} detached-participant]
     (if (and (some #{role} reaction-molecule-roles) (empty? (get step role))
@@ -806,7 +837,8 @@
           (assoc :records (records-for-nodes document (into #{} (remove ids) (keys (:nodes document))))))
         retain-tetrahedral-orders retain-alternative-definitions retain-arrow-anchors retain-brackets retain-groups retain-warnings retain-aromatic
         (ring-fills/reconcile document)
-        (reconcile-schemes document))))
+        (reconcile-schemes document)
+        (split-disconnected-schemes document))))
 
 (defn- skeletal-carbon? [{:keys [elem charge radical label-visibility] :as node}]
   (and (= :C (or elem :C))

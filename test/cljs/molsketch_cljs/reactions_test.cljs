@@ -3891,6 +3891,38 @@
     (is (= linked restored))
     (is (nil? (reactions/unlink-step (assoc-in linked [:schemes scheme 1 :arrows] [4 5]) 4)))))
 
+(deftest removing-a-connecting-step-only-splits-a-previously-connected-scheme
+  (let [document (assoc m/blank
+                        :nodes (into {} (map (fn [id] [id {:pos [(* 36 id) 30]}])) (range 1 9))
+                        :objects (assoc (into {} (map (fn [id] [id {:kind :arrow :from [30 30] :to [60 30]}]))
+                                              (range 11 17))
+                                        19 {:kind :text :pos [80 12] :text "Heat"}))
+        first-step {:arrows [11] :reactants [[1]] :products [[2 3]]
+                    :above [{:object 19}] :atom-map [[1 2]] :manual-map [[1 2]]}
+        connector {:arrows [12] :reactants [[3 2]] :products [[4]]}
+        last-step {:arrows [13] :reactants [[4]] :products [[5]] :above [{:object 19}]}
+        [connected id] (reactions/save-scheme document nil [first-step connector last-step])
+        [left _ right :as steps] (get-in connected [:schemes id])
+        unlinked (reactions/unlink-step connected 12)
+        deleted (m/delete-selection connected #{[:objects 12]})
+        [alternate] (reactions/save-scheme connected id
+                      (into steps [{:arrows [14] :reactants [[2 3]] :products [[6]]}
+                                   {:arrows [15] :reactants [[6]] :products [[4]]}]))
+        [disjoint] (reactions/save-scheme connected id
+                     (conj steps {:arrows [16] :reactants [[7]] :products [[8]]}))]
+    (doseq [result [unlinked deleted]]
+      (is (= [[left] [right]] (mapv val (sort-by key (:schemes result)))))
+      (is (= [left] (get-in result [:schemes id])))
+      (is (= (:nodes document) (:nodes result))))
+    (is (get-in unlinked [:objects 12 :free-reaction-arrow?]))
+    (is (not (get-in deleted [:objects 12])))
+    (is (= [[11] [13] [14] [15]]
+           (mapv :arrows (get-in (reactions/unlink-step alternate 12) [:schemes id]))))
+    (is (= [[11] [13] [16]]
+           (mapv :arrows (get-in (reactions/unlink-step disjoint 12) [:schemes id]))))
+    (let [changed (assoc-in connected [:schemes id 1 :products] [[6]])]
+      (is (= changed (m/split-disconnected-schemes changed connected))))))
+
 (deftest authored-free-arrows-survive-native-reaction-inference
   (let [document (assoc m/blank :nodes {1 {:elem :N :pos [50 70]} 2 {:elem :O :pos [150 70]}}
                         :objects {4 {:kind :arrow :from [67 70] :to [133 70]}

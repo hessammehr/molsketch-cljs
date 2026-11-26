@@ -365,7 +365,8 @@
 
 (defn unlink-step [document arrow]
   (when-let [{:keys [scheme steps active]} (unlinkable-step document arrow)]
-    (apply-draft document scheme (into (subvec steps 0 active) (subvec steps (inc active))))))
+    (-> (apply-draft document scheme (into (subvec steps 0 active) (subvec steps (inc active))))
+        (m/split-disconnected-schemes document))))
 
 (defn selection-step [document selection]
   (let [selection (m/expand-selection document selection)
