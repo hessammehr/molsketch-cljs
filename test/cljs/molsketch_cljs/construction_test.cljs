@@ -764,6 +764,24 @@
       (is (thrown-with-msg? js/Error #"different chemical properties"
                             (construction/join-atoms document 1 2))))))
 
+(deftest a-terminal-placeholder-preserves-the-stereobond-at-its-neighbour
+  (let [nodes {1 {:pos [37.6 60]} 2 {:pos [52 60]}
+               3 {:pos [96 85] :elem :N :hydrogen-count 2} 4 {:pos [110.4 85]}}
+        base (-> (assoc m/blank :nodes nodes) (m/connect 3 4))]
+    (doseq [display [:wedge :hash :hollow :wedge-end :hash-end :hollow-end]
+            :let [end? (#{:wedge-end :hash-end :hollow-end} display)
+                  document (m/connect base (if end? 2 1) (if end? 1 2) {:display display})
+                  id (construction/edge-id document 1 2)
+                  joined (construction/join-atoms document 2 3)
+                  bond (get-in joined [:bonds id])]]
+      (is (= display (:display bond)))
+      (is (= 1 (m/wedged-atom bond)))
+      (is (= #{1 3} (:nodes bond)))
+      (is (= (get-in nodes [3 :pos]) (get-in joined [:nodes 3 :pos])))
+      (is (= 1 (m/hydrogens joined 3)))
+      (is (not (construction/join-placeholder? document 1)))
+      (is (not (construction/join-placeholder? (assoc-in document [:bonds id :query-order] :any) 2))))))
+
 (deftest a-join-refreshes-the-implicit-hydrogens-of-an-imported-formula
   (let [original (-> (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [35 20]}
                                             3 {:pos [55 22] :elem :O :style {:color "#3B7E88"}}})

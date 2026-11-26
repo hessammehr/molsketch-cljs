@@ -363,11 +363,20 @@
   (assoc (select-keys node [:isotope :valence :mass-difference :atom-map])
          :elem (:elem node :C) :charge (:charge node 0) :radical (:radical node 0)))
 
+(defn joinable-single-bond?
+  "A single bond can participate in an atom join if any wedge starts at the other end."
+  [atom bond]
+  (or (m/plain-single-bond? bond)
+      (when-let [centre (m/wedged-atom bond)]
+        (and (nil? (:query-order bond)) (not= atom centre)))))
+
 (defn join-placeholder?
   "Whether a carbon end can stand for the receiving atom in a join."
-  [node bonds]
-  (and (= (join-identity {}) (join-identity node)) (nil? (:hydrogen-count node))
-       (<= (count bonds) 1) (every? m/plain-single-bond? bonds)))
+  [document atom]
+  (let [node (get-in document [:nodes atom])
+        bonds (m/incident-bonds document atom)]
+    (and (= (join-identity {}) (join-identity node)) (nil? (:hydrogen-count node))
+         (<= (count bonds) 1) (every? #(joinable-single-bond? atom %) bonds))))
 
 (defn incident-bonds [document id]
   (into {} (map (fn [bond] [(first (disj (:nodes bond) id)) bond]))
@@ -395,7 +404,7 @@
     (let [outgoing (incident-bonds document from)
           incoming (incident-bonds document to)
           identity (join-identity source)
-          placeholder? (join-placeholder? source (vals outgoing))
+          placeholder? (join-placeholder? document from)
           touched #{[:nodes from] [:nodes to]}]
       (when-not (or placeholder? (and (= identity (join-identity target))
                                      (compatible-join-hydrogens? document from to)))

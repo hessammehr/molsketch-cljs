@@ -3775,6 +3775,125 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   }
 });
 
+test("fit a wedged substituent onto a manually drawn branch", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "wedged-branch-join") => saveChainFixture(page, tools, name, format);
+  const inspect = async () => new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const position = atom => atom.getAttribute("p").split(" ").map(Number);
+  const screen = async ([x, y]) => {
+    const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+    return [a * x + c * y + e, b * x + d * y + f];
+  };
+  const stereoBond = xml => Array.from(xml.getElementsByTagName("b"))
+    .find(bond => /^(Wedge|WedgedHash)(Begin|End)$/.test(bond.getAttribute("Display") ?? ""));
+  const ends = (xml, bond) => ["B", "E"].map(key => Array.from(xml.getElementsByTagName("n"))
+    .find(atom => atom.getAttribute("id") === bond.getAttribute(key)));
+  const length = ([a, b]) => Math.hypot(...position(a).map((x, i) => x - position(b)[i]));
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+
+  await tool("Bond");
+  await drag([250, 290], [286, 290]);
+  await drag([250, 290], [232, 259]);
+  await drag([250, 290], [232, 321]);
+  await countBonds(3);
+  await tool("Select");
+  for (const [xy, key] of [[[232, 259], "f"], [[232, 321], "Shift+c"]]) {
+    await page.mouse.move(...await point(xy));
+    await canvas.press(key);
+  }
+  await page.mouse.click(...await point([265, 290]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Wedge", exact: true }).click();
+
+  await tool("Ring");
+  await click(590, 280);
+  await countBonds(9);
+  await tool("Bond");
+  await click(626, 280);
+  await countBonds(10);
+  await tool("Select");
+  const before = await inspect();
+  const wedge = stereoBond(before);
+  assert.ok(wedge, "the donor has a stereochemical wedge");
+  const [from, to] = ends(before, wedge);
+  const [centre, donor] = wedge.getAttribute("Display").endsWith("Begin") ? [from, to] : [to, from];
+  const source = await screen(position(donor));
+  const host = Array.from(before.getElementsByTagName("fragment")).find(f => f.getElementsByTagName("n").length === 7);
+  const ring = Array.from(host.getElementsByTagName("n")).sort((a, b) => position(b)[0] - position(a)[0]);
+  const [tip, root] = ring;
+  const destination = await screen(position(tip));
+  const original = await save("cdx", "before-wedged-branch-join");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("svg", "before-wedged-branch-join");
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const aim = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 8 });
+    await ready.waitFor();
+  };
+
+  await aim();
+  const preview = await lineGeometry(canvas);
+  await screenshot(page, "wedged-branch-join-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await page.mouse.dblclick(...source);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await aim();
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  const after = await inspect();
+  assert.equal(after.getElementsByTagName("fragment").length, 1);
+  const joinedNodes = Array.from(after.getElementsByTagName("n"));
+  assert.equal(joinedNodes.length, 10);
+  assert.ok(ring.every(atom => joinedNodes.some(n => n.getAttribute("p") === atom.getAttribute("p"))));
+  const fittedWedge = stereoBond(after);
+  assert.equal(fittedWedge.getAttribute("Display"), wedge.getAttribute("Display"));
+  const fittedEnds = ends(after, fittedWedge);
+  const [fittedCentre, shared] = from === centre ? fittedEnds : fittedEnds.slice().reverse();
+  assert.deepEqual(position(shared), position(tip));
+  near(length(fittedEnds), length([from, to]), 0.005);
+  const vectors = [root, fittedCentre].map(n => position(n).map((x, i) => x - position(shared)[i]));
+  near(vectors[0].reduce((dot, x, i) => dot + x * vectors[1][i], 0) /
+       (Math.hypot(...vectors[0]) * Math.hypot(...vectors[1])), -0.5, 0.002);
+  const identity = "F[C@H](Cl)CC1CCCCC1";
+  assert.equal(await smiles(), identity);
+  const joined = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, joined.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot", exact: true }).inputValue());
+  const at = atom => snapshot.nodes.find(({ pos }) => Math.hypot(...pos.map((value, i) => value - position(atom)[i])) < 0.01).id;
+  const plan = { version: 1, base: snapshot.revision, commands: [{ op: "join", from: at(donor), to: at(tip), fit: true }] };
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) {
+    await writeFile(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "wedged-branch-join-plan.json"), JSON.stringify(plan));
+  }
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify(plan));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual((await save("cdx", "wedged-branch-join-commands")).buffer, joined.buffer);
+  for (const copy of [await save("svg"), joined, await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    assert.equal(await smiles(), identity);
+  }
+});
+
 async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogens, identity = "CCOC" }) {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

@@ -507,7 +507,7 @@
 
 (defn- terminal-single? [document atom]
   (let [[bond & others] (m/incident-bonds document atom)]
-    (and bond (empty? others) (m/plain-single-bond? bond) (plain-join-junction? document atom))))
+    (and bond (empty? others) (construction/joinable-single-bond? atom bond) (plain-join-junction? document atom))))
 
 (defn- fitted-join-kind [document source target]
   (let [bonds (m/incident-bonds document target)
@@ -518,12 +518,12 @@
       ;; Sharing a skeletal carbon can replace an aromatic hydrogen while
       ;; retaining the receiving ring's bond orders and delocalisation.
       (and (seq bonds) (plain-carbon-vertex? document target)
-           (every? #(or (m/plain-single-bond? %)
+           (every? #(or (construction/joinable-single-bond? target %)
                         (and carbon-donor? (cyclic-pi-bond? document target %))) bonds)) :skeletal
       (and (seq bonds) (not (m/skeletal-carbon? target-node)) (m/allowed-valences target-node)
-           (plain-join-junction? document target) (every? m/plain-single-bond? bonds)
+           (plain-join-junction? document target) (every? #(construction/joinable-single-bond? target %) bonds)
            (if carbon-donor?
-             (construction/join-placeholder? source-node (m/incident-bonds document source))
+             (construction/join-placeholder? document source)
              (and (= 1 (count bonds)) (terminal-single? document source)
                   (= (construction/join-identity source-node) (construction/join-identity target-node))))) :labelled)))
 
@@ -548,7 +548,7 @@
   (let [node (get-in document [:nodes id])]
     (if (= :C (:elem node :C))
       (let [[bond & more] (m/incident-bonds document id)]
-        (and bond (empty? more) (m/plain-single-bond? bond) (plain-carbon-vertex? document id)))
+        (and bond (empty? more) (construction/joinable-single-bond? id bond) (plain-carbon-vertex? document id)))
       (branch-junction? document id))))
 
 (defn fit-atom-join

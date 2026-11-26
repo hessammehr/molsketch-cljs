@@ -38,6 +38,26 @@
           (is (= "NH" (apply str (map :text (drawing/atom-runs document atom))))))
         (is (every? #(< % 0.008) (map v/distance (relative authored) (relative document))))))))
 
+(deftest native-wedged-branch-join-retains-geometry-and-stereochemistry
+  (async done
+    (let [name "wedged-branch-join"
+          native (str "test/fixtures/native/" name)
+          authored (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+          binary (-> (fs/readFileSync (str native ".cdx")) cdx/read chemdraw/read)
+          xml (cdxml/read (fs/readFileSync (str native ".cdxml") "utf8"))
+          bonds (fn [document] (into {} (map (fn [[id bond]] [id [(m/ends bond) (:display bond :solid)]]))
+                                     (:bonds document)))]
+      (doseq [[document tolerance] [[binary 0.00002] [xml 0.005]]]
+        (is (= (bonds authored) (bonds document)))
+        (is (= (set (keys (:nodes authored))) (set (keys (:nodes document)))))
+        (doseq [[id {:keys [pos]}] (:nodes authored)]
+          (is (< (v/distance pos (get-in document [:nodes id :pos])) tolerance))))
+      (-> (js/Promise.all (into-array (map chemistry/write-smiles [authored binary xml])))
+          (.then (fn [smiles]
+                   (is (= (repeat 3 "F[C@H](Cl)CC1CCCCC1") (array-seq smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest default-circled-charges-have-a-larger-diameter
   (let [oxygen (fn [x charge symbol]
                  {:elem :O :pos [x 72] :charge charge :chemical-symbols [{:symbol symbol}]})
