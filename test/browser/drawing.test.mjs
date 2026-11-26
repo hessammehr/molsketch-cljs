@@ -3735,6 +3735,107 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   assert.deepEqual(await lineGeometry(canvas), original);
 });
 
+test("fit the terminal carbon of a hand-drawn substituent at a fused-ring vertex", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "aminomethyl-decalin", format);
+  const xml = async () => new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const position = n => n.getAttribute("p").split(" ").map(Number);
+  const sites = table => Array.from(table.getElementsByTagName("n"));
+  const bonds = table => Array.from(table.getElementsByTagName("b"), b => [b.getAttribute("B"), b.getAttribute("E")]);
+  const screen = async ([x, y]) => {
+    const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+    return [a * x + c * y + e, b * x + d * y + f];
+  };
+
+  await tool("Ring");
+  await click(520, 258);
+  await countBonds(6);
+  const seam = (await lineGeometry(canvas)).map(([x1, y1, x2, y2]) => [(x1 + x2) / 2, (y1 + y2) / 2])
+    .sort(([x], [xx]) => xx - x)[0];
+  await page.mouse.click(...await screen(seam));
+  await countBonds(11);
+  await tool("Bond");
+  await drag([220, 430], [251, 412]);
+  await countBonds(12);
+  await drag([251, 412], [282, 430]);
+  await countBonds(13);
+  const [host, donor] = Array.from((await xml()).getElementsByTagName("fragment"))
+    .sort((a, b) => sites(b).length - sites(a).length);
+  const [amine, junction, tip] = sites(donor).sort((a, b) => position(a)[0] - position(b)[0]);
+  const hostBonds = bonds(host);
+  const destination = sites(host).find(n => {
+    const id = n.getAttribute("id");
+    return hostBonds.filter(ends => ends.includes(id)).length === 2;
+  });
+  const originalRing = sites(host).map(position);
+  const target = await screen(position(destination));
+  const start = await screen(position(tip));
+  await tool("Select");
+  await page.mouse.move(...await screen(position(amine)));
+  await canvas.press("n");
+  await canvas.locator("text").filter({ hasText: /N/ }).waitFor();
+  const before = await lineGeometry(canvas);
+  const join = canvas.locator('[data-atom-join="ready"]');
+  const aim = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...await point([320, 370]), { steps: 4 });
+    await join.waitFor({ state: "detached" });
+    await page.mouse.move(...target, { steps: 8 });
+    await join.waitFor();
+  };
+  await aim();
+  await canvas.press("Escape");
+  await join.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await page.mouse.dblclick(...start);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await aim();
+  const preview = await lineGeometry(canvas);
+  await screenshot(page, "aminomethyl-decalin-fit-preview.png");
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const [combined] = (await xml()).getElementsByTagName("fragment");
+  assert.equal(sites(combined).length, 12);
+  assert.equal(bonds(combined).length, 13);
+  const key = p => p.join(",");
+  assert.ok(originalRing.every(p => sites(combined).some(n => key(position(n)) === key(p))));
+  const nitrogen = sites(combined).find(n => n.getAttribute("Element") === "7");
+  const anchor = sites(combined).find(n => key(position(n)) === key(position(destination)));
+  const connected = (a, b) => bonds(combined).some(ends => [a, b].every(n => ends.includes(n.getAttribute("id"))));
+  const bridge = sites(combined).find(n => n !== nitrogen && n !== anchor && connected(n, nitrogen) && connected(n, anchor));
+  assert.ok(bridge, "the pointer shared one carbon, leaving an aminomethyl substituent");
+  near(Math.hypot(...position(bridge).map((v, i) => v - position(anchor)[i])),
+    Math.hypot(...position(junction).map((v, i) => v - position(tip)[i])), 0.04);
+  const neighbours = sites(combined).filter(n => n !== anchor && n !== bridge && connected(n, anchor));
+  for (const n of neighbours) {
+    const vectors = [bridge, n].map(site => position(site).map((v, i) => v - position(anchor)[i]));
+    const cos = vectors[0].reduce((sum, v, i) => sum + v * vectors[1][i], 0) /
+      (Math.hypot(...vectors[0]) * Math.hypot(...vectors[1]));
+    near(cos, -0.5, 0.02);
+  }
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.ok(!identity.includes("."));
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText("Opened " + saved.name, { exact: false }).waitFor();
+    await countBonds(13);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("bond drawing leaves shortcuts aimed at the next hovered item", async t => {
   const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
   await tool("Bond");
