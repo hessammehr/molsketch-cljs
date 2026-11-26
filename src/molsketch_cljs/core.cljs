@@ -4858,8 +4858,14 @@
     (if (touch-event? event)
       (if (= :cancel phase) (swap! app-state touch/cancel id)
         (when-let [position (events/svg-point canvas event)]
-          (swap! app-state (case phase :move touch/move :up touch/release)
-                 id position (modifiers session event))))
+          (let [mods (modifiers session event)]
+            (if (= :move phase)
+              (let [state @app-state
+                    samples (when (or (= :pending (get-in state [:touch :mode]))
+                                      (editor/traces-pointer-path? (:gesture state)))
+                              (events/coalesced-svg-points canvas event))]
+                (swap! app-state touch/move id position mods samples))
+              (swap! app-state touch/release id position mods)))))
       (let [{:keys [touch gesture] :as state} @app-state
             owner? (and gesture (= id (:pointer-id gesture)))]
         (when (and (not touch) (or (nil? gesture) owner?))
@@ -4869,9 +4875,17 @@
               (let [{:keys [client] :as mods} (modifiers session event)
                     dragged? (area-drag? gesture client)]
                 (case phase
-                  :move (do (swap! app-state #(cond-> (editor/pointer-move % position mods)
-                                               dragged? (assoc-in [:gesture :area-dragged?] true)))
-                            (when owner? (track-edge-pan! session canvas id)))
+                  :move (let [samples (when (editor/traces-pointer-path? gesture)
+                                        (mapv (partial editor/view-point (:view state))
+                                              (events/coalesced-svg-points canvas event)))
+                              dragged? (or dragged?
+                                           (and (= :lasso (:mode gesture))
+                                                (some #(> (* (get-in state [:view :zoom])
+                                                             (v/distance (:start gesture) %)) 3)
+                                                      samples)))]
+                          (swap! app-state #(cond-> (editor/pointer-move % position mods samples)
+                                             dragged? (assoc-in [:gesture :area-dragged?] true)))
+                          (when owner? (track-edge-pan! session canvas id)))
                   :up (when owner?
                         (swap! app-state #(cond-> (editor/pointer-up % position mods)
                                            (= 0 (.-button event))

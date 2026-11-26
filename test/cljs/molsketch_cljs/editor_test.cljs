@@ -43,6 +43,19 @@
     (is (nil? (:touch fast)))
     (is (nil? (:gesture fast)))))
 
+(deftest a-coalesced-touch-loop-can-leave-and-return-to-the-original-contact
+  (let [initial (assoc (e/create ethanol) :tool :lasso :view {:x 0 :y 0 :zoom 1})
+        start [-18 -20]
+        corners [[45 -20] [45 35] [-18 35]]
+        pressed (touch/press initial 1 start {})
+        fast (touch/move pressed 1 start {} corners)
+        individual (reduce #(touch/move %1 1 %2 {}) pressed (conj corners start))
+        finish #(touch/release % 1 start {})]
+    (is (= :drawing (get-in fast [:touch :mode])))
+    (is (= (get-in individual [:gesture :points]) (get-in fast [:gesture :points])))
+    (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (:selection (finish fast)) (:selection (finish individual))))
+    (is (identical? (:history initial) (:history (finish fast))))))
+
 (deftest preview-element-replacement-retains-only-compatible-atom-maps
   (let [document (assoc m/blank
                         :nodes {1 {:pos [20 80] :elem :O :isotope 18}

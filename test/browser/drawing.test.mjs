@@ -108,6 +108,25 @@ async function drawing(t, contextOptions = {}) {
   };
 }
 
+async function coalescedStroke(page, canvas, points) {
+  const [start, ...samples] = points;
+  await canvas.evaluate(element => {
+    element.addEventListener("pointerdown", event => {
+      element.strokePointer = event.pointerId;
+    }, { once: true });
+  });
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await canvas.evaluate((element, samples) => {
+    const sample = ([clientX, clientY]) => new PointerEvent("pointermove", {
+      pointerId: element.strokePointer, pointerType: "mouse", clientX, clientY, buttons: 1, bubbles: true,
+    });
+    const move = sample(samples.at(-1));
+    Object.defineProperty(move, "getCoalescedEvents", { value: () => samples.map(sample) });
+    element.dispatchEvent(move);
+  }, samples);
+}
+
 async function deferCanvasResizes(page, canvas) {
   await page.addInitScript(() => {
     const Resize = window.ResizeObserver;
@@ -20083,6 +20102,36 @@ test("keep the lasso preview and its selection in sync when a trace doubles back
   assert.equal(await selected.locator("[data-bond]").count(), 6);
 });
 
+test("lasso a ring when the browser delivers the whole loop in one pointer event", async t => {
+  const { page, canvas, tool, click, point, countBonds, tools } = await drawing(t);
+  await tool("Benzene");
+  await click(340, 280);
+  await tool("Ring");
+  await click(650, 280);
+  await countBonds(12);
+  await tool("Lasso");
+  const trace = [[250, 200], [430, 200], [430, 370], [250, 370], [250, 200]];
+  await coalescedStroke(page, canvas, await Promise.all(trace.map(point)));
+  const highlights = canvas.locator("[data-atom-highlight]");
+  await highlights.nth(5).waitFor();
+  assert.equal(await highlights.count(), 6);
+  await page.mouse.up();
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await canvas.press("Control+g");
+  const grouped = canvas.locator("[data-group-id]");
+  await grouped.waitFor();
+  assert.equal(await grouped.locator("[data-bond]").count(), 6);
+  const saved = await saveChainFixture(page, tools, "coalesced-lasso", "svg");
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator('input[type="file"]').setInputFiles(saved);
+  await countBonds(12);
+  assert.equal(await grouped.locator("[data-bond]").count(), 6);
+});
+
 test("lasso the painted frame of a shape without filling its transparent centre", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -34553,6 +34602,102 @@ test("sweep the bond brush through three alcohols to draw ketones", async t => {
     await countDoubles(3);
     await countBonds(21);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("follow the turns of a coalesced brush stroke and leave the middle ring untouched", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const columns = [260, 530, 800];
+  await tool("Ring");
+  for (const x of columns) await click(x, 240);
+  await countBonds(18);
+
+  const fills = canvas.locator("[data-ring-fill]");
+  const countFills = count => page.waitForFunction(n =>
+    document.querySelectorAll("svg.canvas [data-ring-fill]").length === n, count);
+  await tool("Ring fill");
+  await fillColour(tools, "#E1ECF3");
+  const fillTrace = [[160, 270], [260, 240], [330, 145], [730, 145], [800, 240],
+    [730, 145], [330, 145], [260, 240], [160, 270]];
+  await coalescedStroke(page, canvas, await Promise.all(fillTrace.map(point)));
+  await countFills(2);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countFills(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countFills(2);
+
+  const strokes = () => canvas.locator("[data-bond] line").evaluateAll(lines => lines.map(line => {
+    const matrix = line.getScreenCTM();
+    return [1, 2].map(end => {
+      const p = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value).matrixTransform(matrix);
+      return [p.x, p.y];
+    });
+  }));
+  const rings = await strokes();
+  const bottom = [0, 6, 12].map(start =>
+    rings.slice(start, start + 6).flat().sort(([x, y], [a, b]) => Math.abs(y - b) < 0.01 ? x - a : b - y)[0]);
+  await tool("Bond");
+  for (const atom of bottom) await page.mouse.click(...atom);
+  await countBonds(21);
+  const branches = (await strokes()).slice(-3).map(pair => pair.sort(([, y], [, b]) => y - b));
+  const outer = fraction => [branches[0], branches[2]].map(([[x, y], [a, b]]) =>
+    [x + fraction * (a - x), y + fraction * (b - y)]);
+  const detour = ([a, b]) => [a, [a[0], a[1] + 70], [b[0], b[1] + 70], b];
+  const loop = corners => [...corners, ...corners.slice(0, -1).reverse()];
+  const drawStroke = async (brush, trace) => {
+    await tool(brush);
+    await coalescedStroke(page, canvas, loop(trace));
+  };
+  const terminals = detour(outer(1));
+  // Start in blank space and return there so there is no direct segment across the row.
+  await drawStroke("Oxygen (O)", [terminals[1], terminals[0], ...terminals.slice(1)]);
+  const hydroxyl = canvas.locator("text").filter({ hasText: /^(OH|HO)$/ });
+  await hydroxyl.nth(1).waitFor();
+  assert.equal(await hydroxyl.count(), 2);
+  await page.mouse.up();
+
+  const middles = detour(outer(0.48));
+  const countDoubles = count => page.waitForFunction(n =>
+    document.querySelectorAll("svg.canvas [data-bond]:has(line:nth-of-type(2))").length === n, count);
+  await drawStroke("Double bond", middles);
+  await countDoubles(2);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countDoubles(0);
+  await drawStroke("Double bond", middles);
+  await countDoubles(2);
+  await page.getByRole("status").getByText(/Release to apply to 2 bonds/).waitFor();
+  await screenshot(page, "coalesced-brush-preview.png");
+  await page.mouse.up();
+
+  await drawStroke("Eraser", middles);
+  await countBonds(19);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(21);
+  await countDoubles(2);
+  assert.equal(await fills.count(), 2);
+
+  await tool("Select");
+  const save = format => saveChainFixture(page, tools, "coalesced-brushes", format);
+  const expectContents = async () => {
+    await countBonds(21);
+    await countDoubles(2);
+    await countFills(2);
+    const identity = (await save("smiles")).buffer.toString().trim().split(".").sort();
+    assert.deepEqual(identity, ["CC1CCCCC1", "O=C1CCCCC1", "O=C1CCCCC1"]);
+  };
+  await expectContents();
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await expectContents();
   }
 });
 

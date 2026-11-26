@@ -52,24 +52,25 @@
       (editor/finish-structure-preview state false)
       (editor/pointer-down state (editor/view-point view start) modifiers))))
 
-(defn- move-finger [state point modifiers]
-  (editor/pointer-move state (editor/view-point (:view state) point) modifiers))
+(defn- move-finger [state point modifiers samples]
+  (let [to-drawing (partial editor/view-point (:view state))]
+    (editor/pointer-move state (to-drawing point) modifiers (mapv to-drawing samples))))
 
-(defn move [state id point modifiers]
+(defn move [state id point modifiers & [samples]]
   (let [{:keys [mode points start] :as touch} (:touch state)]
     (if-not (contains? points id) state
       (let [current (assoc points id point)
             state (assoc-in state [:touch :points] current)]
         (case mode
           :navigate (assoc state :view (moved-view (:view state) points current))
-          :drawing (if (:gesture state) (move-finger state point modifiers) state)
-          :pending (if (> (v/distance start point) drag-distance)
+          :drawing (if (:gesture state) (move-finger state point modifiers samples) state)
+          :pending (if (some #(> (v/distance start %) drag-distance) (conj (or samples []) point))
                      (let [edited (begin-edit state touch)]
                        (if (:gesture edited)
                          (-> edited
                              (update :touch assoc :mode :drawing
                                      :before (select-keys state [:selection :symbol-selection]))
-                             (move-finger point modifiers))
+                             (move-finger point modifiers samples))
                          (assoc-in state [:touch :mode] :ignored)))
                      state)
           state)))))

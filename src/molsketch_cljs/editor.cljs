@@ -2310,11 +2310,13 @@
   (assoc (dissoc (cancel state) :ring-preview-paused?) :tool :ring-fill :ring-fill-colour colour :hover nil
          :message nil))
 
-(defn- paint-rings [state from to]
+(defn- paint-rings [state segments]
   (if (ring-fill-sampling? state)
     (update state :gesture dissoc :preview)
     (let [{:keys [base painted preview]} (:gesture state)
-          touched (ring-fills/swept-faces base from to (ring-fill-visibility base from to))
+          touched (into #{} (mapcat (fn [[from to]]
+                                     (ring-fills/swept-faces base from to (ring-fill-visibility base from to))))
+                        segments)
           colour (ring-fill-colour state)
           changes (remove #(or (painted %) (ring-fills/fill-matches? base % colour)) touched)
           painted (into painted changes)]
@@ -2328,7 +2330,7 @@
   (-> state (track-pointer point modifiers)
       (assoc :gesture {:mode :ring-fill :base (document state) :start point :last point :painted #{}}
              :message nil)
-      (paint-rings point point)))
+      (paint-rings [[point point]])))
 
 (defn- finish-ring-fill [state preview]
   (let [{:keys [painted reached?]} (:gesture state)
@@ -3897,20 +3899,49 @@
         steps (max 1 (js/Math.ceil (/ pixels eraser-reach)))]
     (map #(curves/interpolate last point (/ % steps)) (range 1 (inc steps)))))
 
-(defn- preview-bond-drag [state {:keys [painted-bonds base start last view swept? dragged? bond-properties bond-preview-key]}
-                          point modifiers]
-  (let [away? (> (* (:zoom view) (v/distance start point)) 3)
+;; Continuous brushes consume the full input path but build just one preview.
+(defn- swept-path [last points]
+  (partition 2 1 (cons last points)))
+
+(defn- brush-segments [{:keys [start last swept?]} points zoom]
+  (when (or swept? (some #(> (* zoom (v/distance start %)) 3) points))
+    (swept-path (if swept? last start) points)))
+
+(defn- preview-bond-drag [state {:keys [painted-bonds base start view dragged? bond-properties bond-preview-key] :as gesture}
+                          points modifiers]
+  (let [point (peek points)
+        away? (> (* (:zoom view) (v/distance start point)) 3)
         preview #(preview-construction % (fn [] (bond-preview (:gesture %) point modifiers)))]
     (if-not painted-bonds
       (preview (assoc-in state [:gesture :dragged?] (or dragged? away?)))
-      (let [sweep? (or swept? away?)
-            from (if swept? last start)
-            painted (if (and sweep? (not= from point))
-                      (merge (selection/swept-bond-contacts base from point) painted-bonds)
-                      painted-bonds)
+      (let [segments (brush-segments gesture points (:zoom view))
+            painted (reduce (fn [contacts [from to]]
+                              (if (= from to) contacts
+                                (merge (selection/swept-bond-contacts base from to) contacts)))
+                            painted-bonds segments)
+            sweep? (some? segments)
             key [painted sweep? bond-properties]]
         (if (= bond-preview-key key) state
           (preview (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)))))))
+
+(defn- preview-element-stroke [state {:keys [base] :as gesture} points]
+  (when-let [segments (brush-segments gesture points (get-in state [:view :zoom]))]
+    (let [radius (pointer-radius (:view state))
+          hits (into #{} (mapcat (fn [[from to]]
+                                   (when (not= from to) (swept-atoms base from to radius))))
+                     segments)]
+      (paint-elements (assoc-in state [:gesture :swept?] true) hits))))
+
+(defn- extend-lasso [trace points zoom]
+  (let [minimum (/ 2 zoom)]
+    (reduce (fn [trace point]
+              (if (> (v/distance (peek trace) point) minimum) (conj trace point) trace))
+            trace points)))
+
+(defn traces-pointer-path? [{:keys [mode painted-bonds drag-pan]}]
+  (and (not drag-pan)
+       (or (#{:lasso :ring-fill :erase :element} mode)
+           (and (= :bond mode) (some? painted-bonds)))))
 
 (defn- preview-chain-drag [state {:keys [base chain-preview-key] :as gesture} point modifiers]
   (let [{:keys [join] :as options} (chain-options gesture point modifiers)
@@ -3945,9 +3976,10 @@
   (let [[dx dy] (v/scale (v/displacement offset pointer-offset) (/ 1 (:zoom view)))]
     (assoc state :view (-> view (update :x - dx) (update :y - dy)))))
 
-(defn pointer-move [state point modifiers]
+(defn pointer-move [state point modifiers & [samples]]
   (if-let [{:keys [mode start last base view drag-pan edge-aim] :as gesture} (:gesture state)]
     (let [delta (movement start point modifiers)
+          points (conj (or samples []) point)
           state (track-pointer state point modifiers)
           same-aim? (and edge-aim (< (v/distance-squared (:offset edge-aim) (:pointer-offset state)) 1e-6))
           aim (if same-aim? (:point edge-aim) point)
@@ -3961,13 +3993,12 @@
                 (preview-branch-drag state gesture point modifiers)
                 (preview-translation state gesture delta modifiers))
         :transform (preview-transform state gesture point modifiers)
-        :lasso (let [points (:points gesture)
-                     points (if (> (v/distance (peek points) point) (/ 2 (get-in state [:view :zoom]))) (conj points point) points)]
-                 (-> state (assoc-in [:gesture :points] points)
-                     (preview-region-selection gesture (selection/lasso base points) modifiers)))
+        :lasso (let [trace (extend-lasso (:points gesture) points (get-in state [:view :zoom]))]
+                 (-> state (assoc-in [:gesture :points] trace)
+                     (preview-region-selection gesture (selection/lasso base trace) modifiers)))
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
         :arrow-handle (preview-arrow-handle state gesture point delta modifiers)
-        :bond (preview-bond-drag state gesture point modifiers)
+        :bond (preview-bond-drag state gesture points modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
         :ring (preview-ring-drag state gesture aim modifiers)
         :shape (preview-shape state gesture point modifiers)
@@ -3978,13 +4009,9 @@
                          away? (> (* (:zoom view) (v/distance start point)) 3)]
                      (preview-mark-move (assoc-in state [:gesture :dragged?] (or dragged? away?))
                        #(when away? (annotations/set-lone-pair base atom point true mark))))
-        :ring-fill (paint-rings state last point)
-        :erase (erase-at state (eraser-samples last point (:view state)))
-        :element (if (or (:swept? gesture) (> (* (get-in state [:view :zoom]) (v/distance start point)) 3))
-                   (let [from (if (:swept? gesture) last start)]
-                     (cond-> (assoc-in state [:gesture :swept?] true)
-                       (not= from point) (paint-elements (swept-atoms base from point (pointer-radius (:view state))))))
-                   state)
+        :ring-fill (paint-rings state (swept-path last points))
+        :erase (erase-at state (mapcat (fn [[from to]] (eraser-samples from to (:view state))) (swept-path last points)))
+        :element (or (preview-element-stroke state gesture points) state)
         :bridge (drag-bridge state gesture point modifiers)
         :template (preview-template-drag state gesture aim modifiers)
         :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
