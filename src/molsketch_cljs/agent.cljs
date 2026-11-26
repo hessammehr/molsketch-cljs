@@ -472,9 +472,9 @@
                    fit? (:fit command false)
                    _ (require! (boolean? fit?) "fit must be true or false")
                    {joined :document :keys [vertex]} (if fit?
-                                                     (templates/join-at-skeletal-carbon document from to)
+                                                     (templates/fit-atom-join document from to)
                                                      {:document (construction/join-atoms document from to) :vertex to})
-                   _ (require! vertex "Choose separate fragments and an eligible unlabeled carbon with room for the join")
+                   _ (require! vertex "Choose separate fragments with compatible attachment atoms and room for the join")
                    discarded (if (= vertex from) to from)
                    selection (m/molecular-items joined (m/component joined vertex))]
                (cond-> (-> context (assoc :document joined :selection selection) (bind-id id :nodes vertex))

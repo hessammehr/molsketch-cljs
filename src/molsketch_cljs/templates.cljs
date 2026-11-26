@@ -401,7 +401,7 @@
                   (some #(and (not= start %) (< (v/distance-line-section a b %) gap)) occupied)))
             edges)))
 
-(defn- attachment-placement [document fragment target anchor {:keys [angle turn axis clear? share? new-bond]}]
+(defn- attachment-placement [document fragment target anchor {:keys [angle turn axis clear? share? new-bond keep-orientation?]}]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
         length (if axis (v/len axis) (get-in document [:style :bond-length]))
@@ -420,6 +420,8 @@
                            share? [(construction/open-direction fragment anchor)]
                            axis [(v/angle axis)]
                            :else (attachment-directions fragment anchor))
+        ;; A matching atom can keep its drawn pose if that pose fits the host.
+        original-direction (when keep-orientation? [(- (first local-directions) 180)])
         overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))
         poses (fn [directions]
                 (sort-by :rank
@@ -445,7 +447,7 @@
                 (or blocked {:ring-collision obstruction})
                 (reduced {:transform transform})))
             nil
-            (mapcat poses (cons host-directions alternatives)))))
+            (mapcat poses (list* original-direction host-directions alternatives)))))
 
 (defn- require-visible-attachment! [document id target]
   (let [bond (get-in document [:bonds id])
@@ -499,23 +501,37 @@
        (nil? (:query-order bond))
        (m/ring-path document id (first (disj (:nodes bond) id)))))
 
-(defn fitted-join-target? [document source target]
-  (let [bonds (m/incident-bonds document target)
-        retaining-carbon? (= :C (get-in document [:nodes source :elem] :C))]
-    (and (seq bonds)
-         (plain-carbon-vertex? document target)
-         ;; Retaining the receiving carbon can substitute an aromatic hydrogen
-         ;; without changing the ring's bond orders or its delocalisation.
-         (every? #(or (m/plain-single-bond? %)
-                      (and retaining-carbon? (cyclic-pi-bond? document target %))) bonds))))
+(defn- terminal-single? [document atom]
+  (let [[bond & others] (m/incident-bonds document atom)]
+    (and bond (empty? others) (m/plain-single-bond? bond) (branch-junction? document atom)
+         (not-any? (get-in document [:nodes atom]) [:ring-bond-count :unsaturation :substitution-count :hydrogen-query]))))
 
-(defn- fit-shared-vertex [document atoms source target]
+(defn- fitted-join-kind [document source target]
+  (let [bonds (m/incident-bonds document target)
+        source-node (get-in document [:nodes source])
+        target-node (get-in document [:nodes target])
+        retaining-carbon? (= :C (:elem source-node :C))]
+    (cond
+      ;; Sharing a skeletal carbon can replace an aromatic hydrogen while
+      ;; retaining the receiving ring's bond orders and delocalisation.
+      (and (seq bonds) (plain-carbon-vertex? document target)
+           (every? #(or (m/plain-single-bond? %)
+                        (and retaining-carbon? (cyclic-pi-bond? document target %))) bonds)) :skeletal
+      (and (not retaining-carbon?)
+           (= (construction/join-identity source-node) (construction/join-identity target-node))
+           (terminal-single? document source) (terminal-single? document target)) :matching)))
+
+(defn fitted-join-target? [document source target]
+  (some? (fitted-join-kind document source target)))
+
+(defn- fit-shared-vertex [document atoms source target keep-orientation?]
   (let [items (m/molecular-items document atoms)
         fragment (m/selected-document document items)
         stationary (-> document (update :nodes #(apply dissoc % atoms))
                        (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
         {:keys [transform ring-collision]}
-        (attachment-placement stationary fragment target source {:turn 0 :clear? true :share? true})]
+        (attachment-placement stationary fragment target source
+                              {:turn 0 :clear? true :share? true :keep-orientation? keep-orientation?})]
     (when-not transform
       (throw (ex-info (stroke-obstruction-message "The joined group" ring-collision
                                                   "There is no clear orientation for the joined group")
@@ -529,18 +545,21 @@
         (and bond (empty? more) (m/plain-single-bond? bond) (plain-carbon-vertex? document id)))
       (branch-junction? document id))))
 
-(defn join-at-skeletal-carbon
-  "Fit a moving fragment onto a skeletal vertex. A plain carbon keeps the receiving site."
+(defn fit-atom-join
+  "Fit a moving fragment at a skeletal vertex or a matching terminal atom."
   [document source target]
   (let [atoms (m/component document source)
-        added-order (m/bond-order document target)]
+        kind (fitted-join-kind document source target)
+        matching? (= :matching kind)
+        [site incoming] (if matching? [target source] [source target])
+        added-order (m/bond-order document incoming)]
     (when (and (not (atoms target))
-               (fitted-join-target? document source target)
+               kind
                (fitted-join-anchor? document source)
-               (>= (construction/substitutable-bond-room document source) added-order))
-      (let [moved (fit-shared-vertex document atoms source target)
+               (>= (construction/substitutable-bond-room document site) added-order))
+      (let [moved (fit-shared-vertex document atoms source target matching?)
             {joined :document :keys [vertex]}
-            (if (= :C (get-in document [:nodes source :elem] :C))
+            (if (or matching? (= :C (get-in document [:nodes source :elem] :C)))
               {:document (construction/join-atoms moved source target) :vertex target}
               (let [replacements (construction/hydrogen-replacements document {source added-order})
                     joined (-> (m/join-atoms moved target source)

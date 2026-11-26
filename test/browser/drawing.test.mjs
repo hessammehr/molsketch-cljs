@@ -3740,6 +3740,104 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   assert.deepEqual(await lineGeometry(canvas), original);
 });
 
+test("join two drawn alcohols without stacking their carbon bonds", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "aligned-ether-join", format);
+  const inspect = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("fragment"), fragment => ({
+      nodes: new Map(Array.from(fragment.getElementsByTagName("n"), node => [node.getAttribute("id"), {
+        position: node.getAttribute("p").split(" ").map(Number), oxygen: node.getAttribute("Element") === "8",
+      }])),
+      bonds: Array.from(fragment.getElementsByTagName("b"), bond => [bond.getAttribute("B"), bond.getAttribute("E")]),
+    }));
+  };
+  const screen = async ([x, y]) => {
+    const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+    return [a * x + c * y + e, b * x + d * y + f];
+  };
+  const ports = ({ nodes, bonds }) => {
+    const [id, oxygen] = [...nodes].find(([, node]) => node.oxygen);
+    return { oxygen, neighbours: bonds.filter(ends => ends.includes(id))
+      .map(ends => nodes.get(ends.find(other => other !== id))) };
+  };
+  const distance = ([x, y], [xx, yy]) => Math.hypot(x - xx, y - yy);
+
+  await tool("Bond");
+  await drag([231, 255], [282, 255]);
+  await drag([611, 255], [662, 255]);
+  await countBonds(2);
+  for (const i of [0, 1]) {
+    await page.mouse.move(...await lineEnd(canvas, i, 2));
+    await canvas.press("o");
+  }
+  await canvas.getByText("OH", { exact: true }).nth(1).waitFor();
+  await page.mouse.move(...await lineEnd(canvas, 0, 1));
+  await canvas.press("0");
+  await countBonds(3);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const fragments = (await inspect()).sort((a, b) => b.nodes.size - a.nodes.size);
+  const [fixed, moving] = fragments.map(ports);
+  assert.deepEqual(fixed.neighbours[0].position.map((v, i) => v - fixed.oxygen.position[i]),
+    moving.neighbours[0].position.map((v, i) => v - moving.oxygen.position[i]));
+
+  const from = await screen(moving.oxygen.position);
+  const to = await screen(fixed.oxygen.position);
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const start = async selectMolecule => {
+    if (selectMolecule) await page.mouse.dblclick(...from);
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    await ready.waitFor();
+  };
+  await start(true);
+  const preview = await lineGeometry(canvas);
+  await canvas.press("Escape");
+  await ready.waitFor({ state: "detached" });
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await click(1000, 500);
+  await start(false);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await screenshot(page, "aligned-ether-join-preview.png");
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const [joined] = await inspect();
+  assert.equal(joined.nodes.size, 4);
+  const { oxygen, neighbours } = ports(joined);
+  assert.deepEqual(oxygen.position, fixed.oxygen.position);
+  assert.ok([...fragments[0].nodes.values()].every(node => [...joined.nodes.values()]
+    .some(({ position }) => distance(node.position, position) < 0.001)));
+  const [a, b] = neighbours.map(({ position }) => position);
+  const ab = distance(a, b), ao = distance(a, oxygen.position), bo = distance(b, oxygen.position);
+  near(Math.acos((ao ** 2 + bo ** 2 - ab ** 2) / (2 * ao * bo)) * 180 / Math.PI, 120, 0.02);
+  near(ao, bo, 0.005);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const identity = "CCOC";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  const copies = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const copy of copies) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    const reopened = await lineGeometry(canvas);
+    reopened.forEach((line, i) => line.forEach((coordinate, j) => near(coordinate, preview[i][j], 0.005)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 async function checkTerminalCarbonDrop(t, scaffold) {
   const benzene = scaffold === "naphthalene";
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
@@ -27795,7 +27893,7 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
     await page.mouse.move(...ports.get(from));
     await page.mouse.down();
     await page.mouse.move(...ports.get(to), { steps: 8 });
-    await status.getByText("Release to join atoms", { exact: false }).waitFor();
+    await status.getByText(/Release to join (atoms|at O)/).waitFor();
   }
   const before = await snapshot();
   await dragToJoin(29, 7);

@@ -1982,6 +1982,37 @@
           (.then (fn [smiles] (is (= "CN1CCCCC1" smiles)) (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest a-fitted-terminal-atom-join-keeps-clear-orientation-and-rotates-out-of-a-stack
+  (let [target [120 80]
+        length (:bond-length m/default-style)
+        left (v/translate target [(- length) 0])
+        source [50 80]
+        join {:op "join" :from 1 :to 2 :fit true :id "shared"}
+        document (fn [element hydrogens direction]
+                   (-> (assoc m/blank :nodes
+                              {1 {:pos source :elem element}
+                               2 {:pos target :elem element :hydrogen-count hydrogens}
+                               3 {:pos (v/translate source (v/rotate-degrees [length 0] direction))}
+                               4 {:pos left}})
+                       (m/connect 1 3) (m/connect 2 4)))
+        inspect (fn [document] (agent/execute {:document document} join))]
+    (doseq [[element hydrogens] [[:O 1] [:N 2] [:S 1]]
+            direction [180 103]]
+      (let [base (document element hydrogens direction)
+            {joined :document :keys [ids]} (inspect base)
+            moved (get-in joined [:nodes 3 :pos])]
+        (is (= [:nodes 2] (ids "shared")))
+        (is (= #{2 3 4} (set (keys (:nodes joined)))))
+        (is (= target (get-in joined [:nodes 2 :pos])))
+        (is (= left (get-in joined [:nodes 4 :pos])))
+        (is (= (dec hydrogens) (get-in joined [:nodes 2 :hydrogen-count])))
+        (is (< (abs (- length (v/distance target moved))) 1e-8))
+        (if (= direction 180)
+          (is (< (abs (- 120 (abs (v/signed-angle (- (v/angle (v/displacement target moved)) 180))))) 1e-8))
+          (is (< (v/distance moved (v/translate target (v/rotate-degrees [length 0] direction))) 1e-8)))))
+    (is (thrown-with-msg? js/Error #"compatible attachment atoms"
+                          (inspect (assoc-in (document :O 1 180) [:nodes 1 :isotope] 18))))))
+
 (deftest graft-a-template-along-an-existing-bond
   (async done
     (let [request (plan m/blank #{} [{:op "ring" :at [38 66] :angle 30
