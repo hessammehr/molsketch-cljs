@@ -3274,14 +3274,19 @@
       (check-abbreviation-clearance updated id)
       (reflow-atom-label updated id properties))))
 
-(def atom-label-properties #{:elem :isotope :style :label-face :label-alignment})
+(def ^:private atom-formula-properties #{:charge :radical :hydrogen-count})
+
+(def atom-label-properties
+  (into #{:elem :isotope :style :label-face :label-alignment} atom-formula-properties))
+
+(defn- elemental-label? [node]
+  (and node (atoms/element-set (:elem node :C)) (atoms/simple-label? node)
+       (not-any? node [:abbreviation :mol-alias :attachment-point])))
 
 (defn- isotope-element [document ids]
   (let [nodes (map (:nodes document) ids)
         element (:elem (first nodes) :C)]
-    (when (and (atoms/element-set element)
-               (every? #(and % (= element (:elem % :C)) (atoms/simple-label? %)
-                             (not-any? % [:abbreviation :mol-alias :attachment-point])) nodes))
+    (when (every? #(and (= element (:elem % :C)) (elemental-label? %)) nodes)
       element)))
 
 (defn edit-atom-labels [document ids {:keys [elem] :as properties}]
@@ -3291,12 +3296,14 @@
     (throw (ex-info "Select atoms and provide label properties" {})))
   (when (and (contains? properties :isotope) (not (or elem (isotope-element document ids))))
     (throw (ex-info "Select atoms of one element to set their isotope mass together" {})))
-  (let [label-properties (dissoc properties :elem)
-        font (get-in document [:style :font])]
+  (when (and (some #(contains? properties %) atom-formula-properties)
+             (not (or elem (every? elemental-label? (map (:nodes document) ids)))))
+    (throw (ex-info "Choose ordinary atoms or a replacement element to edit these properties together" {})))
+  (let [label-properties (dissoc properties :elem)]
     (reduce (fn [result id]
               (let [before (get-in result [:nodes id])
                     replacement (if elem (atoms/choose-element before elem) before)
-                    node (atoms/update-node replacement label-properties font)
+                    node (atoms/update-atom result id replacement label-properties)
                     edits (if (= before replacement) label-properties properties)]
                 (if (= node before) result
                   (edit-atom-label result id node edits))))
@@ -5770,12 +5777,16 @@
         state (-> state
                   (assoc-in [:structure-preview :atom-labels :fields] fields)
                   (update :structure-preview dissoc :before? :error :preview :summary :reaction-spacing-message))
-        {:keys [elem isotope alignment]} fields]
+        {:keys [elem isotope alignment charge radical hydrogens]} fields]
     (try
       (let [mass (when-not (str/blank? isotope) (atoms/integer isotope 0 65535 "Isotope mass"))
             properties (cond-> (atoms/typography-properties fields)
                          (not (str/blank? elem)) (assoc :elem (keyword elem))
                          (some? mass) (assoc :isotope (when (pos? mass) mass))
+                         (not (str/blank? charge)) (assoc :charge (atoms/integer charge -128 127 "Charge"))
+                         (not (str/blank? radical)) (assoc :radical (atoms/integer radical 0 3 "Radical type"))
+                         (not (str/blank? hydrogens)) (assoc :hydrogen-count (when-not (= "auto" hydrogens)
+                                                                              (atoms/integer hydrogens 0 14 "Hydrogen count")))
                          (not (str/blank? alignment)) (assoc :label-alignment (when-not (= alignment "auto")
                                                                              (keyword alignment))))
             updated (edit-atom-labels base ids properties)

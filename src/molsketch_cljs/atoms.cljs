@@ -406,13 +406,15 @@
                   (radical-properties (merge node charge) order (:radical properties)))]
     (merge properties charge radical)))
 
-(defn update-atom [document id properties]
-  (let [node (get-in document [:nodes id])
-        properties (if (and (some #(contains? properties %) [:charge :radical])
-                            (not-any? #(contains? properties %) [:elem :label :hydrogen-count]))
-                     (with-valence-hydrogens node (m/bond-order document id) properties)
-                     properties)]
-    (update-node node properties (get-in document [:style :font]))))
+(defn update-atom
+  ([document id properties]
+   (update-atom document id (get-in document [:nodes id]) properties))
+  ([document id node properties]
+   (let [properties (if (and (some #(contains? properties %) [:charge :radical])
+                             (not-any? #(contains? properties %) [:elem :label :hydrogen-count]))
+                      (with-valence-hydrogens node (m/bond-order document id) properties)
+                      properties)]
+     (update-node node properties (get-in document [:style :font])))))
 
 (defn cycle-radical [document id]
   (let [node (get-in document [:nodes id])

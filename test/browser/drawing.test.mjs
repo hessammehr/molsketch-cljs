@@ -38678,7 +38678,19 @@ test("make room for a lone pair without covering an automatic formal charge", as
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
   const charge = canvas.locator('[data-chemical-symbol="circle-minus"]');
   const center = box => [box.x + box.width / 2, box.y + box.height / 2];
-  const boxes = () => Promise.all([svgScreenBox(pair), svgScreenBox(charge)]);
+  const pairBox = () => pair.locator("circle").evaluateAll(dots => {
+    const corners = dots.flatMap(dot => {
+      const { cx, cy, r } = dot;
+      const [x, y, radius] = [cx, cy, r].map(value => value.baseVal.value);
+      const matrix = dot.getScreenCTM();
+      return [new DOMPoint(x - radius, y - radius), new DOMPoint(x + radius, y + radius)]
+        .map(point => point.matrixTransform(matrix));
+    });
+    const xs = corners.map(point => point.x), ys = corners.map(point => point.y);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  });
+  const boxes = () => Promise.all([pairBox(), svgScreenBox(charge)]);
   const separate = ([a, b]) => Math.max(b.x - a.x - a.width, a.x - b.x - b.width,
     b.y - a.y - a.height, a.y - b.y - b.height) > 0.5;
   const original = await boxes();
@@ -38686,11 +38698,10 @@ test("make room for a lone pair without covering an automatic formal charge", as
   const bonds = await lineGeometry(canvas);
   const destination = center(original[1]);
   const waitForPairX = x => page.waitForFunction(want => {
-    const mark = document.querySelector('svg.canvas [data-chemical-symbol="lone-pair"]');
-    if (!mark) return false;
-    const b = mark.getBBox();
-    const p = new DOMPoint(b.x + b.width / 2, b.y + b.height / 2).matrixTransform(mark.getScreenCTM());
-    return Math.abs(p.x - want) < 0.5;
+    const dots = [...document.querySelectorAll('svg.canvas [data-chemical-symbol="lone-pair"] circle')];
+    if (dots.length !== 2) return false;
+    const xs = dots.map(dot => new DOMPoint(dot.cx.baseVal.value, dot.cy.baseVal.value).matrixTransform(dot.getScreenCTM()).x);
+    return Math.abs((xs[0] + xs[1]) / 2 - want) <= 1;
   }, x);
   const tryMove = async () => {
     await page.mouse.move(...center(original[0]));
@@ -39572,13 +39583,12 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await mass.press("Enter");
   await preview.waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 1280, height: 850 });
+  await page.locator('.molsketch-editor[data-pane-size="[1280 850]"]').waitFor();
   await printed("18OH").waitFor();
   await canvas.press("ControlOrMeta+z");
   await printed("17OH").waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await printed("18OH").waitFor();
-  await clickSvgGlyph(page, printed("18O"));
-  await clickSvgGlyph(page, printed("18OH"), { shift: true });
   await canvas.press("Enter");
   await preview.getByRole("button", { name: "Natural", exact: true }).click();
   await printed("OH").waitFor();
@@ -39615,6 +39625,187 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await preview.getByRole("button", { name: "Cancel" }).click();
 });
 
+test("preview charge, radical and hydrogens on selected atoms in a drawn reaction", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[230, 310, 17], [800, 310, 18]];
+  const status = page.getByRole("status");
+  const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
+  const chemistry = preview.getByRole("button", { name: "Atom chemistry", exact: true });
+  const charge = preview.getByRole("textbox", { name: "Formal charge", exact: true });
+  const radical = preview.getByRole("combobox", { name: "Radical", exact: true });
+  const hydrogens = preview.getByRole("combobox", { name: "Written hydrogens", exact: true });
+  const apply = preview.getByRole("button", { name: "Apply", exact: true });
+  const oxygen = mass => canvas.locator("text").filter({ hasText: new RegExp("^" + mass + "O") });
+  const hydroxyl = mass => canvas.locator("text").filter({ hasText: new RegExp("^" + mass + "OH$") });
+  const save = (format, name = "selected-atom-chemistry") => saveChainFixture(page, tools, name, format);
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  const openChemistry = async () => {
+    await canvas.press("Enter");
+    await chemistry.click();
+    await charge.waitFor();
+  };
+  const selectOxygen = async () => {
+    await clickSvgGlyph(page, oxygen(17));
+    await clickSvgGlyph(page, oxygen(18), { shift: true });
+  };
+  const exportState = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const oxygens = Array.from(xml.getElementsByTagName("n")).filter(node => node.getAttribute("Element") === "8");
+    const atom = node => ["Isotope", "Charge", "Radical", "NumHydrogens"].map(attr => node.getAttribute(attr) || null);
+    const positions = Array.from(xml.getElementsByTagName("n"), node => node.getAttribute("p"));
+    const step = xml.getElementsByTagName("step");
+    assert.equal(step.length, 1);
+    for (const role of ["Reactants", "Products", "ObjectsAboveArrow"]) {
+      assert.ok(step[0].getAttribute("ReactionStep" + role), role);
+    }
+    return { formulas: oxygens.map(atom).sort(), positions };
+  };
+
+  await tool("Benzene");
+  for (const [x, y] of sites) await click(x, y);
+  await countBonds(12);
+  await tool("Bond");
+  for (const [x, y] of sites) await drag([x + 36, y], [x + 72, y]);
+  await countBonds(14);
+  await tool("Text");
+  for (const [index, [, , isotope]] of sites.entries()) {
+    const terminal = await canvas.locator("[data-bond]").nth(12 + index).locator("line").first().evaluate(line => {
+      const end = line.x1.baseVal.value > line.x2.baseVal.value ? 1 : 2;
+      const p = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...terminal);
+    const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+    await input.fill(isotope + "OH");
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+    await hydroxyl(isotope).waitFor();
+  }
+  await tool("Arrow");
+  await drag(sites[0].slice(0, 2), sites[1].slice(0, 2));
+  await tool("Text");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await condition.fill("H2O");
+  await condition.press("Enter");
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+  await tool("Select");
+  const original = await exportState();
+  const neutral = await smiles();
+  assert.match(neutral, /17OH.*>>.*18OH/);
+  const base = await save("cdx", "before-selected-atom-chemistry");
+
+  await selectOxygen();
+  await openChemistry();
+  await charge.fill("-1.5");
+  await preview.getByRole("alert").getByText(/Charge must be an integer/).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await charge.fill("-1");
+  await hydroxyl(17).waitFor({ state: "detached" });
+  await radical.selectOption("2");
+  await preview.getByRole("alert").getByText(/radical state needs room/).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await radical.selectOption("");
+  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await hydroxyl(17).waitFor();
+  await preview.getByRole("button", { name: "After", exact: true }).click();
+  await hydroxyl(17).waitFor({ state: "detached" });
+  await charge.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, base.buffer);
+
+  await openChemistry();
+  await charge.fill("-1");
+  await page.setViewportSize({ width: 360, height: 420 });
+  await page.locator('.molsketch-editor[data-pane-size="[360 420]"]').waitFor();
+  await preview.getByRole("button", { name: "Fit selected atoms" }).click();
+  await screenshot(page, "selected-atom-chemistry-narrow.png");
+  const pane = await canvas.boundingBox();
+  assert.ok(pane.height >= 260, `The shared chemistry controls leave ${pane.height}px of drawing height`);
+  assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  for (const mass of [17, 18]) {
+    const label = await svgScreenBox(oxygen(mass));
+    assert.ok(label.x >= pane.x && label.x + label.width <= pane.x + pane.width);
+    assert.ok(label.y >= pane.y && label.y + label.height <= pane.y + pane.height);
+  }
+  await charge.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  const anions = await exportState();
+  assert.deepEqual(anions.formulas, [["17", "-1", null, "0"], ["18", "-1", null, "0"]]);
+  assert.deepEqual(anions.positions, original.positions);
+  assert.match(await smiles(), /17O-.*>>.*18O-/);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, base.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await exportState(), anions);
+
+  await openChemistry();
+  await hydrogens.selectOption("auto");
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual((await exportState()).formulas, [["17", "-1", null, null], ["18", "-1", null, null]]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await hydroxyl(17).waitFor();
+
+  await openChemistry();
+  await radical.selectOption("2");
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  const doublets = await exportState();
+  assert.deepEqual(doublets.formulas, [["17", null, "Doublet", "0"], ["18", null, "Doublet", "0"]]);
+  assert.deepEqual(doublets.positions, original.positions);
+  const radicalSmiles = await smiles();
+  assert.match(radicalSmiles, /17O\].*>>.*18O\]/);
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async exported => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText("Opened " + exported.name, { exact: false }).waitFor();
+    await countBonds(14);
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    assert.deepEqual(await exportState(), doublets);
+    assert.equal(await smiles(), radicalSmiles);
+  }
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await readFile(new URL("../fixtures/native/selected-atom-chemistry." + format, import.meta.url));
+    await open({ name: "chemdraw-selected-atom-chemistry." + format, mimeType: "application/octet-stream", buffer });
+    const restored = await exportState();
+    assert.deepEqual(restored.formulas, doublets.formulas);
+    assert.equal(restored.positions.length, doublets.positions.length);
+    restored.positions.forEach((pos, i) => pos.split(" ").forEach((coordinate, j) =>
+      near(Number(coordinate), Number(doublets.positions[i].split(" ")[j]), 0.005)));
+    assert.equal(await smiles(), radicalSmiles);
+  }
+
+  await open(base);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const items = snapshot.nodes.filter(node => node.elem === "O").map(node => ["nodes", node.id]);
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "set-atom-labels", items, properties: { radical: 2 } }],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(await exportState(), doublets);
+  assert.equal(await smiles(), radicalSmiles);
+});
+
 test("edit an existing isotope formula directly and keep atom properties in sync", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   const dialog = page.getByRole("dialog", { name: "Edit atom", exact: true });
@@ -39624,12 +39815,13 @@ test("edit an existing isotope formula directly and keep atom properties in sync
   const status = page.getByRole("status");
   const save = format => saveChainFixture(page, tools, "edit-atom-formula", format);
   async function editLabel(label) {
-    await label.hover();
+    await page.mouse.move(...await svgGlyphPoint(label));
     await canvas.press("t");
     await entry.waitFor();
   }
   async function replaceMass() {
-    await entry.press("Home");
+    await entry.press("ControlOrMeta+a");
+    await entry.press("ArrowLeft");
     await entry.press("ArrowRight");
     await entry.press("Shift+ArrowRight");
     await entry.press("7");
@@ -39666,7 +39858,8 @@ test("edit an existing isotope formula directly and keep atom properties in sync
 
   await editLabel(oxygen(17));
   assert.equal(await entry.inputValue(), "17OH");
-  await entry.fill("¹⁷OH");
+  await entry.press("ControlOrMeta+a");
+  await page.keyboard.insertText("¹⁷OH");
   assert.equal(await entry.inputValue(), "¹⁷OH");
   await dialog.getByRole("button", { name: "Atom properties", exact: true }).click();
   const mass = dialog.getByRole("textbox", { name: "Isotope mass", exact: true });

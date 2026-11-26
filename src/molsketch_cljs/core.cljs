@@ -1942,6 +1942,8 @@
 
 (def ^:private label-fonts [["" "Keep current"] ["Helvetica" "Helvetica"] ["Arial" "Arial"]])
 (def ^:private label-faces [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]])
+(def ^:private radical-choices
+  [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]])
 (def ^:private label-positions [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"]
                                ["above" "Above atom"] ["below" "Below atom"]])
 
@@ -2328,7 +2330,7 @@
             [:div.atom-properties
              [atom-field session :charge "Charge" {:input-mode "numeric"}]
              [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
-             [atom-choices session :radical "Radical" [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]]]
+             [atom-choices session :radical "Radical" radical-choices]
              [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
              [atom-field session :atom-number "Atom number" {:placeholder "None"}]
              [atom-choices session :ring-bond-count "Ring bonds (query)"
@@ -5199,16 +5201,24 @@
 (def ^:private selected-atom-elements
   (into [["" "Keep current"]] (map (fn [symbol] [symbol symbol])) (sort (map name (rest atoms/elements)))))
 
-(defn- selected-atom-heading [{:keys [app-state] :as session} {:keys [ids element fields]}]
+(defn- selected-atom-heading [{:keys [app-state] :as session} {:keys [ids element fields chemistry?]}]
   [:div.selected-atom-heading {:on-key-down #(preview-field-keys! session %)}
    [:strong (str "Edit " (count ids) " atoms")]
    [:select {:aria-label "Element" :title "Replace selected elements" :value (:elem fields "")
              :auto-focus (nil? element)
              :on-change #(swap! app-state editor/change-atom-labels :elem (.. % -target -value))}
     (for [[value text] selected-atom-elements]
-      ^{:key value} [:option {:value value} text])]])
+      ^{:key value} [:option {:value value} text])]
+   [:button {:type "button" :aria-label "Atom chemistry" :aria-pressed (boolean chemistry?)
+             :title "Edit formal charge, radicals and hydrogens"
+             :on-mouse-down focus-pressed-button!
+             :on-click #(swap! app-state update-in [:structure-preview :atom-labels :chemistry?] not)}
+    (tool-icons/icon :formal-plus)]])
 
-(defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [ids element mass-hint fields]} error]
+(def ^:private written-hydrogen-choices
+  (into [["" "Keep current"] ["auto" "Automatic"]] (map #(vector (str %) (str %))) (range 15)))
+
+(defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [ids element mass-hint fields chemistry?]} error]
   (let [change! #(swap! app-state editor/change-atom-labels %1 %2)
         replacement (some-> (:elem fields) not-empty keyword)
         isotope-element (or replacement element)
@@ -5217,21 +5227,29 @@
                  :on-change #(change! key (.-value (.-target %)))})]
     [:div.preview-fields
      {:role "group" :aria-label (str (count ids) " selected atoms")
+      :class (when chemistry? "atom-chemistry-fields")
       :on-key-down #(preview-field-keys! session %)}
-     (when isotope-element
-       [:div.selected-isotope
-        [:label [:span (str (name isotope-element) " isotope mass")]
-         [:input (merge (field :isotope) {:type "text" :input-mode "numeric" :auto-focus (not replacement)
-                                        :placeholder (if replacement "Keep current" mass-hint)
-                                        :title "Use 0 for natural abundance"})]]
-        [:button {:type "button" :title "Use natural isotopic abundance"
-                  :on-mouse-down focus-pressed-button!
-                  :on-click #(change! :isotope "0")} "Natural"]])
-     [:label [:span "Label size (pt)"]
-      [:input (merge (field :label-size) {:type "text" :input-mode "decimal" :placeholder "Keep current"})]]
-     (label-choices "Label font" (field :label-font) label-fonts)
-     (label-choices "Typeface" (field :typeface) label-faces)
-     (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))
+     (if chemistry?
+       [:<>
+        [:label [:span "Formal charge"]
+         [:input (merge (field :charge) {:type "text" :auto-focus true :placeholder "Keep current"})]]
+        (label-choices "Radical" (field :radical) (into [["" "Keep current"]] radical-choices))
+        (label-choices "Written hydrogens" (field :hydrogens) written-hydrogen-choices)]
+       [:<>
+        (when isotope-element
+          [:div.selected-isotope
+           [:label [:span (str (name isotope-element) " isotope mass")]
+            [:input (merge (field :isotope) {:type "text" :input-mode "numeric" :auto-focus (not replacement)
+                                            :placeholder (if replacement "Keep current" mass-hint)
+                                            :title "Use 0 for natural abundance"})]]
+           [:button {:type "button" :title "Use natural isotopic abundance"
+                     :on-mouse-down focus-pressed-button!
+                     :on-click #(change! :isotope "0")} "Natural"]])
+        [:label [:span "Label size (pt)"]
+         [:input (merge (field :label-size) {:type "text" :input-mode "decimal" :placeholder "Keep current"})]]
+        (label-choices "Label font" (field :label-font) label-fonts)
+        (label-choices "Typeface" (field :typeface) label-faces)
+        (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))])
      (when error [:div.preview-error {:role "alert"} error])]))
 
 (defn- circle-colour-chip [colour]

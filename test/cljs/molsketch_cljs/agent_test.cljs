@@ -1444,6 +1444,22 @@
     (is (thrown-with-msg? js/Error #"Select atoms of one element"
           (agent/execute (update context :selection conj [:nodes 1]) {:op "set-atom-labels" :properties changes})))))
 
+(deftest shared-formula-edits-infer-hydrogens-at-each-site
+  (let [source (-> ethanol
+                   (assoc-in [:nodes 3 :hydrogen-count] 1)
+                   (assoc-in [:nodes 20] {:pos [80 52] :elem :O :isotope 18 :hydrogen-count 2}))
+        context {:document source :selection #{[:nodes 3] [:nodes 20]}}
+        edit (fn [context properties] (agent/execute context {:op "set-atom-labels" :properties properties}))
+        properties (fn [result keys] (mapv #(mapv (get-in result [:document :nodes %]) keys) [3 20]))
+        negative (edit context {:charge -1})
+        radicals (edit context {:radical 2})]
+    (is (= [[-1 0 nil] [-1 1 18]] (properties negative [:charge :hydrogen-count :isotope])))
+    (is (= [[2 0 nil] [2 1 18]] (properties radicals [:radical :hydrogen-count :isotope])))
+    (is (= [[nil] [nil]] (properties (edit negative {:hydrogen-count nil}) [:hydrogen-count])))
+    (is (= [[nil 1] [nil 2]] (properties (edit negative {:charge 0}) [:charge :hydrogen-count])))
+    (is (= (:bonds source) (get-in negative [:document :bonds])))
+    (is (thrown-with-msg? js/Error #"radical state needs room" (edit negative {:radical 2})))))
+
 (deftest reflect-branch-matches-the-pointer-and-the-native-resaves
   (async done
     (let [input "test/fixtures/transfer/"
