@@ -4290,6 +4290,7 @@
         [label action] (case operation
                          :insert-intermediate ["Insert reaction intermediate" "Insert intermediate"]
                          :unlink-participant ["Unlink reaction participant" "Unlink participant"]
+                         :connect-participant (let [name (str "Connect " (name (:side target)))] [name name])
                          ["Extend reaction" "Place step"])
         hold! (fn [_] (swap! app-state editor/hold-extension-preview))
         finish! (partial finish-extension! session)]
@@ -4348,6 +4349,13 @@
   (when-let [{:keys [following?]} (editor/selected-following-step state)]
     [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step
      {:compact "Follow" :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
+
+(defn- connect-participant-control [session {:keys [selection] :as state}]
+  (when-let [[kind id] (when (= 1 (count selection)) (first selection))]
+    (when (= :objects kind)
+      (when-let [{:keys [side]} (reaction-edit/open-participant-end (editor/document state) id)]
+        [toolbar-button session [tool-icons/icon (if (= side :reactant) :reactants :products)] nil false
+         #(editor/begin-step-placement % id :connect-participant) {:description (str "Connect " (name side) "…")}]))))
 
 (defn fishhook-controls [session state]
   (when (editor/selected-fishhook state)
@@ -4464,10 +4472,11 @@
            [fishhook-controls session state]
            [equilibrium-balance session state]
            [follow-molecules session state]
+           [connect-participant-control session state]
            (when condition?
              [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
                        :on-click #(swap! app-state editor/begin-selected-condition)}
-              (adaptive-label "Add condition…" "Condition")])
+              (adaptive-label "Add condition…" (tool-icons/icon :above-arrow))])
            (when (and arrow? (reaction-edit/selected-scheme document selection))
              [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
               {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
@@ -4496,6 +4505,7 @@
      [fishhook-controls session state]
      [equilibrium-balance session state]
      [follow-molecules session state]
+     [connect-participant-control session state]
      (when (editor/curved-arrow-tool? state)
        (let [bend (editor/curve-bend state)]
          [:label.curve-bend

@@ -560,19 +560,29 @@
   (-> state (assoc :selection #{[:objects id]} :hover nil) begin-reaction
       (update :reaction-edit reaction-edit/choose-role :atom-map)))
 
-(declare movement reaction-target)
+(declare movement reaction-target commit-reaction-arrow)
+
+(defn- preview-step-pick [base {:keys [id end context] :as target} operation molecule]
+  (case operation
+    :connect-participant
+    (let [[tail head] (if (= end :from) [molecule nil] [nil molecule])
+          {:keys [artwork] :as link} (reaction-edit/preview-existing-link base @context id tail head)]
+      (-> link (dissoc :artwork)
+          (assoc :molecule-box (drawing/bounds base molecule [])
+                 :obstructing-artwork artwork)))
+    :unlink-participant (reaction-geometry/unlink-participant base target molecule)
+    :insert-intermediate (reaction-geometry/insert-intermediate base target molecule)))
 
 (defn preview-extension [state point {:keys [alt align shift] :as modifiers}]
   (let [{:keys [base center target preview operation] :as plan} (:reaction-extension state)
         snap? (not (or alt align))
-        edit (if (= :unlink-participant operation) reaction-geometry/unlink-participant reaction-geometry/insert-intermediate)
         preview (if-not target
                   (let [aim (if (and point shift) (v/translate center (movement center point modifiers)) point)]
                     (extension/preview plan aim snap? alt))
                   (when-let [molecule (some->> (when point (reaction-target base point (get-in state [:view :zoom])))
                                                (reaction-geometry/participant base))]
                     (if (= molecule (:molecule preview)) preview
-                      (assoc (edit base target molecule) :molecule molecule))))]
+                      (assoc (preview-step-pick base target operation molecule) :molecule molecule))))]
     (cond-> (-> state (assoc :cursor point)
                 (update :reaction-extension assoc :point point :error nil :preview preview :snap-angle? snap?))
       (and target (:document preview)) (assoc-in [:reaction-extension :last-pick] {:point point :preview preview})
@@ -616,7 +626,11 @@
   (let [state (cancel state)
         base (document state)]
     (try
-      (let [target (reaction-geometry/prepare-step-edit base id operation)
+      (let [target (if (= :connect-participant operation)
+                     (if-let [end (reaction-edit/open-participant-end base id)]
+                       (assoc end :id id :context (delay (reaction-edit/direct-link-context base)))
+                       (throw (ex-info "Choose a reaction arrow with an open end" {})))
+                     (reaction-geometry/prepare-step-edit base id operation))
             candidates (when (= :unlink-participant operation)
                          (select-keys (:boxes @(:layout target))
                                       (keys (reaction-geometry/removable-participants (:step target)))))]
@@ -640,6 +654,9 @@
           (:open-end? preview) "Arrow end will be freed · Enter unlinks · Esc cancels"
           preview "Click or press Enter to unlink · Esc cancels"
           :else "Point at a reactant or product · Esc cancels")
+        (= :connect-participant operation)
+        (str (if preview "Click or press Enter to connect the " "Point at a molecule to connect as the ")
+             (name (:side target)) " · Esc cancels")
         target (if preview (str (when-let [note (:mapping-notice preview)] (str note " · "))
                                 "Click or press Enter to insert this intermediate · Esc cancels")
                  "Point at a molecule to preview the two steps · Esc cancels")
@@ -654,6 +671,8 @@
     (cond
       (not= base (get-in state [:history :present]))
       (assoc (cancel state) :message "The drawing changed. Start the reaction step again.")
+      (and (= :connect-participant operation) (extension-ready? plan))
+      (commit-reaction-arrow state (:document preview) (:id target) preview)
       (extension-ready? plan)
       (let [{:keys [document selection]} (if target preview (extension/place plan preview))]
         (-> state (commit document)
@@ -4124,11 +4143,13 @@
         (assoc (cancel state) :tool :select :hover nil :message nil
                :reaction-edit {:base base :return-tool (:tool state) :direction-preview proposal
                                :destination-choice {:arrow id :proposal proposal :link link :choices choices
-                                                    :separate document :before-selection (get-in state [:gesture :before-selection])}}))
+                                                    :separate document :before-selection (get-in state [:gesture :before-selection] (:selection state))}}))
       (assoc (commit state document)
-             :message (if (:partial? link) (str (if (seq (get-in link [:roles :reactants])) "Reactant" "Product")
-                                               (if joined? " linked to route" " linked")
-                                               " · Drag the free tip onto a molecule to complete the step")
+             :message (if (:partial? link)
+                        (let [reactant? (seq (get-in link [:roles :reactants]))]
+                          (str (if reactant? "Reactant" "Product")
+                               (if joined? " linked to route" " linked")
+                               " · Drag the free tip or choose Connect " (if reactant? "product" "reactant")))
                         "Reaction step linked")))))
 
 (defn- finish-element [state]

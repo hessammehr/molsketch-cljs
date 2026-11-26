@@ -452,6 +452,14 @@
 (defn partial-reaction? [document id]
   (m/step-participants? (:step (open-arrow-step document id))))
 
+(defn open-participant-end [document id]
+  (when (partial-reaction? document id)
+    (let [arrow (get-in document [:objects id])]
+      (some (fn [[end role]]
+              (when (linkable-end? document id end)
+                {:end end :side (if (= :reactants role) :reactant :product)}))
+            (map vector [:from :to] (reactions/endpoint-roles arrow))))))
+
 (defn direct-link-context [document]
   (let [boxes (geometry/participant-boxes document)]
     {:boxes boxes :unit (:bond-length (drawing/style document {}))

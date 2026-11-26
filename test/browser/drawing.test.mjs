@@ -44513,6 +44513,7 @@ test("draw a reaction directly from either molecule before drawing the shared in
   await reactant.waitFor();
   await page.mouse.up();
   await status.getByText(/Reactant linked/).waitFor();
+  await page.getByRole("button", { name: "Connect product…", exact: true }).waitFor();
   await tool("Select");
   await page.mouse.click(...await centre(0));
   await page.getByRole("button", { name: "Follow molecules", pressed: true }).waitFor();
@@ -44539,6 +44540,7 @@ test("draw a reaction directly from either molecule before drawing the shared in
   await screenshot(page, "direct-product-draft-preview.png");
   await page.mouse.up();
   await status.getByText(/Product linked/).waitFor();
+  await page.getByRole("button", { name: "Connect reactant…", exact: true }).waitFor();
   await tool("Select");
   await page.mouse.click(...await centre(1));
   const tail = await handle("from");
@@ -44592,6 +44594,18 @@ test("draw a reaction directly from either molecule before drawing the shared in
   check([false, true], right);
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
+  const completedByDrag = await save("cdx", "both-tips-dragged");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await page.mouse.click(...await centre(1), { button: "right" });
+  await page.getByRole("menuitem", { name: "Connect reactant…", exact: true }).click();
+  const connect = page.getByRole("region", { name: "Connect reactant", exact: true });
+  await connect.waitFor();
+  await locate(558, 320);
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  await page.keyboard.press("Enter");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx", "connected-reactant")).buffer, completedByDrag.buffer);
   for (const format of ["cdx", "cdxml", "svg"]) {
     const file = await save(format, "complete");
     await tools.getByLabel("File", { exact: true }).click();
@@ -44713,6 +44727,36 @@ test("move a draft arrow past a frame while keeping its free tip ready to link",
   await page.mouse.up();
   await status.getByText("Reaction step linked", { exact: true }).waitFor();
   await caption.waitFor();
+  const dragResult = await save("completed-by-tip", "cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  const incomplete = await save("ready-to-connect", "cdx");
+  const unchangedBonds = await lineGeometry(canvas);
+  await selectShaft();
+  await page.getByRole("button", { name: "Connect product…", exact: true }).click();
+  const connect = page.getByRole("region", { name: "Connect product", exact: true });
+  await connect.waitFor();
+  await page.mouse.move(...await point([262, 367]));
+  await canvas.locator('[data-reaction-placement="blocked"]').waitFor();
+  await status.getByText("Choose a different molecule at each arrow end", { exact: true }).waitFor();
+  await page.mouse.move(...await point([550, 304]));
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  await canvas.press("Escape");
+  await connect.waitFor({ state: "detached" });
+  assert.deepEqual((await save("connect-cancelled", "cdx")).buffer, incomplete.buffer);
+  await page.mouse.click(...await shaftMidpoint(shaft), { button: "right" });
+  await page.getByRole("menuitem", { name: "Connect product…", exact: true }).click();
+  await page.mouse.move(...await point([550, 304]));
+  await canvas.locator('[data-reaction-placement="ready"]').waitFor();
+  await screenshot(page, "connect-open-step-preview.png");
+  await click(550, 304);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), unchangedBonds);
+  assert.deepEqual((await save("completed-by-click", "cdx")).buffer, dragResult.buffer);
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("connect-undone", "cdx")).buffer, incomplete.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual((await save("connect-redone", "cdx")).buffer, dragResult.buffer);
   for (const format of ["svg", "cdx", "cdxml"]) {
     await reopen(await save("complete", format));
     await countBonds(11);
@@ -44732,6 +44776,18 @@ test("move a draft arrow past a frame while keeping its free tip ready to link",
   assert.equal(step.hasAttribute("ReactionStepProducts"), false);
   const condition = step.getAttribute("ReactionStepObjectsAboveArrow");
   assert.ok([...xml.getElementsByTagName("t")].some(node => node.getAttribute("id") === condition && node.textContent === "H2O"));
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 320);
+  await canvas.press("f");
+  await selectShaft();
+  const actions = page.locator(".tool-controls.reaction-controls");
+  await actions.getByRole("button", { name: "Connect product…", exact: true }).waitFor();
+  const centers = await actions.getByRole("button").evaluateAll(buttons => buttons.map(button => {
+    const { top, height } = button.getBoundingClientRect();
+    return top + height / 2;
+  }));
+  assert.equal(centers.length, 7);
+  assert.ok(centers.every(center => Math.abs(center - centers[0]) < 2), "Keep all arrow actions on one row");
 });
 
 test("finish a pointer-drawn arrow in the chosen scheme on canvas and in drawing commands", async t => {

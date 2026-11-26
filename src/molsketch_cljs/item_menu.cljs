@@ -8,6 +8,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.shapes :as shapes]
@@ -176,6 +177,7 @@
         document (editor/document @app-state)
         {:keys [steps active] :as linked} (reactions/linked-step document id)
         step (get steps active)
+        open-end (reaction-edit/open-participant-end document id)
         pick! (fn [scope]
                 (choose! session #{target}
                          #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state id scope false) state)))
@@ -184,6 +186,10 @@
      [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus autofocus?
                :on-click #(choose! session #{target} edit! true)}
       "Edit arrow…"]
+     (when open-end
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :connect-participant)) false)}
+        (str "Connect " (name (:side open-end)) "…")])
      (when linked
        [:button {:type "button" :role "menuitem" :title "Space over the arrow"
                  :on-click #(pick! :step)}
