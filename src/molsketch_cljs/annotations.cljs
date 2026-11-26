@@ -136,28 +136,36 @@
     (some (fn [[raw drawn]] (when (= raw mark) drawn))
           (map vector (symbols/marks (get-in document [:nodes id])) (drawing/atom-symbols document id)))))
 
-(defn- pair-obstructions [document id {:keys [offset pos] :as pair}]
+(defn- pair-ink [pair]
+  (let [radius (symbols/lone-pair-radius (symbols/lone-pair-separation pair))]
+    (mapv (fn [point]
+            (let [axis [point point]]
+              {:axis axis :radius radius :box (v/segment-box axis radius)}))
+          (symbols/dot-centres pair))))
+
+(defn- pair-obstructions [document id {:keys [offset pos] :as pair} moving]
   (if-let [centre (if offset (v/translate (get-in document [:nodes id :pos]) offset) pos)]
-    (let [radius (symbols/lone-pair-radius (symbols/lone-pair-separation pair))
-          dots (mapv (fn [point]
-                       (let [axis [point point]]
-                         {:axis axis :radius radius :box (v/segment-box axis radius)}))
-                     (symbols/dot-centres (assoc pair :pos centre)))
-          incident (keep (fn [[key bond]] (when (contains? (:nodes bond) id) key)) (:bonds document))]
+    (let [dots (pair-ink (assoc pair :pos centre))
+          incident (keep (fn [[key bond]] (when (contains? (:nodes bond) id) key)) (:bonds document))
+          covered-pairs (for [[index mark] (map-indexed vector (drawing/atom-symbols document id))
+                              :when (and (= :lone-pair (:symbol mark)) (not= moving mark))
+                              :let [other-dots (pair-ink mark)]
+                              :when (some (fn [dot] (some #(drawing/ink-contact? dot %) other-dots)) dots)]
+                          [:lone-pairs [id index]])]
       (into (into #{} (map #(vector :nodes %)) (drawing/atom-label-contact document dots #{} [id]))
-            (map #(vector :bonds %)) (drawing/bond-ink-contact document dots #{} incident nil)))
+            (concat covered-pairs (map #(vector :bonds %) (drawing/bond-ink-contact document dots #{} incident nil)))))
     #{}))
 
 (defn- check-pair-placement! [document id previous pair]
-  (when-let [contacts (not-empty (pair-obstructions document id pair))]
+  (when-let [contacts (not-empty (pair-obstructions document id pair previous))]
     ;; Preserve overlaps already present in authored native artwork.
-    (when-let [blocked (not-empty (set/difference contacts (pair-obstructions document id previous)))]
+    (when-let [blocked (not-empty (set/difference contacts (pair-obstructions document id previous previous)))]
       (throw (ex-info (str "Lone pair would overlap " (mechanism-arrows/obstruction-description blocked))
                       {:feature :annotation-clearance :obstacles blocked})))))
 
 (defn add-lone-pair [document id]
   (let [{:keys [pos chemical-symbols] :as node} (get-in document [:nodes id])
-        occupied (map symbols/bounds (drawing/atom-symbols document id))
+        occupied (map symbols/bounds (remove #(= :lone-pair (:symbol %)) (drawing/atom-symbols document id)))
         slot (fn [direction]
                (let [{:keys [offset separation] :as mark} (lone-pair-placement document id (v/translate pos direction) nil)
                      center (v/translate pos offset)
@@ -167,7 +175,7 @@
                                         (let [[l t r b] (v/segment-box box radius)]
                                           (some (fn [[x y]] (and (<= l x r) (<= t y b))) dots)))
                                       occupied)]
-                 (when-not (or over-mark? (seq (pair-obstructions document id mark)))
+                 (when-not (or over-mark? (seq (pair-obstructions document id mark nil)))
                    (assoc mark :symbol :lone-pair))))]
     (when-not (can-add-pair? document id)
       (throw (ex-info lone-pair-limit-message {:atom id})))
@@ -185,8 +193,7 @@
         marks (vec (:chemical-symbols node))
         updated (cond
                   (false? enabled) (filterv #(not= (or moving found) %) marks)
-                  moving (if (and found (not= moving found)) marks
-                           (mapv #(if (= moving %) (merge % placement) %) marks))
+                  moving (mapv #(if (= moving %) (merge % placement) %) marks)
                   (nil? found) (conj marks mark)
                   :else marks)]
     (when (and (> (count updated) (count marks)) (not (can-add-pair? document id)))

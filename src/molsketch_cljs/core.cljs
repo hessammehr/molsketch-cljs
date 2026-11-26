@@ -1543,6 +1543,11 @@
                                    :when (symbols/charge-signs (:symbol mark))]
                                ^{:key (:symbol mark)}
                                (text-highlight (apply into (symbols/bounds mark)) zoom nil "#A86B00"))]
+      :lone-pairs (let [[atom index] id
+                        mark (nth (drawing/atom-symbols document atom) index nil)]
+                    (when mark
+                      ^{:key item} [:g {:data-overlap-lone-pair true :stroke "#A86B00"}
+                                    (text-highlight (apply into (symbols/bounds mark)) zoom nil "#A86B00")]))
       :nodes (let [[a b] (:box (drawing/label-layout document id))]
                ^{:key item} [:g {:data-curve-label id :stroke "#A86B00"}
                              (text-highlight (into a b) zoom nil "#A86B00")])
@@ -1567,6 +1572,7 @@
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
         painting-element? (= :element (get-in state [:gesture :mode]))
+        moving-mark? (#{:symbol-move :lone-pair} (get-in state [:gesture :mode]))
         existing-bond (get-in state [:gesture :bond-target :bond])
         painting-bond? (or existing-bond (get-in state [:gesture :painted-bonds]))
         menu (:item-menu state)
@@ -1587,13 +1593,13 @@
                    editing-artwork editing-artwork
                    editing-repeat #{}
                    :else
-                   (when-not (or bridge? erase? painting-element? painting-bond? menu-target branch-preview? drop-join? (:math-edit state)
+                   (when-not (or bridge? erase? painting-element? painting-bond? moving-mark? menu-target branch-preview? drop-join? (:math-edit state)
                                  placing-template? (#{:ring :ring-fill} (:tool state)))
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
-        frame (when-not (or (seq editing-bonds) editing-arrow editing-repeat (:math-edit state) branch-preview?)
+        frame (when-not (or (seq editing-bonds) editing-arrow editing-repeat moving-mark? (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))

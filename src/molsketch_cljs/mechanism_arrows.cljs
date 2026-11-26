@@ -335,7 +335,8 @@
 (defn obstruction-description [items]
   (let [kinds (set (map first items))]
     (str/join " and " (keep (fn [[kind name]] (when (kinds kind) name))
-                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"] [:stationary-arrow "another arrow"]
+                          [[:bonds "a bond"] [:nodes "an atom label"] [:charges "a charge sign"] [:lone-pairs "another lone pair"]
+                           [:stationary-arrow "another arrow"]
                            [:molecule "a molecule"] [:objects "foreground artwork"]]))))
 
 (defn new-obstructions

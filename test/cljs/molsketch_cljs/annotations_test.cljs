@@ -60,6 +60,26 @@
     (is (= -1 (get-in recovered [:nodes 1 :charge])))
     (is (= (:bonds initial) (:bonds recovered)))))
 
+(deftest keep-two-pairs-on-the-same-atom-distinguishable
+  (let [document (-> (site {:elem :N :charge -1} [1])
+                     (annotations/add-lone-pair 1) (annotations/add-lone-pair 1))
+        [upper lower] (pairs document)
+        move (fn [doc point options]
+               (let [mark (annotations/resolve-mark doc {:atom 1 :symbol :lone-pair :pair-id (:pair-id lower)})]
+                 (annotations/move-mark doc mark (v/displacement (:pos mark) point) options)))
+        reposition #(annotations/set-lone-pair document 1 (:pos upper) true
+                                             (symbols/pair-by-id (get-in document [:nodes 1]) (:pair-id lower)) %)
+        stacked (move document (:pos upper) {:allow-overlap? true})
+        clear-point [66 67]]
+    (is (thrown-with-msg? js/Error #"overlap another lone pair" (move document (:pos upper) nil)))
+    (is (thrown-with-msg? js/Error #"overlap another lone pair" (reposition nil)))
+    (is (= (map :pos (pairs stacked)) (repeat 2 (:pos upper))))
+    (is (< (v/distance (:pos upper) (:pos (second (pairs (reposition {:allow-overlap? true}))))) 1e-8))
+    (is (= [(:pos upper) clear-point] (mapv :pos (pairs (move stacked clear-point nil)))))
+    (is (= (mapv :pair-id (pairs document)) (mapv :pair-id (pairs stacked))))
+    (is (= -1 (get-in stacked [:nodes 1 :charge])))
+    (is (= 1 (m/hydrogens stacked 1)))))
+
 (deftest the-native-resave-keeps-the-dragged-pair-and-circled-charge
   (doseq [fixture ["lone-pair-ink-clearance" "charge-next-to-lone-pair"]]
     (testing fixture
@@ -73,6 +93,23 @@
         (is (= [1 2] (m/ends (get-in before [:bonds 3])) (m/ends (get-in after [:bonds 3]))))
         (is (< (v/distance (:pos source-charge) (:pos native-charge)) 0.007))
         (is (every? #(< % 0.007) (map v/distance (symbols/dot-centres source-pair) (symbols/dot-centres native-pair))))))))
+
+(deftest native-resave-keeps-two-pairs-and-the-chosen-mechanism-attachment
+  (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/two-addressable-lone-pairs.cdxml" "utf8"))
+        after (-> (fs/readFileSync "test/fixtures/native/two-addressable-lone-pairs.cdx") cdx/read chemdraw/read)
+        arrow #(first (filter (fn [object] (= :arrow (:kind object))) (vals (:objects %))))
+        pair-marks #(filterv (fn [mark] (= :lone-pair (:symbol mark))) (drawing/atom-symbols % 2))
+        [upper lower :as source-pairs] (pair-marks before)
+        native-pairs (pair-marks after)]
+    (is (= [-1 1] [(get-in before [:nodes 2 :charge]) (m/hydrogens before 2)]
+                  [(get-in after [:nodes 2 :charge]) (m/hydrogens after 2)]))
+    (is (= 2 (count native-pairs)))
+    (is (not= (:pair-id upper) (:pair-id lower)))
+    (is (= {:from {:item [:nodes 2] :pair-id (:pair-id upper)} :to {:item [:nodes 4]}}
+           (:anchors (arrow before)) (:anchors (arrow after))))
+    (doseq [[source native] (map vector source-pairs native-pairs)]
+      (is (= (:pair-id source) (:pair-id native)))
+      (is (every? #(< % 0.007) (map v/distance (symbols/dot-centres source) (symbols/dot-centres native)))))))
 
 (deftest remove-several-marks-picked-from-one-drawing
   (let [donor (-> (site {:elem :O :charge -1} [1])

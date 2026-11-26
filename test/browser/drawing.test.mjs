@@ -36526,6 +36526,131 @@ test("make room for a lone pair without covering an automatic formal charge", as
   assert.equal(smiles.buffer.toString().trim(), "C[O-]");
 });
 
+test("keep two lone pairs independently editable in a mechanism", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const nitrogen = [376, 268], carbonyl = [570, 278], oxygen = [570, 242];
+  await tool("Bond");
+  await drag([340, 268], nitrogen);
+  await countBonds(1);
+  await page.mouse.move(...await point(nitrogen));
+  await canvas.press("n");
+  await canvas.press("-");
+  await tool("Double bond");
+  await drag(carbonyl, oxygen);
+  await countBonds(2);
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+
+  const choosePair = async () => {
+    await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+    await tool("Add a lone pair on atom");
+  };
+  await choosePair();
+  await drag(nitrogen, [nitrogen[0], nitrogen[1] - 44]);
+  await drag(nitrogen, [nitrogen[0], nitrogen[1] + 44]);
+  const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const centre = async pair => {
+    const box = await svgScreenBox(pair);
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const upper = pairs.first(), lower = pairs.nth(1);
+  const source = await centre(upper);
+  const original = await centre(lower);
+  const waitForLower = position => page.waitForFunction(([x, y]) => {
+    const pair = document.querySelectorAll('svg.canvas [data-chemical-symbol="lone-pair"]')[1];
+    if (!pair) return false;
+    const box = pair.getBoundingClientRect();
+    return Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y) < 1.5;
+  }, position);
+  const expectLower = async point => {
+    const [x, y] = await centre(lower);
+    near(x, point[0], 0.05);
+    near(y, point[1], 0.05);
+  };
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.move(...source);
+  await canvas.locator('[data-curve-start="lone-pair"]').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point(carbonyl), { steps: 5 });
+  await page.mouse.up();
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  const arrow = await shaft.getAttribute("d");
+  const bonds = await lineGeometry(canvas);
+  await tool("Select");
+  const begin = async from => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+  };
+  await begin(original);
+  await page.mouse.move(...source, { steps: 5 });
+  const blocked = canvas.locator("[data-overlap-lone-pair]");
+  await blocked.waitFor();
+  assert.equal(await blocked.getAttribute("stroke"), "#A86B00");
+  await screenshot(page, "lone-pair-on-lone-pair-preview.png");
+  await expectLower(original);
+  assert.equal(await canvas.locator("[data-arrow-handle]").count(), 0);
+  await page.getByRole("status").getByText(/Lone pair would overlap another lone pair/).waitFor();
+  assert.equal(await shaft.getAttribute("d"), arrow);
+  await page.keyboard.down("Control");
+  await blocked.waitFor({ state: "detached" });
+  await waitForLower(source);
+  near((await centre(lower))[1], source[1], 1);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await page.mouse.up();
+  await expectLower(original);
+
+  await choosePair();
+  await begin(original);
+  await page.mouse.move(...source, { steps: 5 });
+  await blocked.waitFor();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  await expectLower(original);
+  await tool("Select");
+
+  await begin(original);
+  const clear = await point([nitrogen[0] + 14, nitrogen[1] + 16]);
+  await page.mouse.move(...source, { steps: 5 });
+  await blocked.waitFor();
+  await page.mouse.move(...clear, { steps: 5 });
+  await waitForLower(clear);
+  assert.equal(await blocked.count(), 0);
+  const moved = await centre(lower);
+  near(moved[0], clear[0], 1.1);
+  near(moved[1], clear[1], 1.1);
+  await page.mouse.up();
+  await canvas.press("ControlOrMeta+z");
+  await waitForLower(original);
+  await expectLower(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForLower(moved);
+  await expectLower(moved);
+  assert.equal(await shaft.getAttribute("d"), arrow);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "two-addressable-lone-pairs.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "two-addressable-lone-pairs", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    assert.ok((await centre(lower))[1] - (await centre(upper))[1] > 10);
+    const xml = (await saveChainFixture(page, tools, `two-addressable-lone-pairs-${format}`, "cdxml")).buffer.toString();
+    const markup = new DOMParser().parseFromString(xml, "application/xml");
+    const pairGraphics = Array.from(markup.getElementsByTagName("graphic"))
+      .filter(graphic => graphic.getAttribute("SymbolType") === "LonePair");
+    assert.equal(pairGraphics.length, 2);
+    assert.equal(pairGraphics.filter(graphic => Array.from(graphic.getElementsByTagName("objecttag"))
+      .some(tag => tag.getAttribute("Name").includes("/molsketch/arrow-anchor/from/"))).length, 1);
+  }
+  const smiles = await saveChainFixture(page, tools, "two-addressable-lone-pairs", "smiles");
+  assert.equal(smiles.buffer.toString().trim(), "C=O.C[NH-]");
+});
+
 test("drag a lone pair around an atom and continue with a command plan", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
