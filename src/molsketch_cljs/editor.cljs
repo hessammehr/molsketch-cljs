@@ -1299,13 +1299,13 @@
                                        (exposed-bond-contact? document point id ink))))]
         (when (and id (flank? id ink)
                    (closer-than-label? document point atom distance))
-          [:bonds id])))))
+          {:item [:bonds id] :ink-point ink})))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
 (defn- curve-pick [document point zoom]
   (if-let [id (visible-atom-at document point (/ 7 zoom) :pick)]
-    {:item [:nodes id]}
+    (or (bond-near-atom document point id zoom) {:item [:nodes id]})
     (let [[_ id ink] (visible-bond-hit document point (/ 5 zoom))]
       (when id {:item [:bonds id] :ink-point ink}))))
 
@@ -1357,7 +1357,7 @@
            (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
                  (arrow-near-atom doc point id (:zoom view)))
                (when (and (= :nodes kind) picking?)
-                 (bond-near-atom doc point id (:zoom view)))
+                 (:item (bond-near-atom doc point id (:zoom view))))
                item))
          (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
@@ -3357,18 +3357,10 @@
 
 (defn- curve-contact [document point zoom type]
   (or (mechanism-arrows/mark-at document point zoom (= :fishhook type))
-      (let [{[kind id :as item] :item :keys [ink-point]} (curve-pick document point zoom)]
+      (let [{[kind :as item] :item :keys [ink-point]} (curve-pick document point zoom)]
         (case kind
           :nodes (mechanism-arrows/atom-contact document item)
-          :bonds (let [[a b :as ends] (mechanism-arrows/bond-ends document id)
-                       axis (v/displacement a b)
-                       length (v/len-squared axis)]
-                   (when (> length 1e-8)
-                     (let [fraction (/ (v/inner-product axis (v/displacement a point)) length)]
-                       (when (< 0 fraction 1)
-                         (when-let [contact (mechanism-arrows/bond-contact document item ends fraction point)]
-                           (cond-> contact
-                             (covering-object document (:point contact) item) (assoc :visible-point ink-point)))))))
+          :bonds (mechanism-arrows/pointed-bond-contact document item point ink-point)
           nil))))
 
 (defn curve-contact-point [contact]

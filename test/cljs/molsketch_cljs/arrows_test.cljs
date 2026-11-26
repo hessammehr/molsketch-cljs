@@ -60,6 +60,31 @@
                           (mechanism-arrows/check-arrow-clearance clear document)))
     (is (nil? (mechanism-arrows/check-arrow-clearance document (assoc-in document [:nodes 2 :pos] [26 0]))))))
 
+(deftest a-free-tip-keeps-clear-of-its-attached-bond-and-supporting-label
+  (let [document (assoc m/blank :style m/reference-style
+                        :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0] :elem :O} 3 {:pos [25 4.5] :elem :O}}
+                        :bonds {4 {:nodes #{1 2} :ends [1 2] :order 2 :double-side 0}})
+        arrow (m/with-arrow-anchors {:kind :arrow :from [2 -3] :to [32 7]}
+                                   {:from {:item [:bonds 4] :fraction 0.14}})
+        marks (drawing/arrow-paint-regions document arrow)]
+    (is (contains? (drawing/atom-label-contact document marks #{} #{3}) 3))
+    (is (= #{[:bonds 4] [:nodes 2]} (mechanism-arrows/obstructions document arrow)))
+    (is (= #{[:nodes 2]} (mechanism-arrows/obstructions document arrow {:candidates {:nodes #{2 3}}})))
+    (is (= #{[:bonds 4]} (mechanism-arrows/obstructions document arrow {:candidates {:bonds #{4}}})))))
+
+(deftest a-chem-draw-resave-keeps-a-near-junction-pi-attachment
+  (let [before (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-pi-junction.cdxml" "utf8"))
+        after (-> (fs/readFileSync "test/fixtures/native/mechanism-pi-junction.cdx") cdx/read chemdraw/read)
+        arrow #(first (filter (comp #{:arrow} :kind) (vals (:objects %))))
+        source (arrow before)
+        restored (arrow after)
+        anchors (mapv #(get-in % [:anchors :from]) [source restored])]
+    (is (= 3 (count (:bonds before)) (count (:bonds after))))
+    (is (= [:bonds 3] (:item (first anchors)) (:item (peek anchors))))
+    (is (near? (:fraction (first anchors)) (:fraction (peek anchors))))
+    (is (every? #(< (v/distance (source %) (restored %)) 0.008) [:from :to]))
+    (is (empty? (mechanism-arrows/obstructions after restored)))))
+
 (deftest arrow-presets-keep-chemical-direction-when-changing-to-retrosynthesis
   (let [arrow (assoc (editor/arrow-draft :normal [72 80] [170 80])
                      :control [96 65] :control2 [145 63] :line-type :dash :style {:color "#1F8688"})

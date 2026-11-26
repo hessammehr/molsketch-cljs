@@ -22,6 +22,19 @@
       {:point contact :ink ink :approach (v/displacement contact point)
        :anchor {:item item :fraction fraction}})))
 
+(defn pointed-bond-contact [document [_ id :as item] point ink-point]
+  (let [[a b :as ends] (bond-ends document id)
+        axis (v/displacement a b)
+        length (v/len-squared axis)]
+    (when (> length 1e-8)
+      (let [fraction (/ (v/inner-product axis (v/displacement a ink-point)) length)]
+        (when (< 0 fraction 1)
+          (when-let [contact (bond-contact document item ends fraction point)]
+            (let [offset (v/inner-product (get-in contact [:ink :axis]) (v/displacement (:point contact) ink-point))
+                  width (:line-width (drawing/style document (get-in document item)))]
+              (cond-> (assoc contact :visible-point ink-point)
+                (> (abs offset) (+ (/ width 2) 1e-8)) (assoc :stroke-side (js/Math.sign offset))))))))))
+
 (defn atom-contact [document [_ id :as item]]
   (when-let [point (get-in document [:nodes id :pos])]
     {:atom id :point point :anchor {:item item}}))
@@ -158,7 +171,7 @@
       (if (> exit start) (curves/interpolate point beyond exit) endpoint))
     endpoint))
 
-(defn clear-end [document {:keys [atom mark point ink approach] :as contact} tangent {:keys [margin line-width]}]
+(defn clear-end [document {:keys [atom mark point ink approach stroke-side] :as contact} tangent {:keys [margin line-width]}]
   (cond
     mark (clear-mark contact tangent (+ margin (/ line-width 2)))
     atom
@@ -178,8 +191,8 @@
                      clipped)]
       (clear-atom-charge document atom point endpoint gap))
     :else (let [{:keys [axis low high]} ink
-          side (v/inner-product tangent axis)
-          side (if (< (abs side) 1e-8) (v/inner-product approach axis) side)
+          direction (v/inner-product tangent axis)
+          side (or stroke-side (if (< (abs direction) 1e-8) (v/inner-product approach axis) direction))
           offset (if (neg? side) (- low margin) (+ high margin))]
       (v/translate point (v/scale axis offset)))))
 
@@ -292,11 +305,14 @@
    (let [complete? (and (:from anchors) (:to anchors))
          sites (vals anchors)
          electrons (into #{} (comp (filter electron-anchor?) (keep contact-atom)) sites)
-         ;; A free end may cross the rest of the drawing. Its electron attachment still needs label clearance.
+         bonds-at-site (into #{} (keep (fn [{[kind id] :item}] (when (= kind :bonds) id))) sites)
+         support (into electrons (mapcat #(get-in document [:bonds % :nodes])) bonds-at-site)
+         ;; A free end may cross the drawing beyond its attachment and supporting labels.
          atoms (cond complete? (if candidates (:nodes candidates) (keys (:nodes document)))
-                     candidates (set/intersection electrons (:nodes candidates))
-                     :else electrons)]
-     (when (or complete? (seq atoms))
+                     candidates (set/intersection support (:nodes candidates))
+                     :else support)
+         attached-bonds (if candidates (set/intersection bonds-at-site (:bonds candidates)) bonds-at-site)]
+     (when (or complete? (seq atoms) (seq attached-bonds))
        (let [paint (lazy-seq (drawing/arrow-paint-regions document arrow))
              direct (into #{} (comp (keep contact-atom) (remove electrons)) sites)
              labels (drawing/atom-label-contact document paint direct atoms)
@@ -314,7 +330,7 @@
                            (map #(vector :stationary-arrow %)) (drawing/paint-contacts paint arrows))]
              (into ink
                    (map #(vector :bonds %)) (drawing/bond-ink-contact document paint participants bonds base)))
-           ink)))))
+           (into ink (map #(vector :bonds %)) (drawing/bond-ink-contact document paint #{} attached-bonds base)))))))
 
 (defn obstruction-description [items]
   (let [kinds (set (map first items))]
