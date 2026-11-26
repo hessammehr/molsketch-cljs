@@ -1,5 +1,6 @@
 (ns molsketch-cljs.selection
   (:require [clojure.set :as set]
+            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.brackets :as brackets]
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
@@ -15,6 +16,33 @@
 
 (defn inside-box? [[left top right bottom] [x y]]
   (and (<= left x right) (<= top y bottom)))
+
+(defn- chemical-type [kind item]
+  (when item
+    (case kind
+      :nodes (let [element (:elem item :C)]
+               (when (and (atoms/element-set element) (atoms/simple-label? item)
+                          (not-any? item [:abbreviation :attachment-point :mol-alias]))
+                 element))
+      :bonds (let [{:keys [order display display2 query-order] :or {order 1 display :solid}} item
+                   display (cond (m/reversed-wedge? item) (m/opposite-wedge-end display)
+                                 (= :dative-end display) :dative
+                                 :else display)]
+               [order display query-order
+                (when (< 1 order 3) (or display2 (if (= :dash display) :dash :solid)))])
+      nil)))
+
+(defn chemical-matches
+  "Select atoms of the same element or bonds of the same order and type. A scope limits the candidates."
+  [document [kind :as target] & [scope]]
+  (when-let [type (chemical-type kind (get-in document target))]
+    (let [ids (if (nil? scope)
+                (keys (get document kind))
+                (let [items (m/expand-selection document scope)]
+                  (case kind
+                    :nodes (m/selection-nodes document items)
+                    :bonds (m/bonds-in-selection document items))))]
+      (into #{} (keep (fn [id] (when (= type (chemical-type kind (get-in document [kind id]))) [kind id]))) ids))))
 
 (defn- outline [vertices]
   {:box (v/points-box vertices) :edges (v/polygon-edges vertices)})

@@ -11,6 +11,7 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.templates :as templates]
@@ -302,6 +303,27 @@
                           (choose (fn [] (swap! app-state editor/add-branches atom (.-altKey event))) false))}
      "Add branches"]))
 
+(defn- chemical-match-actions [{:keys [app-state] :as session} document target selected]
+  (when-let [matches (selection/chemical-matches document target)]
+    (let [scoped (when (next selected) (selection/chemical-matches document target selected))
+          atom? (= :nodes (first target))
+          noun (if atom? "atoms" "bonds")
+          criterion (if atom? (str "element " (name (get-in document (conj target :elem) :C))) "order and bond type")
+          preview! (fn [items]
+                     (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :matching-preview] items) %)))]
+      [:<>
+       (for [[items in-selection? label scope] [[matches false (str "Select matching " noun) "in the drawing"]
+                                               [scoped true (str "Keep matching " noun " in selection") "in the selection"]]
+             :when (and (seq items) (not= items selected)
+                        (if in-selection? (and (items target) (not= matches scoped)) (next matches)))]
+         ^{:key label}
+         [:button {:type "button" :role "menuitem"
+                   :title (str (count items) " with the same " criterion " " scope)
+                   :on-pointer-enter #(preview! items) :on-focus #(preview! items)
+                   :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)
+                   :on-click #(choose! session nil (fn [] (swap! app-state editor/select-matching-chemistry target in-selection?)) false)}
+          label])])))
+
 (defn- molecule-actions [{:keys [app-state] :as session} document target clean! properties! & [autofocus?]]
   (let [choose #(choose! session #{target} %1 %2)]
     [:<>
@@ -400,6 +422,7 @@
           [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
                     :on-click #(choose (fn [] (swap! app-state editor/adjust-charge delta)) false)}
            (str "Charge " sign)])])
+     [chemical-match-actions session document target selection]
      (when (and atom? (not (:ports abbreviation)))
        [branch-sprout-action app-state (second target) choose])
      (when center

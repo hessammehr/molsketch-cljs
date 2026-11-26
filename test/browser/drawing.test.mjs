@@ -350,6 +350,16 @@ function svgGlyphPoint(locator, last = false) {
   }, last);
 }
 
+async function clickSvgGlyph(page, locator, { shift = false, button } = {}) {
+  const [x, y] = await svgGlyphPoint(locator);
+  if (shift) await page.keyboard.down("Shift");
+  try {
+    await page.mouse.click(x, y, { button });
+  } finally {
+    if (shift) await page.keyboard.up("Shift");
+  }
+}
+
 async function paintedRingBoxes(canvas, ranges, screen = false) {
   return canvas.locator("[data-bond]").evaluateAll((bonds, { ranges, screen }) => ranges.map(([start, end]) => {
     const group = bonds.slice(start, end);
@@ -37728,7 +37738,7 @@ test("replace the elements at two selected sites in a mapped route", async t => 
   }
   await countBonds(19);
   const original = canvas.locator("text").filter({ hasText: /^OH$/ });
-  await original.nth(1).hover();
+  await page.mouse.move(...await svgGlyphPoint(original.nth(1)));
   await canvas.press("t");
   const single = page.getByRole("dialog", { name: "Edit atom", exact: true });
   await single.getByRole("textbox", { name: "Atom or label" }).fill("17OH");
@@ -37755,16 +37765,16 @@ test("replace the elements at two selected sites in a mapped route", async t => 
   await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
   await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
-  await original.click();
-  await isotope.click();
+  await clickSvgGlyph(page, original);
+  await clickSvgGlyph(page, isotope);
   await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
   await scheme.waitFor({ state: "detached" });
   const bonds = await lineGeometry(canvas);
 
   await click(1050, 430);
-  await original.click();
-  await isotope.click({ modifiers: ["Shift"] });
-  await isotope.click({ button: "right" });
+  await clickSvgGlyph(page, original);
+  await clickSvgGlyph(page, isotope, { shift: true });
+  await clickSvgGlyph(page, isotope, { button: "right" });
   await page.getByRole("menuitem", { name: "Edit selected atoms…" }).click();
   const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
   const element = preview.getByRole("combobox", { name: "Element", exact: true });
@@ -37821,6 +37831,124 @@ test("replace the elements at two selected sites in a mapped route", async t => 
   }
 });
 
+test("match atoms and bond types in a selected reaction without changing the control", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  for (const [name, x, y] of [["Ring", 210, 310], ["Ring", 540, 310], ["5-ring", 880, 310], ["Ring", 770, 495]]) {
+    await tool(name);
+    await click(x, y);
+  }
+  for (const [x, y] of [[210, 310], [540, 310], [770, 495]]) {
+    await tool("Double bond");
+    await drag([x + 36, y], [x + 72, y]);
+    await page.mouse.move(...await point([x + 72, y]));
+    await canvas.press("o");
+  }
+  await countBonds(26);
+  const oxygen = canvas.locator("text").filter({ hasText: /^O$/ });
+  const isotope = canvas.locator("text").filter({ hasText: /^18O$/ });
+  await oxygen.nth(2).waitFor();
+  await tool("Arrow");
+  await drag([210, 310], [540, 310]);
+  await drag([540, 310], [880, 310]);
+  const midpoint = locator => locator.evaluate(el => {
+    const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await tool("Select");
+  await page.mouse.click(...await midpoint(shafts.first()));
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.getByRole("button", { name: "Atom maps", exact: true }).click();
+  await page.mouse.click(...await svgGlyphPoint(oxygen.first()));
+  await page.mouse.click(...await svgGlyphPoint(oxygen.nth(1)));
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+
+  const status = page.getByRole("status");
+  const atomMenu = page.getByRole("menu", { name: "Atom options" });
+  const route = async () => {
+    await page.mouse.click(...await midpoint(shafts.first()), { button: "right" });
+    await page.getByRole("menu", { name: "Arrow options" })
+      .getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  };
+  await click(1100, 540);
+  await page.mouse.move(...await svgGlyphPoint(oxygen.first()));
+  await canvas.press("Shift+F10");
+  const all = atomMenu.getByRole("menuitem", { name: "Select matching atoms", exact: true });
+  await all.focus();
+  await canvas.locator("[data-matching-preview] [data-text-highlight]").nth(2).waitFor({ state: "attached" });
+  await all.press("Escape");
+  await canvas.locator("[data-matching-preview]").waitFor({ state: "detached" });
+  await page.mouse.click(...await svgGlyphPoint(oxygen.first()), { button: "right" });
+  await all.click();
+  await status.getByText("3 matching atoms selected", { exact: true }).waitFor();
+
+  const save = format => saveChainFixture(page, tools, "matching-selection-reaction", format);
+  const before = await save("cdx");
+  await route();
+  await page.mouse.click(...await svgGlyphPoint(oxygen.first()), { button: "right" });
+  const narrow = atomMenu.getByRole("menuitem", { name: "Keep matching atoms in selection", exact: true });
+  await narrow.hover();
+  const shown = canvas.locator("[data-matching-preview] [data-text-highlight]");
+  await shown.nth(1).waitFor({ state: "attached" });
+  assert.equal(await shown.count(), 2);
+  await narrow.click();
+  await status.getByText("2 matching atoms selected", { exact: true }).waitFor();
+  await canvas.press("Enter");
+  const atoms = page.getByRole("region", { name: "Edit selected atoms preview" });
+  const mass = atoms.getByRole("textbox", { name: "O isotope mass" });
+  await mass.fill("18");
+  await isotope.nth(1).waitFor();
+  await atoms.getByRole("button", { name: "Apply", exact: true }).click();
+  await atoms.waitFor({ state: "hidden" });
+  assert.equal(await oxygen.count(), 1);
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.nth(2).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await isotope.nth(1).waitFor();
+
+  const bond = canvas.locator("[data-bond]").nth(23);
+  await route();
+  await page.mouse.click(...await midpoint(bond.locator("line").first()), { button: "right" });
+  const filter = page.getByRole("menu", { name: "Bond options" })
+    .getByRole("menuitem", { name: "Keep matching bonds in selection", exact: true });
+  await filter.hover();
+  await canvas.locator("[data-matching-preview] [data-bond-highlight]").nth(1).waitFor({ state: "attached" });
+  assert.equal(await canvas.locator("[data-matching-preview] [data-bond-highlight]").count(), 2);
+  await screenshot(page, "filter-matching-reaction-bonds.png");
+  await filter.click();
+  await status.getByText("2 matching bonds selected", { exact: true }).waitFor();
+  await canvas.press("Enter");
+  const bonds = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  await openBondSettings(bonds);
+  await bonds.getByRole("combobox", { name: "Second stroke position", exact: true }).selectOption("1");
+  await bonds.getByRole("button", { name: "Apply", exact: true }).click();
+  await bonds.waitFor({ state: "detached" });
+  const parsed = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
+  const expected = (await save("smiles")).buffer.toString();
+  assert.match(expected, /18O/);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(26);
+    await isotope.nth(1).waitFor();
+    assert.equal(await oxygen.count(), 1);
+    const xml = parsed((await save("cdxml")).buffer);
+    const [a, b] = [...xml.getElementsByTagName("step")];
+    assert.ok(a.getAttribute("ReactionStepAtomMapManual"));
+    assert.equal(a.getAttribute("ReactionStepProducts"), b.getAttribute("ReactionStepReactants"));
+    const doubles = [...xml.getElementsByTagName("b")].filter(bond => bond.getAttribute("Order") === "2");
+    assert.equal(doubles.length, 3);
+    assert.equal(doubles.filter(bond => bond.getAttribute("DoublePosition") === "Left").length, 2);
+    assert.equal((await save("smiles")).buffer.toString(), expected);
+  }
+});
+
 test("update two selected oxygen labels with one isotope and typography preview", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   await tool("Double bond");
@@ -37842,9 +37970,9 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await printed("17OH").waitFor();
 
   await tool("Select");
-  await printed("O").click();
-  await printed("17OH").click({ modifiers: ["Shift"] });
-  await printed("17OH").click({ button: "right" });
+  await clickSvgGlyph(page, printed("O"));
+  await clickSvgGlyph(page, printed("17OH"), { shift: true });
+  await clickSvgGlyph(page, printed("17OH"), { button: "right" });
   await page.getByRole("menuitem", { name: "Edit selected atoms…" }).click();
   const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
   const mass = preview.getByRole("textbox", { name: "O isotope mass" });
@@ -37874,14 +38002,15 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await preview.getByRole("button", { name: "Fit selected atoms" }).click();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const viewport = await canvas.boundingBox();
+  await screenshot(page, "selected-atom-labels-narrow.png");
   for (const label of ["18O", "18OH"]) {
-    const box = await printed(label).boundingBox();
-    assert.ok(box.x >= viewport.x && box.x + box.width <= viewport.x + viewport.width, `${label} fits in the preview`);
-    assert.ok(box.y >= viewport.y && box.y + box.height <= viewport.y + viewport.height);
+    const box = await svgScreenBox(printed(label));
+    const message = `${label} fits in the preview ${JSON.stringify({ box, viewport })}`;
+    assert.ok(box.x >= viewport.x && box.x + box.width <= viewport.x + viewport.width, message);
+    assert.ok(box.y >= viewport.y && box.y + box.height <= viewport.y + viewport.height, message);
   }
   assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
   assert.ok(viewport.height >= 470);
-  await screenshot(page, "selected-atom-labels-narrow.png");
   await mass.press("Enter");
   await preview.waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 1280, height: 850 });
@@ -37890,8 +38019,8 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await printed("17OH").waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await printed("18OH").waitFor();
-  await printed("18O").click();
-  await printed("18OH").click({ modifiers: ["Shift"] });
+  await clickSvgGlyph(page, printed("18O"));
+  await clickSvgGlyph(page, printed("18OH"), { shift: true });
   await canvas.press("Enter");
   await preview.getByRole("button", { name: "Natural", exact: true }).click();
   await printed("OH").waitFor();

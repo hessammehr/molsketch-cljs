@@ -675,6 +675,26 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest matching-chemistry-respects-types-and-the-current-selection
+  (let [document (assoc m/blank
+                        :nodes {1 {:elem :O} 2 {:elem :O :isotope 18} 3 {:elem :O :charge -1}
+                                4 {:elem :C} 5 {:elem :C :label "Boc"}
+                                6 {:elem :* :element-list {:elements [:O :N]}}
+                                7 {:elem :O :mol-alias "Ligand"} 8 {}}
+                        :bonds {9 {:nodes #{1 4} :order 2}
+                                10 {:nodes #{2 8} :order 2 :display2 :solid :double-side -1}
+                                11 {:nodes #{3 8} :order 2 :display2 :dash}
+                                12 {:nodes #{1 2} :display :wedge}
+                                13 {:nodes #{3 4} :display :wedge-end}
+                                14 {:nodes #{4 8} :display :hash}})]
+    (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (selection/chemical-matches document [:nodes 1])))
+    (is (= #{[:nodes 4] [:nodes 8]} (selection/chemical-matches document [:nodes 4])))
+    (is (nil? (selection/chemical-matches document [:nodes 6])))
+    (is (= #{[:nodes 1]} (selection/chemical-matches document [:nodes 1] #{[:bonds 9] [:nodes 5]})))
+    (is (= #{[:bonds 9] [:bonds 10]} (selection/chemical-matches document [:bonds 9])))
+    (is (= #{[:bonds 12] [:bonds 13]} (selection/chemical-matches document [:bonds 13])))
+    (is (= #{[:bonds 9]} (selection/chemical-matches document [:bonds 9] #{[:nodes 1] [:nodes 4] [:nodes 8]})))))
+
 (deftest selection-follows-the-lasso-rather-than-its-bounding-box
   (is (= #{[:nodes 1] [:nodes 2] [:nodes 3]} (selection/lasso area-document concave)))
   (is (selection/inside-polygon? concave [4 4]) "Boundary points are included")

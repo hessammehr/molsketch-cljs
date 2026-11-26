@@ -1586,6 +1586,7 @@
         existing-bond (get-in state [:gesture :bond-target :bond])
         painting-bond? (or existing-bond (get-in state [:gesture :painted-bonds]))
         menu (:item-menu state)
+        matching-preview (:matching-preview menu)
         branch-preview? (:add-branches? menu)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
@@ -1599,6 +1600,7 @@
         editing-artwork (when (= :artwork-size (get-in state [:transform-edit :kind]))
                           (get-in state [:transform-edit :selection]))
         selected (cond
+                   matching-preview matching-preview
                    editing-arrows (into #{} (map #(vector :objects %)) editing-arrows)
                    formatting-captions (into #{} (map #(vector :objects %)) formatting-captions)
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
@@ -1611,18 +1613,18 @@
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
-        frame (when-not (or (seq editing-bonds) editing-arrows formatting-captions editing-repeat moving-mark? (:math-edit state) branch-preview?)
+        frame (when-not (or matching-preview (seq editing-bonds) editing-arrows formatting-captions editing-repeat moving-mark? (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
         [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (cond
-                (every? #(= :bonds (first %)) selected) selected
+                (or matching-preview (every? #(= :bonds (first %)) selected)) selected
                 (not frame) (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
         bond-preview (:bond-hover-preview state)
-        hover (when-not (or bridge? editing? editing-bonds editing-arrows formatting-captions
+        hover (when-not (or matching-preview bridge? editing? editing-bonds editing-arrows formatting-captions
                             painting-bond? curve-start menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
@@ -1754,10 +1756,13 @@
      (when-let [shape (item-highlight document hover zoom true)]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
      (when-not editing?
-       [selected-item-outlines document roots hover zoom selecting-area?
-        (when (and drop-join? (get-in state [:template-preview :document]))
-          (get-in state [:template-preview :target]))
-        (when selecting-area? (raster-ink/revision))]))
+       (if matching-preview
+         [:g {:data-matching-preview true :aria-hidden true}
+          [selected-item-outlines document roots nil zoom false nil nil]]
+         [selected-item-outlines document roots hover zoom selecting-area?
+          (when (and drop-join? (get-in state [:template-preview :document]))
+            (get-in state [:template-preview :target]))
+          (when selecting-area? (raster-ink/revision))])))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
@@ -5080,6 +5085,7 @@
                                         :placeholder (if replacement "Keep current" mass-hint)
                                         :title "Use 0 for natural abundance"})]]
         [:button {:type "button" :title "Use natural isotopic abundance"
+                  :on-mouse-down focus-pressed-button!
                   :on-click #(change! :isotope "0")} "Natural"]])
      [:label [:span "Label size (pt)"]
       [:input (merge (field :label-size) {:type "text" :input-mode "decimal" :placeholder "Keep current"})]]

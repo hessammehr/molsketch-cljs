@@ -4791,6 +4791,16 @@
                      :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
+(defn select-matching-chemistry [state target in-selection?]
+  (if-let [items (seq (selection/chemical-matches (document state) target (when in-selection? (:selection state))))]
+    (let [amount (count items)
+          noun (if (= :nodes (first target)) "atom" "bond")]
+      (-> state
+          (dissoc :symbol-selection :symbol-hover)
+          (assoc :selection (set items) :hover nil :tool (if (= :lasso (:tool state)) :lasso :select)
+                 :message (str amount " matching " noun (when (< 1 amount) "s") " selected"))))
+    state))
+
 (defn select-reaction-artwork [state item scope extend?]
   (let [doc (document state)
         {:keys [route ambiguous?] :as scopes} (reactions/artwork-scopes doc item)]
