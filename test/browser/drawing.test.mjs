@@ -64851,6 +64851,118 @@ test("link a drawn curved arrow and its condition from the arrow menu", async t 
   }
 });
 
+test("link a lassoed route with straight and curved shafts without taking decorative arrows", async t => {
+  const { page, tools, canvas, tool, click, point, drag, countBonds } = await drawing(t);
+  for (const [brush, x] of [["Benzene", 150], ["Benzene", 455], ["Ring", 760], ["5-ring", 1065]]) {
+    await tool(brush);
+    await click(x, 285);
+  }
+  await tool("5-ring");
+  await drag([446, 254], [446, 219]);
+  await countBonds(27);
+
+  for (const [style, modifier, from, to] of [
+    ["Straight arrow", "Alt", [211, 285], [396, 285]],
+    ["Curved arrow", "Control", [517, 285], [699, 285]],
+    ["Bézier arrow", "Control", [822, 285], [1005, 285]],
+    ["Curved arrow", "Control", [438, 445], [501, 446]],
+  ]) {
+    await arrowStyle(tools, style);
+    await page.keyboard.down(modifier);
+    await drag(from, to);
+    await page.keyboard.up(modifier);
+  }
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const midpoint = index => shafts.nth(index).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const captions = ["Base", "Heat", "Cool"];
+  await tool("Text");
+  for (const [index, label] of captions.entries()) {
+    const [x, y] = await midpoint(index);
+    await page.keyboard.down("Alt");
+    await page.mouse.click(x - 12, y - 16);
+    await page.keyboard.up("Alt");
+    const input = page.getByRole("textbox", { name: "Caption", exact: true });
+    await input.fill(label);
+    await input.press("ControlOrMeta+Enter");
+    await canvas.getByText(label, { exact: true }).waitFor();
+  }
+  const save = format => saveChainFixture(page, tools, "mixed-reaction-selection", format);
+  const paint = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    captions: await Promise.all(captions.map(text => canvas.getByText(text, { exact: true })
+      .evaluate(span => [span.getAttribute("x"), span.getAttribute("y")]))),
+  });
+  await tool("Select");
+  const artwork = await paint();
+  assert.equal(artwork.shafts.length, 4);
+  const unlinked = (await save("smiles")).buffer.toString().trim();
+  assert.ok(!unlinked.includes(">"));
+
+  await tool("Lasso");
+  await page.mouse.move(...await point([80, 180]));
+  await page.mouse.down();
+  for (const corner of [[1125, 180], [1125, 495], [80, 495], [80, 180]]) {
+    await page.mouse.move(...await point(corner));
+  }
+  await page.mouse.up();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const picker = scheme.getByRole("combobox", { name: "Reaction step", exact: true });
+  await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+  await scheme.waitFor();
+  assert.equal(await picker.locator("option").count(), 3);
+  for (const index of captions.keys()) {
+    await picker.selectOption(String(index));
+    const condition = scheme.getByRole("button", { name: "Above arrow", exact: true });
+    assert.match(await condition.getAttribute("title"), /1 assigned/);
+    await canvas.locator('[data-reaction-role="above"]').waitFor();
+  }
+  await screenshot(page, "mixed-reaction-selection-review.png");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await paint(), artwork);
+  assert.equal((await save("smiles")).buffer.toString().trim(), unlinked);
+
+  await canvas.press("Shift+r");
+  const status = page.getByRole("status");
+  await status.getByText("Reaction scheme saved", { exact: true }).waitFor();
+  const reaction = (await save("smiles")).buffer.toString().trim();
+  assert.equal(reaction.split("\n").length, 3);
+  assert.ok(reaction.split("\n").every(step => step.includes(">>")));
+  assert.deepEqual(await paint(), artwork);
+  await canvas.press("ControlOrMeta+z");
+  assert.equal((await save("smiles")).buffer.toString().trim(), unlinked);
+  assert.deepEqual(await paint(), artwork);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal((await save("smiles")).buffer.toString().trim(), reaction);
+
+  const reopen = async file => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(27);
+  };
+  const xml = await save("cdxml"), cdx = await save("cdx"), svg = await save("svg");
+  for (const file of [svg, cdx, xml]) {
+    await reopen(file);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reaction);
+    assert.equal(await shafts.count(), 4);
+    const snapshot = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const routes = [...snapshot.getElementsByTagName("scheme")];
+    assert.equal(routes.length, 1);
+    const steps = [...routes[0].getElementsByTagName("step")];
+    assert.equal(steps.length, 3);
+    const texts = new Map([...snapshot.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent.trim()]));
+    assert.deepEqual(steps.map(step => texts.get(step.getAttribute("ReactionStepObjectsAboveArrow"))), captions);
+    for (const [index, step] of steps.slice(0, -1).entries()) {
+      assert.equal(step.getAttribute("ReactionStepProducts"), steps[index + 1].getAttribute("ReactionStepReactants"));
+    }
+  }
+});
+
 test("invert two pointer-selected centres while leaving the pointed centre alone", async t => {
   const { page, tools, canvas, tool, countBonds } = await drawing(t);
   const structure = "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F";

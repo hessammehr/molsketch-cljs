@@ -12,8 +12,12 @@
   (when (reactions/reaction-shaft? arrow)
     {:endpoints [from to] :roles (reactions/endpoint-roles arrow)}))
 
-(defn shaft [{:keys [control control2 arc beziers] :as arrow}]
-  (when-not (or control control2 arc (seq beziers))
+(defn shaft [{:keys [anchors control control2 arc beziers] :as arrow}]
+  (when-not (or (seq anchors) control control2 arc (seq beziers))
+    (reaction-span arrow)))
+
+(defn- curve-span [{:keys [anchors] :as arrow}]
+  (when (and (empty? anchors) (nil? (shaft arrow)))
     (reaction-span arrow)))
 
 (defn- positioned [entry [left top right bottom :as box]]
@@ -93,6 +97,23 @@
 
 (defn- arrow-shafts [document]
   (into {} (keep (fn [[id object]] (when-let [endpoints (shaft object)] [id endpoints]))) (:objects document)))
+
+(defn curves-between-molecules [document scope arrows]
+  (let [spans (keep (fn [id]
+                      (when-let [span (curve-span (get-in document [:objects id]))] [id span]))
+                    arrows)]
+    (when (seq spans)
+      (let [entries (vec (artwork document scope))
+            shafts (arrow-shafts document)
+            unit (:bond-length (drawing/style document {}))]
+        (keep (fn [[id span]]
+                (let [reading (read-arrow {:arrows [id]} (assoc shafts id span) entries unit)
+                      ends (map #(first (get-in reading [% :molecules])) m/reaction-molecule-roles)]
+                  ;; A lasso also catches mechanism and decorative curves. Require two nearby ends.
+                  (when (and (every? #(and % (<= (:near %) (* 3 unit))) ends)
+                             (apply not= (map :atoms ends)))
+                    id)))
+              spans)))))
 
 (defn- molecule-entry [[atoms box]]
   (positioned {:kind :molecule :atoms (vec (sort atoms))} box))
@@ -196,11 +217,10 @@
                 :role (or role (if (pos? (* across above-side)) :above :below))))
        (group-by :value) vals (keep (partial closest :distance unit)) (group-by :index)))
 
-(defn- selected-curve-spans [document shafts steps]
+(defn- selected-curve-spans [document steps]
   (into {} (keep (fn [{[id & other] :arrows}]
-                   (let [arrow (get-in document [:objects id])]
-                     (when (and id (nil? other) (nil? (shafts id)) (empty? (:anchors arrow)))
-                       (when-let [span (reaction-span arrow)] [id span])))))
+                   (when (and id (nil? other))
+                     (when-let [span (curve-span (get-in document [:objects id]))] [id span]))))
         steps))
 
 (defn- curve-condition-context [document entries]
@@ -222,7 +242,7 @@
         unit (:bond-length (drawing/style document {}))
         shafts (arrow-shafts document)
         entries (artwork document scope)
-        curves (selected-curve-spans document shafts steps)
+        curves (selected-curve-spans document steps)
         context (delay (curve-condition-context document entries))
         readings (mapv (partial read-step document shafts curves entries unit context) steps)
         owners (participant-owners readings unit)

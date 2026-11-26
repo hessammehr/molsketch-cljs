@@ -2177,6 +2177,28 @@
     (is (= (get-in document [:objects 13]) (get-in final [:objects 13])))
     (is (= document (editor/document (editor/undo linked))))))
 
+(deftest lassoed-curves-fill-a-gap-in-an-existing-route
+  (let [document (-> suggestion-document
+                     (update-in [:objects 8] arrows/set-handle :bend [124 114])
+                     (assoc-in [:objects 10 :pos] [124 104]))
+        curve (get-in document [:objects 8])
+        document (-> document
+                     (assoc-in [:objects 13] (assoc curve :anchors {:from {:item [:nodes 2]}}))
+                     (assoc-in [:objects 14] (m/fit-arrow-ends curve [[107 141] [145 141]])))
+        [linked scheme] (reactions/save-scheme document nil [{:arrows [7] :reactants [[3]] :products [[4]]}])
+        artwork (m/all-items linked)
+        draft (edit/start linked artwork)
+        result (editor/link-reaction (assoc (editor/create linked) :selection artwork))
+        saved (editor/document result)]
+    (is (= #{7 8} (set (edit/step-arrows linked artwork))))
+    (is (= [7] (vec (edit/step-arrows linked (disj artwork [:nodes 3])))))
+    (is (= [[8] [7]] (mapv :arrows (:steps draft))))
+    (is (= [8] (:arrows (edit/current-step draft))))
+    (is (= [{:object 10}] (:above (first (:steps draft)))))
+    (is (= [[8] [7]] (mapv :arrows (get-in saved [:schemes scheme]))))
+    (is (= (:objects linked) (:objects saved)))
+    (is (= linked (editor/document (editor/undo result))))))
+
 (deftest links-and-maps-selected-steps-with-one-undo
   (let [document (-> suggestion-document
                      (assoc-in [:nodes 3 :elem] :N)

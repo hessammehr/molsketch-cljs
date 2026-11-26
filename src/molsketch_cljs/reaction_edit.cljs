@@ -42,14 +42,24 @@
       (when (and scheme (empty? others) (every? (set (mapcat :arrows steps)) arrows))
         [scheme steps]))))
 
+(defn- suggestion-scope [document selection]
+  (let [selection (m/expand-selection document selection)]
+    (when (or (seq (m/selection-nodes document selection))
+              (some (fn [[kind id]] (and (= :objects kind)
+                                         (#{:text :plus} (get-in document [:objects id :kind])))) selection))
+      selection)))
+
 (defn step-arrows [document selection]
   (let [arrows (selected-arrows document selection)]
     (if (next arrows)
-      (or (seq (filter (fn [id]
-                         (let [arrow (get-in document [:objects id])]
-                           (or (reactions/linked-step document id) (= :equilibrium (:arrow-type arrow))
-                               (suggestions/shaft arrow)))) arrows))
-          arrows)
+      (let [primary (into #{} (filter (fn [id]
+                                        (let [arrow (get-in document [:objects id])]
+                                          (or (reactions/linked-step document id)
+                                              (= :equilibrium (:arrow-type arrow))
+                                              (suggestions/shaft arrow))))) arrows)
+            scope (or (suggestion-scope document selection) (m/all-items document))
+            routed (into primary (suggestions/curves-between-molecules document scope (remove primary arrows)))]
+        (or (seq (filter routed arrows)) arrows))
       arrows)))
 
 (defn choose-role [draft role]
@@ -75,10 +85,14 @@
             n (count (filter some? accepted))
             updated (mapv (fn [step roles] (if roles (reactions/assign-step-roles step roles) step)) steps accepted)
             complete? (= n (count unassigned))
-            order? (and complete? (= n (count steps)))
-            ordered (if order? (suggestions/sequence-order updated) updated)]
+            order? (and complete? (every? #(or (:id %) (unassigned? %)) steps))
+            ordered (if order? (suggestions/sequence-order updated) updated)
+            active (cond
+                     (not order?) active
+                     (= n (count steps)) 0
+                     :else (get (indexes-by-arrow ordered) (first (:arrows (get steps active))) active))]
         (-> draft
-            (assoc :steps ordered :active (if order? 0 active) :suggestion
+            (assoc :steps ordered :active active :suggestion
                    (cond
                      (zero? n) "No clear assignments. Pick molecules or select a smaller part of the drawing."
                      complete? "Review suggested roles. Enter applies the scheme."
@@ -98,11 +112,7 @@
   (let [selection (m/expand-selection document selection)
         arrows (step-arrows document selection)
         linked (some #(reactions/linked-step document %) arrows)
-        scope (when (and (seq arrows)
-                         (or (seq (m/selection-nodes document selection))
-                             (some (fn [[kind id]] (and (= kind :objects)
-                                                        (#{:text :plus} (get-in document [:objects id :kind])))) selection)))
-                selection)
+        scope (when (seq arrows) (suggestion-scope document selection))
         draft (merge {:base document :scope scope :steps [] :active 0 :role :reactants} linked)
         draft (reduce add-step draft (remove (indexes-by-arrow (:steps draft)) arrows))]
     (cond-> draft
