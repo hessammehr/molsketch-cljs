@@ -790,40 +790,45 @@
 (defn- axial-display [bond]
   (if (= 3 (bond-draw-order bond)) (stroke-display bond 1) (:display bond :solid)))
 
+(defn- join-axes [document end opposite displays bonds]
+  (when-not (seq (atom-runs document end))
+    (for [bond bonds
+          :let [display (axial-display bond)]
+          :when (and (not ((:nodes bond) opposite))
+                     (displays display)
+                     (not (centred-double? document bond)))
+          :let [other (first (disj (:nodes bond) end))
+                s (style document bond)
+                visible (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))]
+          :when visible
+          :let [tip (get-in document [:nodes end :pos])
+                direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
+      [direction
+       (/ (if (= :bold display) (:bold-width s) (:line-width s)) 2)
+       (:color s) visible (bond-draw-order bond) (m/crossed-double? bond)])))
+
 (defn axial-joins
   ([document end opposite] (axial-joins document end opposite #{:solid :bold}))
   ([document end opposite displays]
-   (when-not (seq (atom-runs document end))
-     (for [bond (painted-incident-bonds document end)
-           :let [display (axial-display bond)]
-           :when (and (not ((:nodes bond) opposite))
-                      (displays display)
-                      (not (centred-double? document bond)))
-           :let [other (first (disj (:nodes bond) end))
-                 s (style document bond)
-                 visible (visible-bond-axis document end other (bond-clearance-width bond s) (get-in bond [:style :margin]))]
-           :when visible
-           :let [tip (get-in document [:nodes end :pos])
-                 direction (v/normalize (v/displacement tip (get-in document [:nodes other :pos])) 1)]]
-       [direction
-        (/ (if (= :bold display) (:bold-width s) (:line-width s)) 2)
-        (:color s) visible (bond-draw-order bond) (m/crossed-double? bond)]))))
+   (join-axes document end opposite displays (painted-incident-bonds document end))))
 
 (defonce ^:private outside-join-cache (js/WeakMap.))
 
 (defn- outside-join-axes [document id]
   (cached-geometry outside-join-cache document id
-    #(let [[a b & more] (axial-joins document id nil)]
-       ;; The two strokes can meet alone or straddle a centred double.
+    #(let [incident (m/incident-bonds document id)
+           painted (remove :hidden? incident)
+           degree (count painted)
+           hidden-neighbour? (and (= 2 (count incident)) (= 1 degree))
+           [a b & more] (join-axes document id nil #{:solid :bold} (if hidden-neighbour? incident painted))]
+       ;; A hidden neighbour can shape the cap of the visible bond without adding ink.
        (when (and b (empty? more)
-                  (let [bonds (painted-incident-bonds document id)
-                        degree (count bonds)]
-                    (or (= degree 2)
-                        (and (= degree 3)
-                             (some (fn [bond]
-                                     (or (hashed-wedges (:display bond)) (centred-double? document bond)))
-                                   bonds)))))
-         [a b]))))
+                  (or hidden-neighbour? (= degree 2)
+                      (and (= degree 3)
+                           (some (fn [bond]
+                                   (or (hashed-wedges (:display bond)) (centred-double? document bond)))
+                                 painted))))
+         {:axes [a b] :hidden-neighbour? hidden-neighbour?}))))
 
 (defn- junction-profile [document atom bond]
   (let [display (axial-display bond)
@@ -957,11 +962,11 @@
                 :patches (seam-patches origin spokes seams through-atom?)})))))))
 
 (defn- shared-bond-cap [document id normal]
-  (when-let [[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]]
-             (outside-join-axes document id)]
+  (when-let [{[[a wa colour axis-a order-a crossed-a?] [b wb other-colour axis-b order-b crossed-b?]] :axes
+              hidden-neighbour? :hidden-neighbour?} (outside-join-axes document id)]
     (let [cross (crossings/cross a b)]
       (when (and (#{1 2 3} order-a) (#{1 2 3} order-b) (not (or crossed-a? crossed-b?))
-                 (not= colour other-colour) (> (abs cross) 1e-8))
+                 (or hidden-neighbour? (not= colour other-colour)) (> (abs cross) 1e-8))
         (let [side (if (neg? cross) 1 -1)
               ea (v/scale (arrows/normal a) (* side wa))
               eb (v/scale (arrows/normal b) (* (- side) wb))
@@ -994,7 +999,9 @@
 
 (defn outside-bond-join [document id]
   (when-let [[[[ax ay :as a] wa color] [[bx by :as b] wb other-color]]
-             (when-not (stereo-junction document id) (outside-join-axes document id))]
+             (when-not (stereo-junction document id)
+               (let [{:keys [axes hidden-neighbour?]} (outside-join-axes document id)]
+                 (when-not hidden-neighbour? axes)))]
     (when (= color other-color)
       (let [cross (- (* ax by) (* ay bx))
             cosine (v/inner-product a b)]

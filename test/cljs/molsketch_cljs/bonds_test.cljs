@@ -536,6 +536,40 @@
 (defn closest-stroke [native line]
   (apply min-key #(v/distance (apply midpoint line) (apply midpoint (:ends %))) native))
 
+(deftest hidden-neighbour-retains-the-native-offset-double-cap
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/hidden-branch-double.cdxml" "utf8"))
+        filename "test/fixtures/native/hidden-branch-double.svg"
+        polygons (vec (native-polygons filename))
+        strokes (vec (native-bond-strokes filename))]
+    (doseq [doc [document (-> document cdxml/write cdxml/read)
+                 (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
+            [id hidden x] [[14 15 72] [44 45 192]]]
+      (let [[match :as matches] (stereo-matches doc id polygons)
+            [main inset] (rendered-lines doc id)]
+        (is (= 1 (count matches)))
+        (is (< (:error match 1) 0.001))
+        (is (< (endpoint-error main (:ends (closest-stroke strokes main))) 0.001))
+        (is (< (endpoint-error inset (:ends (closest-stroke strokes inset))) 0.001))
+        (is (true? (get-in doc [:bonds hidden :hidden?])))
+        (is (nil? (drawing/bond doc hidden)))
+        (is (nil? (selection/bond-at doc [(+ x 3.6) 76.235] 0.35)))))))
+
+(deftest hidden-aromatic-neighbours-match-the-native-cap-corners
+  (let [stem "test/fixtures/native/hidden-naphthalene"
+        document (cdxml/read (fs/readFileSync (str stem ".cdxml") "utf8"))
+        native (vec (native-polygons (str stem ".svg")))
+        errors (for [[id bond] (:bonds document) :when (not (:hidden? bond))
+                     :let [[outline] (rendered-polygons document id)] :when outline
+                     :let [[match] (polygon-matches [outline] native)]
+                     atom (m/ends bond)
+                     :let [incident (m/incident-bonds document atom)
+                           at (get-in document [:nodes atom :pos])]
+                     :when (and (= 2 (count incident)) (some :hidden? incident))
+                     corner (take 2 (sort-by #(v/distance at %) outline))]
+                 (apply min (map #(v/distance corner %) (native (:path match)))))]
+    (is (= 16 (count errors)))
+    (is (< (reduce max 0 errors) 0.001))))
+
 (deftest batch-weighted-double-strokes-match-the-native-widths-and-gap
   (let [name "selected-bond-weights"
         document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))

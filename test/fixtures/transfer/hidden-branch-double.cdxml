@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" BondSpacing="18" LabelSize="10" MarginWidth="1.75">
+  <page id="1">
+    <fragment id="10">
+      <n id="11" p="72 70" />
+      <n id="12" p="86.4 70" />
+      <n id="13" p="79.2 82.4708" />
+      <b id="14" B="11" E="12" Order="2" DoublePosition="Left" />
+      <b id="15" B="11" E="13" Visible="no" />
+    </fragment>
+    <t id="16" p="69 97" InterpretChemically="no">
+      <s size="8" face="0">Offset / hidden</s>
+    </t>
+    <fragment id="20">
+      <n id="21" p="72 126" />
+      <n id="22" p="86.4 126" />
+      <n id="23" p="79.2 138.4708" />
+      <b id="24" B="21" E="22" Order="2" DoublePosition="Left" />
+      <b id="25" B="21" E="23" Visible="yes" />
+    </fragment>
+    <t id="26" p="69 153" InterpretChemically="no">
+      <s size="8" face="0">Offset / visible</s>
+    </t>
+    <fragment id="30">
+      <n id="31" p="72 182" />
+      <n id="32" p="86.4 182" />
+      <b id="34" B="31" E="32" Order="2" DoublePosition="Left" />
+    </fragment>
+    <t id="36" p="69 209" InterpretChemically="no">
+      <s size="8" face="0">Offset / no branch</s>
+    </t>
+    <fragment id="40">
+      <n id="41" p="192 70" />
+      <n id="42" p="206.4 70" />
+      <n id="43" p="199.2 82.4708" />
+      <b id="44" B="41" E="42" Order="2" />
+      <b id="45" B="41" E="43" Visible="no" />
+    </fragment>
+    <t id="46" p="189 97" InterpretChemically="no">
+      <s size="8" face="0">Auto / hidden</s>
+    </t>
+    <fragment id="50">
+      <n id="51" p="192 126" />
+      <n id="52" p="206.4 126" />
+      <n id="53" p="199.2 138.4708" />
+      <b id="54" B="51" E="52" Order="2" />
+      <b id="55" B="51" E="53" Visible="yes" />
+    </fragment>
+    <t id="56" p="189 153" InterpretChemically="no">
+      <s size="8" face="0">Auto / visible</s>
+    </t>
+    <fragment id="60">
+      <n id="61" p="192 182" />
+      <n id="62" p="206.4 182" />
+      <b id="64" B="61" E="62" Order="2" />
+    </fragment>
+    <t id="66" p="189 209" InterpretChemically="no">
+      <s size="8" face="0">Auto / no branch</s>
+    </t>
+  </page>
+</CDXML>

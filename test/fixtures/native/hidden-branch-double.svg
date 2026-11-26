@@ -1,0 +1,58 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="212px" height="145px" viewBox="0 0 212 145" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1728,1390.93 L 1728,1409.07 L 1455.71,1409.07 L 1424.29,1390.93 L 1728,1390.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1728,1442.77 L 1728,1460.91 L 1529.79,1460.91 L 1529.79,1442.77 L 1728,1442.77 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1728,2510.93 L 1728,2529.07 L 1455.71,2529.07 L 1424.29,2510.93 L 1728,2510.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1728,2562.77 L 1728,2580.91 L 1529.79,2580.91 L 1529.79,2562.77 L 1728,2562.77 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1591.86,2764.88 L 1576.14,2773.95 L 1424.29,2510.93 L 1455.71,2529.07 L 1591.86,2764.88 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1728,3630.93 L 1728,3649.07 L 1440,3649.07 L 1440,3630.93 L 1728,3630.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 1728,3682.77 L 1728,3700.91 L 1440,3700.91 L 1440,3682.77 L 1728,3682.77 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 4128,1390.93 L 4128,1409.07 L 3855.71,1409.07 L 3824.29,1390.93 L 4128,1390.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 4128,1442.77 L 4128,1460.91 L 3929.79,1460.91 L 3929.79,1442.77 L 4128,1442.77 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 4128,2510.93 L 4128,2529.07 L 3855.71,2529.07 L 3824.29,2510.93 L 4128,2510.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 4128,2562.77 L 4128,2580.91 L 3929.79,2580.91 L 3929.79,2562.77 L 4128,2562.77 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 3991.86,2764.88 L 3976.14,2773.95 L 3824.29,2510.93 L 3855.71,2529.07 L 3991.86,2764.88 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 4128,3605.01 L 4128,3623.15 L 3840,3623.15 L 3840,3605.01 L 4128,3605.01 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -67 -67)" d="M 4128,3656.85 L 4128,3674.99 L 3840,3674.99 L 3840,3656.85 L 4128,3656.85 Z " />
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 2 30)" style="font:normal normal normal 240px 'Helvetica'" >
+Offset </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 37.1328 30)" style="font:normal normal normal 240px 'Helvetica'" >
+/ </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 43.8008 30)" style="font:normal normal normal 240px 'Helvetica'" >
+hidden</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 2 86)" style="font:normal normal normal 240px 'Helvetica'" >
+Offset </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 37.1328 86)" style="font:normal normal normal 240px 'Helvetica'" >
+/ </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 43.8008 86)" style="font:normal normal normal 240px 'Helvetica'" >
+visible</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 2 142)" style="font:normal normal normal 240px 'Helvetica'" >
+Offset </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 37.1328 142)" style="font:normal normal normal 240px 'Helvetica'" >
+/ </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 43.8008 142)" style="font:normal normal normal 240px 'Helvetica'" >
+no </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 60.4824 142)" style="font:normal normal normal 240px 'Helvetica'" >
+branch</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 122 30)" style="font:normal normal normal 240px 'Helvetica'" >
+Auto </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 150.02 30)" style="font:normal normal normal 240px 'Helvetica'" >
+/ </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 156.688 30)" style="font:normal normal normal 240px 'Helvetica'" >
+hidden</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 122 86)" style="font:normal normal normal 240px 'Helvetica'" >
+Auto </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 150.02 86)" style="font:normal normal normal 240px 'Helvetica'" >
+/ </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 156.688 86)" style="font:normal normal normal 240px 'Helvetica'" >
+visible</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 122 142)" style="font:normal normal normal 240px 'Helvetica'" >
+Auto </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 150.02 142)" style="font:normal normal normal 240px 'Helvetica'" >
+/ </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 156.688 142)" style="font:normal normal normal 240px 'Helvetica'" >
+no </text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 173.369 142)" style="font:normal normal normal 240px 'Helvetica'" >
+branch</text>
+</svg>

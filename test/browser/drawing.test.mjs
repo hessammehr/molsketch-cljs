@@ -45868,6 +45868,71 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("edit an offset double beside a hidden ChemDraw bond without changing its native cap", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, point, countBonds } = session;
+  await drawCaptionedRoute(session);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = await readFile(new URL("../fixtures/transfer/hidden-branch-double.cdxml", import.meta.url), "utf8");
+  const [clientX, clientY] = await point([725, 583]);
+  await canvas.evaluate((svg, { source, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([source], "hidden-branch-double.cdxml", { type: "application/xml" }));
+    svg.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { source, clientX, clientY });
+  await countBonds(25);
+  const caps = canvas.locator("[data-bond] polygon[data-joined-bond]");
+  await caps.nth(1).waitFor();
+  assert.equal(await caps.count(), 2);
+  const capPoints = () => caps.evaluateAll(caps => caps.map(cap => cap.getAttribute("points")));
+  const bond = caps.first().locator("..");
+  const ink = async () => {
+    const [a, b, c, d] = pathPoints(await caps.first().getAttribute("points"));
+    const y = (a[1] + d[1]) / 2;
+    return {
+      cap: [(d[0] - a[0]), c[0] - b[0], d[1] - a[1], (b[0] + c[0] - a[0] - d[0]) / 2],
+      gap: Number(await bond.locator("line").getAttribute("y1")) - y,
+    };
+  };
+  const before = await ink();
+  const immutable = await capPoints();
+  near(Math.abs(before.cap[0]), 1.571, 0.002);
+  near(Math.abs(before.cap[1]), 0, 0.001);
+  near(before.gap, 2.592, 0.001);
+  const save = (format, label = "hidden-branch-route") => saveChainFixture(page, tools, label, format);
+  const original = await save("cdx", "before-flipping-hidden-branch");
+  const [x, y] = await svgScreenBox(caps.first()).then(box => [box.x + box.width / 2, box.y + box.height / 2]);
+  await page.mouse.click(x, y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  await menu.getByRole("group", { name: "Second stroke position", exact: true }).waitFor();
+  await page.keyboard.press("l");
+  await menu.waitFor({ state: "detached" });
+  const after = await ink();
+  near(after.gap, -before.gap, 0.001);
+  assert.deepEqual(await capPoints(), immutable);
+  await screenshot(page, "hidden-branch-double-beside-route.png");
+  const files = [];
+  for (const format of ["cdx", "cdxml", "svg"]) files.push(await save(format));
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.deepEqual((await save("cdx")).buffer, files[0].buffer);
+  for (const saved of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(25);
+    const reopened = await ink();
+    reopened.cap.forEach((entry, index) => near(entry, after.cap[index], 0.012));
+    near(reopened.gap, after.gap, 0.012);
+    assert.equal((await save("smiles")).buffer.toString().trim(),
+      "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1\nC=C.C=C.C=CC.C=CC.C=CC.C=CC");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    assert.equal([...xml.getElementsByTagName("b")].filter(bond => bond.getAttribute("Visible") === "no").length, 2);
+  }
+});
+
 test("move an imported ChemDraw circle group with hidden aromatic bonds", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, point, countBonds } = session;
@@ -45908,13 +45973,13 @@ test("move an imported ChemDraw circle group with hidden aromatic bonds", async 
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   });
-  const axis = await group.locator("[data-bond] line").first().evaluate(line => [line.x1.baseVal.value, line.y1.baseVal.value]);
+  const leftEdge = () => group.locator("[data-bond]").first().evaluate(bond => bond.getBBox().x);
+  const axis = await leftEdge();
   await page.mouse.move(...contact);
   await page.mouse.down();
   await page.mouse.move(contact[0] + 80, contact[1] + 20, { steps: 4 });
   await page.mouse.up();
-  const moved = await group.locator("[data-bond] line").first().evaluate(line => [line.x1.baseVal.value, line.y1.baseVal.value]);
-  assert.ok(moved[0] - axis[0] > 25, "dragging the curve moves the native group's chemical graph");
+  assert.ok((await leftEdge()) - axis > 25, "dragging the curve moves the native group's chemical graph");
   const selection = await saveChainFixture(page, tools, "hidden-naphthalene-selection", "cdxml", true);
   const selected = new DOMParser().parseFromString(selection.buffer.toString(), "application/xml");
   const selectedBonds = [...selected.getElementsByTagName("b")];
