@@ -11,9 +11,13 @@
 
 (def svg-uri "http://www.w3.org/2000/svg")
 
+(def ^:private filter-primitives
+  #{"feDropShadow" "feGaussianBlur" "feOffset" "feFlood" "feComposite" "feMerge" "feMergeNode"})
+
 (def ^:private elements
-  #{"svg" "g" "defs" "symbol" "use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline"
-    "text" "tspan" "clipPath" "mask" "linearGradient" "radialGradient" "stop" "pattern" "marker" "image"})
+  (into #{"svg" "g" "defs" "symbol" "use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline"
+          "text" "tspan" "clipPath" "mask" "linearGradient" "radialGradient" "stop" "pattern" "marker" "image" "filter"}
+        filter-primitives))
 
 (def ^:private drawing-elements
   #{"use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline" "text" "image"})
@@ -21,18 +25,19 @@
 (def ^:private numeric-attributes
   #{"x" "y" "x1" "x2" "y1" "y2" "cx" "cy" "r" "rx" "ry" "fx" "fy" "fr" "width" "height"
     "dx" "dy" "rotate" "viewBox" "pathLength" "stroke-width" "stroke-miterlimit" "stroke-dasharray" "stroke-dashoffset"
-    "opacity" "fill-opacity" "stroke-opacity" "stop-opacity" "offset" "font-size" "letter-spacing"
+    "opacity" "fill-opacity" "stroke-opacity" "stop-opacity" "flood-opacity" "offset" "font-size" "letter-spacing"
     "word-spacing" "textLength" "refX" "refY" "markerWidth" "markerHeight"})
 
 (def ^:private presentation-attributes
-  (into #{"fill" "stroke" "color" "stop-color" "color-interpolation" "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
-          "clip-path" "mask" "mask-type" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
+  (into #{"fill" "stroke" "color" "stop-color" "flood-color" "color-interpolation" "color-interpolation-filters"
+          "stroke-linecap" "stroke-linejoin" "fill-rule" "clip-rule"
+          "clip-path" "mask" "mask-type" "filter" "marker-start" "marker-mid" "marker-end" "display" "visibility" "vector-effect"
           "shape-rendering" "text-rendering" "paint-order" "font-family" "font-weight" "font-style" "font-stretch" "font-variant" "font-kerning"
           "text-anchor" "text-decoration" "dominant-baseline" "alignment-baseline" "baseline-shift"
           "overflow" "transform" "transform-origin" "transform-box" "white-space"}
         (remove #{"viewBox" "pathLength" "refX" "refY" "markerWidth" "markerHeight"}) numeric-attributes))
 
-(def ^:private reference-attributes #{"fill" "stroke" "clip-path" "mask" "marker-start" "marker-mid" "marker-end"})
+(def ^:private reference-attributes #{"fill" "stroke" "clip-path" "mask" "filter" "marker-start" "marker-mid" "marker-end"})
 
 (def ^:private named-attributes
   (into presentation-attributes
@@ -40,6 +45,8 @@
           "gradientUnits" "spreadMethod" "patternUnits" "patternContentUnits" "markerUnits" "orient" "lengthAdjust"}))
 
 (def ^:private fragment-id #"[-_A-Za-z0-9:.]+")
+(def ^:private number-source "[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+(def ^:private number-pattern (re-pattern number-source))
 
 (defn- local-ref [value]
   (second (re-matches #"#([-_A-Za-z0-9:.]+)" value)))
@@ -52,14 +59,23 @@
 (defn- safe-value? [key value]
   (cond
     (= key "id") (re-matches fragment-id value)
+    (= key "filter") (or (= "none" value) (paint-ref value))
+    (#{"filterUnits" "primitiveUnits"} key) (#{"objectBoundingBox" "userSpaceOnUse"} value)
+    (#{"in" "in2" "result"} key) (re-matches fragment-id value)
+    (= key "operator") (#{"over" "in" "out" "atop" "xor"} value)
+    (= key "edgeMode") (#{"none" "duplicate" "wrap"} value)
+    (= key "stdDeviation") (let [numbers (str/split value #"[,\s]+")]
+                             (and (<= 1 (count numbers) 2)
+                                  (every? #(and (re-matches number-pattern %)
+                                                (js/Number.isFinite (js/Number %)) (<= 0 (js/Number %))) numbers)))
     (#{"href" "xlink:href"} key) (local-ref value)
     (= key "xml:space") (#{"preserve" "default"} value)
     (= key "white-space") (#{"pre" "normal"} value)
     (reference-attributes key) (or (paint-ref value)
                                    (re-matches #"[#A-Za-z0-9.,%+ /-]+" value)
                                    (and (#{"fill" "stroke"} key) (re-matches functional-colour value)))
-    (#{"color" "stop-color"} key) (or (re-matches functional-colour value)
-                                      (re-matches #"(?:#[a-fA-F0-9]+|[a-zA-Z]+)" value))
+    (#{"color" "stop-color" "flood-color"} key) (or (re-matches functional-colour value)
+                                                    (re-matches #"(?:#[a-fA-F0-9]+|[a-zA-Z]+)" value))
     (= key "font-family") (re-matches #"[\u0080-\uFFFFA-Za-z0-9\s_,'\"-]+" value)
     (#{"transform" "gradientTransform" "patternTransform"} key)
     (re-matches #"[A-Za-z0-9.,%+()\s-]+" value)
@@ -85,11 +101,39 @@
     (some-> (raster-artwork/from-data-url (str/trim source)) :artwork raster-artwork/data-url)
     (catch :default _ nil)))
 
+(defn- filter-children [children]
+  (remove #(or (and (string? %) (str/blank? %)) (:comment %) (#{"title" "desc"} (:name %))) children))
+
+(defn- valid-filter-attributes? [attrs]
+  (and (not (or (attrs "href") (attrs "xlink:href")))
+       (every? (fn [[key value]] (safe-value? key (str/trim value)))
+               (select-keys attrs ["operator" "edgeMode" "stdDeviation" "in" "in2" "result" "filterUnits" "primitiveUnits"]))))
+
+(defn- supported-filter? [{:keys [attrs children]}]
+  (let [primitives (filter-children children)
+        [primitive & others] primitives]
+    (and (valid-filter-attributes? attrs)
+         (seq primitives)
+         (every? #(valid-filter-attributes? (:attrs % {})) primitives)
+         (if (some #(= "feDropShadow" (:name %)) primitives)
+           (and (empty? others) (empty? (filter-children (:children primitive)))
+                (contains? #{nil "SourceGraphic" "SourceAlpha"} (some-> (get-in primitive [:attrs "in"]) str/trim)))
+           (every? (fn [{:keys [name children]}]
+                     (and (filter-primitives name)
+                          (not= "feMergeNode" name)
+                          (if (= name "feMerge")
+                            (every? #(and (= "feMergeNode" (:name %)) (valid-filter-attributes? (:attrs %))
+                                          (empty? (filter-children (:children %))))
+                                    (filter-children children))
+                            (empty? (filter-children children)))))
+                   primitives)))))
+
 (defn- static-tree [{:keys [name attrs children] :as node} rules ancestors omitted!]
   (cond
     (string? node) node
     (:cdata node) (:cdata node)
     (= "style" name) nil
+    (and (= "filter" name) (not (supported-filter? node))) (omitted!)
     (elements name)
     (let [subject (when (seq rules) (styles/subject node))
           attrs (if-let [marker (get attrs "marker")]
@@ -110,15 +154,13 @@
                               (let [value (str/trim raw)]
                                 (cond
                                   (safe-value? key value) [key value]
-                                  (or (reference-attributes key) (#{"href" "xlink:href" "filter"} key)
+                                  (or (reference-attributes key) (#{"href" "xlink:href"} key)
                                       (str/starts-with? key "on"))
                                   (omitted!))))) attrs)
          :children (into [] (keep #(static-tree % rules (cons subject ancestors) omitted!)) children)}))
     (or (:processing-instruction node) (and name (not (#{"metadata" "title" "desc" "namedview" "sodipodi:namedview"} name))))
     (omitted!)))
 
-(def ^:private number-source "[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-(def ^:private number-pattern (re-pattern number-source))
 (def ^:private length-pattern (re-pattern (str "(" number-source ")(px|pt|pc|in|cm|mm|Q)?")))
 
 (defn- svg-length [value]
@@ -176,6 +218,18 @@
     (parse-artwork (:artwork object))
     (artwork/validate-frame object)))
 
+(defn- drop-shadow-steps [attrs]
+  ;; Older SVG readers support the primitive sequence but skip the shorthand.
+  (let [space (select-keys attrs [:color-interpolation-filters])
+        area (select-keys attrs [:x :y :width :height :result])]
+    [[:feGaussianBlur (merge space {:in "SourceAlpha" :stdDeviation (:stdDeviation attrs "2")})]
+     [:feOffset (merge space {:dx (:dx attrs "2") :dy (:dy attrs "2") :result "shadow-offset"})]
+     [:feFlood (merge space (select-keys attrs [:color :flood-color :flood-opacity]))]
+     [:feComposite (merge space {:in2 "shadow-offset" :operator "in" :result "shadow-painted"})]
+     [:feMerge (merge space area)
+      [:feMergeNode {:in "shadow-painted"}]
+      [:feMergeNode {:in (:in attrs "SourceGraphic")}]]]))
+
 (defn- svg-node [{:keys [name attrs children] :as node} ids prefix]
   (if (string? node) node
     (let [css (select-keys attrs (cond-> ["font-kerning" "mask-type" "transform-origin" "transform-box"]
@@ -203,7 +257,13 @@
                        (try (svg-geometry/resolve-marker-reference attributes)
                             (catch cljs.core.ExceptionInfo _ attributes))
                        attributes)]
-      (into [(keyword name) attributes] (map #(svg-node % ids prefix)) children))))
+      (into [(keyword name) attributes]
+            (mapcat (fn [child]
+                      (let [rendered (svg-node child ids prefix)]
+                        (if (= "feDropShadow" (:name child))
+                          (drop-shadow-steps (second rendered))
+                          [rendered]))))
+            children))))
 
 (def ^:private css-transform-properties [:transform :transform-origin :transform-box])
 
@@ -273,9 +333,11 @@
 (defn- sampled-boundary? [tree]
   (let [nodes (tree-seq map? :children tree)
         definitions (into {} (keep (fn [node] (when-let [id (get-in node [:attrs "id"])] [id node]))) nodes)]
-    (loop [pending (filter #(#{"clipPath" "mask"} (:name %)) nodes) seen #{}]
+    (loop [pending (filter #(or (#{"clipPath" "mask"} (:name %))
+                                (some-> (get-in % [:attrs "filter"]) paint-ref)) nodes)
+           seen #{}]
       (when-let [{:keys [name attrs children]} (first pending)]
-        (if (#{"mask" "text"} name) true
+        (if (#{"mask" "text" "filter"} name) true
           (let [href (some-> (or (get attrs "href") (get attrs "xlink:href")) local-ref)
                 links (remove seen (into (if href [href] [])
                                          (keep #(some-> (get attrs %) paint-ref)) reference-attributes))]
@@ -283,7 +345,7 @@
                    (into seen links))))))))
 
 (defn ink-sample-source
-  "Return a viewport-sized SVG image when vector geometry cannot describe a clip or mask."
+  "Return a viewport-sized SVG image when vector geometry cannot describe a paint effect."
   [object sample-size]
   (let [{:keys [tree size]} (parse-artwork (:artwork object))]
     (when (and (sampled-boundary? tree) (nil? (painted-outline object)))

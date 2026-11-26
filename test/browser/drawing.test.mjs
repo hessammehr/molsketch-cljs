@@ -1445,6 +1445,13 @@ test("export object-relative clipping as vectors beside editable chemistry", t =
   sourceSelector: "clipPath[clipPathUnits=objectBoundingBox]", clipCount: 3, fillColours: [0x887d40, 0x247cad],
 }));
 
+test("retain a dropped SVG shadow beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "svg-drop-shadow.svg", filename: "benzene-with-shadowed-figure",
+  sourceSelector: "filter > feGaussianBlur", clipCount: 1, fillColours: [0x887d40, 0x247cad],
+  emfNotice: "EMF could not fully preserve SVG filter effects. Save SVG for the complete artwork.",
+  pixelCheck: { reference: "svg-drop-shadow-portable.svg", size: [200, 120] },
+}));
+
 test("export reused and nested clipping outlines as vectors beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "reused-clip.svg", filename: "Benzene with a reused vector clip",
   sourceSelector: "clipPath[clip-path] use[clip-path]", clipCount: 2, fillColours: [0x887d40],

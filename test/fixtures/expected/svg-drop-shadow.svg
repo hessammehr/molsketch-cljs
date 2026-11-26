@@ -1,0 +1,14 @@
+<svg height="102pt" viewBox="-6 -6 162 102" width="162pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g shape-rendering="geometricPrecision"><g data-svg-artwork="1" transform="matrix(0.75 0 0 0.75 0 0)"><svg height="120" viewBox="0 0 200 120" width="200" x="0" y="0">
+  <defs>
+    <filter color-interpolation-filters="sRGB" height="170%" id="svg-artwork--1-0" width="160%" x="-25%" y="-30%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="3 2"></feGaussianBlur><feOffset dx="8" dy="5" result="shadow-offset"></feOffset><feFlood flood-color="#343d66" flood-opacity=".65"></feFlood><feComposite in2="shadow-offset" operator="in" result="shadow-painted"></feComposite><feMerge><feMergeNode in="shadow-painted"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#svg-artwork--1-0)">
+    <rect fill="#407d88" height="74" rx="9" width="137" x="26" y="20"></rect>
+    <path d="M42 56h105v2H42z" fill="#e7eee1"></path>
+    <circle cx="62" cy="57" fill="#ffd17a" r="8"></circle>
+    <circle cx="120" cy="57" fill="#ffd17a" r="8"></circle>
+  </g>
+  <path d="M15 104h35v2H15z" fill="#ad7c24"></path>
+</svg></g></g></svg>

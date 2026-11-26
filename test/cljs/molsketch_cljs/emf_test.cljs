@@ -44,6 +44,21 @@
       (mapv #(bit-and 255 (unsigned-bit-shift-right pixel %)) [16 8 0 24]))
     [0 0 0 0]))
 
+(deftest unsupported-filter-inputs-are-removed-without-altering-surrounding-artwork
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'><defs>"
+                    "<filter id='remote'><feImage href='https://example.org/source.png'/></filter>"
+                    "<filter id='mixed'><feGaussianBlur stdDeviation='1'/><feTurbulence/></filter>"
+                    "</defs><rect width='20' height='20' fill='#407d88' filter='url(#mixed)'/>"
+                    "<rect x='30' width='20' height='20' fill='#ad7c24' filter='url(https://example.org/#remote)'/>"
+                    "</svg>")
+        [artwork omitted?] (svg-artwork/from-source source)
+        rendered (svg-artwork/render artwork "filter-check-")
+        nodes (filter vector? (tree-seq vector? #(drop 2 %) rendered))
+        rectangles (filter #(= :rect (first %)) nodes)]
+    (is omitted?)
+    (is (= ["#407d88" "#ad7c24"] (mapv #(get-in % [1 :fill]) rectangles)))
+    (is (not-any? #(or (= :filter (first %)) (get-in % [1 :filter])) nodes))))
+
 (deftest svg-group-opacity-composites-children-once-in-paint-order
   (let [source [:svg {:width 88 :height 28 :overflow "visible"}
                 [:defs

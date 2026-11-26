@@ -821,8 +821,12 @@
                   :linear? (= "linearRGB" (:color-interpolation style))
                   :items items}]))))))))
 
-(defn- with-paint-boundaries [context attrs render]
-  (with-mask context (:mask attrs) #(with-clip % (:clip-path attrs) render)))
+(defn- with-paint-boundaries [{:keys [measure? clip-shape? warn!] :as context} attrs render]
+  (let [items (with-mask context (:mask attrs) #(with-clip % (:clip-path attrs) render))]
+    (when (and (seq items) (not (or measure? clip-shape?))
+               (some->> (:filter attrs) (re-matches #"url\(#[^)]+\)")))
+      (warn! "SVG filter effects"))
+    items))
 
 (def ^:private shapes #{:path :line :polygon :polyline :rect :ellipse :circle})
 (def ^:private clip-shapes (conj shapes :text))
@@ -873,7 +877,7 @@
 
 (defn- element-items [{:keys [viewport warn! measure? clip-shape?] :as context} tag attrs children]
   (cond
-    (#{:defs :symbol :mask :clipPath :marker :linearGradient :radialGradient :pattern} tag) nil
+    (#{:defs :symbol :mask :clipPath :filter :marker :linearGradient :radialGradient :pattern} tag) nil
     (= :g tag) (child-items context children)
     (= :use tag) (use-items context attrs)
     (and clip-shape? (not (clip-shapes tag))) (warn! "unsupported SVG clipping geometry")
