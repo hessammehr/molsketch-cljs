@@ -29,12 +29,13 @@
         (throw (ex-info "Use captions or molecules for reaction conditions" {})))
       (object-items object))))
 
-(defn appearance [document primary {:keys [companions reserve-width?]}]
-  (let [primary-box (arrange/bounds document primary)
+(defn appearance [document primary {:keys [companions width-reserve] :or {width-reserve 0}}]
+  (let [[primary-left _ primary-right :as primary-box] (arrange/bounds document primary)
         attached (when (seq companions) (get companions (m/selection-nodes document primary)))
         items (into primary attached)
-        [_ t _ b :as box] (if (seq attached) (arrange/bounds document items) primary-box)
-        [left _ right] (if reserve-width? box primary-box)
+        [outer-left t outer-right b] (if (seq attached) (arrange/bounds document items) primary-box)
+        left (+ primary-left (* width-reserve (- outer-left primary-left)))
+        right (+ primary-right (* width-reserve (- outer-right primary-right)))
         [_ y :as center] (arrange/center primary-box)]
     ;; Keep the molecule centred on the arrow while reserving room for the attached artwork.
     {:primary primary :items items :left left :center center :width (- right left)
@@ -856,17 +857,41 @@
                     obstacle ink]
                 (drawing/ink-contact? region obstacle)))))
 
+(defn- tighten-companion-reserve [place]
+  (when-let [clear (place 1)]
+    ;; Keep a known clear result while narrowing the extra width. Recheck the
+    ;; painted geometry at each size since conditions move with their shafts.
+    (loop [lower 0 upper 1 clear clear checks 8]
+      (if (zero? checks) clear
+        (let [middle (/ (+ lower upper) 2)]
+          (if-let [candidate (place middle)]
+            (recur lower middle candidate (dec checks))
+            (recur middle upper clear (dec checks))))))))
+
 (defn- arrange-steps [document steps unit companions clear?]
-  (let [place (if (sequence? steps)
-                (fn [options]
-                  (let [candidate (place-sequence document steps unit options)]
+  (let [linear? (sequence? steps)
+        place (if linear?
+                (fn [reserve]
+                  (let [candidate (place-sequence document steps unit {:companions companions :width-reserve reserve})]
                     (when (clear? candidate) candidate)))
-                #(arrange-route document steps unit % clear?))]
-    ;; Try chemical widths first. Captions outside the shafts can then use the
-    ;; gaps between molecules. Reserve their full width if painted regions meet.
-    (or (place {:companions companions})
-        (when (seq companions) (place {:companions companions :reserve-width? true}))
+                #(arrange-route document steps unit {:companions companions :width-reserve %} clear?))]
+    ;; Try chemical widths first so artwork outside the shafts can use the
+    ;; gaps between molecules. Widen the layout if painted regions meet.
+    (or (place 0)
+        (when (seq companions) (if linear? (tighten-companion-reserve place) (place 1)))
         (throw (ex-info "This route still overlaps after arrangement. Move the crossing part of the drawing manually." {})))))
+
+(defn- route-unit [document steps]
+  (let [atoms (into #{} (comp (mapcat #(mapcat % m/reaction-molecule-roles)) cat) steps)
+        scales (for [[kind id] (m/molecular-items document atoms) :when (= kind :bonds)]
+                 (:bond-length (drawing/style document (get-in document [:bonds id]))))
+        arrow-scales (keep #(get-in document [:objects % :style :bond-length]) (mapcat :arrows steps))
+        unit #(v/median (filter (fn [value] (and (js/Number.isFinite value) (pos? value))) %))
+        standard (:bond-length (drawing/style document {}))
+        authored (or (unit scales) (unit arrow-scales) standard)]
+    ;; Use bond styles so unusually long bonds and auxiliary artwork do not
+    ;; change the intended gaps between the participating molecules.
+    (if (< (abs (- authored standard)) 1e-8) standard authored)))
 
 (defn preview-reaction [document steps & [scheme]]
   (let [steps (vec steps)]
@@ -877,7 +902,7 @@
                           (let [{:keys [from to]} (get-in document [:objects id])]
                             (and from to (> (v/distance from to) 1e-8)))) (:arrows step))
         (throw (ex-info "Give each arrow a tail and head before arranging the reaction" {}))))
-    (let [unit (:bond-length (drawing/style document {}))
+    (let [unit (route-unit document steps)
           layout-steps (omit-shared-conditions document steps scheme)
           ;; Lay out a retrosynthetic route target-first while keeping the stored chemical roles.
           layout-steps (if (every? #(reactions/retrosynthetic? (get-in document [:objects %])) (mapcat :arrows steps))

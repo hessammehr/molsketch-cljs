@@ -2273,6 +2273,23 @@
     (is (= [[4 5]] (get-in restored [:schemes 16 0 :products]) (get-in restored [:schemes 16 1 :reactants])))
     (is (= [[2 5]] (get-in restored [:schemes 16 0 :manual-map])))))
 
+(deftest arrangement-uses-the-authored-scale-of-the-participating-molecules
+  (let [document (-> layout-document
+                     (assoc-in [:bonds 8 :style :bond-length] 20)
+                     (assoc-in [:bonds 9 :style :bond-length] 24)
+                     (assoc-in [:nodes 19] {:pos [172 88]})
+                     (assoc-in [:nodes 20] {:pos [182 94]})
+                     (assoc-in [:bonds 21] {:nodes #{19 20} :style {:bond-length 90}})
+                     (assoc-in [:schemes 16 1 :above] [{:atoms [19 20]}]))
+        arranged (layout/arrange-reaction document (get-in document [:schemes 16]))
+        shaft (fn [drawing id] (let [{:keys [from to]} (get-in drawing [:objects id])] (v/distance from to)))]
+    (is (= 66 (shaft arranged 11)))
+    (is (= (:bonds document) (:bonds arranged)))
+    (is (= (:schemes document) (:schemes arranged)))
+    (let [isolated (assoc-in document [:objects 11 :style :bond-length] 19)
+          single [{:reactants [[3]] :products [[6]] :arrows [11]}]]
+      (is (= 57 (shaft (layout/arrange-reaction isolated single) 11))))))
+
 (deftest an-arrangement-shortcut-requires-one-unambiguous-selected-route
   (let [document (-> layout-document
                      (assoc-in [:objects 21] {:kind :arrow :from [45 185] :to [98 185]})

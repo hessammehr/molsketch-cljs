@@ -1027,14 +1027,7 @@
        transformed))))
 
 (defn median-bond-length [document]
-  (let [lengths (sort (keep (fn [[_ b]]
-                              (let [[a z] (ends b)
-                                    length (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes z :pos]))]
-                                (when (> length 1e-6) length))) (:bonds document)))
-        count (count lengths)]
-    (when (pos? count)
-      (if (odd? count) (nth lengths (quot count 2))
-          (/ (+ (nth lengths (dec (quot count 2))) (nth lengths (quot count 2))) 2)))))
+  (v/median (filter #(> % 1e-6) (map #(bond-length document %) (vals (:bonds document))))))
 
 (defn normalize-bonds [document length]
   (if-let [actual (median-bond-length document)]

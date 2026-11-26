@@ -9,6 +9,14 @@
 (defn len [[x y]]
   (Math/sqrt (len-squared [x y]))) 
 
+(defn median [values]
+  (let [ordered (vec (sort values))
+        size (count ordered)
+        middle (quot size 2)]
+    (when (pos? size)
+      (if (odd? size) (ordered middle)
+        (/ (+ (ordered (dec middle)) (ordered middle)) 2)))))
+
 (defn degree-to-radian [deg]
   (* Math/PI (/ deg 180)))
 

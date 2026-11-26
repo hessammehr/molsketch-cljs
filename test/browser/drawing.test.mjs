@@ -2250,6 +2250,104 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
   }
 });
 
+test("arrange the enlarged draw.io route at its imported scale", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const preview = page.getByRole("region", { name: "Arrange reaction preview", exact: true });
+  const shafts = layer.locator('path[fill="none"][stroke-width]:not([data-shape])');
+  const open = async (name, buffer) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(34);
+  };
+  const geometry = () => shafts.evaluateAll(paths => paths.map(path => {
+    const length = path.getTotalLength();
+    const from = path.getPointAtLength(0), to = path.getPointAtLength(length);
+    return { length, from: [from.x, from.y], to: [to.x, to.y],
+      width: Number(path.getAttribute("stroke-width")) };
+  }).sort((a, b) => a.width - b.width || a.from[0] - b.from[0]));
+  const captions = () => layer.getByText("Independent note", { exact: true }).evaluateAll(runs =>
+    runs.map(run => ["x", "y", "transform"].map(key => run.closest("text").getAttribute(key))));
+  const arrange = async (shortcut = false) => {
+    await tool("Select");
+    const point = await shafts.evaluateAll(paths => {
+      const path = paths.find(path => Number(path.getAttribute("stroke-width")) > 1.2);
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...point);
+    if (shortcut) await canvas.press("Shift+l");
+    else await page.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+    await preview.getByRole("button", { name: "Apply layout", exact: true }).waitFor();
+  };
+  const save = (format, name = "arranged-drawio-local-scale") => saveChainFixture(page, tools, name, format);
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await preview.waitFor({ state: "detached" });
+  };
+
+  const name = "drawio-reaction-layout.drawio";
+  await open(name, await readFile(resolve(import.meta.dirname, "../fixtures/native", name)));
+  const original = await geometry();
+  const notes = await captions();
+  const before = await save("cdx", "before-arranged-drawio-local-scale");
+  const smiles = (await save("smiles")).buffer.toString();
+  assert.equal(original.length, 4);
+  assert.ok(original[2].length > original[0].length * 1.49);
+  const retainsScale = async (tolerance = 0.003) => {
+    const prepared = await geometry();
+    assert.equal(prepared.length, 4);
+    for (const i of [2, 3]) {
+      near(prepared[i].length, original[i].length, tolerance);
+      near(prepared[i].width, original[i].width, tolerance);
+      near(prepared[i].from[1], prepared[i].to[1], tolerance);
+    }
+  };
+
+  await arrange();
+  await retainsScale();
+  const intermediateLeft = await layer.locator("[data-group-id]").evaluateAll(groups => {
+    for (const group of groups) {
+      const lines = [...group.querySelectorAll("[data-bond] line")];
+      if (lines.some(line => Math.hypot(line.x2.baseVal.value - line.x1.baseVal.value,
+        line.y2.baseVal.value - line.y1.baseVal.value) > 18)) {
+        return Math.min(...lines.flatMap(line => [line.x1.baseVal.value, line.x2.baseVal.value]));
+      }
+    }
+  });
+  const gap = intermediateLeft - (await geometry())[2].to[0];
+  assert.ok(gap > 0 && gap < 32, `the incoming shaft should stay close to the intermediate, gap is ${gap} pt`);
+  assert.deepEqual((await geometry()).slice(0, 2), original.slice(0, 2));
+  assert.deepEqual(await captions(), notes);
+  await screenshot(page, "arranged-drawio-local-scale.png");
+  await cancel();
+  assert.deepEqual(await geometry(), original);
+  assert.deepEqual((await save("cdx", "cancelled-arranged-drawio-local-scale")).buffer, before.buffer);
+
+  await arrange();
+  await preview.getByRole("button", { name: "Apply layout", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  const arranged = await geometry();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), arranged);
+
+  for (const saved of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await open(saved.name, saved.buffer);
+    await retainsScale(0.015);
+    await arrange(true);
+    await retainsScale(0.015);
+    await cancel();
+    assert.equal((await save("smiles")).buffer.toString(), smiles);
+  }
+});
+
 test("save a wide and tall reaction on one ChemDraw canvas", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
