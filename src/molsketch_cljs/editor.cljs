@@ -2788,10 +2788,9 @@
   (when (and (= :reaction-map (:mode gesture)) (active-map-gesture? reaction-edit gesture))
     gesture))
 
-(defn change-reaction [state edit & args]
+(defn- update-reaction-draft [state {:keys [layout-items layout-preview] :as draft}]
   (let [old (:reaction-edit state)
-        next (apply update state :reaction-edit reaction-edit/change edit args)
-        {:keys [layout-items layout-preview]} (:reaction-edit next)
+        next (assoc state :reaction-edit draft)
         next (cond
                (identical? layout-preview (:layout-preview old)) next
                (nil? layout-preview) (unframe-layout next :reaction-edit)
@@ -2801,6 +2800,13 @@
     (if (and (map-gesture state) (not (map-gesture next)))
       (dissoc next :gesture)
       next)))
+
+(defn change-reaction [state edit & args]
+  (let [draft (:reaction-edit state)]
+    (update-reaction-draft state (reaction-edit/record-change draft (apply reaction-edit/change draft edit args)))))
+
+(defn- reaction-history [state edit]
+  (update-reaction-draft state (reaction-edit/change (:reaction-edit state) edit)))
 
 (defn- reaction-role-target [state role point]
   (if (reaction-edit/member-roles role)
@@ -4784,12 +4790,14 @@
     (identical? (:before request) (get-in state [:history :present]))))
 
 (defn undo-available? [state]
-  (or (get-in state [:reaction-edit :destination-choice])
-      (pending-import-undo? state) (import-placement? state) (seq (get-in state [:history :past]))))
+  (if-let [draft (:reaction-edit state)]
+    (or (:destination-choice draft) (reaction-edit/undo-available? draft))
+    (or (pending-import-undo? state) (import-placement? state) (seq (get-in state [:history :past])))))
 
 (defn undo [state]
   (cond
     (get-in state [:reaction-edit :destination-choice]) (finish-reaction-destination state nil)
+    (:reaction-edit state) (reaction-history state reaction-edit/undo)
     (pending-import-undo? state)
     (let [requests (:pending-imports state)
           remaining (pop requests)]
@@ -4799,7 +4807,9 @@
     (import-placement? state) (disarm-template state)
     :else (history-step state h/undo "Undone")))
 
-(defn redo [state] (history-step state h/redo "Redone"))
+(defn redo [state]
+  (if (:reaction-edit state) (reaction-history state reaction-edit/redo)
+    (history-step state h/redo "Redone")))
 
 (defn active-selection [state]
   (if-let [hover (:hover state)] #{hover} (:selection state)))

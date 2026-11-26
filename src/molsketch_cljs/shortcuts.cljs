@@ -132,6 +132,7 @@
      ["Add or edit a condition" "T"]
      ["Fit the active step" "Shift + F"]
      ["Move between steps on the canvas" "Left arrow / Right arrow"]
+     ["Undo / redo a scheme draft edit" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
      ["Apply the reaction scheme" "Enter"]
      ["Cancel the pending pick or the scheme" "Esc"]
      ["Arrange route" "L"]]]

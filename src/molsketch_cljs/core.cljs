@@ -871,6 +871,15 @@
     (= lower "f") (do (fit! session (.-shiftKey event)) true)
     :else false))
 
+(defn- reaction-history-key! [session event]
+  (let [key (str/lower-case (.-key event))]
+    (when (and (or (.-metaKey event) (.-ctrlKey event)) (#{"z" "y"} key))
+      (.preventDefault event)
+      (.stopPropagation event)
+      (when-not (.-repeat event)
+        (history! session (if (or (= key "y") (.-shiftKey event)) editor/redo editor/undo)))
+      true)))
+
 (defn reaction-key [{:keys [app-state] :as session} event state key lower command]
   (let [draft (:reaction-edit state)
         target (.-target event)
@@ -884,7 +893,7 @@
               (:map-start draft) (swap! app-state editor/change-reaction reaction-edit/cancel-map-pick)
               :else (finish-reaction! session false)))
           true)
-      (and command (= "z" lower)) (do (history! session (if (.-shiftKey event) editor/redo editor/undo)) true)
+      (reaction-history-key! session event) true
       (and command (not (.-shiftKey event)) (not (:destination-choice draft))
            (or (= lower "c") (= "KeyC" (.-code event))))
       (do (when-not (.-repeat event)
@@ -5537,6 +5546,8 @@
        [reaction-panel/panel reaction (editor/map-gesture state)
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
+         :undo! #(history! session editor/undo) :redo! #(history! session editor/redo)
+         :history-key! (partial reaction-history-key! session)
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
         :help! #(open-shortcuts! session)

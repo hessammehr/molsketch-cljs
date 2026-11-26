@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [molsketch-cljs.atom-mapping :as mapping]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.history :as history]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-geometry :as geometry]
             [molsketch-cljs.reaction-layout :as layout]
@@ -787,6 +788,42 @@
 
 (defn toggle-layout [draft]
   (update draft :layout? not))
+
+(def ^:private draft-content-keys
+  [:scheme :steps :caption-artwork :reversed-arrows :direction-preview :layout?])
+
+(def ^:private draft-history-keys (conj draft-content-keys :active :role))
+
+(defn record-change [before after]
+  ;; Switching roles or steps is navigation. Store it only as context for an actual edit.
+  (if (= (select-keys before draft-content-keys) (select-keys after draft-content-keys))
+    after
+    (let [present (select-keys before draft-history-keys)
+          edits (:edit-history before (history/create present))]
+      (assoc after :edit-history (history/commit (assoc edits :present present)
+                                                 (select-keys after draft-history-keys))))))
+
+(defn undo-available? [draft]
+  (or (:map-start draft) (:fragment-edit draft) (seq (get-in draft [:edit-history :past]))))
+
+(defn redo-available? [draft] (seq (get-in draft [:edit-history :future])))
+
+(defn- restore-edit [{:keys [edit-history] :as draft} move]
+  (when edit-history
+    (let [{:keys [present] :as edited} (move edit-history)]
+      (when-not (identical? edited edit-history)
+        (-> (apply dissoc draft draft-history-keys)
+            (dissoc :map-start :fragment-edit :error :suggestion :attachment-warning :bond-review)
+            (merge present)
+            (assoc :edit-history edited))))))
+
+(defn undo [draft]
+  (cond
+    (:fragment-edit draft) (cancel-fragment-edit draft)
+    (:map-start draft) (cancel-map-pick draft)
+    :else (or (restore-edit draft history/undo) draft)))
+
+(defn redo [draft] (or (restore-edit draft history/redo) draft))
 
 (defn change [draft f & args]
   (let [next (apply f (dissoc draft :copy-feedback) args)

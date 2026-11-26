@@ -125,14 +125,14 @@
 
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback fragment-edit] :as draft}
-             gesture {:keys [change! finish! fit! review! focus! copy! caption! help! guide]}]
+             gesture {:keys [change! finish! fit! undo! redo! history-key! review! focus! copy! caption! help! guide]}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
         pairs (when step (reactions/mapped-pairs step))
         mark-count (count (edit/reviewed-centres draft))
         act (fn [action] (fn [event] (action) (when (pos? (.-detail event)) (focus!))))
         role-key! (fn [event]
-                    (when-not (or (.-altKey event) (.-ctrlKey event) (.-metaKey event))
+                    (when-not (or (history-key! event) (.-altKey event) (.-ctrlKey event) (.-metaKey event))
                       (when-let [role (shortcuts (.-key event))]
                         (.preventDefault event)
                         (change! edit/choose-role role)
@@ -188,13 +188,15 @@
       [:div.reaction-actions
        [tool-button :add-reaction-step "Add step" "Add step · Click its arrow"
         (act #(change! edit/choose-role :new-step)) (pressed (= role :new-step))]
-       (when step
+       (when (or step (edit/undo-available? draft) (edit/redo-available? draft))
          [:div.scheme-action-menu
           [icons/icon :more]
           [:select {:aria-label "Reaction step actions" :title "Reaction step actions" :value "" :on-key-down role-key!
                    :on-change (fn [event]
                                 (let [action (.-value (.-target event))]
                                   (case action
+                                    "undo-draft" (undo!)
+                                    "redo-draft" (redo!)
                                     "earlier" (change! edit/move-step -1)
                                     "later" (change! edit/move-step 1)
                                     "remove" (change! edit/remove-step)
@@ -215,14 +217,18 @@
                                       (when-let [pair (get pairs (js/parseInt index 10))]
                                         (change! edit/remove-map pair))))))}
           [:option {:value ""} "Actions…"]
-          [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
-          [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
-          (when (edit/reversible-route? draft)
-            [:option {:value "reverse-route"} "Reverse route"])
-          [:option {:value "remove"} "Remove step"]
-          [:option {:value "group-fragments" :disabled (not (edit/member-roles role))} "Group fragments (Shift-G)"]
-          [:option {:value "separate-fragments" :disabled (not (edit/member-roles role))} "Separate fragments (Shift-U)"]
-          [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]
+          [:option {:value "undo-draft" :disabled (not (edit/undo-available? draft))} "Undo draft edit"]
+          [:option {:value "redo-draft" :disabled (not (edit/redo-available? draft))} "Redo draft edit"]
+          (when step
+            [:<>
+             [:option {:value "earlier" :disabled (zero? active)} "Move earlier"]
+             [:option {:value "later" :disabled (= active (dec (count steps)))} "Move later"]
+             (when (edit/reversible-route? draft)
+               [:option {:value "reverse-route"} "Reverse route"])
+             [:option {:value "remove"} "Remove step"]
+             [:option {:value "group-fragments" :disabled (not (edit/member-roles role))} "Group fragments (Shift-G)"]
+             [:option {:value "separate-fragments" :disabled (not (edit/member-roles role))} "Separate fragments (Shift-U)"]
+             [:option {:value "maps" :disabled (not (edit/mappable? step))} "Suggest atom maps (M)"]])
           (when (> (count steps) 1)
             [:<>
              [:option {:value "all-maps" :disabled (not-any? edit/mappable? steps)} "Suggest maps for all steps (Shift-M)"]
@@ -234,7 +240,7 @@
                              (str "Pair " (inc index) " · " (map-atom-label base a) " → " (map-atom-label base b))])])
           (when (> (count steps) 1) [:option {:value "fit-route"} "Fit route"])
           [:option {:value "fit"} "Fit drawing"]
-          [:optgroup {:label "Copy draft" :disabled (or (some? layout-error) (:pending? copy-feedback))}
+          [:optgroup {:label "Copy draft" :disabled (or (not step) (some? layout-error) (:pending? copy-feedback))}
            [:option {:value "copy-step-svg"} "Copy step artwork"]
            [:option {:value "copy-step-cdxml"} "Copy step for ChemDraw"]
            (when (> (count steps) 1)
