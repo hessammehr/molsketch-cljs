@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
+            [molsketch-cljs.formats.drawio :as drawio]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.native :as native]
@@ -23,6 +24,44 @@
             [molsketch-cljs.util :as v]
             [molsketch-cljs.cdxml-test :refer [source]]
             ["fs" :as fs]))
+
+(deftest drawio-image-cells-honour-svg-aspect-and-artwork-mirroring
+  (async done
+    (let [artwork (subs (svg/data-url "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='24'><rect x='0' y='0' width='20' height='24'/></svg>")
+                       (count svg/data-url-prefix))
+          read-cell (fn [style]
+                      (drawio/read-drawing
+                       (str "<mxGraphModel><root><mxCell id='0'/><mxCell id='1' parent='0'/>"
+                            "<mxCell id='2' parent='1' vertex='1' style='shape=image;image=data:image/svg+xml," artwork ";" style "'>"
+                            "<mxGeometry width='80' height='72' as='geometry'/></mxCell></root></mxGraphModel>")))]
+      (-> (js/Promise.all #js [(read-cell "rotation=90;") (read-cell "rotation=90;imageAspect=0;flipH=1;imageFlipH=1;")])
+          (.then (fn [[fit stretch]]
+                   (doseq [[document major minor] [[fit [15 39] [-3 9]] [stretch [15 -21] [-12 9]]]]
+                     (let [item (first (vals (:objects document)))]
+                       (is (= [15 9] (:center item)))
+                       (is (< (v/distance major (:major item)) 1e-8))
+                       (is (< (v/distance minor (:minor item)) 1e-8))
+                       (is (str/includes? (get-in item [:artwork :source]) "<rect"))))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
+(deftest drawio-protects-editable-chemistry-from-image-stretching-and-single-flips
+  (async done
+    (let [document (-> m/blank
+                       (assoc :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}})
+                       (assoc :bonds {3 {:nodes #{1 2} :ends [1 2] :order 1}}))
+          image (subs (svg/data-url (svg/write document)) (count svg/data-url-prefix))
+          model (str "<mxGraphModel><root><mxCell id='0'/><mxCell id='1' parent='0'/>"
+                     "<mxCell id='2' parent='1' vertex='1' style='shape=image;imageAspect=0;flipH=1;image=data:image/svg+xml," image ";'>"
+                     "<mxGeometry width='120' height='80' as='geometry'/></mxCell></root></mxGraphModel>")]
+      (-> (drawio/read-drawing model)
+          (.then (fn [result]
+                   (is (str/includes? (m/import-notice result) "Kept editable chemistry proportional"))
+                   (is (str/includes? (m/import-notice result) "Kept the original handedness"))
+                   (is (pos? (first (v/displacement (get-in result [:nodes 1 :pos]) (get-in result [:nodes 2 :pos])))))
+                   (is (= (:bonds document) (:bonds result)))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
 
 (deftest headless-pdf-import-keeps-physical-page-sizes-and-vector-content
   (async done

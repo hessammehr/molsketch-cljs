@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.drawio
   (:require [clojure.string :as str]
             [goog.crypt.base64 :as base64]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
@@ -67,14 +68,14 @@
 (defn- coordinate [element key]
   (js/Number (or (attribute element key) "0")))
 
-(defn- cell-centre [cells {:keys [id parent geometry]}]
+(defn- cell-frame [cells {:keys [id parent geometry]}]
   (let [width (coordinate geometry "width") height (coordinate geometry "height")
         x (coordinate geometry "x") y (coordinate geometry "y")]
     (when (and (every? js/Number.isFinite [x y width height]) (pos? width) (pos? height)
                (not= "1" (attribute geometry "relative")))
       (loop [centre [(+ x (/ width 2)) (+ y (/ height 2))] parent parent seen #{id}]
         (if (nil? parent)
-          (v/scale centre (/ 72 96))
+          {:centre (v/scale centre 0.75) :size (v/scale [width height] 0.75)}
           (when-let [{next-parent :parent geometry :geometry edge? :edge?} (get cells parent)]
             (let [offset [(coordinate geometry "x") (coordinate geometry "y")]]
               (when (and (not (seen parent)) (not edge?) (not= "1" (attribute geometry "relative"))
@@ -84,9 +85,73 @@
 (defn- read-image [cell]
   (when-let [source (image-source (:style cell))]
     (try
-      (let [document (svg/read-data-url source)]
-        (when (seq (m/all-items document)) document))
+      (let [{:keys [document] :as image} (svg/read-image-url source)]
+        (when (seq (m/all-items document)) image))
       (catch :default _ nil))))
+
+(defn- style-fields [style]
+  (into {} (keep (fn [field]
+                   (let [[key value] (str/split field #"=" 2)]
+                     (when value [key value]))))
+        (str/split (or style "") #";")))
+
+(def ^:private style-dimensions
+  (into [:bond-length :line-width :bold-width :bond-spacing-abs :margin :hash-spacing :font-size :line-spacing]
+        arrows/head-dimensions))
+
+(defn- scale-dimensions [values keys factor]
+  (reduce (fn [result k] (cond-> result (number? (get result k)) (update k * factor))) values keys))
+
+(defn- scale-ink [document factor]
+  (let [style #(scale-dimensions % style-dimensions factor)
+        entity (fn [item runs dimensions]
+                 (cond-> (scale-dimensions item dimensions factor)
+                   (:style item) (update :style style)
+                   (seq (runs item)) (update runs #(mapv (fn [run] (scale-dimensions run [:size] factor)) %))))
+        circle (fn [system]
+                 (cond-> system
+                   (:circle-style system) (update :circle-style style)
+                   (:face-styles system) (update :face-styles update-vals style)))]
+    (cond-> (-> document
+                (assoc :style (style (drawing/style document {})))
+                (update :nodes update-vals #(entity % :label-runs []))
+                (update :bonds update-vals #(entity % :label-runs []))
+                (update :objects update-vals #(entity % :runs [:shaft-spacing :no-go-size :wrap-width]))
+                (m/rescale-mol-units factor))
+      (seq (:aromatic document)) (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle systems)))) %)))))
+
+(defn- orient-image [{:keys [centre size document editable?]} frame style]
+  (let [fields (style-fields style)
+        raw-angle (js/Number (get fields "rotation" "0"))
+        flipped? #(or (= "1" (fields (str "flip" %))) (= "1" (fields (str "imageFlip" %))))
+        flips [(flipped? "H") (flipped? "V")]
+        turn? (and editable? (every? true? flips))
+        angle (v/signed-angle (+ (if (js/Number.isFinite raw-angle) raw-angle 0) (if turn? 180 0)))
+        ratios (if frame (mapv / (:size frame) size) [1 1])
+        usable? (every? #(and (js/Number.isFinite %) (pos? %)) ratios)
+        ratios (if usable? (mapv #(if (< (abs (- % 1)) 1e-10) 1 %) ratios) [1 1])
+        [sx sy] ratios
+        contain? (not= "0" (fields "imageAspect"))
+        stretched? (and (not contain?) (> (abs (- sx sy)) (* 1e-6 (max sx sy))))
+        factor (min sx sy)
+        ratios (if (or contain? editable?) [factor factor] ratios)
+        [sx sy] (mapv (fn [scale flip?] (if (and flip? (not editable?)) (- scale) scale)) ratios flips)
+        pose (fn [point]
+               (v/transform-with-origin
+                (fn [[x y]] (v/rotate-degrees [(* sx x) (* sy y)] (- angle))) point centre))
+        placed (if (and (= 1 sx sy) (zero? angle))
+                 document
+                 (cond-> (m/transform-selection document #{} pose false)
+                   (and editable? (not= factor 1)) (scale-ink factor)
+                   (not (zero? angle))
+                   (update :objects update-vals
+                           (fn [item]
+                             (cond-> item (= :text (:kind item))
+                               (update :rotation #(v/signed-angle (+ (or % 0) angle))))))))]
+    {:document placed :source-centre centre :centre (:centre frame)
+     :proportional? (and editable? stretched?)
+     :unmirrored? (and editable? (not turn?) (some true? flips))
+     :missing-size? (not usable?)}))
 
 (defn- arrange-in-row [documents]
   (when-let [first-document (first documents)]
@@ -100,11 +165,10 @@
                [first-document (+ right gap)] (rest documents))))))
 
 (defn- place-on-page [images]
-  (let [{origin :centre original :document} (first images)
-        anchor (v/box-center (drawing/bounds original))]
-    (reduce (fn [canvas {:keys [document centre]}]
+  (let [{origin :centre original :document anchor :source-centre} (first images)]
+    (reduce (fn [canvas {:keys [document centre source-centre]}]
               (let [target (v/translate anchor (v/displacement origin centre))
-                    offset (v/displacement (v/box-center (drawing/bounds document)) target)]
+                    offset (v/displacement source-centre target)]
                 (first (m/append-document canvas document offset))))
             original (rest images))))
 
@@ -116,8 +180,8 @@
           cells (into {} (map (juxt :id identity)) entries)
           {:keys [images skipped]}
           (reduce (fn [page {:keys [vertex? edge? style label] :as cell}]
-                    (if-let [document (when vertex? (read-image cell))]
-                      (cond-> (update page :images conj {:document document :centre (cell-centre cells cell)})
+                    (if-let [image (when vertex? (read-image cell))]
+                      (cond-> (update page :images conj (orient-image image (cell-frame cells cell) style))
                         label (update :skipped inc))
                       (if (or edge? (and vertex? (or label (not (re-find #"(?:^|;)group(?:;|$)" (or style ""))))))
                         (update page :skipped inc)
@@ -128,7 +192,8 @@
                    (empty? images) nil
                    missing-positions? (arrange-in-row (map :document images))
                    :else (place-on-page images))
-       :skipped skipped
+       :skipped skipped :proportional? (some :proportional? images)
+       :unmirrored? (some :unmirrored? images) :missing-size? (some :missing-size? images)
        :missing-positions? missing-positions?})))
 
 (defn read-drawing [source]
@@ -147,8 +212,11 @@
         (.then (fn [results]
                  (let [documents (keep :document results)
                        skipped (reduce + (keep :skipped results))
-                       notice (str/join " · " (cond-> ["Recovered SVG cells at their original size and orientation"]
+                       notice (str/join " · " (cond-> ["Recovered SVG cells"]
                                                 (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
+                                                (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
+                                                (some :unmirrored? results) (conj "Kept the original handedness of mirrored chemistry")
+                                                (some :missing-size? results) (conj "Kept the original size of cells with unusable dimensions")
                                                 (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")))]
                    (if (seq documents)
                      (m/with-import-notice (arrange-in-row documents) notice)

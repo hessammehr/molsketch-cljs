@@ -5,6 +5,7 @@
             [goog.crypt :as crypt]
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.embedded-artwork :as embedded]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg-gradients :as gradients]
             [molsketch-cljs.formats.svg-masks :as masks]
@@ -14,19 +15,33 @@
             [molsketch-cljs.raster-pixels :as pixels]
             [molsketch-cljs.svg-artwork :as svg-artwork]))
 
-(defn read [text]
+(defn- editable-frame [element document]
+  (let [parts (str/split (str/trim (or (.getAttribute element "viewBox") "")) #"[\s,]+")
+        values (mapv js/Number parts)]
+    (if (and (= 4 (count values)) (every? js/Number.isFinite values) (every? pos? (drop 2 values)))
+      (zipmap [:left :top :width :height] values)
+      (drawing/export-frame document))))
+
+(defn- read-image [text]
   (let [document (xml/parse text)
-        entries (.-childNodes (.-documentElement document))
+        element (.-documentElement document)
+        entries (.-childNodes element)
         metadata (first (for [i (range (.-length entries)) :let [node (.item entries i)]
                               :when (and (= "metadata" (.-nodeName node))
                                          (= "molsketch" (.getAttribute node "id")))] node))]
     (if metadata
-      (native/read (.-textContent metadata))
+      (let [document (native/read (.-textContent metadata))
+            {:keys [left top width height]} (editable-frame element document)]
+        {:document document :editable? true :size [width height]
+         :centre [(+ left (/ width 2)) (+ top (/ height 2))]})
       (let [[object omitted?] (svg-artwork/from-source text)]
-        (cond-> (assoc m/blank :objects {1 object})
-          omitted?
-          (assoc :warnings [{:kind :svg-import :items #{[:objects 1]}
-                             :message "SVG imported as artwork. Unsupported SVG content was omitted."}]))))))
+        {:centre (:center object) :size (embedded/dimensions object)
+         :document (cond-> (assoc m/blank :objects {1 object})
+                     omitted?
+                     (assoc :warnings [{:kind :svg-import :items #{[:objects 1]}
+                                        :message "SVG imported as artwork. Unsupported SVG content was omitted."}]))}))))
+
+(defn read [text] (:document (read-image text)))
 
 (def data-url-prefix "data:image/svg+xml;base64,")
 (def ^:private data-url-header #"(?i)^data:image/svg\+xml(?:;[^,]*)?,")
@@ -37,13 +52,17 @@
 (defn data-url? [source]
   (boolean (re-find data-url-header source)))
 
-(defn read-data-url [source]
+(defn- data-url-source [source]
   (if-let [header (re-find data-url-header source)]
     (let [payload (js/decodeURIComponent (subs source (count header)))]
-      (read (if (re-find #"(?i);base64,$" header)
-              (crypt/utf8ByteArrayToString (base64/decodeStringToByteArray payload))
-              payload)))
+      (if (re-find #"(?i);base64,$" header)
+        (crypt/utf8ByteArrayToString (base64/decodeStringToByteArray payload))
+        payload))
     (throw (ex-info "Expected an SVG data URL" {}))))
+
+(defn read-data-url [source] (read (data-url-source source)))
+
+(defn read-image-url [source] (read-image (data-url-source source)))
 
 (defn- portable-image-clips [tree]
   (walk/postwalk

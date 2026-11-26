@@ -2169,6 +2169,80 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
   assert.ok(relativePosition > 100, "the SVG cell should retain the offset from its draw.io group");
 });
 
+test("recover a rotated and resized reaction saved by draw.io Desktop", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const file = await readFile(resolve(import.meta.dirname, "../fixtures/native/drawio-reaction-layout.drawio"));
+  const open = async (name, buffer) => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor({ timeout: 5000 });
+    await countBonds(34);
+  };
+  const factor = Math.min(450 / 297.4613060365312, 250.65 / 165.69255019973667);
+  const checkShafts = async tolerance => {
+    const paths = layer.locator('path[fill="none"][stroke-width]:not([data-shape])');
+    assert.equal(await paths.count(), 4);
+    const controls = await paths.evaluateAll(shafts => shafts.map(shaft => {
+      const from = shaft.getPointAtLength(0), length = shaft.getTotalLength(), to = shaft.getPointAtLength(length);
+      return {
+        x: from.x, angle: Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI,
+        length, width: Number(shaft.getAttribute("stroke-width")),
+      };
+    }).sort((a, b) => a.x - b.x));
+    controls.forEach(({ angle, length, width }, index) => {
+      const rotated = index >= 2;
+      near(angle, rotated ? 35 : 0, tolerance);
+      near(length, 38.7234375 * (rotated ? factor : 1), tolerance);
+      near(width, 0.907073974609375 * (rotated ? factor : 1), tolerance);
+    });
+  };
+  const label = layer.getByText("Independent note", { exact: true });
+  const captions = () => label.evaluateAll(runs => runs.map(mark => {
+    const text = mark.closest("text");
+    return [Number(text.getAttribute("font-size")), text.getAttribute("transform")];
+  }).sort((a, b) => a[0] - b[0]));
+
+  await open("drawio-reaction-layout.drawio", file);
+  await checkShafts(0.001);
+  const [[plain], [scaled, orientation]] = await captions();
+  near(plain, 10, 0.001);
+  near(scaled, 10 * factor, 0.001);
+  assert.match(orientation, /^rotate\(35 /);
+  assert.equal(await layer.locator("[data-group-id] [data-svg-artwork]").count(), 2);
+  const save = format => saveChainFixture(page, tools, "drawio-layout-reopened", format);
+  const reaction = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  await screenshot(page, "drawio-layout-reopened.png");
+
+  // Sprout on the relocated product, then undo before checking the transferred drawing.
+  await tool("Select");
+  const site = await layer.locator("[data-bond] line").evaluateAll(lines => {
+    const endpoints = lines.flatMap(line => ["1", "2"].map(end => [
+      line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value,
+    ]));
+    const [x, y] = endpoints.reduce((right, point) => point[0] > right[0] ? point : right);
+    const p = new DOMPoint(x, y).matrixTransform(lines[0].closest("[data-canvas-layer]").getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...site);
+  await canvas.press("1");
+  await countBonds(35);
+  assert.match((await save("smiles")).buffer.toString(), />>CC1CCCC1/);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await countBonds(34);
+  await checkShafts(0.001);
+
+  const exports = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const saved of exports) {
+    await open(saved.name, saved.buffer);
+    await checkShafts(saved.name.endsWith(".svg") ? 0.001 : 0.015);
+    assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  }
+});
+
 test("place PDF pages as vector artwork beside editable chemistry", async t => {
   const { page, canvas, tools, tool, point, click, countBonds } = await drawing(t);
   const status = page.getByRole("status");
