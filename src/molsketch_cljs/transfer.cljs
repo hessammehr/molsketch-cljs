@@ -7,6 +7,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.drawio :as drawio]
+            [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.pdf :as pdf]
@@ -108,6 +109,7 @@
       (cond
         (or (str/ends-with? name ".rxn") (rxn-text? text)) (js/Promise.resolve (rxn/read source style))
         (str/ends-with? name ".cdxml") (restore-native-aromatic (cdxml/read source))
+        (str/ends-with? name ".ket") (js/Promise.resolve (ket/read source))
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
         (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
         (raster-artwork/data-url? (str/triml text)) (raster-document (raster-artwork/from-data-url (str/triml text)))

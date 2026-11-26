@@ -4,7 +4,8 @@
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.formats.molfile :as molfile]
-            [molsketch-cljs.model :as m]))
+            [molsketch-cljs.model :as m]
+            [molsketch-cljs.typography :as typography]))
 
 (defn require! [condition message]
   (when-not condition (throw (ex-info (str "KET: " message) {}))))
@@ -87,12 +88,18 @@
 (defn caption [scale {:keys [content position]}]
   (let [{:keys [blocks entityMap]} (parse-json content)
         _ (require! (and (vector? blocks) (empty? entityMap)) "Unsupported caption content")
-        font-size (:font-size m/default-style)
-        runs (captions/compact (apply concat (interpose [{:text "\n"}] (map #(line-runs font-size %) blocks))))
-        first-line (take-while #(not (str/includes? (:text %) "\n")) runs)
-        ascent (* 0.74 (reduce max font-size (keep :size first-line)))
+        {:keys [font-size] :as style} m/default-style
+        lines (mapv #(line-runs font-size %) blocks)
+        runs (captions/compact (apply concat (interpose [{:text "\n"}] lines)))
+        size #(or (:size %) font-size)
+        tallest (when-let [line (seq (first lines))] (apply max-key size line))
+        {:keys [ascent descent units]} (:metrics (typography/font style tallest))
+        ;; Ketcher's ReText centres the first SVG line box at the model position.
+        baseline (* (size tallest) (/ (+ ascent descent) (* 2 units)))
         [x y] (point scale position)]
-    (captions/with-runs {:kind :text :pos [x (+ y ascent)]} runs)))
+    (captions/with-runs (cond-> {:kind :text :pos [x (+ y baseline)]}
+                          (next lines) (assoc :style {:line-spacing :auto}))
+                        runs)))
 
 (defn drawing-object [scale {:keys [type data location prop] :as object}]
   (case type
@@ -113,7 +120,7 @@
     (throw (ex-info "KET: Unsupported drawing object" {}))))
 
 (defn read [text]
-  (let [{:keys [root] :as ket} (parse-json text)
+  (let [{:keys [root] :as ket} (parse-json (str/trim text))
         {:keys [nodes connections templates]} root
         _ (check-fields root #{:nodes :connections :templates} "root")
         _ (require! (and (vector? nodes) (empty? connections) (empty? templates))

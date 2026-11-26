@@ -1,0 +1,35 @@
+{
+  "root": {
+    "nodes": [
+      {"$ref":"mol0"},
+      {"type":"plus","location":[3,0,0]},
+      {"$ref":"mol1"},
+      {"type":"arrow","data":{"mode":"open-angle","pos":[[7,0,0],[9,0,0]]}},
+      {"$ref":"mol2"},
+      {"type":"text","data":{
+        "position":{"x":7.225,"y":0.6,"z":0},
+        "pos":[[7.225,0.6,0],[7.225,0.0398,0],[8.309,0.0398,0],[8.309,0.6,0]],
+        "content":"{\"blocks\":[{\"type\":\"unstyled\",\"text\":\"ACN\",\"inlineStyleRanges\":[{\"offset\":0,\"length\":3,\"style\":\"CUSTOM_FONT_SIZE_20px\"}]}]}"
+      }},
+      {"type":"text","data":{
+        "position":{"x":7.5,"y":-0.63,"z":0},
+        "content":"{\"blocks\":[{\"type\":\"unstyled\",\"text\":\"- H2O\",\"inlineStyleRanges\":[{\"offset\":3,\"length\":1,\"style\":\"SUBSCRIPT\"}]},{\"type\":\"unstyled\",\"text\":\"Heat\",\"inlineStyleRanges\":[{\"offset\":0,\"length\":4,\"style\":\"CUSTOM_FONT_SIZE_20px\"}]}]}"
+      }}
+    ]
+  },
+  "mol0": {
+    "type":"molecule",
+    "atoms":[{"label":"C","location":[0,0,0]},{"label":"C","location":[1,0,0]},{"label":"O","location":[1.5,0.8660254038,0]}],
+    "bonds":[{"type":1,"atoms":[0,1]},{"type":2,"atoms":[1,2]}]
+  },
+  "mol1": {
+    "type":"molecule",
+    "atoms":[{"label":"C","location":[4,0,0]},{"label":"N","location":[5,0,0]}],
+    "bonds":[{"type":1,"atoms":[0,1]}]
+  },
+  "mol2": {
+    "type":"molecule",
+    "atoms":[{"label":"C","location":[10,0,0]},{"label":"C","location":[11,0,0]},{"label":"N","location":[11.5,0.8660254038,0]},{"label":"C","location":[12.5,0.8660254038,0]}],
+    "bonds":[{"type":1,"atoms":[0,1]},{"type":2,"atoms":[1,2]},{"type":1,"atoms":[2,3]}]
+  }
+}

@@ -11,7 +11,6 @@
             [molsketch-cljs.transfer :as transfer]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.rxn :as rxn]
-            [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.emf :as emf]
             [molsketch-cljs.formats.drawio :as drawio]
@@ -42,7 +41,6 @@
     (cond
       (= extension ".cdx") (transfer/read-binary (fs/readFileSync filename))
       (= extension ".pdf") (transfer/read-pdf (fs/readFileSync filename))
-      (= extension ".ket") (js/Promise.resolve (ket/read (fs/readFileSync filename "utf8")))
       (raster-artwork/filename? filename) (transfer/read-raster (fs/readFileSync filename))
       :else (transfer/read-text (fs/readFileSync filename "utf8") filename nil {:link-steps? link-steps?}))))
 

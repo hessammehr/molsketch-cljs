@@ -18,13 +18,14 @@
 (defn cases []
   (js->clj (js/JSON.parse (fs/readFileSync (str fixture-root "cases.json") "utf8")) :keywordize-keys true))
 
-(defn load-document [{:keys [cdx cdxml drawing svg drawio raster mol sdf rxn smi smiles style commands]}]
+(defn load-document [{:keys [cdx cdxml drawing svg drawio ket raster mol sdf rxn smi smiles style commands]}]
   (-> (cond
         cdx (js/Promise.resolve (chemdraw/read (binary/read (fs/readFileSync (str fixture-root cdx)))))
         cdxml (js/Promise.resolve (cdxml/read (fs/readFileSync (str fixture-root cdxml) "utf8")))
         drawing (js/Promise.resolve (native/read (fs/readFileSync (str fixture-root drawing) "utf8")))
         svg (transfer/read-text (fs/readFileSync (str fixture-root svg) "utf8") svg)
         drawio (transfer/read-text (fs/readFileSync (str fixture-root drawio) "utf8") drawio)
+        ket (transfer/read-text (fs/readFileSync (str fixture-root ket) "utf8") ket)
         raster (transfer/read-raster (fs/readFileSync (str fixture-root raster)))
         mol (js/Promise.resolve (chemistry/read-mol (fs/readFileSync (str fixture-root mol) "utf8")))
         sdf (transfer/read-text (fs/readFileSync (str fixture-root sdf) "utf8") sdf)

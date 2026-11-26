@@ -3,7 +3,8 @@
             [molsketch-cljs.formats.ket :as ket]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.typography :as typography]
-            [molsketch-cljs.model :as m]))
+            [molsketch-cljs.model :as m]
+            ["fs" :as fs]))
 
 (defn source [node molecule]
   (.stringify js/JSON (clj->js {:root {:nodes (into [{:$ref "mol0"}] node)} :mol0 molecule})))
@@ -40,6 +41,26 @@
       (is (= (* (get-in m/blank [:style :font-size]) (/ 20 14)) (:size sodium)))
       (is (> (:y two) (:y h)))
       (is (< (:y charge) (:y sodium))))
+    (is (= document (svg/read (svg/write document))))))
+
+(deftest ket-centres-the-first-caption-line-on-the-source-anchor
+  (let [document (ket/read (fs/readFileSync "test/fixtures/transfer/ketcher-conditions.ket" "utf8"))
+        {:keys [style objects]} document
+        [_ arrow above below] (map val (sort-by key objects))
+        y (get-in arrow [:to 1])
+        line-bounds (fn [caption line]
+                      (let [layout (typography/layout (merge style (:style caption)) (:runs caption))]
+                        (typography/placed-bounds (update layout :runs #(filter (fn [run] (= line (:line run))) %))
+                                                  "start" (:pos caption))))
+        [[_ upper-top] [_ upper-bottom]] (line-bounds above 0)
+        [[_ lower-top] [_ lower-bottom]] (line-bounds below 0)
+        [[_ next-top]] (line-bounds below 1)
+        source-centre (* 0.63 (:bond-length style))]
+    (is (= :open (:head-type arrow)))
+    (is (< upper-top (* -0.6 (:bond-length style)) upper-bottom (- y (:line-width style))))
+    (is (< (+ y (:line-width style)) lower-top source-centre lower-bottom))
+    (is (< (- source-centre 2) (/ (+ lower-top lower-bottom) 2) (+ source-centre 2)))
+    (is (< (+ lower-bottom 1) next-top))
     (is (= document (svg/read (svg/write document))))))
 
 (deftest ket-rejects-unrepresented-data

@@ -64678,6 +64678,84 @@ test("recover an untouched annotation step while keeping a separate native schem
   }
 });
 
+test("open and drop a Ketcher scheme with clear editable reaction captions", async t => {
+  const { page, tools, canvas, tool, click, point, countBonds } = await drawing(t);
+  const source = await readFile(new URL("../fixtures/transfer/ketcher-conditions.ket", import.meta.url), "utf8");
+  const file = tools.getByLabel("File", { exact: true });
+  const input = tools.locator("input[type=file]");
+  const status = page.getByRole("status");
+  const acn = canvas.locator("tspan").filter({ hasText: /^ACN$/ });
+  const open = async payload => {
+    await file.click();
+    const chooser = page.waitForEvent("filechooser");
+    await tool("Open…");
+    await (await chooser).setFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+  };
+  const geometry = async () => {
+    await acn.waitFor();
+    return canvas.locator("[data-canvas-layer]").evaluate(layer => {
+      const shaft = layer.querySelector('path[fill="none"][stroke-width]');
+      const spans = [...layer.querySelectorAll("tspan")];
+      const waterLabel = spans.find(t => t.textContent === "- H");
+      const y = (text, runs = spans) => Number(runs.find(t => t.textContent === text).getAttribute("y"));
+      const arrow = shaft.getPointAtLength(shaft.getTotalLength() / 2).y;
+      return { arrow, acn: y("ACN"), water: y("- H"),
+        subscript: y("2", [...waterLabel.parentElement.querySelectorAll("tspan")]), heat: y("Heat") };
+    });
+  };
+  const expectClearance = ({ arrow, acn, water, subscript, heat }) => {
+    assert.ok(acn < arrow - 2, "The solvent caption clears the shaft");
+    assert.ok(water > arrow + 9, "The by-product caption stays below the shaft");
+    assert.ok(subscript > water && heat > subscript);
+  };
+  assert.match(await input.getAttribute("accept"), /(?:^|,)\.ket(?:,|$)/);
+  await open({ name: "ketcher-conditions.ket", mimeType: "application/json", buffer: Buffer.from(source) });
+  const original = await geometry();
+  expectClearance(original);
+  await tool("Text");
+  await acn.click();
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.fill("MeCN");
+  await caption.press("ControlOrMeta+Enter");
+  await canvas.getByText("MeCN", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  assert.deepEqual(await geometry(), original);
+  await screenshot(page, "ketcher-conditions.png");
+
+  const save = format => saveChainFixture(page, tools, "ketcher-caption-transfer", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "C/C=N/C.CC=O.CN");
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    await open(await save(format));
+    expectClearance(await geometry());
+    assert.equal(await identity(), "C/C=N/C.CC=O.CN");
+  }
+
+  await tool("Bond");
+  await click(1050, 630);
+  await countBonds(7);
+  const [clientX, clientY] = await point([490, 450]);
+  const dataTransfer = await page.evaluateHandle(source => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "reaction.KET", { type: "application/json" }));
+    return transfer;
+  }, source);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await countBonds(13);
+  assert.equal(await acn.count(), 2);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  assert.equal(await acn.count(), 1);
+
+  await file.click();
+  await input.setInputFiles({ name: "unsupported.ket", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ root: { nodes: [{ type: "image" }] } })) });
+  await status.getByText(/KET: Unsupported drawing object/).waitFor();
+  await countBonds(7);
+});
+
 test("invert two pointer-selected centres while leaving the pointed centre alone", async t => {
   const { page, tools, canvas, tool, countBonds } = await drawing(t);
   const structure = "F[C@H](Cl)[C@H](Br)[C@H](O)/C=C/F";

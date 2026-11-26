@@ -3661,7 +3661,7 @@
       [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
       [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
       [:input {:type "file" :hidden true
-               :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.pdf,.drawio,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
+               :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.pdf,.drawio,.ket,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
                :on-change (fn [event]
                             (let [input (.-target event)
                                   files (vec (array-seq (.-files input)))
