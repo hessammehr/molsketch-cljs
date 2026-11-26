@@ -4658,9 +4658,9 @@
                 (assoc :tool :select :selection (m/expand-selection preview #{[:objects id]})
                        :hover nil :message "Formula applied")))))
 
-(defn request-math-apply [state]
+(defn request-math-apply [state & [when-ready]]
   (if (get-in state [:math-edit :pending])
-    (assoc-in state [:math-edit :finish-after-preview] :apply)
+    (update-in state [:math-edit :finish-after-preview] #(or when-ready % :apply))
     (apply-math state)))
 
 (defn finish-math-preview [state token formula error]

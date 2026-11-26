@@ -230,6 +230,8 @@ Open **Number atoms** from the chemical symbols drawer and click atoms in order.
 
 A completed drawing gesture is one undo step. Edits autosave in browser storage. **File → Save → Editable drawing** creates a portable .molsketch file. Opening a drawing is undoable.
 
+**⌘/Ctrl-S** applies a caption, atom, bond, arrow, or reaction scheme edit and saves the editable drawing. With LaTeX, it waits for the preview. Drafts that need correction stay open.
+
 ## Transfer
 
 **Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** writes native SVG where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.

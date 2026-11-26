@@ -979,6 +979,42 @@
 
       :else (placement-key session event key lower command finish-structure-preview!))))
 
+(defn- apply-for-save [state item apply-edit]
+  (let [edited (cond
+                 (= :math-edit item) (editor/request-math-apply state :save)
+                 apply-edit (apply-edit state)
+                 :else state)]
+    (cond-> edited
+      (and (:reaction-edit edited) (not (get edited item))) (editor/finish-reaction true))))
+
+(defn- save-open-edit! [{:keys [app-state svg-element] :as session} item apply-edit]
+  (let [state @app-state
+        base (or (get-in state [:reaction-edit :base]) (get-in state [item :base]))]
+    (if (and base (not= base (get-in state [:history :present])))
+      (message! session "The drawing changed. Reopen the edit before saving.")
+      (let [edited (swap! app-state apply-for-save item apply-edit)]
+        (cond
+          (not (or (get edited item) (:reaction-edit edited)))
+          (do (some-> @svg-element .focus) (save! session :native))
+          (not (or (get-in edited [item :finish-after-preview])
+                   (get-in edited [item :error])
+                   (get-in edited [:reaction-edit :error])))
+          (message! session "Finish the open edit before saving."))))))
+
+(defn- save-edit-key! [{:keys [app-state] :as session} ^js event]
+  (when (and (not (.-defaultPrevented event))
+             (or (.-metaKey event) (.-ctrlKey event))
+             (not (or (.-altKey event) (.-shiftKey event)))
+             (= "s" (str/lower-case (.-key event))))
+    (let [state @app-state
+          item (editor/item-edit-key state)
+          apply-edit (editor/item-edit-appliers item)]
+      (when (or apply-edit (:reaction-edit state))
+        (.preventDefault event)
+        (.stopPropagation event)
+        (when-not (or (.-repeat event) (.. event -nativeEvent -isComposing))
+          (save-open-edit! session item apply-edit))))))
+
 (defn key-down! [{:keys [app-state] :as session} event]
   (update-gesture-modifiers! session event)
   (when (and (:structure-search @app-state) (not (.-defaultPrevented event)))
@@ -5220,6 +5256,7 @@
                            :data-short-pane (when short-pane? true)
                            :data-reaction-edit (when (and reaction (not destination-choice)) true)
                            :data-structure-search (when (:structure-search state) true)
+                           :on-key-down-capture #(save-edit-key! session %)
                            :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
@@ -5475,7 +5512,8 @@
             :focus-pressed! focus-pressed-button!}]))
       (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
       (when caption-draft [caption-editor session caption-draft caption-input])
-      (when-let [edit (:math-edit state)] [math-editor/panel session edit (math-input-layout state edit compact-inline?)])
+      (when-let [edit (:math-edit state)]
+        [math-editor/panel session edit (math-input-layout state edit compact-inline?) #(save! session :native)])
       (when (and bridge? (not docked-bridge?)) [bridge-controls session state false])
       [charge-notation-control session state]
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])

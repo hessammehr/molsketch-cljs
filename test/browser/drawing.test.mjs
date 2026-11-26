@@ -144,6 +144,23 @@ async function blurBrowserWindow(page) {
   });
 }
 
+async function formulaInkPoint(formula) {
+  return formula.evaluate(group => {
+    for (const path of group.querySelectorAll("path")) {
+      const box = path.getBBox();
+      for (const y of [0.52, 0.6, 0.68, 0.44, 0.76]) {
+        for (const x of [0.5, 0.36, 0.64, 0.7, 0.3]) {
+          const point = new DOMPoint(box.x + x * box.width, box.y + y * box.height);
+          if (path.isPointInFill(point)) {
+            const screen = point.matrixTransform(path.getScreenCTM());
+            return [screen.x, screen.y];
+          }
+        }
+      }
+    }
+  });
+}
+
 async function arrowStyle(tools, name) {
   await tools.getByLabel("Arrow styles", { exact: true }).click();
   await tools.locator(".arrow-picker").getByRole("button", { name, exact: true }).click();
@@ -15943,6 +15960,147 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
   }
 });
 
+test("save a drawing from an open reaction condition with the keyboard", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { caption, midpoint } = await drawCaptionedRoute(session);
+  const field = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption("Pd/C").dblclick();
+  await field.fill("H2O");
+  await field.locator('[data-text-face="32"]').filter({ hasText: "2" }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 2500 }),
+    field.press("ControlOrMeta+s"),
+  ]);
+  assert.match(download.suggestedFilename(), /\.molsketch$/);
+  const saved = {
+    name: "condition-keyboard-save.molsketch", mimeType: "application/octet-stream",
+    buffer: await readFile(await download.path()),
+  };
+  await field.waitFor({ state: "detached" });
+  await caption("H2O").waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await caption("Pd/C").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption("H2O").waitFor();
+  await screenshot(page, "condition-keyboard-save.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await countBonds(17);
+  await caption("H2O").waitFor();
+  await caption("Heat").waitFor();
+  assert.equal((await saveChainFixture(page, tools, "condition-keyboard-save", "smiles")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+
+  await page.mouse.move(...await midpoint(1));
+  await canvas.press("r");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await scheme.waitFor();
+  await caption("Heat").hover();
+  await canvas.press("t");
+  await field.fill("Warm");
+  const [schemeFile] = await Promise.all([page.waitForEvent("download"), field.press("ControlOrMeta+s")]);
+  await scheme.waitFor({ state: "detached" });
+  await caption("Warm").waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await caption("Heat").waitFor();
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "saved-scheme.molsketch", mimeType: "application/octet-stream",
+    buffer: await readFile(await schemeFile.path()),
+  });
+  await caption("Warm").waitFor();
+  await caption("H2O").waitFor();
+  await countBonds(17);
+
+  await page.mouse.move(...await lineEnd(canvas, 0, 1));
+  await canvas.press("t");
+  const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  await atom.fill("N");
+  const [atomFile] = await Promise.all([page.waitForEvent("download"), atom.press("ControlOrMeta+s")]);
+  await atom.waitFor({ state: "detached" });
+  const nitrogen = canvas.getByText("N", { exact: true });
+  await nitrogen.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await nitrogen.waitFor({ state: "detached" });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "saved-label.molsketch", mimeType: "application/octet-stream",
+    buffer: await readFile(await atomFile.path()),
+  });
+  await nitrogen.waitFor();
+  await countBonds(17);
+  assert.equal((await saveChainFixture(page, tools, "saved-label", "smiles")).buffer.toString().trim(),
+    "c1ccncc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+});
+
+test("wait for a valid formula before saving a drawing with the keyboard", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  let releaseRenderer;
+  const rendererReleased = new Promise(resolve => { releaseRenderer = resolve; });
+  t.after(() => releaseRenderer());
+  await page.route("**/formula-renderer.js", async route => {
+    await rendererReleased;
+    await route.continue();
+  });
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await tools.getByLabel("More text tools", { exact: true }).click();
+  await tool("Math formula");
+  await click(600, 495);
+  const field = page.getByRole("textbox", { name: "LaTeX", exact: true });
+  const source = String.raw`\Delta G = -RT\ln K`;
+  await field.fill("x");
+  await field.press("ControlOrMeta+s");
+  await field.press("Escape");
+  await field.waitFor({ state: "detached" });
+  await click(600, 495);
+  await field.fill(source);
+  await field.press("ControlOrMeta+s");
+  await page.getByRole("status").getByText("Typesetting formula…", { exact: true }).waitFor();
+  assert.equal(downloads, 0);
+  await field.press("Enter");
+  const pendingDownload = page.waitForEvent("download", { timeout: 5000 });
+  releaseRenderer();
+  const download = await pendingDownload;
+  await field.waitFor({ state: "detached" });
+  const formula = canvas.locator("[data-math-formula]");
+  await formula.waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), source);
+  const ink = await formulaInkPoint(formula);
+  assert.ok(ink);
+  await page.mouse.dblclick(...ink);
+  await field.fill(String.raw`\unknownCommand`);
+  const error = page.getByRole("alert").getByText(/undefined control sequence/i);
+  await error.waitFor();
+  await field.press("ControlOrMeta+s");
+  await error.waitFor();
+  await field.press("Escape");
+  assert.equal(await formula.getAttribute("aria-label"), source);
+
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "formula-keyboard-save.molsketch", mimeType: "application/octet-stream", buffer: await readFile(await download.path()),
+  });
+  await countBonds(17);
+  await caption("Pd/C").waitFor();
+  await caption("Heat").waitFor();
+  await formula.waitFor();
+  assert.equal(await formula.getAttribute("aria-label"), source);
+  assert.equal(downloads, 1);
+});
+
 test("keep an unfinished condition when the window loses focus during a route edit", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = session;
@@ -20151,17 +20309,7 @@ test("lasso chemistry through a formula's clear space and move the formula by it
   await screenshot(page, "lasso-formula-ink-preview.png");
   await page.mouse.up();
   await frame.waitFor();
-  const grab = await formula.locator("path").first().evaluate(path => {
-    const box = path.getBBox();
-    for (const y of [0.52, 0.6, 0.68, 0.44, 0.76]) {
-      for (const x of [0.5, 0.36, 0.64, 0.7, 0.3]) {
-        const point = new DOMPoint(box.x + x * box.width, box.y + y * box.height);
-        if (!path.isPointInFill(point)) continue;
-        const screen = point.matrixTransform(path.getScreenCTM());
-        return [screen.x, screen.y];
-      }
-    }
-  });
+  const grab = await formulaInkPoint(formula);
   assert.ok(grab, "the formula has painted ink to grab");
   const [zoom] = await canvasMatrix(canvas);
   const [x, y] = await formula.evaluate(node => {
@@ -46480,6 +46628,13 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
   const waiting = scheme.getByText("Click the corresponding product atom", { exact: true });
+  const waitForBelow = () => page.waitForFunction(() => {
+    const canvas = document.querySelector("svg.canvas");
+    const condition = [...canvas.querySelectorAll("text")].find(text => text.textContent === "H2O");
+    const shaft = canvas.querySelector('path[fill="none"][stroke-width]');
+    const midpoint = shaft?.getPointAtLength(shaft.getTotalLength() / 2).matrixTransform(shaft.getScreenCTM());
+    return condition && midpoint && condition.getBoundingClientRect().top > midpoint.y;
+  });
   await tool("Select");
   await page.mouse.click(...await midpoint(0), { button: "right" });
   await page.getByRole("menuitem", { name: "Map reaction atoms…", exact: true }).click();
@@ -46487,7 +46642,7 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   await waiting.waitFor();
 
   const positionBefore = await original.boundingBox();
-  await original.click({ button: "right" });
+  await page.mouse.click(...await svgGlyphPoint(original), { button: "right" });
   await page.getByRole("menuitem", { name: "Edit condition…", exact: true }).click();
   await original.waitFor({ state: "detached" });
   assert.equal(await entry.textContent(), "Pd/C");
@@ -46498,7 +46653,8 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   assert.deepEqual(await original.boundingBox(), positionBefore);
 
   await button("Arrange reaction").click();
-  await original.hover();
+  await scheme.getByRole("button", { name: "Arrange reaction", exact: true, pressed: true }).waitFor();
+  await page.mouse.move(...await svgGlyphPoint(original, true));
   await canvas.press("t");
   await entry.fill("H2O");
   await textSettings(dialog);
@@ -46510,13 +46666,12 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   await screenshot(page, "revise-draft-condition-inline.png");
   await page.mouse.click(...await point([1090, 560]));
   await dialog.waitFor({ state: "detached" });
-  await revised.waitFor();
-  assert.ok((await revised.boundingBox()).y > (await midpoint(0))[1]);
+  await waitForBelow();
   await waiting.waitFor();
   await page.mouse.click(...await lineEnd(canvas, 9, 1));
 
   await button("Arrange reaction").click();
-  assert.ok((await revised.boundingBox()).y > (await midpoint(0))[1]);
+  await waitForBelow();
   await button("Apply scheme").click();
   await scheme.waitFor({ state: "detached" });
   const inspect = async () => {
