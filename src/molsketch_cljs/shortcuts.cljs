@@ -34,7 +34,7 @@
   (case key ("+" "=") 1 ("-" "−") -1 nil))
 
 (def ^:private groups
-  [["Draw"
+  [[:draw "Draw"
     [["Bond, double, triple" "B / 2 / 3"]
      ["Wedge / hashed wedge" "W / H"]
      ["Chain" "J"]
@@ -48,27 +48,31 @@
      ["Draw an arrow without 15° angle snapping" "Alt or ⌘/Ctrl + drag"]
      ["Bypass arrow bend snap while dragging" "⌘/Ctrl"]
      ["Place or edit a math formula" "Alt + T"]]]
-   ["Point at an atom"
+   [:atom "Point at an atom"
     [["Carbon, nitrogen, oxygen, phosphorus, sulfur" "C / N / O / P / S"]
      ["Bromine, fluorine, iodine, chlorine" "B / F / I / Shift + C"]
      ["Hydrogen, deuterium, potassium" "H / D / K"]
      ["Boron, sodium, silicon" "Shift + B / Shift + N / Shift + S"]
      ["Chlorine, nitrogen, oxygen aliases" "L / W / Q"]
+     ["Edit atom label or type an atom list" "T"]
      ["Add a single bond" "0 / 1"]
      ["Sprout two bonds to make a branch" "9"]
+     ["Allow new bonds to overlap artwork" "Option/Alt + 0–3 or 9"
+      ["Alt + 0" "Alt + 1" "Alt + 2" "Alt + 3" "Alt + 9"]]
      ["Adjust formal charge" "+ / −"]
      ["Cycle radical state" "."]
      ["Invert a stereocentre" "Shift + I"]]]
-   ["Point at a bond or ring"
+   [:bond "Point at a bond or ring"
     [["Single, double, triple bond" "1 / 2 / 3"]
      ["Wedge / hashed wedge at the other end" "Shift + W / Shift + H"]
      ["Double bond left / right / centre" "L / R / C"]
      ["Fuse a six-membered ring to a bond" "9"]
+     ["Fuse a ring on the other side" "Option/Alt + 9"]
      ["Edit an individual ring’s fill with Select" "Enter over the ring"]
      ["Edit a delocalisation circle with Select" "Shift + Enter over the ring"]
      ["Pick a colour with Ring fill" "Option/Alt + click"]
      ["Switch aromatic ring depiction" "M"]]]
-   ["Selection and view"
+   [:selection "Selection and view"
     [["Select / lasso" "V / U"]
      ["Add or remove items with rectangle or lasso" "Shift / Option/Alt + drag from blank space"]
      ["Select molecule" "Double-click / Space"]
@@ -92,8 +96,9 @@
      ["Undo / redo" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
      ["Pan canvas before or during a drag" "Hold Space"]
      ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
+     ["Zoom around the pointer" "⌘/Ctrl + + or −" ["⌘/Ctrl + +" "⌘/Ctrl + =" "⌘/Ctrl + −"]]
      ["Cancel or return to Select" "Esc"]]]
-   ["Text and brackets"
+   [:text "Text and brackets"
     [["Edit text at the pointer" "T"]
      ["Place a caption at an atom with Text" "Alt + click"]
      ["Bold / italic in a caption" "⌘/Ctrl + B / ⌘/Ctrl + I"]
@@ -101,23 +106,32 @@
      ["Subscript" "⌘/Ctrl + ="]
      ["Superscript" "⌘/Ctrl + Shift + ="]
      ["Apply caption" "⌘/Ctrl + Enter"]
-     ["Edit atom label or type an atom list" "T"]
      ["Condense selection / expand abbreviation" "Shift + E / E"]
      ["Create or edit a structural repeat unit" "Shift + P"]
      ["Adjust overall charge on a bracket" "+ / −"]
      ["Toggle the transition-state mark on a bracket" "Shift + G"]]]
-   ["Reactions"
+   [:arrow "Reactions"
     [["Select step / route over an arrow" "Space / Shift + Space"]
      ["Move a molecule without snapping its reaction arrow to 15°" "⌘/Ctrl + drag"]
      ["Edit reaction steps at an arrow" "R"]
      ["Link reactions from the layout" "Shift + R"]
      ["Extend reaction toward a product or precursor" "Alt + R"]
-     ["Suggest roles in the step editor" "G"]
-     ["Suggest atom maps in the step editor" "M / Shift + M"]
-     ["Fit the active step in the reaction editor" "Shift + F"]
-     ["Preview layout for a selected reaction" "Shift + L"]
-     ["Arrange route in the step editor" "L"]]]
-   ["Files and commands"
+     ["Preview layout for a selected reaction" "Shift + L"]]]
+   [:reaction-draft "In the reaction step editor"
+    [["Pick reactants / products" "1 / 2"]
+     ["Pick conditions above / below the arrow" "3 / 4"]
+     ["Pick plus signs / arrows" "5 / 6"]
+     ["Pick atom pairs for mapping" "7"]
+     ["Group / separate participant fragments" "Shift + G / Shift + U"]
+     ["Suggest roles" "G"]
+     ["Suggest atom maps for one step / the whole route" "M / Shift + M"]
+     ["Add or edit a condition" "T"]
+     ["Fit the active step" "Shift + F"]
+     ["Move between steps on the canvas" "Left arrow / Right arrow"]
+     ["Apply the reaction scheme" "Enter"]
+     ["Cancel the pending pick or the scheme" "Esc"]
+     ["Arrange route" "L"]]]
+   [:files "Files and commands"
     [["Copy vector artwork" "⌘/Ctrl + C"]
      ["Copy as SMILES" "⌘/Ctrl + Shift + C"]
      ["Copy for ChemDraw" "⌘/Ctrl + Alt + C"]
@@ -141,12 +155,14 @@
 (def ^:private modifiers #{"command" "alt" "shift"})
 
 (defn- key-terms [text]
-  (let [tokens (terms (if (= "-" (str/trim text)) "−" text))]
-    (if (next tokens) (remove #{"+"} tokens) tokens)))
+  (let [text (str/trim text)
+        key ({"+" "+" "-" "−"} (last text))
+        tokens (remove #{"+"} (terms text))]
+    (if key (concat tokens [key]) tokens)))
 
-(defn- matching-keys? [tokens keys]
+(defn- matching-keys? [tokens alternatives]
   (let [combo (set tokens)]
-    (some #(= combo (set (key-terms %))) (str/split keys #" / "))))
+    (some #(= combo (set (key-terms %))) alternatives)))
 
 (defn- matching-words? [tokens text]
   (let [words (set (terms text))]
@@ -156,18 +172,19 @@
                 (some #(str/starts-with? % token) words)))
             tokens)))
 
-(defn matching-groups [query]
+(defn matching-groups [query context]
   (let [tokens (key-terms query)
+        all? (str/blank? query)
         key-query? (if (next tokens)
                      (and (every? modifiers (butlast tokens)) (not (modifiers (last tokens))))
                      (= 1 (count (first tokens))))]
-    (if (str/blank? query)
-      groups
-      (for [[heading rows] groups
-            :let [matches (filter (fn [[action keys]]
+    (for [[group heading rows] groups
+          :when (or (nil? context) (= group context))
+          :let [matches (if all? rows
+                          (filter (fn [[action keys alternatives]]
                                     (if key-query?
-                                      (matching-keys? tokens keys)
+                                      (matching-keys? tokens (or alternatives (str/split keys #" / ")))
                                       (and (seq tokens) (matching-words? tokens (str heading " " action " " keys)))))
-                                  rows)]
-            :when (seq matches)]
-        [heading matches]))))
+                                  rows))]
+          :when (seq matches)]
+      [heading matches])))

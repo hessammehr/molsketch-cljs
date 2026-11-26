@@ -14569,6 +14569,12 @@ test("find and use contextual drawing shortcuts at a narrow viewport", async t =
   await search.fill("-");
   await shortcuts.getByText("Adjust formal charge", { exact: true }).waitFor();
   await shortcuts.getByText("Adjust overall charge on a bracket", { exact: true }).waitFor();
+  await search.fill("Ctrl+-");
+  await shortcuts.getByText("Zoom around the pointer", { exact: true }).waitFor();
+  await search.fill("option+9");
+  await shortcuts.getByText("Allow new bonds to overlap artwork", { exact: true }).waitFor();
+  await shortcuts.getByText("Fuse a ring on the other side", { exact: true }).waitFor();
+  assert.equal(await branch.count(), 0);
   await search.fill("absent shortcut");
   await shortcuts.getByText("No matching shortcuts", { exact: true }).waitFor();
   await search.fill("a");
@@ -16212,14 +16218,49 @@ test("use atom and bond shortcuts on the item chosen in a context menu", async t
     await canvas.getByText(label, { exact: true }).waitFor();
     await countBonds(18);
   }
+  const guide = tools.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  const search = guide.getByRole("searchbox", { name: "Find a shortcut" });
+  await page.mouse.click(...atomCentre, { button: "right" });
+  await atom.waitFor();
+  const editAtom = atom.getByRole("menuitem", { name: "Edit atom…", exact: true });
+  await editAtom.focus();
+  await page.mouse.move(...middleCentre);
+  await page.keyboard.press("?");
+  await guide.and(page.locator("[data-contextual]")).waitFor();
+  await guide.getByRole("heading", { name: "Point at an atom", exact: true }).waitFor();
+  assert.equal(await guide.getByRole("heading", { name: "Point at a bond or ring", exact: true }).count(), 0);
+  await search.click();
+  await search.fill("shift+c");
+  await guide.getByText("Bromine, fluorine, iodine, chlorine", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await guide.waitFor({ state: "hidden" });
+  assert.ok(await editAtom.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("f");
+  await atom.waitFor({ state: "detached" });
+  await canvas.getByText("F", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await canvas.getByText("Cl", { exact: true }).waitFor();
   await canvas.press("ControlOrMeta+z");
   await canvas.getByText("I", { exact: true }).waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await canvas.getByText("Cl", { exact: true }).waitFor();
 
+  await useAtom("t");
+  const label = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  assert.equal(await label.inputValue(), "Cl");
+  await label.press("Escape");
+  await label.waitFor({ state: "detached" });
+
   await page.mouse.click(...middleCentre, { button: "right" });
   await bond.waitFor();
+  const editBond = bond.getByRole("menuitem", { name: "Edit bond…", exact: true });
   await page.mouse.move(...atomCentre);
+  await page.keyboard.press("?");
+  await search.waitFor();
+  await guide.getByRole("heading", { name: "Point at a bond or ring", exact: true }).waitFor();
+  await guide.getByRole("button", { name: "Close shortcuts", exact: true }).click();
+  await guide.waitFor({ state: "hidden" });
+  assert.ok(await editBond.evaluate(button => button === document.activeElement));
   await page.keyboard.press("2");
   await bond.waitFor({ state: "detached" });
   await middleBond.nth(1).waitFor();
@@ -42394,6 +42435,29 @@ test("fit the active reaction step without leaving atom mapping", async t => {
     await canvas.locator(`[data-map-target="${index === 8 ? "source" : "add"}"]`).waitFor();
     await page.mouse.click(...await edgePoint(index));
     if (index === 8) {
+      const source = canvas.locator("[data-map-source]");
+      const pending = await source.getAttribute("cx");
+      const shortcuts = panel.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+      const search = shortcuts.getByRole("searchbox", { name: "Find a shortcut", exact: true });
+      await canvas.press("?");
+      await shortcuts.getByText("Group / separate participant fragments", { exact: true }).waitFor();
+      await search.fill("7");
+      await shortcuts.getByText("Pick atom pairs for mapping", { exact: true }).waitFor();
+      await shortcuts.getByText("Group / separate participant fragments", { exact: true }).waitFor({ state: "detached" });
+      assert.equal(await shortcuts.getByRole("heading", { name: "Draw", exact: true }).count(), 0);
+      await screenshot(page, "reaction-atom-map-shortcuts.png");
+      await search.press("Escape");
+      await search.waitFor({ state: "hidden" });
+      assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
+      assert.equal(await source.getAttribute("cx"), pending);
+      await actions.focus();
+      await actions.selectOption("help");
+      await search.waitFor();
+      await shortcuts.getByRole("button", { name: "Close shortcuts", exact: true }).click();
+      await search.waitFor({ state: "hidden" });
+      assert.ok(await actions.evaluate(select => select === document.activeElement));
+      assert.equal(await source.getAttribute("cx"), pending);
+      assert.equal(await step.inputValue(), "1");
       await fitChanged(() => actions.selectOption("fit-route"));
       await fitChanged(() => canvas.press("Shift+f"));
       await canvas.locator("[data-map-source]").waitFor();
@@ -46559,13 +46623,22 @@ test("click a condition to edit it while mapping a different reaction step", asy
   await canvas.press("f");
   assert.equal(await source.getAttribute("cx"), picked);
 
-  async function beginEdit() {
+  async function beginEdit(fromMenu = false) {
     await original.hover();
     await panel.getByRole("status").getByText("Click to edit condition · T", { exact: true }).waitFor({ timeout: 1600 });
     await canvas.locator("[data-reaction-condition-hover]").waitFor();
     assert.equal(await canvas.evaluate(node => getComputedStyle(node).cursor), "text");
     await screenshot(page, "condition-edit-hover.png");
-    await original.click();
+    if (fromMenu) {
+      await original.click({ button: "right" });
+      const options = page.getByRole("menu", { name: "Reaction condition options", exact: true });
+      await options.waitFor();
+      await caption("Pd/C").hover();
+      await page.keyboard.press("t");
+      await options.waitFor({ state: "detached" });
+    } else {
+      await original.click();
+    }
     await entry.waitFor();
     assert.equal(await entry.textContent(), "Heat");
     await original.waitFor({ state: "detached" });
@@ -46577,7 +46650,7 @@ test("click a condition to edit it while mapping a different reaction step", asy
   await entry.press("Escape");
   await entry.waitFor({ state: "detached" });
   assert.equal(await source.getAttribute("cx"), picked);
-  await beginEdit();
+  await beginEdit(true);
   await entry.fill("Heat, 40 °C");
   await entry.press("ControlOrMeta+Enter");
   await revised.waitFor();

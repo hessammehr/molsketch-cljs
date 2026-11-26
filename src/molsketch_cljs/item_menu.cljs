@@ -126,30 +126,32 @@
           :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
           nil)))))
 
-(defn- stereo-shortcut-button [root ^js event]
+(defn- shortcut-button [root ^js event]
   (when-not (or (.-metaKey event) (.-ctrlKey event) (some-> event .-nativeEvent .-isComposing))
     (let [key (str/lower-case (.-key event))
           shift? (.-shiftKey event)
           alt? (.-altKey event)
           shortcut (cond
+                     (and (not shift?) (not alt?) (= key "t")) "T"
                      (and alt? (not shift?) (or (= key "s") (= "KeyS" (.-code event)))) "Alt+S"
                      (and shift? (not alt?) (= key "i")) "Shift+I")]
       (when shortcut
         (.querySelector root (str "button[aria-keyshortcuts='" shortcut "']"))))))
 
-(defn- key-down! [session event]
+(defn- key-down! [{:keys [app-state open-shortcuts!] :as session} event]
   (.stopPropagation event)
-  (allow-overlap! (:app-state session) event)
+  (allow-overlap! app-state event)
   (let [key (.-key event)
         root (.-currentTarget event)
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
-        app-state (:app-state session)
-        stereo-button (stereo-shortcut-button root event)
+        button (shortcut-button root event)
         action (chemistry-shortcut @app-state event)]
     (cond
       (= "Escape" key) (do (.preventDefault event) (close! session))
-      stereo-button (do (.preventDefault event)
-                        (when-not (.-repeat event) (.click stereo-button)))
+      (and (= "?" key) (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event))) (open-shortcuts!))
+      (.preventDefault event)
+      button (do (.preventDefault event)
+                 (when-not (.-repeat event) (.click button)))
       action (do (.preventDefault event)
                  (when-not (.-repeat event)
                    (choose! session #{(get-in @app-state [:item-menu :target])}
@@ -161,8 +163,8 @@
         (.preventDefault event)
         (some-> (get buttons to) .focus)))))
 
-(defn- menu-attrs [{:keys [app-state] :as session} style label]
-  {:role "menu" :aria-label label :style style
+(defn- menu-attrs [{:keys [app-state] :as session} style label context]
+  {:role "menu" :aria-label label :style style :data-shortcut-context (some-> context name)
    :on-key-down #(key-down! session %)
    :on-key-up #(allow-overlap! app-state %)
    :on-mouse-down (fn [event]
@@ -171,9 +173,14 @@
                         ;; WebKit can blur the menu at mouse-down without focusing the button.
                         (.preventDefault event)
                         (.focus button #js {:preventScroll true}))))
-   :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
-                            (.contains (.-currentTarget %) (.-relatedTarget %)))
-               (swap! app-state dissoc :item-menu))})
+   :on-blur (fn [event]
+              (let [root (.-currentTarget event)
+                    to (.-relatedTarget event)]
+                (when-not (and (instance? js/Element to)
+                               (or (.contains root to)
+                                   (and (.closest to ".shortcuts-list")
+                                        (.contains (.closest root ".molsketch-editor") to))))
+                  (swap! app-state dissoc :item-menu))))})
 
 (defn- arrow-actions [{:keys [app-state] :as session} target autofocus? edit!]
   (let [id (second target)
@@ -325,8 +332,10 @@
                          (:element-list entity) "Edit atom list…"
                          atom? "Edit atom…"
                          :else "Edit bond…")
-        edit-key (cond abbreviation "T" (not selected-edit) "Enter")
+        edit-key (cond (or abbreviation (and atom? selected-edit)) "T"
+                       atom? "Enter or T" (not selected-edit) "Enter")
         edit [:button {:type "button" :role "menuitem" :aria-label edit-label
+                       :aria-keyshortcuts (when atom? "T")
                        :title (cond-> edit-label edit-key (str " · " edit-key))
                        :auto-focus (not (or multiple? selected-edit)) :on-click #(choose edit! true)}
               (if atom? edit-label (tool-icons/icon :edit))]
@@ -575,8 +584,8 @@
         (if (flag shape) inverse label)])]))
 
 (defn reaction-caption-panel [{:keys [app-state] :as session} {:keys [reaction-caption point style]}]
-  [:div.item-menu (menu-attrs session style "Reaction condition options")
-   [:button {:type "button" :role "menuitem" :auto-focus true :title "T"
+  [:div.item-menu (menu-attrs session style "Reaction condition options" :text)
+   [:button {:type "button" :role "menuitem" :auto-focus true :title "T" :aria-keyshortcuts "T"
              :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
     "Edit condition…"]])
 
@@ -607,8 +616,9 @@
                           (count (reactions/plus-links document id)))
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
                     :ring "Ring options" :text "Caption options" :shape "Shape options" :math-formula "Math formula options"
-                    :bracket "Bracket options" "Drawing object options")]
-    [:div.item-menu (menu-attrs session style label)
+                    :bracket "Bracket options" "Drawing object options")
+        context (case kind (:atom :bond :arrow :text) kind :ring :bond :bracket :text nil)]
+    [:div.item-menu (menu-attrs session style label context)
      (when multiple? [target-choices app-state document menu])
      (when circle-face
        [:button {:type "button" :role "menuitem" :title "Shift+Enter over the ring"
@@ -636,7 +646,7 @@
        :bracket [bracket-actions session target repeat? (not multiple?)]
        :shape [shape-actions session target (get-in document target) (not multiple?)]
        :text [:<>
-              [:button {:type "button" :role "menuitem" :auto-focus (not multiple?)
+              [:button {:type "button" :role "menuitem" :auto-focus (not multiple?) :title "Enter or T" :aria-keyshortcuts "T"
                         :on-click #(choose! session #{target} edit! true)} "Edit caption…"]
               (when (editor/size-match-caption? (get-in document target))
                 [:button {:type "button" :role "menuitem"

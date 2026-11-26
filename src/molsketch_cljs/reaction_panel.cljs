@@ -125,7 +125,7 @@
 
 (defn panel [{:keys [base steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback fragment-edit] :as draft}
-             gesture {:keys [change! finish! fit! review! focus! copy! caption!]}]
+             gesture {:keys [change! finish! fit! review! focus! copy! caption! help! guide]}]
   (let [step (edit/current-step draft)
         caption-target (edit/caption-target draft)
         pairs (when step (reactions/mapped-pairs step))
@@ -210,6 +210,7 @@
                                     "copy-route-cdxml" (copy! :route :cdxml)
                                     "fit-route" (fit! :route)
                                     "fit" (fit! :drawing)
+                                    "help" (help!)
                                     (when-let [[_ index] (re-matches #"remove-map-(\d+)" action)]
                                       (when-let [pair (get pairs (js/parseInt index 10))]
                                         (change! edit/remove-map pair))))))}
@@ -239,7 +240,8 @@
            (when (> (count steps) 1)
              [:<>
               [:option {:value "copy-route-svg"} "Copy route artwork"]
-              [:option {:value "copy-route-cdxml"} "Copy route for ChemDraw"]])]]])
+              [:option {:value "copy-route-cdxml"} "Copy route for ChemDraw"]])]
+          [:option {:value "help"} "Keyboard shortcuts…"]]])
        (when step
          [:<>
           (if (= role :atom-map)
@@ -282,7 +284,8 @@
                     :title (if (= :scheme (:scope bond-review)) "Apply the scheme and annotate unmarked bonds in the reviewed steps"
                                "Apply the scheme and annotate unmarked, changed bonds in this step")
                     :disabled (boolean layout-error) :on-click #(finish! true true)}
-           (str "Apply and mark " mark-count (if (= 1 mark-count) " bond" " bonds"))])])]))
+           (str "Apply and mark " mark-count (if (= 1 mark-count) " bond" " bonds"))])])
+     guide]))
 
 (defn- entry-items [role entry]
   (case role

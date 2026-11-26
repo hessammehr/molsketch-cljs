@@ -746,7 +746,7 @@
 (defn- open-shortcuts! [{:keys [svg-element]}]
   (when-let [menu (some-> @svg-element (.closest ".molsketch-editor") (.querySelector ".shortcuts-menu"))]
     (when-not (.-open menu) (.click (.querySelector menu "summary")))
-    (some-> (.querySelector menu ".shortcuts-filter") .focus)
+    (some-> (.querySelector menu ".shortcuts-filter") (.focus #js {:preventScroll true}))
     true))
 
 (defn canvas-key? [{:keys [svg-element standalone?]} event]
@@ -880,6 +880,7 @@
       (do (when-not (.-repeat event)
             (copy-reaction! session :step (if (.-altKey event) :cdxml :svg))) true)
       command false
+      (= key "?") (open-shortcuts! session)
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
       (and (= key " ") (not button?)) (do (swap! app-state assoc :space true) true)
       (= lower "f") (do (fit-reaction! session (if (.-shiftKey event) :step :drawing)) true)
@@ -3970,28 +3971,30 @@
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
      {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")}]))
 
-(defn shortcuts-menu [{:keys [svg-element]} overlay-height]
-  (r/with-let [query (r/atom "") origin (volatile! nil)]
-    (let [groups (shortcuts/matching-groups @query)
+(defn shortcuts-menu [{:keys [svg-element]} overlay-height & [default-context]]
+  (r/with-let [query (r/atom "") context (r/atom default-context) origin (volatile! nil)]
+    (let [groups (shortcuts/matching-groups @query @context)
           close! (fn [menu]
-                   (set! (.-open menu) false)
                    (let [trigger @origin
                          target (if (and (some-> trigger .-isConnected)
                                          (pos? (.. trigger getClientRects -length)))
                                   trigger @svg-element)]
-                     (some-> target (.focus #js {:preventScroll true}))))]
+                     (some-> target (.focus #js {:preventScroll true}))
+                     (set! (.-open menu) false)))]
       [toolbox-menu [tool-icons/icon :keyboard] "shortcuts-menu"
        [:div.toolbox-popover.shortcuts-list
         {:role "dialog" :aria-label "Keyboard shortcuts"
+         :data-contextual (when @context true)
          :class (when overlay-height "shortcuts-overlay")
          :style (when overlay-height {"--shortcut-guide-height" (str overlay-height "px")})}
         [:div.shortcuts-header
          [:input.shortcuts-filter {:type "search" :aria-label "Find a shortcut" :placeholder "Find a shortcut"
                                   :on-change #(reset! query (.. % -target -value))}]
          [:button.shortcuts-close {:type "button" :aria-label "Close shortcuts" :title "Close shortcuts (Esc)"
+                                   :on-mouse-down #(.preventDefault %)
                                    :on-click #(close! (.closest (.-currentTarget %) "details"))}
           (tool-icons/icon :cancel)]]
-        [:div.shortcuts-results {:key @query :role "region" :aria-label "Matching shortcuts" :tab-index 0}
+        [:div.shortcuts-results {:key (str @context "/" @query) :role "region" :aria-label "Matching shortcuts" :tab-index 0}
          (if (seq groups)
            (for [[heading rows] groups]
              ^{:key heading}
@@ -4004,9 +4007,13 @@
        {:aria-label "Shortcuts" :title "Keyboard shortcuts (?)"
         :on-click (fn [event]
                     (let [summary (.-currentTarget event)
-                          menu (.-parentElement summary)]
+                          menu (.-parentElement summary)
+                          trigger (if (pos? (.-detail event)) summary (.. summary -ownerDocument -activeElement))]
                       (when-not (.-open menu)
-                        (vreset! origin (if (pos? (.-detail event)) summary (.. summary -ownerDocument -activeElement)))
+                        (vreset! origin trigger)
+                        (reset! context (or (some-> trigger (.closest ".item-menu")
+                                                    (.getAttribute "data-shortcut-context") keyword)
+                                            default-context))
                         (set! (.-value (.querySelector menu "input")) "")
                         (reset! query ""))))}
        {:on-toggle (fn [event]
@@ -4757,7 +4764,7 @@
 (defn- dismiss-on-pointer-down! [{:keys [app-state svg-element]} event]
   (let [target (.-target event)]
     (dismiss-menus! (.-currentTarget event) target)
-    (when (and (:item-menu @app-state) (not (.closest target ".item-menu")))
+    (when (and (:item-menu @app-state) (not (.closest target ".item-menu, .shortcuts-list")))
       (swap! app-state dissoc :item-menu)
       (when (and (touch-event? event) (some-> @svg-element (.contains target)))
         (.preventDefault event)
@@ -5347,6 +5354,8 @@
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :copy! (partial copy-reaction! session)
          :caption! #(swap! app-state editor/begin-reaction-caption)
+        :help! #(open-shortcuts! session)
+        :guide [shortcuts-menu session (max 0 (- (or pane-height (second (:size state))) 8)) :reaction-draft]
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
        :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
@@ -5594,10 +5603,11 @@
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
           [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
-        (let [menu (assoc menu :style (item-menu-style state document menu))]
+        (let [menu (assoc menu :style (item-menu-style state document menu))
+              menu-session (assoc session :open-shortcuts! #(open-shortcuts! session))]
           (if (:reaction-caption menu)
-            [item-menu/reaction-caption-panel session menu]
-            [item-menu/panel session menu brush-options brush-previews
+            [item-menu/reaction-caption-panel menu-session menu]
+            [item-menu/panel menu-session menu brush-options brush-previews
              #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
              #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
              #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))
