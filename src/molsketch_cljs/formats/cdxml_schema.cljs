@@ -79,7 +79,9 @@
    [0x804 "BondSpacing" :spacing] [0x805 "BondLength" :coordinate] [0x806 "BoldWidth" :coordinate]
    [0x807 "LineWidth" :coordinate] [0x808 "MarginWidth" :coordinate] [0x809 "HashSpacing" :coordinate]
    [0x80c "CaptionJustification" :enum8 justification] [0x80d "FractionalWidths" :implied] [0x80e "Magnification" :u16]
-   [0x80f "WidthPages" :u16] [0x810 "HeightPages" :u16] [0x816 "HeaderPosition" :coordinate] [0x818 "FooterPosition" :coordinate]
+   [0x80f "WidthPages" :u16] [0x810 "HeightPages" :u16]
+   [0x811 "DrawingSpace" :enum8 {0 "pages" 1 "poster"}] [0x812 "Width" :coordinate] [0x813 "Height" :coordinate]
+   [0x814 "PageOverlap" :coordinate] [0x816 "HeaderPosition" :coordinate] [0x818 "FooterPosition" :coordinate]
    [0x819 "PrintTrimMarks" :implied] [0x822 "BondSpacingAbs" :coordinate] [0x823 "LabelJustification" :enum8 justification]
    [0xa00 "GraphicType" :enum {0 "Undefined" 1 "Line" 2 "Arc" 3 "Rectangle" 4 "Oval" 5 "Orbital" 6 "Bracket" 7 "Symbol"}]
    [0xa01 "LineType" :enum lines] [0xa02 "ArrowType" :enum {0 "NoHead" 1 "HalfHead" 2 "FullHead" 4 "Resonance" 8 "Equilibrium" 16 "Hollow" 32 "RetroSynthetic"}]
@@ -157,7 +159,8 @@
                    (#{:enum32 :u32 :i32} kind) 4
                    :else 2)]
     (case kind
-      (:enum :enum8 :enum32) (let [n (or (get (set/map-invert values) value)
+      (:enum :enum8 :enum32) (let [value (if (= tag 0x811) (str/lower-case value) value)
+                                 n (or (get (set/map-invert values) value)
                                 (when (re-matches #"-?\d+(?:\.0+)?" value) (number value))
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))

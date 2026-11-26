@@ -729,6 +729,53 @@
     (is (= (:bonds document) (:bonds placed)))
     (is (identical? imported (chemdraw/place-on-page imported)))))
 
+(deftest oversized-artwork-keeps-its-scale-on-one-native-canvas
+  (letfn [(exported-page [document]
+            (first (cdxml/children (parsed (cdxml/write-for-transfer document)) "page")))
+          (document-with-caption [pos]
+            (assoc ethanol :objects {20 {:kind :text :pos pos :text "Control" :rotation 35}}))]
+    (is (nil? (get-in (exported-page (document-with-caption [240 100])) [:attrs "DrawingSpace"])))
+    (doseq [pos [[610 40] [40 790] [610 790]]]
+      (let [document (document-with-caption pos)
+            placed (chemdraw/place-on-page document)
+            [_ _ right bottom] (drawing/bounds placed)
+            width (max 523 (js/Math.ceil (+ right 36)))
+            height (max 720 (js/Math.ceil (+ bottom 36)))
+            attrs (:attrs (exported-page document))
+            bytes (chemdraw/write-binary document)
+            tree (cdx/read bytes)
+            page (get-in tree (chemdraw/page-path tree))
+            restored (chemdraw/read tree)]
+        (is (= "poster" (attrs "DrawingSpace")))
+        (is (= [width height] (mapv js/Number [(attrs "Width") (attrs "Height")])))
+        (is (= (str "0 0 " width " " height) (attrs "BoundingBox")))
+        (is (= [1] (chemdraw/prop page 0x811)))
+        (is (= [width height] (mapv #(cdx/read-coordinate (chemdraw/prop page %)) [0x812 0x813])))
+        (is (= (get-in placed [:objects 20 :pos]) (get-in restored [:objects 20 :pos])))
+        (is (= (update-vals (:bonds placed) m/ends) (update-vals (:bonds restored) m/ends)))
+        (is (every? #(= 1 (:order %)) (vals (:bonds restored))))))))
+
+(deftest native-source-keeps-its-page-and-a-wide-selection-gets-a-poster
+  (let [source (str "<CDXML><page id='1' BoundingBox='0 0 523 770' WidthPages='1' HeightPages='1'>"
+                    "<t id='2' p='40 50'><s>Starting caption</s></t>"
+                    "<t id='3' p='620 50'><s>Wide caption</s></t></page></CDXML>")
+        document (cdxml/read source)
+        original (cdxml/write-for-transfer document)
+        selection (m/selected-document document #{[:objects 3]})
+        selected (parsed (cdxml/write-for-transfer selection))
+        page (first (cdxml/children selected "page"))
+        poster (str/replace source "WidthPages='1' HeightPages='1'"
+                             "DrawingSpace='Poster' Width='523' Height='770' PageOverlap='0'")]
+    (is (= source original))
+    (is (= "poster" (get-in page [:attrs "DrawingSpace"])))
+    (is (nil? (get-in page [:attrs "WidthPages"])))
+    (is (= 1 (count (cdxml/children page "t"))))
+    (is (= "Wide caption" (cdxml/contents (first (cdxml/children (first (cdxml/children page "t")) "s")))))
+    (let [tree (get-in (cdxml/read poster) [:cdx-source :tree])
+          native (get-in tree (chemdraw/page-path tree))]
+      (is (= [1] (chemdraw/prop native 0x811)))
+      (is (= [523 770 0] (mapv #(cdx/read-coordinate (chemdraw/prop native %)) [0x812 0x813 0x814]))))))
+
 (deftest typed-properties-and-invalid-input
   (doseq [[name input expected] [["p" "-1.25 2e1" "-1.25 20"]
                                ["Head3D" "1 2 3" "1 2 3"]

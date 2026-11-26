@@ -2236,10 +2236,83 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
   await checkShafts(0.001);
 
   const exports = [await save("svg"), await save("cdx"), await save("cdxml")];
+  const native = new DOMParser().parseFromString(exports[2].buffer.toString(), "application/xml");
+  const paper = native.getElementsByTagName("page")[0];
+  assert.equal(paper.getAttribute("DrawingSpace"), "poster");
+  const width = Number(paper.getAttribute("Width")), height = Number(paper.getAttribute("Height"));
+  assert.ok(width > 640 && width < 680);
+  assert.equal(height, 720);
+  assert.equal(paper.getAttribute("BoundingBox"), `0 0 ${width} ${height}`);
   for (const saved of exports) {
     await open(saved.name, saved.buffer);
     await checkShafts(saved.name.endsWith(".svg") ? 0.001 : 0.015);
     assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  }
+});
+
+test("save a wide and tall reaction on one ChemDraw canvas", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const layer = canvas.locator("[data-canvas-layer]");
+  const positions = [[160, 152], [488, 311], [926, 649]];
+  const [initialZoom] = await canvasMatrix(canvas);
+  await page.mouse.move(...await point([125, 100]));
+  await page.mouse.wheel(0, 1050);
+  await page.waitForFunction(zoom => document.querySelector("[data-canvas-layer]").getScreenCTM().a < zoom * 0.4, initialZoom);
+  for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...positions[i]);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(positions[0], positions[1]);
+  await drag(positions[1], positions[2]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const paths = layer.locator('path[fill="none"][stroke-width]');
+  assert.equal(await paths.count(), 2);
+  await tool("Text");
+  await canvas.click({ position: { x: 880, y: 747 }, modifiers: ["Alt"] });
+  const edit = page.getByRole("dialog", { name: "Place caption" });
+  await edit.getByRole("textbox", { name: "Caption", exact: true }).fill("Workup");
+  await edit.getByRole("button", { name: "Place", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  const note = layer.getByText("Workup", { exact: true });
+  await note.waitFor();
+
+  const save = (format, selected = false) =>
+    saveChainFixture(page, tools, selected ? "native-page-selection" : "wide-and-tall-native-reaction", format, selected);
+  const readPage = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml").getElementsByTagName("page")[0];
+  await tool("Select");
+  const bond = await layer.locator("[data-bond] line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.dblclick(...bond);
+  const selected = readPage(await save("cdxml", true));
+  assert.equal(selected.getAttribute("DrawingSpace"), null, "the small selection still uses a regular page");
+  assert.equal(selected.getElementsByTagName("b").length, 6);
+  await canvas.press("Escape");
+  await click(1030, 495);
+
+  const bondStrokes = await lineGeometry(canvas);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  const files = [await save("cdx"), await save("cdxml")];
+  const paper = readPage(files[1]);
+  assert.equal(paper.getAttribute("DrawingSpace"), "poster");
+  assert.ok(Number(paper.getAttribute("Width")) > 900);
+  assert.ok(Number(paper.getAttribute("Height")) > 740);
+  assert.equal(paper.getElementsByTagName("step").length, 2);
+  await screenshot(page, "wide-and-tall-native-reaction.png");
+  for (const file of files) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await note.waitFor();
+    (await lineGeometry(canvas)).forEach((line, i) => line.forEach((value, axis) => near(value, bondStrokes[i][axis], 0.006)));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
 

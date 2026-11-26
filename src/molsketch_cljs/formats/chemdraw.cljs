@@ -1974,7 +1974,7 @@
     (let [first-source (get-in document [:cdx-imports 0 :document :cdx-source])
           layout (when-not (or (:partial? first-source) (get-in document [:cdx-source :partial?]))
                    (some-> (:tree first-source) (get-in (page-path (:tree first-source))) :properties
-                           (select-keys [0x204 0x80f 0x810 0x816 0x818 0x819])))
+                           (select-keys [0x204 0x80f 0x810 0x811 0x812 0x813 0x814 0x816 0x818 0x819])))
           ;; Imported trees still contain objects outside the current selection.
           ;; Reserve their mapped IDs until the completed tree has been scoped.
           reserved-id (reduce max 0 (mapcat (comp vals :ids) (:cdx-imports document)))
@@ -2327,6 +2327,50 @@
                          objects)]
         (wrap-reaction-chords tree document objects owners)))))
 
+(def ^:private page-margin 36)
+
+(def ^:private standard-page-size
+  ;; The smaller printable width and height of A4 and Letter at half-inch margins.
+  [523 720])
+
+(defn- retain-page-layout? [document]
+  (let [{:keys [tree partial?]} (:cdx-source document)]
+    (and tree (not partial?))))
+
+(defn- page-dimensions [page]
+  (let [box (prop page 0x204)
+        [origin extent] (when (= 16 (count box)) (map (comp cdx/read-point vec) (partition 8 box)))]
+    (when (or (nil? origin) (= [0 0] origin))
+      (or (when (and extent (every? pos? extent)) extent)
+          (if (= 1 (number-prop page 0x811 0))
+            [(coord-prop page 0x812 (first standard-page-size))
+             (coord-prop page 0x813 (second standard-page-size))]
+            (mapv * standard-page-size [(max 1 (number-prop page 0x80f 1))
+                                        (max 1 (number-prop page 0x810 1))]))))))
+
+(defn- fit-transfer-page [tree document]
+  (let [path (page-path tree)]
+    (if (or (retain-page-layout? document) (nil? path)
+            (next (filter #(= 0x8001 (:tag %)) (:children tree))))
+      tree
+      (let [page (get-in tree path)
+            available (page-dimensions page)
+            [_ _ right bottom] (drawing/bounds (drawing/with-artwork-placeholders document))
+            ink [right bottom]
+            max-extent (- 32768 (/ 1 65536))]
+        (when-not (cdx/point-in-range? ink)
+          (throw (ex-info "The drawing exceeds ChemDraw's coordinate range. Use editable SVG to retain the full canvas." {})))
+        (if (and available (some true? (map > ink available)))
+          (let [[width height :as extent] (mapv (fn [existing edge]
+                                                 (min max-extent (max existing (js/Math.ceil (+ edge page-margin)))))
+                                               available ink)]
+            (update-in tree (conj path :properties)
+                       #(-> %
+                            (dissoc 0x80f 0x810)
+                            (assoc 0x811 [1] 0x812 (cdx/coordinate width) 0x813 (cdx/coordinate height)
+                                   0x204 (into (cdx/point [0 0]) (cdx/point extent))))))
+          tree)))))
+
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document & [binary? circles?]]
@@ -2339,7 +2383,8 @@
                  bold-stroke/project
                  (project-arrow-curves document curves)
                  (project-reaction-chords document)
-                 (label-margins/project document))
+                 (label-margins/project document)
+                 (fit-transfer-page document))
         tree (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree])))
                tree
                (reactions/write-route-witnesses tree document))
@@ -2423,9 +2468,9 @@
 (defn place-on-page
   "Keep new/selected artwork inside the native page; retain imported page layouts."
   [document]
-  (if (and (get-in document [:cdx-source :tree]) (not (get-in document [:cdx-source :partial?]))) document
+  (if (retain-page-layout? document) document
       (let [[left top] (drawing/bounds (drawing/with-literal-query-labels document))
-            delta [(max 0 (- 36 left)) (max 0 (- 36 top))]]
+            delta [(max 0 (- page-margin left)) (max 0 (- page-margin top))]]
         (if (= [0 0] delta) document
             (m/transform-selection document (m/all-items document) #(v/translate % delta))))))
 
