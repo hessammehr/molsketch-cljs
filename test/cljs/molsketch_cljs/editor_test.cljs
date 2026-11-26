@@ -1518,6 +1518,24 @@
     (is (= (e/document placed) (e/document (e/undo appended))))
     (is (= cancelled (e/receive-import cancelled first-token {:fragment ethanol})))))
 
+(deftest ordinary-paste-uses-the-last-confirmed-placement-until-the-pointer-moves
+  (let [position [130 95]
+        ready (e/arm-import (assoc (e/create m/blank) :cursor position) ethanol position)
+        placed (e/place-template ready position)
+        paste (fn [state point]
+                (let [token (js-obj)]
+                  (-> state
+                      (e/enqueue-import {:token token :pos point :cursor point :paste? true})
+                      (e/receive-import token {:fragment ethanol})
+                      e/place-ready-import)))
+        repeat (paste placed position)
+        elsewhere (paste repeat [240 130])]
+    (is (= position (get-in placed [:last-insert :pos])))
+    (is (not (v/boxes-intersect? (arrange/bounds (e/document placed) (:selection placed))
+                                (arrange/bounds (e/document repeat) (:selection repeat)))))
+    (is (= [240 130] (get-in elsewhere [:last-insert :pos])))
+    (is (= (e/document placed) (e/document (e/undo repeat))))))
+
 (deftest reusable-template-placement
   (let [style (assoc m/reference-style :bond-length 20 :color "#21773F")
         template (templates/find-template :oxane-chair style)

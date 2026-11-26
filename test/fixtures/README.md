@@ -236,6 +236,8 @@ The duplicate-route case records the ChemDraw CDX re-save of two mapped routes d
 
 The clear-duplicate case records the ChemDraw 18 CDX re-save of a decalin duplicated with the keyboard beside a cyclohexane. Both decalin molecules retain their pastel ring fill, and all 26 atom coordinates agree.
 
+The queued-reaction-pastes case records the ChemDraw 18 CDX re-save of a two-step route and three clipboard copies placed without moving the pointer. All four rows keep their own shared intermediate, and the re-save retains all eight steps and caption positions.
+
 The closed-circle controls contain an independent ChemDraw CDXML save and a ChemDraw CDX re-save of the standalone export. They check that all 11 decalin bonds stay single and that the nearby curve opens as one editable oval.
 
 The directly drawn route records two Arrow drags between three rings. The native CDX and CDXML saves verify its shared intermediate, both reaction SMILES lines and the coordinates of the atoms and arrow ends.

@@ -1534,10 +1534,10 @@
 (defn- within-viewport? [box viewport]
   (every? #(picking/inside-box? viewport %) (v/box-corners box)))
 
-(defn- duplicate-offset [document [l t r b :as box] viewport]
+(defn- nearby-offset [document [l t r b :as box] viewport preferred extra-obstacles]
   (let [step (get-in document [:style :bond-length])
         gap (/ step 3)
-        occupied (into [box] cat
+        occupied (into extra-obstacles cat
                        [(map #(deref (:bounds %)) (placement-source document))
                         (mapcat #(drawing/object-ink-boxes document %)
                                 (remove #(m/background-artwork? document %) (keys (:objects document))))])
@@ -1547,20 +1547,28 @@
                         [(- left r gap) (- top b gap) (+ (- right l) gap) (+ (- bottom t) gap)])
                       occupied)
         reach (+ step (reduce max 0 (mapcat #(map abs %) blocked)))
-        visible? #(within-viewport? (translated-box box %) viewport)
-        default [step step]]
-    (if (and (visible? default) (not-any? #(picking/inside-box? % default) blocked))
-      default
+        visible? #(within-viewport? (translated-box box %) viewport)]
+    (if (and (visible? preferred) (not-any? #(picking/inside-box? % preferred) blocked))
+      preferred
       (let [directions [[0 1] [1 0] [0 -1] [-1 0] [1 1] [-1 1] [1 -1] [-1 -1]]
             offsets (map #(clear-offset blocked (v/scale % reach) (/ gap reach)) directions)]
         (first (sort-by #(vector (if (visible? %) 0 1) (v/len-squared %)) offsets))))))
+
+(defn nearby-insertion [document fragment position viewport]
+  (let [center (v/box-center (drawing/bounds fragment))
+        box (translated-box (arrangement-bounds fragment (m/all-items fragment)) (v/displacement center position))
+        offset (nearby-offset document box viewport [0 0] [])
+        placed (translated-box box offset)]
+    {:position (v/translate position offset)
+     :reveal (when-not (within-viewport? placed viewport) placed)}))
 
 (defn duplicate-nearby
   "Copy into nearby clear space and return a frame for both versions if the copy is outside the viewport."
   [document selection viewport]
   (let [fragment (duplicate-fragment document selection)
         box (arrangement-bounds fragment (m/all-items fragment))
-        offset (duplicate-offset document box viewport)
+        step (get-in document [:style :bond-length])
+        offset (nearby-offset document box viewport [step step] [box])
         copied (translated-box box offset)
         [drawing items] (m/append-document document fragment offset)
         reveal (when-not (within-viewport? copied viewport)

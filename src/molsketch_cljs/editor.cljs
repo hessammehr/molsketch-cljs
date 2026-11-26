@@ -71,6 +71,10 @@
 (defn view-point [{:keys [x y zoom]} offset]
   (v/translate [x y] (v/scale offset (/ 1 zoom))))
 
+(defn- placement-viewport [{:keys [view size]}]
+  (let [pad (reveal-padding size)]
+    (into (view-point view [pad pad]) (view-point view (mapv #(- % pad) size)))))
+
 (defn view-center [{:keys [view size]}]
   (view-point view (v/scale size 0.5)))
 
@@ -987,15 +991,19 @@
                                            (identical? before (:before request)) (assoc :before after)))
                                        requests))))))
 
-(defn insert-document [state fragment position]
+(defn insert-document [state fragment position & [find-space?]]
   (let [state (cancel state)
-        [document selection] (templates/place-import (document state) fragment position 0)]
-    (-> state (commit-import document) (dissoc :template :template-point :template-preview :template-modifiers)
-        (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
-               :message (import-message (cond (seq (:schemes fragment)) "Reaction inserted"
-                                              (and (empty? (:nodes fragment)) (seq (drawing/embedded-artwork-items fragment)))
-                                              "Artwork inserted"
-                                              :else "Structure inserted") fragment)))))
+        base (document state)
+        {:keys [position reveal]} (if find-space? (arrange/nearby-insertion base fragment position (placement-viewport state))
+                                    {:position position})
+        [document selection] (templates/place-import base fragment position 0)]
+    (cond-> (-> state (commit-import document) (dissoc :template :template-point :template-preview :template-modifiers)
+                (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
+                       :message (import-message (cond (seq (:schemes fragment)) "Reaction inserted"
+                                                      (and (empty? (:nodes fragment)) (seq (drawing/embedded-artwork-items fragment)))
+                                                      "Artwork inserted"
+                                                      :else "Structure inserted") fragment)))
+      reveal (assoc :view (reveal-bounds (:view state) (:size state) reveal)))))
 
 (defn- construction-error [error]
   (let [message (.-message error)
@@ -2063,7 +2071,7 @@
 
 (defn place-ready-import [state]
   (if (import-ready? state)
-    (let [[{:keys [fragment formula formula-draft error pos cursor preview? drop-modifiers needs-paste? from-clipboard?]}
+    (let [[{:keys [fragment formula formula-draft error pos cursor preview? drop-modifiers needs-paste? from-clipboard? paste? find-space?]}
            & remaining] (:pending-imports state)
           state (if (seq remaining) (assoc state :pending-imports (vec remaining)) (dissoc state :pending-imports))]
       (try
@@ -2074,7 +2082,11 @@
           preview? (let [point (when from-clipboard? (pointer-position state))]
                      (arm-import state (fit-raster-import state fragment) (or point pos) drop-modifiers
                                  (when point (:pointer-modifiers state))))
-          :else (assoc-in (insert-document state (fit-raster-import state fragment) pos) [:last-insert :cursor] cursor))
+          :else (let [previous (:last-insert state)
+                      repeat? (and paste? (:pos previous) (= cursor (:cursor previous)))
+                      position (if repeat? (:pos previous) pos)]
+                  (-> (insert-document state (fit-raster-import state fragment) position (or find-space? repeat?))
+                      (assoc-in [:last-insert :cursor] cursor))))
         (catch :default error (assoc state :message (str "Could not place drawing. " (.-message error))))))
     state))
 
@@ -4926,10 +4938,7 @@
 (defn- duplicate-selection [state document selection offset]
   (if offset
     (take 2 (arrange/duplicate document selection offset))
-    (let [{:keys [view size]} state
-          pad (reveal-padding size)
-          viewport (into (view-point view [pad pad]) (view-point view (mapv #(- % pad) size)))]
-      (arrange/duplicate-nearby document selection viewport))))
+    (arrange/duplicate-nearby document selection (placement-viewport state))))
 
 (defn arrange-selection [state operation argument]
   (cond

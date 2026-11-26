@@ -12896,6 +12896,106 @@ async function pauseFileReads(page) {
   };
 }
 
+test("place queued clipboard copies of a two-step reaction in separate rows", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, point, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "queued-reaction-pastes", format);
+  const source = (await save("cdxml")).buffer.toString();
+  const original = await lineGeometry(canvas);
+  const initial = (await save("cdx")).buffer;
+  const { pending, finish } = await pauseFileReads(page);
+  const pose = await canvasMatrix(canvas);
+  await page.mouse.move(...await point([560, 470]));
+  for (const name of ["paused-route-first.cdxml", "paused-route-second.cdxml", "paused-route-third.cdxml"]) {
+    await canvas.evaluate((element, { source, name }) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([source], name, { type: "application/xml" }));
+      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, { source, name });
+    await pending(name);
+  }
+  await finish("paused-route-third.cdxml");
+  await finish("paused-route-second.cdxml");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await finish("paused-route-first.cdxml");
+  await countBonds(68);
+  await caption("Heat").nth(3).waitFor();
+
+  const checkRows = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const fragments = new Map(Array.from(xml.getElementsByTagName("fragment"), node => [node.getAttribute("id"), node]));
+    const intervals = Array.from(xml.getElementsByTagName("scheme"), scheme => {
+      const steps = [...scheme.getElementsByTagName("step")];
+      assert.equal(steps.length, 2);
+      assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+      const ids = new Set(steps.flatMap(step => ["ReactionStepReactants", "ReactionStepProducts"].flatMap(role =>
+        step.getAttribute(role).trim().split(/\s+/))));
+      const ys = [...ids].flatMap(id => [...fragments.get(id).getElementsByTagName("n")]
+        .map(atom => Number(atom.getAttribute("p").split(/\s+/)[1])));
+      return [Math.min(...ys), Math.max(...ys)];
+    }).sort((a, b) => a[0] - b[0]);
+    assert.equal(intervals.length, 4);
+    for (let i = 1; i < intervals.length; i++) {
+      assert.ok(intervals[i][0] > intervals[i - 1][1], "each pasted route should have its own clear row");
+    }
+    return intervals;
+  };
+  const rows = await checkRows();
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  assert.deepEqual(await canvasMatrix(canvas), pose);
+  assert.equal(await caption("Pd/C").count(), 4);
+  await screenshot(page, "queued-reaction-pastes.png");
+
+  for (const expected of [51, 34, 17]) {
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(expected);
+  }
+  assert.deepEqual((await save("cdx")).buffer, initial);
+  for (const expected of [34, 51, 68]) {
+    await canvas.press("ControlOrMeta+Shift+z");
+    await countBonds(expected);
+  }
+  assert.deepEqual(await checkRows(), rows);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(68);
+    await caption("Heat").nth(3).waitFor();
+    (await checkRows()).forEach((row, i) => row.forEach((value, j) => near(value, rows[i][j], 0.02)));
+  }
+});
+
+test("paste from the keyboard with the pointer outside an occupied canvas", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t,
+    { viewport: { width: 360, height: 620 } });
+  const pane = await canvas.boundingBox();
+  await tool("Benzene");
+  await click(pane.width / 2, pane.height / 2);
+  await countBonds(6);
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const view = await canvasMatrix(canvas);
+  await page.mouse.move(12, 12);
+  await canvas.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "OC1CCCCC1");
+    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  });
+  await countBonds(13);
+  const frame = await canvas.locator("[data-transform-frame] polygon").boundingBox();
+  assert.ok(frame.x >= pane.x && frame.y >= pane.y);
+  assert.ok(frame.x + frame.width <= pane.x + pane.width && frame.y + frame.height <= pane.y + pane.height);
+  assert.deepEqual(await canvasMatrix(canvas), view);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  assert.equal((await saveChainFixture(page, tools, "paste-in-clear-space", "smiles")).buffer.toString().trim(),
+    "OC1CCCCC1.c1ccccc1");
+});
+
 test("Undo cancels the latest pending paste and keeps the existing drawing", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -25992,8 +26092,9 @@ test("place each clipboard item once and keep native chemistry ahead of its own 
 });
 
 test("paste placement falls back to a normal clipboard event when direct reading is denied", async t => {
+  const systemPaste = browser.browserType().name() === "chromium";
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t,
-    { permissions: ["clipboard-read", "clipboard-write"] });
+    systemPaste ? { permissions: ["clipboard-read", "clipboard-write"] } : {});
   const status = page.getByRole("status");
   const request = async () => {
     await tools.getByLabel("Edit", { exact: true }).click();
@@ -26001,14 +26102,19 @@ test("paste placement falls back to a normal clipboard event when direct reading
     await status.getByText("Press ⌘/Ctrl-V to preview placement · Esc cancels").waitFor();
   };
   const ghost = canvas.locator("[data-template-free-preview]");
-  await page.evaluate(async () => {
+  await page.evaluate(async systemPaste => {
     navigator.clipboard.read = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
-    await navigator.clipboard.writeText("CCO");
+    if (systemPaste) await navigator.clipboard.writeText("CCO");
+  }, systemPaste);
+  const paste = () => systemPaste ? canvas.press("ControlOrMeta+v") : canvas.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "CCO");
+    element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
   });
   await request();
   await canvas.press("Escape");
   await status.getByText("Paste placement cancelled", { exact: true }).waitFor();
-  await canvas.press("ControlOrMeta+v");
+  await paste();
   await status.getByText("Structure inserted", { exact: true }).waitFor();
   assert.equal(await ghost.count(), 0);
   await countBonds(2);
@@ -26017,7 +26123,7 @@ test("paste placement falls back to a normal clipboard event when direct reading
 
   await request();
   await page.mouse.move(...await point([650, 300]));
-  await canvas.press("ControlOrMeta+v");
+  await paste();
   await ghost.waitFor({ state: "attached" });
   assert.equal(await ghost.locator("[data-bond]").count(), 2);
   await canvas.press("Enter");

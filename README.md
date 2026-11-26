@@ -285,6 +285,8 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 **Open** accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. Use **Edit → Paste and place…** (⌘/Ctrl-Shift-V), **Shift-drop**, or **Preview placement** in **Insert…** to position artwork before committing with a click or **Enter**. Hold **Shift** over an atom or bond to preview joining a single molecule. Use **[ / ]** to rotate and **Esc** to cancel.
 
+Paste again without moving the pointer to place a copy in clear space near the previous one. With the pointer outside the canvas, Paste looks for clear space near the centre of the view. Each paste takes one Undo step.
+
 Open or drop a Ketcher `.ket` file to bring in editable molecules, simple reaction arrows, plus signs and formatted captions. Molsketch reports unsupported KET data such as structural groups or query atoms when opening the file. Save the converted drawing as Molsketch or editable SVG.
 
 When the browser exposes several clipboard items, **Paste and place…** keeps them together in one placement. Typed CDX and CDXML take precedence over image previews of the same item. If the browser restricts direct clipboard access, Molsketch prompts for the regular paste shortcut.

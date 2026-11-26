@@ -333,9 +333,12 @@
     (when-let [source (transfer/read-data (.-clipboardData event) (:style (current session)) true)]
       (.preventDefault event)
       (.stopPropagation event)
-      (let [place? (:paste-placement? @app-state)]
-        (receive-import! session source {:pos (insert-position session true) :preview? place? :from-clipboard? place?}
-                         "Could not paste: ")))))
+      (let [state @app-state
+            point (editor/pointer-position state)
+            request (if (:paste-placement? state)
+                      {:pos (insert-position session true) :preview? true :from-clipboard? true}
+                      {:pos (or point (editor/view-center state)) :paste? true :find-space? (nil? point)})]
+        (receive-import! session source request "Could not paste: ")))))
 
 (defn paste-and-place! [session]
   (receive-import! session (transfer/read-clipboard (:style (current session)))
