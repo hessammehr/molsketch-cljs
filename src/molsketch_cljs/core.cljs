@@ -66,16 +66,16 @@
 (defn exported-reaction [{:keys [app-state] :as session}]
   (reaction-smiles/selection-document (current session) (:selection @app-state)))
 
-(defn- show-molecular-properties! [{:keys [app-state] :as session} selection]
+(defn- show-molecular-properties! [{:keys [app-state]} selection]
   (when-not (editor/editing? @app-state)
-    (let [document (current session)
+    (let [document (get-in @app-state [:history :present])
           token (js/Object.)
           finish (fn [result]
                    (swap! app-state
                           (fn [state]
                             (if (identical? token (get-in state [:molecular-properties :token]))
                               (update state :molecular-properties merge result) state))))]
-      (swap! app-state assoc :molecular-properties {:token token :base document})
+      (swap! app-state assoc :molecular-properties {:token token :base document :selection selection})
       (-> (js/Promise.resolve nil)
           (.then #(chemistry/molecular-properties document selection))
           (.then #(finish {:data %}))
@@ -85,7 +85,7 @@
   (swap! app-state dissoc :molecular-properties)
   (some-> @svg-element .focus))
 
-(defn- molecular-properties-panel [session {:keys [data error]}]
+(defn- molecular-properties-panel [{:keys [app-state svg-element] :as session} {:keys [data error caption-field]}]
   (let [{:keys [formula exact-mass average-mass charge components]} data
         rows (when data [["Formula" formula]
                          ["Exact mass" (str (.toFixed exact-mass 5) " Da")]
@@ -115,7 +115,20 @@
              [:div.atom-actions
               [:button {:type "button" :on-click #(copy! formula)} "Copy formula"]
               [:button {:type "button" :on-click #(copy! (str/join "\n" (map (partial str/join "\t") rows)))}
-               "Copy data"]]]
+               "Copy data"]]
+             [:div.atom-actions.analysis-caption-actions
+              [:select {:aria-label "Analysis caption fields" :value (name (or caption-field :all))
+                        :on-change #(swap! app-state assoc-in [:molecular-properties :caption-field]
+                                           (keyword (.. % -target -value)))}
+               [:option {:value "all"} "All three"]
+               [:option {:value "formula"} "Formula"]
+               [:option {:value "exact-mass"} "Exact mass"]
+               [:option {:value "average-mass"} "Molecular weight"]]
+              [:button {:type "button"
+                        :on-click #(let [show (if (analysis/field-codes caption-field) [caption-field] analysis/fields)]
+                                     (swap! app-state editor/place-analysis-caption show)
+                                     (some-> @svg-element .focus))}
+               "Add live caption"]]]
        :else [:p {:role "status"} "Calculating…"])]))
 
 (defn- update-viewport [state svg view size & [measured?]]

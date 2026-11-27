@@ -261,6 +261,15 @@
                     :template-panel :template-preview :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
                     :sdf-edit :structure-search]))))
 
+(defn place-analysis-caption [state show]
+  (let [{:keys [base data selection]} (:molecular-properties state)]
+    (if (and data (identical? base (get-in state [:history :present])) (not (editing? state)))
+      (let [{:keys [document id reveal]} (analysis/add-caption base selection data {:show show :viewport (placement-viewport state)})]
+        (cond-> (assoc (commit state document) :tool :select :selection #{[:objects id]} :hover nil
+                       :message "Live analysis caption added")
+          reveal (assoc :view (reveal-bounds (:view state) (:size state) reveal))))
+      state)))
+
 (defn begin-sdf-edit [state [kind id]]
   (let [base (document state)
         atom (case kind :nodes id :bonds (first (m/ends (get-in base [:bonds id]))) nil)]

@@ -1085,6 +1085,33 @@
       (is (thrown-with-msg? js/Error #"Caption line spacing must be"
             (agent/execute context (assoc edit :line-spacing invalid)))))))
 
+(deftest author-and-update-live-analysis-within-one-command-plan
+  (async done
+    (let [input (m/transform-selection ethanol #{} #(v/translate % [120 90]))
+          position [132 119]
+          commands [{:op "analysis-caption" :id "mass-caption" :items [["bonds" 4]]
+                     :pos position :fields ["formula" "exact-mass"]}
+                    {:op "set-atom" :id 3 :properties {:elem "N"}}]]
+      (-> (agent/apply-plan input #{} (plan input #{} commands))
+          (.then (fn [{:keys [document ids]}]
+                   (let [caption (ids "mass-caption")
+                         updated (get-in document caption)
+                         copy (m/copy-document document (m/molecular-items document #{1 2 3}))
+                         [duplicated] (m/append-document document copy [80 0])
+                         tree (cdx/read (chemdraw/write-binary duplicated))
+                         definitions (filter source/chemical-property? (source/objects tree))]
+                     (is (= "Chemical Formula: C2H7N\nExact Mass: 45.06" (:text updated)))
+                     (is (= position (:pos updated)))
+                     (is (= #{1 2 3} (get-in updated [:analysis-basis :atoms])))
+                     (is (= #{4 5} (get-in updated [:analysis-basis :bonds])))
+                     (is (= 2 (count definitions)))
+                     (is (= 2 (count (set (map #(get-in % [:properties 0xb82]) definitions)))))
+                     (doseq [reopened [(-> document svg/write svg/read) (-> document cdxml/write-for-transfer cdxml/read)]]
+                       (is (= (:text updated) (get-in reopened (conj caption :text))))
+                       (is (= (:pos updated) (get-in reopened (conj caption :pos))))))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
+
 (deftest author-and-reset-caption-wrap-through-commands
   (let [context (agent/execute {:document m/blank :selection #{} :ids {}}
                                {:op "caption" :id "condition" :pos [40 40] :text "Stir at room temperature"

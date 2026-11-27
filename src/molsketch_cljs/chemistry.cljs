@@ -1321,9 +1321,13 @@
 (defn resolve-relative-isotopes [graph]
   (resolve-isotopes graph with-molecule #(js/Promise.resolve %)))
 
-(defn- properties-graph [document selection]
+(defn property-components [document selection]
   (let [seeds (m/selection-nodes document selection)
-        components (cond->> (m/components document) (seq selection) (filter #(some seeds %)))
+        components (m/components document)]
+    (if (seq selection) (filterv #(some seeds %) components) components)))
+
+(defn- properties-graph [document selection]
+  (let [components (property-components document selection)
         ids (into #{} cat components)]
     (when (empty? ids) (throw (ex-info "Select or draw a molecular structure first" {})))
     (let [part (m/selected-document document (m/molecular-items document ids))]

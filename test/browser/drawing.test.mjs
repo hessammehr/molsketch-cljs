@@ -14277,6 +14277,123 @@ test("refresh native analysis after a cold toolkit load without adding an undo s
   await after.waitFor();
 });
 
+test("place live analysis captions on drawn molecules and reopen them", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const panel = page.getByRole("region", { name: "Molecular properties" });
+  const add = panel.getByRole("button", { name: "Add live caption", exact: true });
+  const save = (format, name = "authored-live-analysis") => saveChainFixture(page, tools, name, format);
+
+  await tool("Bond");
+  await drag([290, 245], [326, 245]);
+  await drag([326, 245], [344, 214]);
+  await tool("Select");
+  await page.mouse.move(...await point([344, 214]));
+  await canvas.press("o");
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  await tool("Benzene");
+  await click(650, 245);
+  await countBonds(8);
+  await tool("Text");
+  await click(300, 284);
+  await page.getByRole("textbox", { name: "Caption", exact: true }).fill("Control sample");
+  await page.getByRole("button", { name: "Place", exact: true }).click();
+  const note = canvas.locator("text").filter({ hasText: /^Control sample$/ });
+  await note.waitFor();
+  await tool("Select");
+  await click(950, 410);
+  const lines = await lineGeometry(canvas);
+  const inspect = async index => {
+    const target = await canvas.locator("[data-bond] line").nth(index).evaluate(line => {
+      const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.click(...target, { button: "right" });
+    await page.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
+    await add.waitFor();
+  };
+  const ethanol = canvas.locator("text").filter({ hasText: "Molecular Weight: 46.07" });
+  const ethylamine = canvas.locator("text").filter({ hasText: "Molecular Weight: 45.09" });
+  const benzene = canvas.locator("text").filter({ hasText: /^Chemical Formula: C6H6$/ });
+  const before = await save("cdx", "before-authored-analysis");
+  await inspect(0);
+  await panel.getByText("C₂H₆O", { exact: true }).waitFor();
+  await screenshot(page, "add-live-analysis-caption.png");
+  await add.click();
+  await ethanol.waitFor();
+  const [captionBox, noteBox] = await Promise.all([svgScreenBox(ethanol), svgScreenBox(note)]);
+  assert.ok(captionBox.y + captionBox.height <= noteBox.y + 1 || noteBox.y + noteBox.height <= captionBox.y + 1 ||
+    captionBox.x + captionBox.width <= noteBox.x + 1 || noteBox.x + noteBox.width <= captionBox.x + 1);
+  assert.deepEqual(await lineGeometry(canvas), lines);
+  await canvas.press("ControlOrMeta+z");
+  await ethanol.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await ethanol.waitFor();
+  const placedFromPanel = await save("cdx", "single-authored-analysis");
+  await canvas.press("ControlOrMeta+z");
+  await ethanol.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot", exact: true }).inputValue());
+  const plan = { version: 1, base: snapshot.revision, commands: [{ op: "analysis-caption", items: [["bonds", snapshot.bonds[0].id]] }] };
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify(plan));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await ethanol.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, placedFromPanel.buffer);
+
+  await inspect(2);
+  await panel.getByText("C₆H₆", { exact: true }).waitFor();
+  await panel.getByRole("combobox", { name: "Analysis caption fields" }).selectOption("formula");
+  await add.click();
+  await benzene.waitFor();
+  const oxygen = canvas.getByText("OH", { exact: true });
+  await page.mouse.move(...await svgGlyphPoint(oxygen));
+  await canvas.press("n");
+  await ethylamine.waitFor();
+  await benzene.waitFor();
+  await canvas.press("Escape");
+  await screenshot(page, "authored-live-analysis.png");
+  const check = file => {
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    const records = [...xml.getElementsByTagName("chemicalproperty")];
+    const membersById = new Map(["fragment", "n", "b"].flatMap(tag =>
+      [...xml.getElementsByTagName(tag)].map(node => [node.getAttribute("id"), node])));
+    assert.equal(records.length, 2);
+    for (const record of records) {
+      assert.equal(record.getAttribute("ChemicalPropertyIsActive"), "yes");
+      const display = xml.getElementById(record.getAttribute("ChemicalPropertyDisplayID"));
+      const members = record.getAttribute("BasisObjects").split(/\s+/).map(id => membersById.get(id));
+      const [fragment, ...content] = members;
+      assert.equal(fragment.tagName, "fragment");
+      assert.ok(content.every(node => node.parentNode === fragment));
+      if (record.getAttribute("ChemicalPropertyType") === "2 3 4") {
+        assert.match(display.textContent, /Chemical Formula: C2H7N\s+Exact Mass: 45\.06\s+Molecular Weight: 45\.09/);
+        assert.equal(content.length, 5);
+      } else {
+        assert.equal(record.getAttribute("ChemicalPropertyType"), "2");
+        assert.equal(display.textContent, "Chemical Formula: C6H6");
+        assert.equal(content.length, 12);
+      }
+    }
+  };
+  check(await save("cdxml"));
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CCN.c1ccccc1");
+  for (const copy of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await ethylamine.waitFor();
+    await benzene.waitFor();
+    await countBonds(8);
+    check(await save("cdxml", "reopened-authored-analysis"));
+  }
+});
+
 test("copy native geometry only with its complete basis and preserve it on paste", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

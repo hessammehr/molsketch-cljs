@@ -1,13 +1,29 @@
 (ns molsketch-cljs.analysis
   "Refresh the visible values of live ChemDraw analysis captions."
   (:require [clojure.string :as str]
+            [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.chemistry :as chemistry]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.rdkit :as rdkit]))
+            [molsketch-cljs.rdkit :as rdkit]
+            [molsketch-cljs.util :as v]))
 
-(def ^:private fields {2 :formula 3 :exact-mass 4 :average-mass})
+(def fields [:formula :exact-mass :average-mass])
+(def field-codes (zipmap fields [2 3 4]))
+(def ^:private code-fields (zipmap [2 3 4] fields))
+(def default-prefixes
+  {2 "Chemical Formula: " 3 "Exact Mass: " 4 "Molecular Weight: "})
+
+(defn native-prefixes [tree]
+  (reduce-kv (fn [prefixes code default]
+               (let [bytes (get-in tree [:properties (+ 0xbb3 code)])]
+                 (assoc prefixes code
+                        (if (and (>= (count bytes) 2) (= [0 0] (subvec bytes 0 2)))
+                          (try (text/decode (subvec bytes 2) 65001)
+                               (catch :default _ (text/decode (subvec bytes 2) 10000)))
+                          default)))) {} default-prefixes))
 
 (defn- value-ranges [runs rows]
   (let [lines (str/split (captions/text runs) #"\n" -1)]
@@ -25,9 +41,14 @@
           (seq ranges))))))
 
 (defn caption-rows [caption codes prefixes]
-  (when (and (seq codes) (every? fields codes) (apply distinct? codes))
-    (let [rows (mapv (fn [code] [(fields code) (prefixes code)]) codes)]
+  (when (and (seq codes) (every? code-fields codes) (apply distinct? codes))
+    (let [rows (mapv (fn [code] [(code-fields code) (prefixes code)]) codes)]
       (when (value-ranges (captions/editing-runs caption) rows) rows))))
+
+(defn- display-mass [mass places decimal]
+  ;; A sum such as 45.085 can reach us one binary unit below the decimal tie.
+  (cond-> (.toFixed (+ mass (* mass js/Number.EPSILON)) places)
+    (= "," decimal) (str/replace "." ",")))
 
 (defn- value-runs [runs {:keys [field range decimal places]} properties]
   (let [old (captions/selected-runs runs range)
@@ -35,11 +56,7 @@
         base (-> (or (first (remove script? old)) (first old))
                  (update :face #(bit-and (or % 0) 31)))
         formula? (= :formula field)
-        value (if formula? (:formula properties)
-                  (let [mass (get properties field)]
-                    ;; A sum such as 45.085 can reach us one binary unit below the decimal tie.
-                    (cond-> (.toFixed (+ mass (* mass js/Number.EPSILON)) places)
-                      (= "," decimal) (str/replace "." ","))))
+        value (if formula? (:formula properties) (display-mass (get properties field) places decimal))
         replacement (cond-> [(assoc base :text value)] formula? text/binary-caption-runs)
         shape #(captions/compact (map (fn [run] {:text (:text run) :face (bit-and (:face run 0) 96)}) %))]
     (if (= (shape old) (shape replacement)) old replacement)))
@@ -60,12 +77,44 @@
                        (when (some atoms (m/selection-nodes document bracket-members)) bracket-members)))
            (vals (:objects document)))]))
 
-(defn- complete-selection [document {:keys [atoms bonds]}]
+(defn complete-selection [document {:keys [atoms bonds]}]
   (let [selection (m/molecular-items document atoms)]
     (when (and (seq atoms) (every? (:nodes document) atoms)
                (= selection (into (set (map #(vector :nodes %) atoms)) (map #(vector :bonds %) bonds)))
                (every? (fn [atom] (every? #(every? atoms (:nodes %)) (m/incident-bonds document atom))) atoms))
       selection)))
+
+(defn add-caption
+  "Place measured values at a baseline or in clear space below their molecules."
+  [document selection properties {:keys [show pos viewport] :or {show fields}}]
+  (when-not (and (seq show) (every? field-codes show) (apply distinct? show))
+    (throw (ex-info "Choose at least one distinct formula or mass field" {})))
+  (let [atoms (into #{} cat (chemistry/property-components document selection))
+        items (m/molecular-items document atoms)
+        _ (when (empty? atoms) (throw (ex-info "Select or draw a molecular structure first" {})))
+        bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)
+        prefixes (native-prefixes (get-in document [:cdx-source :tree]))
+        rows (mapv #(vector % (prefixes (field-codes %))) (filter (set show) fields))
+        row-runs (fn [[field prefix]]
+                   (let [value (get properties field)]
+                     (into [{:text prefix}]
+                           (if (= field :formula) (text/binary-caption-runs [{:text value}])
+                             [{:text (display-mass value 2 ".")}]))))
+        runs (captions/compact (mapcat identity (interpose [{:text "\n"}] (map row-runs rows))))
+        caption {:kind :text :pos [0 0] :text-anchor "middle" :text (captions/text runs) :runs runs
+                 :analysis-basis {:atoms atoms :bonds bonds :rows rows :authored? true}}
+        id (m/next-id document)
+        fragment (assoc m/blank :style (:style document) :objects {id caption})
+        box (drawing/bounds fragment)
+        placement (when-not pos
+                    (let [[left _ right bottom] (arrange/bounds document items)
+                          gap (/ (get-in document [:style :bond-length]) 2)
+                          aim [(/ (+ left right) 2) (+ bottom gap (/ (- (box 3) (box 1)) 2))]]
+                      (arrange/nearby-insertion document fragment aim
+                                                 (or viewport [-1e12 -1e12 1e12 1e12]))))
+        pos (or pos (v/displacement (v/box-center box) (:position placement)))]
+    {:document (assoc-in document [:objects id] (assoc caption :pos pos))
+     :id id :reveal (:reveal placement)}))
 
 (defn- update-caption [document toolkit {:keys [analysis-basis] :as caption}]
   (let [runs (captions/editing-runs caption)

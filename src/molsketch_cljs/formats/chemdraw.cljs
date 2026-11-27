@@ -421,17 +421,9 @@
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
 
-(def ^:private analysis-prefixes {2 "Chemical Formula: " 3 "Exact Mass: " 4 "Molecular Weight: "})
-
 (defn- attach-analysis-captions [document tree]
   (let [objects (source/objects tree)
-        prefixes (reduce-kv (fn [prefixes code default]
-                              (let [bytes (prop tree (+ 0xbb3 code))]
-                                (assoc prefixes code
-                                       (if (and (>= (count bytes) 2) (= [0 0] (subvec bytes 0 2)))
-                                         (try (text/decode (subvec bytes 2) 65001)
-                                              (catch :default _ (text/decode (subvec bytes 2) 10000)))
-                                         default)))) {} analysis-prefixes)
+        prefixes (analysis/native-prefixes tree)
         analyses (filter #(and (source/chemical-property? %)
                                (when-let [active (prop % 0xbb2)]
                                  (or (empty? active) (pos? (cdx/integer active false))))
@@ -2350,6 +2342,34 @@
         (anchors/write-tags document baseline)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
+(defn- write-analysis-captions [tree document]
+  (let [captions (filter (fn [[_ {:keys [analysis-basis]}]]
+                           (and (:authored? analysis-basis) (seq (:rows analysis-basis))
+                                (analysis/complete-selection document analysis-basis))) (:objects document))]
+    (if (empty? captions) tree
+      (let [objects (source/objects tree)
+            existing (into #{} (comp (filter source/chemical-property?) (map #(number-prop % 0xbb1 0))) objects)
+            fragments (into {}
+                            (mapcat (fn [{:keys [id children]}]
+                                      (for [node children :when (= 0x8004 (:tag node))] [(:id node) id])))
+                            (filter #(= 0x8003 (:tag %)) objects))
+            last-id (volatile! (source/maximum-id tree))
+            ids #(into [] (mapcat (fn [id] (cdx/bytes id 4))) %)
+            created (for [[display {:keys [analysis-basis]}] (sort-by key captions)
+                          :when (not (existing display))
+                          :let [{:keys [atoms bonds rows]} analysis-basis]
+                          :when (every? fragments atoms)]
+                      {:tag source/chemical-property-tag :id (vswap! last-id inc) :children []
+                       :properties {0xbb0 (ids (map (comp analysis/field-codes first) rows))
+                                    0xbb1 (cdx/bytes display 4) 0xbb2 []
+                                    0xb82 (ids (concat (sort (set (map fragments atoms))) (sort atoms) (sort bonds)))}})]
+        (if (empty? created) tree
+          (-> tree
+              (update :properties #(merge (into {} (map (fn [[code prefix]]
+                                                          [(+ 0xbb3 code) (into [0 0] (text/utf8 prefix))]))
+                                                analysis/default-prefixes) %))
+              (update-in (conj (page-path tree) :children) into created)))))))
+
 (defn write [document & [projected-arrows binary?]]
   (when (some #(pos? (:hydrogen-query % 0))
               (concat (vals (:nodes document)) (abbreviations/chemical-nodes document)))
@@ -2367,7 +2387,9 @@
                  (cond-> (stereo/normalize-tree tree)
                    reoriented-reaction-maps? (reactions/write-map-order document))
                  (write-edited document projected-arrows binary?))]
-    (reactions/without-inferred-steps output (into (or ignored-reaction-steps #{}) ignored-mechanism-steps))))
+    (-> output
+        (write-analysis-captions document)
+        (reactions/without-inferred-steps (into (or ignored-reaction-steps #{}) ignored-mechanism-steps)))))
 
 (defn- project-arrow-curves [tree document curves]
   (let [objects (:objects document)]

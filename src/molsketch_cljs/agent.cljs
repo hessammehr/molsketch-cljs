@@ -400,6 +400,7 @@
    "condense" [:id :items :label :atom] "expand" [:items :allow-overlap] "replace-group" [:id :label]
    "define-r-group" [:id :query :query-bonds :ports :name]
    "caption" [:id :pos :arrow :side :text :runs :style :text-anchor :formula :line-spacing :wrap-width]
+   "analysis-caption" [:id :items :pos :fields]
    "set-caption" [:id :text :runs :style :text-anchor :formula :line-spacing :wrap-width :side]
    "format-captions" [:items :properties]
    "match-caption-size" [:items :sample] "match-text-size" [:items :sample]
@@ -726,6 +727,17 @@
                                    document)]
                   (-> context (assoc :document document)
                       (bind-id id :objects object-id)))
+      "analysis-caption"
+      (let [selection (targets context command)
+            show (if (contains? command :fields)
+                   (do (require! (vector? (:fields command)) "Analysis caption fields must be an array")
+                       (mapv #(choice % (set analysis/fields) "analysis caption field") (:fields command)))
+                   analysis/fields)
+            pos (when (contains? command :pos) (point (:pos command)))]
+        (-> (chemistry/molecular-properties document selection)
+            (.then (fn [properties]
+                     (let [{placed :document object-id :id} (analysis/add-caption document selection properties {:show show :pos pos})]
+                       (-> context (assoc :document placed) (bind-id id :objects object-id)))))))
       "set-caption" (let [object-id (reference context :objects id)
                           original (get-in document [:objects object-id])
                           _ (require! (= :text (:kind original)) "Choose an existing caption")
@@ -1313,7 +1325,8 @@
                                                              document (mechanism-arrows/reflow-edited-ink
                                                                        previous document
                                                                        {:require-bond-clearance? (#{"set-atom" "set-atom-labels" "replace-group"} (:op command))})
-                                                             document (reaction-geometry/follow-edited-participants reaction-base document)]
+                                                             document (->> (reaction-geometry/follow-edited-participants reaction-base document)
+                                                                           (analysis/reconcile previous))]
                                                          (when (#{"join" "fuse-rings"} (:op command))
                                                            (mechanism-arrows/check-arrow-clearance previous document))
                                                          (when-let [[check subject feature] (cond
@@ -1332,7 +1345,7 @@
                        (js/Promise.resolve {:document document :selection selection :ids {}})
                        (map-indexed vector (:commands plan)))))
       (.then (fn [{result :document :as context}]
-               (-> (analysis/await-pending (analysis/reconcile document (m/retain-warnings result)))
+               (-> (analysis/await-pending (m/retain-warnings result))
                    (.then #(assoc context :document %)))))))
 
 (defn ready? [state]
