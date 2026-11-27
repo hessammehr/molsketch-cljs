@@ -44906,14 +44906,16 @@ test("draw after reopening pasted ChemDraw fragments and save both ChemDraw form
   }
 });
 
-async function drawCarbonylAttack({ page, canvas, tools, tool, point, drag, countBonds }) {
+async function drawCarbonylAttack({ page, canvas, tools, tool, point, drag, countBonds }, longDonor = false) {
   const carbon = [570, 285], oxygen = [570, 249], donor = [444, 239];
   await tool("Double bond");
   await drag(carbon, oxygen);
   await tool("Bond");
   await drag(carbon, [539, 303]);
   await drag(carbon, [601, 303]);
-  await drag([413, 257], donor);
+  if (longDonor) await page.keyboard.down("Alt");
+  await drag(longDonor ? [332, 291] : [413, 257], donor);
+  if (longDonor) await page.keyboard.up("Alt");
   await countBonds(4);
   await tool("Select");
   for (const at of [oxygen, donor]) {
@@ -44929,7 +44931,7 @@ async function drawCarbonylAttack({ page, canvas, tools, tool, point, drag, coun
   await canvas.locator('[data-curve-contact]').nth(1).waitFor();
   await page.mouse.up();
   await canvas.locator('[data-curve-contact]').first().waitFor({ state: "detached" });
-  return canvas.locator('[data-canvas-layer] > g[shape-rendering] path[fill="none"][stroke-width]');
+  return canvas.locator('[data-canvas-layer] > g[shape-rendering] path[fill="none"][stroke-width]:not([data-shape])');
 }
 
 async function shaftMidpoint(shaft) {
@@ -50430,6 +50432,81 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
   const bar = await tools.boundingBox();
   assert.ok(bar.height <= 77, `the ${bar.width}px toolbar takes ${bar.height}px`);
   await screenshot(page, "clean-geometry-compact-toolbar.png");
+});
+
+test("fit a cleaned molecule so its attached mechanism arrow clears nearby artwork", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = context;
+  const status = page.getByRole("status");
+  const save = (format, name = "cleanup-mechanism-clearance") => saveChainFixture(page, tools, name, format);
+  const shaft = await drawCarbonylAttack(context, true);
+  const original = await lineGeometry(canvas);
+  const initialCurve = await shaft.getAttribute("d");
+  const samples = () => shaft.evaluate(node => {
+    const matrix = node.getScreenCTM();
+    const length = node.getTotalLength();
+    return Array.from({ length: 101 }, (_, index) => {
+      const p = node.getPointAtLength(length * index / 100).matrixTransform(matrix);
+      return [p.x, p.y];
+    });
+  });
+  const originalShaft = await samples();
+  await tool("Select");
+  const donor = await point([389, 265]);
+  await page.mouse.click(...donor, { button: "right" });
+  await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+  const comparison = page.getByRole("region", { name: "Geometry cleanup preview" });
+  await comparison.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+  const normal = await samples();
+  const normalBonds = await lineGeometry(canvas);
+  assert.notEqual(await shaft.getAttribute("d"), initialCurve);
+  await canvas.press("Escape");
+  await comparison.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), initialCurve);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  const panel = await dropTemplatePanel(page, canvas, normal[12], 5, 5, false);
+  const obstacle = await svgScreenBox(panel);
+  const touches = points => points.some(([x, y]) => x > obstacle.x && x < obstacle.x + obstacle.width &&
+    y > obstacle.y && y < obstacle.y + obstacle.height);
+  assert.ok(touches(normal), "the panel is on the unadjusted cleanup's shaft");
+  assert.ok(!touches(originalShaft), "the original shaft clears the panel");
+  await tool("Select");
+  await click(910, 430);
+  const before = await save("cdx", "before-cleanup-mechanism-clearance");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("svg", "before-cleanup-mechanism-clearance");
+  await page.mouse.dblclick(...donor);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await tools.getByRole("button", { name: "Clean geometry", exact: true }).click();
+  await status.getByText("Cleaned 1 molecule", { exact: true }).waitFor();
+  const result = await lineGeometry(canvas);
+  await screenshot(page, "cleanup-mechanism-clearance.png");
+  assert.ok(!touches(await samples()), "the cleaned molecule's shaft avoids the panel");
+  assert.notDeepEqual(result, normalBonds);
+  assert.deepEqual(result.slice(0, -1), original.slice(0, -1));
+  assert.deepEqual(await svgScreenBox(panel), obstacle);
+  const finalShaft = await shaft.getAttribute("d");
+  assert.notEqual(finalShaft, initialCurve);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "CC(C)=O.C[O-]");
+  const cdx = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, cdx.buffer);
+  for (const file of [await save("svg"), cdx, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+    await shaft.waitFor();
+    assert.equal(await identity(), "CC(C)=O.C[O-]");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const tags = [...xml.getElementsByTagName("arrow")[0].getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    for (const end of ["from", "to"]) assert.ok(tags.some(name => name.startsWith(`/molsketch/arrow-anchor/${end}/`)));
+  }
 });
 
 test("preview geometry cleanup from a bond and keep its mechanism arrow attached", async t => {

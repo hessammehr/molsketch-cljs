@@ -989,18 +989,22 @@
                                  (not-any? #(drawing/ink-contact? (before item) %) regions))) obstacles))
               (chemical-ink candidate atoms bonds)))))
 
-(defn- fit-chair [before clear? candidate]
-  (when (clear? candidate)
-    (try
-      (let [fitted (mechanism-arrows/refit-transformed-anchors before (m/reposition-anchored-arrows before candidate)
-                                                             {:require-clearance? true})
-            {:keys [document blocked? separator-blocked? separator-artwork]}
-            (reaction-geometry/reflow-edited-participants before fitted)]
-        (when-not (or blocked? separator-blocked? (seq separator-artwork))
-          (mechanism-arrows/check-arrow-clearance before document)
-          document))
-      (catch cljs.core.ExceptionInfo error
-        (when-not (= :mechanism-clearance (:feature (ex-data error))) (throw error))))))
+(defn- fit-edited-geometry [before candidate & [{:keys [reclip-anchors?]}]]
+  (try
+    (let [moved (m/reposition-anchored-arrows before candidate)
+          fitted (if reclip-anchors?
+                   (mechanism-arrows/refit-transformed-anchors before moved {:require-clearance? true})
+                   moved)
+          {:keys [document blocked? separator-blocked? separator-artwork]}
+          (reaction-geometry/reflow-edited-participants before fitted)]
+      (when-not (or blocked? separator-blocked? (seq separator-artwork))
+        (mechanism-arrows/check-arrow-clearance before document)
+        document))
+    (catch cljs.core.ExceptionInfo error
+      (when-not (= :mechanism-clearance (:feature (ex-data error))) (throw error)))))
+
+(defn- merge-cleaned-geometry [document candidate]
+  (-> document (update :nodes merge (:nodes candidate)) (update :bonds merge (:bonds candidate))))
 
 (defn draw-as-chair [document id]
   (let [site (chairs/site document id)]
@@ -1010,7 +1014,8 @@
           atoms (m/component document (first ring))
           items (m/molecular-items document atoms)
           bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)
-          place (partial fit-chair document (geometry-clearance document document atoms bonds))]
+          clear? (geometry-clearance document document atoms bonds)
+          place #(when (clear? %) (fit-edited-geometry document % {:reclip-anchors? true}))]
       (-> (tetrahedral-table document items true)
           (.then (fn [{:keys [table] :as baseline}]
                    (let [candidates (chairs/candidates document site (ring-stereo baseline ring) place)
@@ -1027,13 +1032,14 @@
                        (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))))))))
 
 (defn- clear-cleanup-placement [document original cleaned]
-  (let [clear? (geometry-clearance document original (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))]
-    (if (clear? cleaned) cleaned
-      (let [center (centroid (map :pos (vals (:nodes cleaned))))]
-        (some (fn [angle]
-                (let [candidate (arrange/rotate cleaned #{} angle center)]
-                  (when (clear? candidate) candidate)))
-              [-30 30 -60 60 -90 90 -120 120 -150 150 180])))))
+  (let [clear? (geometry-clearance document original (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))
+        fit (fn [candidate]
+              (when (clear? candidate)
+                (fit-edited-geometry document (merge-cleaned-geometry document candidate))))]
+    (or (fit cleaned)
+        (let [center (centroid (map :pos (vals (:nodes cleaned))))]
+          (some #(fit (arrange/rotate cleaned #{} % center))
+                [-30 30 -60 60 -90 90 -120 120 -150 150 180])))))
 
 (defn- place-cleaned-branch [document positions {:keys [fixed moving atoms]}]
   (let [old #(get-in document [:nodes % :pos])
@@ -1066,15 +1072,12 @@
                                                     (throw (ex-info "The cleaned branch would overlap nearby artwork" {})))
                                                   (verified-cleanup candidate identity graph stereo bonds))))
                                        (.then (fn [candidate]
-                                                (let [placed (-> document (update :nodes merge (:nodes candidate))
-                                                                 (update :bonds merge (:bonds candidate)))
-                                                      placed (mechanism-arrows/refit-transformed-anchors
-                                                              document (m/reposition-anchored-arrows document placed)
-                                                              {:require-clearance? true})]
+                                                (if-let [placed (fit-edited-geometry document (merge-cleaned-geometry document candidate)
+                                                                                     {:reclip-anchors? true})]
                                                   (if (= document placed)
                                                     (assoc side :unchanged? true :error "This branch is already clean")
-                                                    (assoc side :preview
-                                                           (reaction-geometry/follow-edited-participants document placed))))))
+                                                    (assoc side :preview placed))
+                                                  (assoc side :error "The cleaned branch leaves too little room for its arrows"))))
                                        (.catch #(assoc side :error (.-message %)))))]
                      (js/Promise.all (into-array (map preview sides))))))
           (.then vec)))))
@@ -1098,15 +1101,12 @@
                            (cond
                              error (update result :skipped conj entry)
                              part (if-let [placed (clear-cleanup-placement document original part)]
-                                    (if (= original placed) result
-                                      (-> result (update :cleaned inc)
-                                          (assoc :document (-> document (update :nodes merge (:nodes placed))
-                                                                        (update :bonds merge (:bonds placed))))))
+                                    (if (= document placed) result
+                                      (assoc (update result :cleaned inc) :document placed))
                                     (update result :skipped conj {:atoms (vec (sort (keys (:nodes original))))
                                                                   :error "Cleaned geometry would overlap nearby artwork"}))
                              :else result))
-                         {:document document :cleaned 0 :skipped []} (array-seq results))))
-        (.then #(update % :document (partial m/reposition-anchored-arrows document))))))
+                         {:document document :cleaned 0 :skipped []} (array-seq results)))))))
 
 (defn clean-up
   "Apply cleanup atomically. Use cleanup-result to report separately on unchecked components."
