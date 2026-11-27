@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.templates :as templates]
@@ -1059,6 +1060,36 @@
     (is (= 10 (count (:nodes (e/document fused)))))
     (is (= 11 (count (:bonds (e/document fused)))))
     (is (= doc (e/document (e/undo fused))))))
+
+(deftest a-ring-hover-reuses-the-layout-while-its-target-and-settings-match
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.4 0]}})
+                 (m/connect 1 2))
+        state (e/arm-ring (e/create base) 6 false)
+        aim [7.2 0]
+        revision (atom 0)]
+    (with-redefs [raster-ink/revision #(deref revision)]
+      (let [hover (e/pointer-move state aim {})
+            first-layout (e/ring-preview hover)
+            same-layout (e/ring-preview (e/pointer-move hover [7.8 0] {}))
+            alternating (e/ring-preview (e/pointer-move hover aim {:shift true}))
+            pentagon (e/ring-preview (e/arm-ring hover 5 false))
+            restored (e/ring-preview hover)]
+        (is (= 6 (count (:points first-layout))))
+        (is (identical? first-layout same-layout))
+        (is (seq (:double-strokes alternating)))
+        (is (= 5 (count (:points pentagon))))
+        (is (= first-layout restored))
+        (swap! revision inc)
+        (let [refreshed (e/ring-preview hover)]
+          (is (= restored refreshed))
+          (is (not (identical? restored refreshed))))
+        (let [draft (-> hover (e/pointer-down aim {}) (e/pointer-move [7.2 18] {}))
+              unchanged (e/pointer-move draft [7.8 18] {})]
+          (is (identical? (e/document draft) (e/document unchanged)))
+          (swap! revision inc)
+          (let [refreshed (e/pointer-move unchanged [7.8 18] {})]
+            (is (not (identical? (e/document unchanged) (e/document refreshed))))
+            (is (= (e/document unchanged) (e/document refreshed)))))))))
 
 (deftest an-element-brush-targets-a-single-atom-or-adds-one-at-the-click
   (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N

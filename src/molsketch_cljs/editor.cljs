@@ -3458,17 +3458,17 @@
                         (paint-bond base id (pointed-bond-properties base id start bond-properties)))
                :else base)})
 
-(defonce ^:private bond-hover-previews (js/WeakMap.))
+(defonce ^:private construction-hover-previews (js/WeakMap.))
 
-(defn- cached-bond-preview [document key draw!]
-  (let [[previous preview] (.get bond-hover-previews document)]
+(defn- cached-construction-preview [document key draw!]
+  (let [[previous preview] (.get construction-hover-previews document)]
     (if (= key previous) preview
       (let [preview (try (draw!) (catch :default error (construction-error error)))]
-        (.set bond-hover-previews document [key preview])
+        (.set construction-hover-previews document [key preview])
         preview))))
 
 (defn- changed-bond-preview [document id properties]
-  (cached-bond-preview document [id properties]
+  (cached-construction-preview document [id properties]
     #(let [painted (paint-bond document id properties)]
        (when-not (identical? document painted)
          {:document (:document (prepare-edit document painted)) :bond id :existing? true}))))
@@ -3490,14 +3490,14 @@
             alt? (get-in state [:pointer-modifiers :alt])
             {:keys [display] :as properties} (:bond-properties state {:order 1 :display :solid})]
         (case kind
-          :nodes (cached-bond-preview base [:sprout id properties alt? (:drawing-colour state)]
-                                      #(sprout-preview state base id properties alt?))
+          :nodes (cached-construction-preview base [:sprout id properties alt? (:drawing-colour state)]
+                                              #(sprout-preview state base id properties alt?))
           :bonds (when-not (and (= target (:bond-preview-paused state)) (brush-reversal base target display))
                    (changed-bond-preview base id (pointed-bond-properties base id point properties)))
           (when-not (or (= ::free-bond (:bond-preview-paused state))
                         (some state [:space :touch :agent-edit]))
-            (cached-bond-preview base [:free point properties alt? (:drawing-colour state) (raster-ink/revision)]
-                                 #(free-bond-hover state base point properties alt?))))))))
+            (cached-construction-preview base [:free point properties alt? (:drawing-colour state) (raster-ink/revision)]
+                                         #(free-bond-hover state base point properties alt?))))))))
 
 (defn bond-hover-preview [state]
   (when-not (editing? state)
@@ -3507,8 +3507,8 @@
           (if add-branches?
             (let [colour (:drawing-colour state)
                   atom (second target)]
-              (cached-bond-preview base [:add-branches atom allow-overlap? colour]
-                                   #(build-branches base atom {:allow-overlap? allow-overlap? :colour colour})))
+              (cached-construction-preview base [:add-branches atom allow-overlap? colour]
+                                           #(build-branches base atom {:allow-overlap? allow-overlap? :colour colour})))
             (let [[item side] stroke-position]
               (when (and (= target item) (m/positionable-double? (get-in base item)))
                 (changed-bond-preview base (second item) {:double-side side}))))
@@ -3588,9 +3588,10 @@
     (when-let [point (pointer-position state)]
       (let [base (document state)
             options (ring-options state {:base base :target (ring-target state point) :start point}
-                                  point (:pointer-modifiers state))]
-        (try
-          (let [preview (construction-reaction-preview base options)
+                                  point (:pointer-modifiers state))
+            key [:ring options (boolean (:hover state)) (:drawing-colour state) (raster-ink/revision)]]
+        (cached-construction-preview base key
+          #(let [preview (construction-reaction-preview base options)
                 result (if (:alternating? options) (construction/ring base options preview)
                            (construction/ring-layout base options preview))
                 clearance (:clearance-document result)
@@ -3618,8 +3619,7 @@
                                     :let [stroke (second (drawing/bond-primitives (drawing/bond document id)))]
                                     :when stroke] stroke)))))
 
-              :else layout))
-          (catch :default error (construction-error error)))))))
+              :else layout)))))))
 
 (def default-curve-bend 20)
 
@@ -4253,7 +4253,7 @@
 
 (defn- preview-ring-drag [state {:keys [base ring-preview-key] :as gesture} point modifiers]
   (let [{:keys [drop-target] :as options} (ring-options state gesture point modifiers)
-        key [options (:drawing-colour state)]]
+        key [options (:drawing-colour state) (raster-ink/revision)]]
     (if (= ring-preview-key key) state
       (preview-construction (update state :gesture assoc :ring-preview-key key :ring-drop-target drop-target)
                             #(build-ring base (dissoc options :drop-target))))))
