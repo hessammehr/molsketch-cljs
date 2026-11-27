@@ -49,7 +49,7 @@
 (defn- begin-edit [state {:keys [view start modifiers] :as touch}]
   (when (current-contact? state touch)
     (if (and (:structure-preview state) (not (:pan modifiers)))
-      (editor/finish-structure-preview state false)
+      (editor/dismiss-structure-preview state)
       (editor/pointer-down state (editor/view-point view start) modifiers))))
 
 (defn- move-finger [state point modifiers samples]

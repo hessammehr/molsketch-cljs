@@ -445,8 +445,11 @@
                         (fn [state]
                           (cond
                             (not (request-current? state)) state
-                            (not= [base selection] [(get-in state [:history :present]) (:selection state)])
-                            (assoc (dissoc state :structure-preview) :message "The drawing or selection changed. Start the edit again.")
+                            (or (not= base (get-in state [:history :present]))
+                                (and request (not= selection (:selection state))))
+                            (assoc (dissoc state :structure-preview) :message
+                                   (if request "The drawing or selection changed. Start the edit again."
+                                       "The drawing changed. Start the edit again."))
                             (and request changed?)
                             (cond-> (editor/preview-structure state document summary)
                               (some? inspection-aromatic) (assoc-in [:structure-preview :inspection-aromatic] inspection-aromatic))
@@ -481,7 +484,7 @@
 (defn clean! [session & [preview?]]
   (run-structure-edit! session preview?
     {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
-     :failure-label "Could not clean up structure"}
+     :failure-label "Could not clean up structure" :apply-after-on-dismiss? true}
     (fn [base selection]
       (-> (chemistry/cleanup-result base selection)
           (.then (fn [{:keys [document cleaned skipped]}]
@@ -491,6 +494,12 @@
                       :summary (str (cond (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
                                           (seq skipped) "No geometry changed"
                                           :else "Molecular geometry is already clean") skipped-note)})))))))
+
+(defn- clean-available? [state document]
+  (and (not (editor/editing? state))
+       (if (seq (:selection state))
+         (seq (m/selection-nodes document (:selection state)))
+         (seq (:nodes document)))))
 
 (defn change-hydrogens! [session mode]
   (let [explicit? (= :explicit mode)
@@ -4230,7 +4239,8 @@
        [:div.toolbox-pair
         [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
-       [menu-action session "Clean geometry…" #(clean! session true) {:title "L"}]
+       [menu-action session "Clean geometry" #(clean! session) {:title "L" :disabled (not (clean-available? state document))}]
+       [menu-action session "Preview geometry cleanup…" #(clean! session true) {:disabled (not (clean-available? state document))}]
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
@@ -4340,6 +4350,13 @@
         (.preventDefault event))
       (.stopPropagation event))))
 
+(defn- clean-geometry-button [{:keys [svg-element] :as session} state document]
+  [:button {:type "button" :aria-label "Clean geometry" :aria-keyshortcuts "L"
+            :title (if (seq (:selection state)) "Clean selected molecules (L)" "Clean geometry (L)")
+            :disabled (not (clean-available? state document))
+            :on-click #(do (clean! session) (some-> @svg-element .focus))}
+   (tool-icons/icon :clean-geometry)])
+
 (defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar?]
   [:nav.toolbox {:aria-label "Drawing tools"
                  :on-key-down toolbox-key-down!
@@ -4367,7 +4384,8 @@
     [:div.toolbox-group {:role "group" :aria-label "Atoms"}
      (when-not narrow-toolbar? [element-tool session state :N "Nitrogen (N)"])
      [element-picker session state]
-     [annotation-tool session state]]]
+     [annotation-tool session state]
+     (when narrow-toolbar? [clean-geometry-button session state document])]]
    [:div.toolbox-row
     [:div.toolbox-group {:role "group" :aria-label "Rings"}
      [ring-drawer session state]
@@ -4383,6 +4401,7 @@
       [:div.toolbox-group.toolbox-more
        (when-not compact? ^{:key "edit"} [edit-menu session state document])
        ^{:key "colour"} [selection-colour-menu session state document]
+       (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
        ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
        ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
                                                    (max 0 (- pane-height 8)))]])]])
@@ -5142,7 +5161,7 @@
               (schedule-touch-menu! session canvas id position))))
         (or (:touch state) (:gesture state)) nil
         (and (:structure-preview state) (not (:pan modifiers)))
-        (finish-structure-preview! session false)
+        (swap! app-state editor/dismiss-structure-preview)
         :else (when-let [position (canvas-point state canvas event)]
                 (.setPointerCapture canvas id)
                 (swap! app-state

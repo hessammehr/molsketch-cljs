@@ -381,6 +381,10 @@
       floating? (finish-structure-preview state false)
       :else state)))
 
+(defn dismiss-structure-preview [state]
+  (let [{:keys [apply-after-on-dismiss? preview before?]} (:structure-preview state)]
+    (finish-structure-preview state (and apply-after-on-dismiss? preview (not before?)))))
+
 (defn- blocked-structure-edit [state operation error]
   (let [{:keys [ring-size feature] :as details} (ex-data error)]
     (if (or ring-size (= :mechanism-clearance feature))

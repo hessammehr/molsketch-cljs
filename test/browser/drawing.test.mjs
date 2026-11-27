@@ -30589,7 +30589,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   const distorted = await lineGeometry(canvas);
   assert.notDeepEqual(distorted, alcohol);
   await tools.getByLabel("Tools", { exact: true }).click();
-  await tool("Clean geometry…");
+  await tool("Preview geometry cleanup…");
   const cleanup = page.getByRole("region", { name: "Geometry cleanup preview" });
   const apply = cleanup.getByRole("button", { name: "Apply cleanup", exact: true });
   await apply.and(cleanup.locator("button:enabled")).waitFor();
@@ -50357,8 +50357,83 @@ test("clean a short reactant beside an embedded panel without moving the panel",
   }
 });
 
+test("commit cleanup from the toolbar and keep it when clicking away", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t, {
+    viewport: { width: 540, height: 600 },
+  });
+  const clean = tools.getByRole("button", { name: "Clean geometry", exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "toolbar-geometry-cleanup", format);
+  assert.equal(await clean.isEnabled(), false);
+  await clean.locator("svg.tool-icon").waitFor();
+  assert.equal(await clean.innerText(), "");
+
+  const { promise: ready, resolve: releaseToolkit } = Promise.withResolvers();
+  t.after(releaseToolkit);
+  await page.route("**/RDKit_minimal.wasm", async route => {
+    await ready;
+    await route.continue();
+  });
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([105, 230], [189, 230]);
+  await drag([189, 230], [251, 258]);
+  await drag([380, 210], [457, 247]);
+  await page.keyboard.up("Alt");
+  await countBonds(3);
+  await tool("Select");
+  await page.mouse.dblclick(...await point([145, 230]));
+  const frame = canvas.locator("[data-transform-frame]");
+  await frame.waitFor();
+  const distorted = await lineGeometry(canvas);
+  assert.ok(distorted.every(line => bondLength(line) > 20));
+
+  const requested = page.waitForRequest("**/RDKit_minimal.wasm");
+  await clean.click();
+  await requested;
+  await click(480, 380);
+  await frame.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), distorted);
+  releaseToolkit();
+  await status.getByText("Cleaned 1 molecule", { exact: true }).waitFor({ timeout: 10000 });
+  const cleaned = await lineGeometry(canvas);
+  assert.notDeepEqual(cleaned.slice(0, 2), distorted.slice(0, 2));
+  assert.deepEqual(cleaned.at(-1), distorted.at(-1));
+  await click(480, 380);
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+  assert.equal(await page.getByRole("region", { name: "Geometry cleanup preview" }).count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), distorted);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.locator(".tools-menu").getByRole("button", { name: "Clean geometry", exact: true }).click();
+  await status.getByText(/^Cleaned [12] molecules?$/).waitFor();
+  const allCleaned = await lineGeometry(canvas);
+  assert.notDeepEqual(allCleaned.at(-1), distorted.at(-1));
+  allCleaned.forEach(line => near(bondLength(line), 14.3984375, 0.02));
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "CC.CCC");
+  for (const file of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    (await lineGeometry(canvas)).forEach(line => near(bondLength(line), 14.3984375, 0.03));
+    assert.equal(await identity(), "CC.CCC");
+  }
+  await page.setViewportSize({ width: 320, height: 420 });
+  await clean.waitFor();
+  const bar = await tools.boundingBox();
+  assert.ok(bar.height <= 77, `the ${bar.width}px toolbar takes ${bar.height}px`);
+  await screenshot(page, "clean-geometry-compact-toolbar.png");
+});
+
 test("preview geometry cleanup from a bond and keep its mechanism arrow attached", async t => {
-  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { hasTouch: true });
   const carbon = [570, 285], oxygen = [570, 215], piStroke = [576, 250];
   await tool("Double bond");
   await page.keyboard.down("Alt");
@@ -50439,16 +50514,19 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   await check(original);
   await panel.getByRole("button", { name: "After", exact: true }).click();
   await check(cleaned);
-  await click(1090, 450);
+  await canvas.press("Escape");
   await panel.waitFor({ state: "detached" });
   await check(original);
 
-  await open();
-  await panel.getByRole("button", { name: "Apply cleanup", exact: true }).click();
-  await panel.waitFor({ state: "detached" });
-  await check(cleaned);
-  await canvas.press("Control+z");
-  await check(original);
+  const outside = await point([1090, 450]);
+  for (const dismiss of [() => click(1090, 450), () => page.touchscreen.tap(...outside)]) {
+    await open();
+    await dismiss();
+    await panel.waitFor({ state: "detached" });
+    await check(cleaned);
+    await canvas.press("Control+z");
+    await check(original);
+  }
   await canvas.press("Control+Shift+z");
   await check(cleaned);
   await click(1090, 450);

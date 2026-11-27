@@ -61,6 +61,9 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
       });
       assert.equal((await tools.boundingBox()).height, 67);
       assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
+      const cleanup = tools.getByRole("button", { name: "Clean geometry", exact: true });
+      await cleanup.locator("svg.tool-icon").waitFor();
+      assert.equal(await cleanup.isEnabled(), true);
       const fitted = await layer.getAttribute("transform");
       const drawingWidth = await layer.evaluate(element => element.getBoundingClientRect().width);
       assert.ok(drawingWidth > 70, "The first fit should make the structures large enough to inspect");
