@@ -3121,6 +3121,8 @@
   (when-not (:arrow-edit @app-state) (some-> @svg-element .focus)))
 
 (def arrowheads [[:none "None"] [:full "Full"] [:half-left "Half left"] [:half-right "Half right"]])
+(def ^:private tail-arrowheads [[:none "No tail head"] [:full "Full tail head"]
+                                [:half-left "Left tail barb"] [:half-right "Right tail barb"]])
 
 (def arrow-type-labels
   [[:normal "Reaction arrow"] [:equilibrium "Equilibrium"] [:both "Resonance"]
@@ -3263,15 +3265,18 @@
         short? (< (second (:size state)) 240)
         document (or preview styled base)
         arrow-type (get-in document [:objects id :arrow-type] :normal)
-        {:keys [head head-type line-type]} fields
-        barb? (and (not ids) (not= :retrosynthetic arrow-type) (#{:half-left :half-right} head))
+        {:keys [head tail head-type line-type]} fields
+        tail-drawer? (and tail (not= :retrosynthetic arrow-type)
+                          (or (#{:equilibrium :both} arrow-type) (not= :none tail)))
+        barb? (and (not ids) (not (#{:equilibrium :retrosynthetic} arrow-type)) (#{:half-left :half-right} head))
         toolbar-width (if barb? 234 202)
         width (case panel
                 :settings 318
                 :types (max toolbar-width (+ 10 (* 36 (count type-options))))
                 :heads 274
                 toolbar-width)
-        height (+ 40 (case panel :settings 260 nil 0 42) (if (or error allow-overlap?) 52 0))
+        height (+ 40 (case panel :settings 260 :heads (if tail-drawer? 76 42) nil 0 42)
+                  (if (or error allow-overlap?) 52 0))
         minimum-height (case panel
                          :settings (if short? 74 126)
                          nil 40
@@ -3283,7 +3288,9 @@
         shaft-icon #(arrow-appearance-icon :none {:line-type %})
         head-icon #(arrow-appearance-icon :normal {:head (if (= :mixed %) :full %)
                                                    :head-type (if (= :mixed head-type) :solid head-type)})
-        fill-icon #(arrow-appearance-icon :normal {:head-type %})]
+        fill-icon #(arrow-appearance-icon :normal {:head-type %})
+        tail-icon #(arrow-appearance-icon :normal {:head :none :tail %
+                                                   :head-type (if (= :mixed head-type) :solid head-type)})]
     [:form.inline-text-editor.arrow-editor
      {:role "dialog" :aria-label (if ids "Edit selected arrows" "Edit arrow")
       :aria-description (when ids (str (count ids) " arrows"))
@@ -3341,7 +3348,10 @@
                  #(change! :line-type %) focus-drawer?]
         :heads [:div.arrow-edit-head-options {:data-format-options "heads"}
                 [format-drawer-options nil "Arrowhead shapes" arrowheads head head-icon #(change! :head %) focus-drawer?]
-                [format-drawer-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]]
+                [format-drawer-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]
+                (when tail-drawer?
+                  [:div.arrow-edit-tail-options
+                   [format-drawer-options nil "Tail arrowhead shapes" tail-arrowheads tail tail-icon #(change! :tail %) false]])]
         :settings [arrow-editor-settings session arrow-type fields]
         nil)]]))
 

@@ -312,6 +312,7 @@
 :where(.molsketch-editor) .arrow-edit-head-options { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 2px; margin-top: 2px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .arrow-edit-head-options .format-drawer-options { padding: 0; margin: 0; border: 0; }
 :where(.molsketch-editor) .arrow-edit-head-options .format-drawer-options + .format-drawer-options { padding-inline-start: 4px; border-inline-start: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .arrow-edit-tail-options { flex: 1 1 100%; padding-top: 2px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .arrow-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(100px, 100%), 1fr)); gap: 8px; }
 :where(.molsketch-editor) .bridge-tools label { display: flex; gap: 4px; align-items: center; padding-inline: 3px; }
 :where(.molsketch-editor) .bridge-tools select { color: inherit; font: inherit; background: white; border: 1px solid #d5ded9; border-radius: 3px; min-height: 27px; }

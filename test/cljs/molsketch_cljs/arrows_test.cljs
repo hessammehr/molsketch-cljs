@@ -1685,6 +1685,33 @@
       (is (< shaft 0.014) (str name " " id " " comparison))
       (is (< head 0.06) (str name " " id " " comparison)))))
 
+(deftest native-mixed-barbs-follow-their-painted-shafts
+  (let [name "mixed-equilibrium-barbs"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        svg (str "test/fixtures/native/" name ".svg")]
+    (doseq [id (range 1 12)
+            :let [start (* 6 (dec id))
+                  {:keys [shaft head] :as comparison}
+                  (native-equilibrium-comparison document svg id (mapv #(+ start %) [0 1 2 4]))]]
+      (is (< shaft 0.02) (str id " " comparison))
+      (is (< head 0.06) (str id " " comparison)))
+    (is (empty? (chemdraw/arrow-warnings document)))
+    (is (not-any? arrow-curves/group? (source/objects (chemdraw/write-for-transfer document))))))
+
+(deftest authored-mixed-barbs-stay-on-separate-shafts-in-native-formats
+  (let [arrow (assoc (editor/arrow-draft :equilibrium [40 68] [94 68]) :tail :half-right :shaft-spacing 4.8)
+        document (assoc m/blank :objects {1 arrow})
+        paths (fn [doc] (let [arrow (get-in doc [:objects 1])]
+                          (arrows/painted-paths arrow (drawing/style doc arrow))))
+        authored (paths document)]
+    (is (some arrow-curves/group? (source/objects (chemdraw/write-for-transfer document))))
+    (doseq [reopened [(cdxml/read (cdxml/write-for-transfer document))
+                      (chemdraw/read (cdx/read (chemdraw/write-binary document)))]]
+      (is (= [:equilibrium :half-left :half-right]
+             ((juxt :arrow-type arrows/head-shape arrows/tail-shape) (get-in reopened [:objects 1]))))
+      (is (= 4 (count (paths reopened))))
+      (is (every? #(< % 0.002) (map path-difference authored (paths reopened)))))))
+
 (deftest older-straight-equilibrium-curve-groups-keep-editable-heads
   (let [arrow (-> (editor/arrow-draft :equilibrium [60 80] [110 80])
                   (assoc :shaft-spacing 3 :equilibrium-head-profile :legacy)

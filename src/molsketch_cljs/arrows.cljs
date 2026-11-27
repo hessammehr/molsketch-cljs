@@ -21,6 +21,22 @@
 (defn tail-shape [object]
   (or (:tail object) (case (:arrow-type object) :both :full :equilibrium :half-left :none)))
 
+(defn mixed-equilibrium-barbs? [arrow]
+  (let [heads [(head-shape arrow) (tail-shape arrow)]]
+    (and (= :equilibrium (:arrow-type arrow))
+         (every? #{:half-left :half-right} heads) (some #{:half-right} heads))))
+
+(defn- native-straight-barbs? [arrow]
+  (and (= :native (:equilibrium-head-profile arrow))
+       (= :solid (:head-type arrow :solid))
+       (not (or (:arc arrow) (:control arrow) (seq (:beziers arrow))))
+       (mixed-equilibrium-barbs? arrow)))
+
+(defn custom-equilibrium-heads? [arrow]
+  (and (= :equilibrium (:arrow-type arrow))
+       (not= [:half-left :half-left] [(head-shape arrow) (tail-shape arrow)])
+       (not (native-straight-barbs? arrow))))
+
 (defn dash-starts [object]
   ;; Each value is relative to the direction of its shaft, including the
   ;; return shaft of an equilibrium arrow.
@@ -497,19 +513,37 @@
                       (spline-layout (equilibrium-arm object (curves/centered-path path fraction) shape) style))))]
     [(shorten forward (* b ratio)) (shorten reverse (/ a ratio))]))
 
+(defn- clear-opposing-barb [layout contour thickness]
+  (let [segment (get-in layout [:shafts 0 :path 0])
+        wing (some-> contour first peek)]
+    (if (and segment wing)
+      (let [from (first segment) to (peek segment)
+            axis (v/displacement from to)
+            length (v/len axis)
+            direction (v/normalize axis 1)
+            offset (v/displacement from wing)
+            advance (v/inner-product offset direction)
+            across (v/inner-product offset (normal direction))]
+        (if (and (pos? advance) (<= across (+ 0.075 (/ thickness 2))))
+          (let [gap (min (/ length 2) (+ advance (* 0.35 thickness)))]
+            (assoc-in layout [:shafts 0 :path 0] (curves/line (v/translate from (v/scale direction gap)) to)))
+          layout))
+      layout)))
+
 (defn straight-equilibrium [object style spacing ratio]
   (let [{:keys [from to]} object
         direction (v/normalize (v/displacement from to) 1)
         across (normal direction)
         length (v/distance from to)
         head (head-shape object) tail (tail-shape object)
-        outward-barbs? (and (= :half-left head tail) (not= :legacy (:equilibrium-head-profile object)))
+        new-profile? (not= :legacy (:equilibrium-head-profile object))
+        outward-barbs? (and (= :half-left head tail) new-profile?)
         balanced-barbs? (and (= 1 ratio) outward-barbs?)
         ;; Equal outward barbs reach beyond each endpoint by half the gap.
         ;; The opposite shaft still starts at its original endpoint.
         extension (if balanced-barbs? (/ spacing 2) 0)
         style (cond-> (assoc style :half-wing-allowance 0.1 :head-overlap 0.05)
-                (and outward-barbs? (= :bold (:line-type object)))
+                (and new-profile? (= :bold (:line-type object)) (some #{:half-left :half-right} [head tail]))
                 (assoc :line-width (:bold-width style)))
         branch (fn [offset reduction shape reverse?]
                  (let [delta (v/scale across offset)
@@ -532,20 +566,72 @@
                                                  (fn [path]
                                                    (mapv (fn [segment] (mapv #(v/translate % shift) segment)) path))))
                                        heads))))
-                     layout)))]
-    [(branch (/ spacing -2) (max 1 (/ 1 ratio)) head false)
-     (branch (/ spacing 2) (max 1 ratio) tail true)]))
+                     layout)))
+        forward (branch (/ spacing -2) (max 1 (/ 1 ratio)) head false)
+        reverse (branch (/ spacing 2) (max 1 ratio) tail true)
+        separate (fn [shaft head shape]
+                   (if (and new-profile? (= :half-right shape))
+                     (clear-opposing-barb shaft (get-in head [:heads 0 :contour]) (:line-width style))
+                     shaft))]
+    [(separate forward reverse tail) (separate reverse forward head)]))
+
+(defn- native-barb-layout [{:keys [from to line-type] :as object} style spacing ratio]
+  ;; Native half-heads select a shaft by the side their wings point toward.
+  ;; Preserve this on import, including two heads on the same shaft.
+  (let [axis (v/displacement from to)
+        length (v/len axis)
+        along (v/normalize axis 1) across (normal along)
+        half-gap (/ spacing 2)
+        thickness (if (= :bold line-type) (:bold-width style) (:line-width style))
+        head (head-shape object) tail (tail-shape object)
+        style (fit-heads style length head tail)
+        center (:head-center style)
+        cut (max 0 (- center 0.05))
+        inner-length (max 0 (- length center))
+        upper-fraction (min 1 ratio)
+        lower-fraction (min 1 (/ 1 ratio))
+        trim (fn [length fraction] (* 0.5 length (- 1 fraction)))
+        upper-short (trim inner-length upper-fraction)
+        lower-short (trim inner-length lower-fraction)
+        head-upper? (= :half-left head)
+        tail-upper? (= :half-right tail)
+        reach (if (= ratio 1) half-gap 0)
+        [head-short tail-short] (if head-upper? [upper-short lower-short] [lower-short upper-short])
+        head-x (+ (- length head-short) reach)
+        tail-x (- tail-short reach)
+        lower-bare (if head-upper? lower-short (trim (max 0 (- head-x center)) lower-fraction))
+        point (fn [x upper?]
+                (v/translate from (v/translate (v/scale along x)
+                                               (v/scale across (if upper? (- half-gap) half-gap)))))
+        shaft (fn [upper? bare]
+                (let [left (if (= upper? tail-upper?) (+ tail-x cut) bare)
+                      right (if (= upper? head-upper?) (- head-x cut) (- length bare))
+                      middle (/ (+ left right) 2)
+                      a (point (min left middle) upper?) b (point (max right middle) upper?)]
+                  {:path [(if upper? (curves/line a b) (curves/line b a))] :line-type line-type}))
+        contour (fn [x upper? shape reverse?]
+                  (let [right? (= :half-right shape)
+                        rear (+ x (* center (if reverse? 1 -1)))
+                        style (assoc style :line-width thickness
+                                           :half-wing-allowance (if right? 0.05 0.1)
+                                           :half-rear-inset (* thickness (if right? (if reverse? 0 0.5)
+                                                                          (if reverse? 1 0))))]
+                    {:contour (head-contour (point x upper?) (point rear upper?) shape style) :type :solid}))]
+    {:shafts [(shaft true (trim length upper-fraction)) (shaft false lower-bare)]
+     :heads [(contour head-x head-upper? head false) (contour tail-x tail-upper? tail true)]}))
 
 (defn equilibrium-layout [object style]
   (let [spacing (shaft-spacing object style)
-        ratio (max 0.01 (:equilibrium-ratio object 1))
-        [a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
-                (mapv #(fit-half-heads %1 style [[%2 false]])
-                      (or (circular-equilibrium object style spacing ratio)
-                          (curved-equilibrium object style spacing ratio))
-                      [(head-shape object) (tail-shape object)])
-                (straight-equilibrium object style spacing ratio))]
-    {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))
+        ratio (max 0.01 (:equilibrium-ratio object 1))]
+    (if (native-straight-barbs? object)
+      (native-barb-layout object style spacing ratio)
+      (let [[a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
+                    (mapv #(fit-half-heads %1 style [[%2 false]])
+                          (or (circular-equilibrium object style spacing ratio)
+                              (curved-equilibrium object style spacing ratio))
+                          [(head-shape object) (tail-shape object)])
+                    (straight-equilibrium object style spacing ratio))]
+        {:shafts (into (:shafts a) (:shafts b)) :heads (into (:heads a) (:heads b))}))))
 
 (defn- retrosynthetic-layout [{:keys [to line-type] :as object} style]
   (let [spine (path object)

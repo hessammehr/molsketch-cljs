@@ -56,7 +56,8 @@
 (defn curve-pair? [arrow]
   (and (= :equilibrium (:arrow-type arrow))
        (or (:reflected-shafts? arrow) (:arc arrow) (:control arrow) (seq (:beziers arrow))
-           (= :legacy (:equilibrium-head-profile arrow)))))
+           (= :legacy (:equilibrium-head-profile arrow))
+           (arrows/custom-equilibrium-heads? arrow))))
 
 (defn elliptical-pair? [{:keys [arc] :as arrow}]
   (and (curve-pair? arrow)

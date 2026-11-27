@@ -44834,6 +44834,94 @@ test("place and resize the barbs of a short balanced equilibrium arrow", async t
   }
 });
 
+test("preview and preserve the two ends of a mixed equilibrium arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 390, height: 620 } });
+  await tool("Benzene");
+  await click(85, 246);
+  await tool("Ring");
+  await click(303, 246);
+  await countBonds(12);
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([85, 246], [303, 246]);
+  await tool("Select");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const ink = () => shaft.evaluate(path => [...path.parentElement.querySelectorAll("path[d]")]
+    .map(part => part.getAttribute("d")));
+  const select = async () => page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const edit = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const tail = edit.getByRole("group", { name: "Tail arrowhead shapes", exact: true });
+  const right = tail.getByRole("button", { name: "Right tail barb", exact: true });
+  const openChoices = async () => {
+    await select();
+    await canvas.press("Enter");
+    await edit.getByRole("button", { name: "Arrowhead options", exact: true }).click();
+    await tail.waitFor();
+  };
+  const original = await ink();
+  await openChoices();
+  await right.click();
+  await right.and(edit.locator('[aria-pressed="true"]')).waitFor();
+  const button = await right.boundingBox();
+  assert.ok(button.x >= 0 && button.x + button.width <= 390 && button.y >= 0 && button.y + button.height <= 620);
+  await screenshot(page, "mixed-equilibrium-tail-drawer.png");
+  const mixed = await ink();
+  assert.equal(mixed.length, 4);
+  assert.notEqual(mixed[3], original[3]);
+  const [upper, lower, , reverse] = mixed.map(path => pathPoints(path)[0][1]);
+  assert.ok(reverse > (upper + lower) / 2, "the reverse barb belongs to the lower shaft");
+  const reverseWing = Math.max(...pathPoints(mixed[3]).map(([x]) => x));
+  assert.ok(pathPoints(mixed[0])[0][0] > reverseWing, "the upper shaft clears the reverse barb");
+  await page.keyboard.press("Escape");
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), original);
+  await openChoices();
+  await right.click();
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), mixed);
+  const waitForInk = expected => page.waitForFunction(d => {
+    const shaft = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+    const paths = [...shaft.parentElement.querySelectorAll("path[d]")];
+    return paths.length === d.length && paths.every((part, i) => part.getAttribute("d") === d[i]);
+  }, expected);
+  await canvas.press("ControlOrMeta+z");
+  await waitForInk(original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForInk(mixed);
+  await screenshot(page, "mixed-equilibrium-barbs.png");
+  await canvas.press("Escape");
+
+  const identity = async () => (await saveChainFixture(page, tools, "mixed-equilibrium-reaction", "smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "c1ccccc1>>C1CCCCC1");
+  const expectedPoints = mixed.flatMap(pathPoints);
+  const origin = (await lineGeometry(canvas))[0].slice(0, 2);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "authored-mixed-equilibrium", format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+      assert.equal(xml.getElementsByTagName("curve").length, 4);
+      assert.equal(xml.getElementsByTagName("step").length, 1);
+      assert.equal(xml.getElementsByTagName("arrow")[0].getAttribute("Visible"), "no");
+    }
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    const result = await ink();
+    assert.equal(result.length, 4);
+    const [dx, dy] = (await lineGeometry(canvas))[0].slice(0, 2).map((value, i) => value - origin[i]);
+    result.flatMap(pathPoints).forEach(([x, y], i) => {
+      const [a, b] = expectedPoints[i];
+      near(x, a + dx, 0.025);
+      near(y, b + dy, 0.025);
+    });
+    assert.equal(await identity(), "c1ccccc1>>C1CCCCC1");
+  }
+});
+
 test("reopen hollow, open, and right-barbed Bézier arrows with their controls", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
@@ -48120,8 +48208,12 @@ test("keep the imported dash origin while reshaping a ChemDraw arrow", async t =
   const newBend = [64 * a + 102 * c + e, 64 * b + 102 * d + f];
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
+  const activeHandle = handle.and(canvas.locator("[data-active-arrow-handle]"));
+  await activeHandle.waitFor();
   await page.mouse.move(...newBend, { steps: 9 });
   await page.mouse.up();
+  await page.mouse.move(20, 320);
+  await activeHandle.waitFor({ state: "detached" });
   const edited = await measure();
   const editedPath = await shaft.getAttribute("d");
   assert.ok(edited.middleY < 113, JSON.stringify(edited));

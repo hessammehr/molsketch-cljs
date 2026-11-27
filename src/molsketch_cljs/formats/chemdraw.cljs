@@ -869,7 +869,9 @@
                   (when-not (or (arrow-curves/carrier? object) (chords/hidden? object))
                     (let [arrow (->> (read-arrow object (:style @result))
                                      (arc/restore object)
-                                     (with-native-dash-starts object))]
+                                     (with-native-dash-starts object))
+                          arrow (cond-> arrow (arrows/mixed-equilibrium-barbs? arrow)
+                                  (assoc :equilibrium-head-profile :native))]
                       (when (and (:from arrow) (:to arrow))
                         (swap! result assoc-in [:objects id]
                                (merge common arrow {:style (merge (:style common) (:style arrow))})))))
@@ -1505,10 +1507,12 @@
                                          (not= before arrow)
                                          (not= (drawing/style baseline before) (drawing/style document arrow)))]
                         (or (arc-needs-curve? arrow)
-                            (and pair? (or (:reflected-shafts? arrow) (nil? (:arc arrow))))
+                            (and pair? (:reflected-shafts? arrow))
                             (and (or (arrow-curves/custom-bezier? arrow) (arrow-curves/curved-retrosynthetic? arrow)
                                      (dash-phase-needs-curves? arrow)
-                                     (and pair? (or (not= 1 (:equilibrium-ratio arrow 1))
+                                     (and pair? (or (nil? (:arc arrow))
+                                                    (arrows/custom-equilibrium-heads? arrow)
+                                                    (not= 1 (:equilibrium-ratio arrow 1))
                                                     (arrow-curves/elliptical-pair? arrow))))
                                  (edited?))))))
           (:objects document))))
@@ -1532,8 +1536,8 @@
       (conj "Some dashed arrows open in ChemDraw as editable curve groups to keep the original dash positions.")
       (seq pairs)
       (conj (if (some (linked-arrows document) pairs)
-              "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
-              "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups."))
+              "Some equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."
+              "Some equilibrium arrows open in ChemDraw as editable curve groups."))
       (some #(and (= :equilibrium (:arrow-type %)) (:arc %) (not (curved %))
                   (or (not= 1 (:equilibrium-ratio % 1)) (arrow-curves/elliptical-pair? %))) objects)
       (conj "ChemDraw may redraw the shafts of unchanged native equilibrium curves. Use SVG for the alignment shown in Molsketch.")
