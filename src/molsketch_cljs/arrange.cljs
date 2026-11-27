@@ -1128,18 +1128,38 @@
         (seq mechanism-arrows) "a mechanism arrow"
         (seq objects) "foreground artwork"))
 
+(defn branch-obstruction-message [subject {:keys [arrow-obstacles] :as obstacles}]
+  (if (seq arrow-obstacles)
+    (str "The mechanism arrow would cross " (mechanism-arrows/obstruction-description arrow-obstacles))
+    (when-let [obstruction (branch-obstruction obstacles)]
+      (str subject " would cross " obstruction))))
+
+(defn- branch-mechanism-obstructions [before after]
+  (try
+    (mechanism-arrows/check-arrow-clearance before after)
+    (catch cljs.core.ExceptionInfo error
+      (let [{:keys [feature arrow obstacles]} (ex-data error)]
+        (if (= feature :mechanism-clearance)
+          {:mechanism-arrows #{arrow} :arrow-obstacles (disj obstacles [:stationary-arrow arrow])}
+          (throw error))))))
+
+(defn branch-rotation [document side angle {:keys [clearance allow-overlap?]}]
+  (let [rotated (rotate-branch document side angle)
+        {candidate :document :as layout} (reaction-geometry/reflow-edited-participants document rotated)
+        obstacles (when-not allow-overlap?
+                    (or ((or clearance (branch-clearance document side)) candidate)
+                        (branch-mechanism-obstructions document candidate)))]
+    (if obstacles
+      (assoc layout :document nil :obstacles obstacles :blocked-preview candidate)
+      layout)))
+
 (defn mirrored-branch-obstacles [before side after]
   (let [moving (into #{} (keep (fn [[id bond]] (when (some (:atoms side) (:nodes bond)) id))) (:bonds before))
         crossings (set/difference (crossing-pairs after) (crossing-pairs before))
-        crossed (into #{} (comp (filter #(some moving %)) cat (remove moving)) crossings)
-        arrow (try
-                (mechanism-arrows/check-arrow-clearance before after)
-                (catch cljs.core.ExceptionInfo error
-                  (let [{:keys [feature arrow]} (ex-data error)]
-                    (if (= feature :mechanism-clearance) arrow (throw error)))))]
-    (not-empty (cond-> (or ((branch-clearance before side) after) {})
-                 (seq crossed) (update :bonds set/union crossed)
-                 arrow (assoc :mechanism-arrows #{arrow})))))
+        crossed (into #{} (comp (filter #(some moving %)) cat (remove moving)) crossings)]
+    (not-empty (cond-> (merge ((branch-clearance before side) after)
+                              (branch-mechanism-obstructions before after))
+                 (seq crossed) (update :bonds set/union crossed)))))
 
 (defn preferred-branch-preview [sides]
   (or (first (remove :obstacles sides)) (first sides)))

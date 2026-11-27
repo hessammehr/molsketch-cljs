@@ -4660,7 +4660,11 @@
           (atom-label-obstruction-overlay candidate
                                           (filter #(and (moved? %) (seq (drawing/atom-runs candidate %))) atoms)
                                           :data-branch-blocked-label zoom)]))
-     (when obstacles (obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))
+     (when obstacles (obstruction-overlay document (dissoc obstacles :mechanism-arrows)
+                                          :data-branch-label :data-branch-artwork zoom))
+     (for [id (:mechanism-arrows obstacles)]
+       ^{:key id} (mechanism-obstruction (or candidate document) id))
+     (arrow-obstruction-overlay (or candidate document) (:arrow-obstacles obstacles) zoom)
      (bond-obstruction-overlay document (:bonds obstacles) :data-branch-bond-obstacle)]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]

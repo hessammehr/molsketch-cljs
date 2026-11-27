@@ -96,6 +96,34 @@
       (is (= (stationary document) (stationary placed)))
       (is (= (:anchors arrow) (:anchors (rotated-arrow placed)))))))
 
+(deftest rotating-a-branch-checks-its-refitted-mechanism-arrow
+  (let [path "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"
+        document (cdxml/read (fs/readFileSync path "utf8"))
+        [id arrow] (first (:objects document))
+        side (first (filter #(= 8 (:fixed %)) (arrange/branch-sides document 10)))
+        arrow-in #(get-in % [:objects id])
+        turned (arrange/rotate-branch document side -90)
+        [x y] (curves/point (arrows/path (arrow-in turned)) 0.4)
+        a (m/next-id document)
+        b (inc a)
+        document (-> document
+                     (assoc-in [:nodes a] {:pos [x (- y 4)]})
+                     (assoc-in [:nodes b] {:pos [x (+ y 4)]})
+                     (m/connect a b))
+        blocked (arrange/branch-rotation document side -90 {})
+        overlap (:document (arrange/branch-rotation document side -90 {:allow-overlap? true}))
+        clear (arrange/branch-rotation document side -30 {})]
+    (is (nil? (:document blocked)))
+    (is (= #{id} (get-in blocked [:obstacles :mechanism-arrows])))
+    (is (= #{[:bonds (inc b)]} (get-in blocked [:obstacles :arrow-obstacles])))
+    (is (= "The mechanism arrow would cross a bond"
+           (arrange/branch-obstruction-message "Branch" (:obstacles blocked))))
+    (is (= overlap (:blocked-preview blocked)))
+    (is (some? (:document clear)))
+    (is (= (:anchors arrow) (:anchors (arrow-in overlap)) (:anchors (arrow-in (:document clear)))))
+    (is (= (:to arrow) (:to (arrow-in overlap))))
+    (is (not= (:from arrow) (:from (arrow-in overlap))))))
+
 (deftest scaling-checks-the-paint-of-a-carried-mechanism-arrow
   (let [path "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml"
         document (cdxml/read (fs/readFileSync path "utf8"))

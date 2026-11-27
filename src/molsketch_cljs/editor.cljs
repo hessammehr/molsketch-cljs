@@ -1861,21 +1861,20 @@
       state)))
 
 (defn branch-clearance-note [subject obstacles]
-  (when-let [obstruction (arrange/branch-obstruction obstacles)]
-    (str subject " would cross " obstruction " · ⌘/Ctrl allows overlap")))
+  (when-let [message (arrange/branch-obstruction-message subject obstacles)]
+    (str message " · ⌘/Ctrl allows overlap")))
 
 (defn- branch-motion [base {:keys [side angle clearance] :as draft} requested allow-overlap?]
   (let [adjusted (arrange/branch-rotation-angle requested (:limits side))
         limited? (> (abs (v/signed-angle (- adjusted requested))) 1e-6)]
     (if (and (= angle adjusted) (= (boolean (:allow-overlap? draft)) (boolean allow-overlap?)))
       (assoc draft :limited? limited?)
-      (let [rotated (arrange/rotate-branch base side adjusted)
-            clearance (or clearance (arrange/branch-clearance base side))
-            obstacles (when-not allow-overlap? (clearance rotated))
-            {:keys [document] :as reflow} (when-not obstacles (reaction-geometry/reflow-edited-participants base rotated))]
+      (let [clearance (or clearance (arrange/branch-clearance base side))
+            {:keys [document obstacles blocked-preview] :as reflow}
+            (arrange/branch-rotation base side adjusted {:clearance clearance :allow-overlap? allow-overlap?})]
         (assoc draft :angle adjusted :preview document :limited? limited? :allow-overlap? allow-overlap?
-               :clearance clearance :obstacles obstacles :blocked-preview (when obstacles rotated)
-               :reaction-spacing-message (reaction-spacing-message reflow))))))
+               :clearance clearance :obstacles obstacles :blocked-preview blocked-preview
+               :reaction-spacing-message (when document (reaction-spacing-message reflow)))))))
 
 (defn- set-branch-angle [state requested allow-overlap?]
   (update state :branch-edit #(branch-motion (:base %) % requested allow-overlap?)))

@@ -45126,6 +45126,99 @@ test("draw new bonds and chains clear of a stationary mechanism arrow", async t 
   }
 });
 
+test("rotate a bond branch clear of an existing mechanism arrow", async t => {
+  const context = await drawing(t);
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = context;
+  const status = page.getByRole("status");
+  const controls = page.getByRole("toolbar", { name: "Rotate branch" });
+  const shaft = await drawCarbonylAttack(context);
+  const curve = await shaft.getAttribute("d");
+  const [left, top] = await point([0, 0]);
+  const [sx, sy] = await shaftMidpoint(shaft);
+  const [x, y] = [Math.round(sx - left) + 9, Math.round(sy - top) - 52];
+  const save = (format, name = "branch-by-mechanism") => saveChainFixture(page, tools, name, format);
+  const hit = await point([x, y + 90]);
+  const clear = await point([x, y - 100]);
+  const rotate = async () => {
+    await page.mouse.click(...await point([x + 18, y]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
+    await controls.waitFor();
+  };
+  const atAngle = angle => page.waitForFunction(angle => {
+    const line = document.querySelectorAll("svg.canvas [data-bond]")[10]?.querySelector("line");
+    return line && Math.abs(Math.atan2(line.y2.baseVal.value - line.y1.baseVal.value,
+      line.x2.baseVal.value - line.x1.baseVal.value) * 180 / Math.PI - angle) < 0.002;
+  }, angle);
+
+  await tool("Ring");
+  await click(x - 36, y);
+  await countBonds(10);
+  await tool("Bond");
+  await drag([x, y], [x + 36, y]);
+  await drag([x + 36, y], [x + 67, y + 18]);
+  await countBonds(12);
+  await tool("Select");
+  const original = await lineGeometry(canvas);
+  const before = await save("cdx", "before-branch-by-mechanism");
+  const warning = /Branch would cross a mechanism arrow/;
+  const marker = canvas.locator("[data-stationary-mechanism-obstacle]");
+  const aim = async () => {
+    await rotate();
+    await page.mouse.move(...hit);
+    await status.getByText(warning).waitFor({ timeout: 2000 });
+    await marker.waitFor({ state: "attached" });
+  };
+  await aim();
+  const ghost = canvas.locator("[data-branch-blocked-preview]");
+  await ghost.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.equal(await shaft.getAttribute("d"), curve);
+  await screenshot(page, "branch-by-mechanism-blocked.png");
+  await page.keyboard.down("Control");
+  await marker.waitFor({ state: "detached" });
+  await atAngle(90);
+  await page.keyboard.up("Control");
+  await marker.waitFor({ state: "attached" });
+  await canvas.press("Enter");
+  await controls.waitFor();
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await aim();
+  await page.mouse.move(...clear);
+  await marker.waitFor({ state: "detached" });
+  await atAngle(-90);
+  const preview = await lineGeometry(canvas);
+  await canvas.press("Enter");
+  await status.getByText("Branch rotated", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(preview.slice(0, -2), original.slice(0, -2));
+  preview.forEach((line, index) => near(bondLength(line), bondLength(original[index]), 0.001));
+  assert.equal(await shaft.getAttribute("d"), curve);
+  await screenshot(page, "branch-by-mechanism-clear.png");
+  const saved = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await atAngle(0);
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await atAngle(-90);
+  assert.deepEqual((await save("cdx")).buffer, saved.buffer);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "CC(C)=O.CCC1CCCCC1.C[O-]");
+  for (const file of [await save("svg"), saved, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await shaft.waitFor();
+    assert.equal(await identity(), "CC(C)=O.CCC1CCCCC1.C[O-]");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const tags = [...xml.getElementsByTagName("arrow")[0].getElementsByTagName("objecttag")].map(tag => tag.getAttribute("Name"));
+    for (const end of ["from", "to"]) assert.ok(tags.some(name => name.startsWith(`/molsketch/arrow-anchor/${end}/`)));
+  }
+});
+
 test("drag a spectator clear of a stationary mechanism arrow", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
