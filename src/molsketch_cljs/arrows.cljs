@@ -21,13 +21,23 @@
 (defn tail-shape [object]
   (or (:tail object) (case (:arrow-type object) :both :full :equilibrium :half-left :none)))
 
+(defn dash-starts [object]
+  ;; Each value is relative to the direction of its shaft, including the
+  ;; return shaft of an equilibrium arrow.
+  (or (:dash-starts object)
+      (let [at-head #(if (= :none %) :start :end)]
+        (case (:arrow-type object)
+          :equilibrium [(at-head (head-shape object)) (at-head (tail-shape object))]
+          :retrosynthetic [:end :end]
+          [(if (:outer-controls object) :start (at-head (head-shape object)))]))))
+
 (def arrow-types #{:normal :equilibrium :both :retrosynthetic :none :wavy :no-go :fishhook})
 
 (defn with-type [object type]
   (if (= type (:arrow-type object))
     object
     (cond-> (-> object
-                (dissoc :head :tail :head-type :no-go :no-go-size :shaft-spacing :equilibrium-ratio)
+                (dissoc :head :tail :head-type :no-go :no-go-size :shaft-spacing :equilibrium-ratio :dash-starts)
                 (assoc :arrow-type type)
                 (merge (case type
                          :equilibrium {:head :half-left :tail :half-left}
@@ -181,10 +191,6 @@
         factor (min 1 (/ length (max 1e-10 (* (max 1 head-count) (:head-length style)))))]
     (reduce #(update %1 %2 * factor) style [:head-length :head-center :head-width])))
 
-(defn- arrow-shaft [path line-type head]
-  (cond-> {:path path :line-type line-type}
-    (and (= :dash line-type) (not= :none head)) (assoc :dash-from-head? true)))
-
 (defn spline-layout [object style]
   (let [path (path object) length (curves/length path) head (head-shape object) tail (tail-shape object)
         style (fit-heads style length head tail)
@@ -199,7 +205,7 @@
                         (when-not (= tail :none)
                           [{:contour (head-contour (curves/point path 0) (curves/point path tail-end) tail style)
                             :type (:head-type object :solid)}])))]
-    {:shafts [(arrow-shaft (curves/trim-path path tail-end shaft-end) (:line-type object :solid) head)]
+    {:shafts [{:path (curves/trim-path path tail-end shaft-end) :line-type (:line-type object :solid)}]
      :heads (vec heads)}))
 
 (defn legacy-curve-head [path outer shape width]
@@ -312,7 +318,7 @@
                     (if rounded?
                       (curves/reverse-path (arc-shaft frame (:angle b) (:angle a) (:point b) (:point a)))
                       (arc-shaft frame (:angle a) (:angle b) (:point a) (:point b))))]
-        {:shafts [(arrow-shaft shaft (or line-type :solid) head)]
+        {:shafts [{:path shaft :line-type (or line-type :solid)}]
          :heads (vec (keep :head [b a]))}))))
 
 (defn- half-head-overlap [[leading rear] origin tangent side width]
@@ -426,8 +432,12 @@
             (throw (ex-info "Enter positive arrowhead dimensions within the line-width range" {}))))
         (when (and (not retro?) (> (:head-center head) (:head-length head)))
           (throw (ex-info "Head inset cannot exceed the head length" {})))))
-    (let [object (merge object (select-keys settings (keys appearance-options)))]
+    (let [rephase? (or (and (contains? settings :line-type) (not= (:line-type settings) (:line-type object :solid)))
+                       (and (contains? settings :head) (not= (:head settings) (head-shape object)))
+                       (and (contains? settings :tail) (not= (:tail settings) (tail-shape object))))
+          object (merge object (select-keys settings (keys appearance-options)))]
       (cond-> object
+        rephase? (dissoc :dash-starts)
         (= :none (:no-go settings)) (dissoc :no-go)
         (and (= :none (:arrow-type object))
              (or (not= :none (head-shape object)) (not= :none (tail-shape object)) (#{:cross :hash} (:no-go object))))
@@ -528,7 +538,7 @@
             wing (fn [shaft] (v/translate to (v/scale (v/displacement to (peek (peek shaft))) (/ reach half-gap))))
             [a b] (mapv wing sides)
             width ((if (= :bold line-type) :bold-width :line-width) style)]
-        {:shafts (conj (mapv #(arrow-shaft % line-type :full) sides)
+        {:shafts (conj (mapv #(hash-map :path % :line-type line-type) sides)
                        {:path [(curves/line a to) (curves/line to b)] :stroke-width (/ width (js/Math.sqrt 2))})}))))
 
 (defn wave-intervals [length amplitude fit-tail?]
@@ -611,7 +621,14 @@
       geometry
       (let [layout (if (:reflected-shafts? object) (reflected-layout object style)
                      (compute-layout object style))
-            geometry (assoc layout :decoration (no-go-decoration object style))]
+            geometry (cond-> (assoc layout :decoration (no-go-decoration object style))
+                       (= :dash (:line-type object))
+                       (update :shafts (fn [shafts]
+                                         (mapv (fn [shaft origin]
+                                                 (cond-> shaft
+                                                   (and (= :dash (:line-type shaft)) (= :end origin))
+                                                   (assoc :dash-from-end? true)))
+                                               shafts (concat (dash-starts object) (repeat :start))))))]
         (.set layouts object [style geometry])
         geometry))))
 
@@ -650,9 +667,8 @@
               ;; Trace the flat edge through to the tip and meet the other shaft edge on the barb's curve.
               [(curves/line flat tip) leading curved-base (curves/line join outer)])))))))
 
-(defn painted-shaft-path [{:keys [path dash-from-head?]}]
-  ;; Align the first painted dash with the head without reversing editable endpoints.
-  (if (and dash-from-head? (seq path)) (curves/reverse-path path) path))
+(defn painted-shaft-path [{:keys [path dash-from-end?]}]
+  (if (and dash-from-end? (seq path)) (curves/reverse-path path) path))
 
 (defn ink-paths
   "Paths and paint shared by the renderer and pointer hit testing."

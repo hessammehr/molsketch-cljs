@@ -127,6 +127,25 @@
 (def head-types {1 :solid 2 :hollow 3 :open})
 
 (def line-types {0 :solid 1 :dash 2 :bold 4 :wavy})
+
+(defn- native-dash-starts [{:keys [arc arrow-type control beziers] :as arrow}]
+  ;; Modern ChemDraw shafts follow the native path order independently of
+  ;; their heads. The return shaft of a circular pair follows the other sweep.
+  (let [positive? (some-> arc :angle pos?)]
+    (case arrow-type
+      :retrosynthetic (arrows/dash-starts (dissoc arrow :dash-starts))
+      :equilibrium (cond (nil? arc) [:end :end] positive? [:start :end] :else [:end :start])
+      [(if (or positive? control (seq beziers)) :start :end)])))
+
+(defn- with-native-dash-starts [source arrow]
+  (if (and (= :dash (:line-type arrow))
+           ;; Earlier Molsketch exports used the authored phase on unheaded
+           ;; free arrows. The coordinate witness identifies those arrows.
+           (not (and (= :none (:arrow-type arrow)) (reactions/free-arrow-tag? source arrow))))
+    (let [starts (native-dash-starts arrow)]
+      (cond-> arrow
+        (not= starts (arrows/dash-starts arrow)) (assoc :dash-starts starts)))
+    arrow))
 (def line-codes (set/map-invert line-types))
 (def no-go-marks {2 :cross 3 :hash})
 (def no-go-codes (set/map-invert no-go-marks))
@@ -848,7 +867,9 @@
                                  (and span (every? pos? span)) (assoc :span span))))))
                   (0x8021 0x8027)
                   (when-not (or (arrow-curves/carrier? object) (chords/hidden? object))
-                    (let [arrow (arc/restore object (read-arrow object (:style @result)))]
+                    (let [arrow (->> (read-arrow object (:style @result))
+                                     (arc/restore object)
+                                     (with-native-dash-starts object))]
                       (when (and (:from arrow) (:to arrow))
                         (swap! result assoc-in [:objects id]
                                (merge common arrow {:style (merge (:style common) (:style arrow))})))))
@@ -1468,16 +1489,12 @@
 (defn- arc-needs-curve? [arrow]
   (and (some-> arrow :arc :angle abs pos?) (nil? (arc/native-arc arrow))))
 
-(defn- dash-phase-needs-curves? [{:keys [line-type arc arrow-type] :as arrow}]
-  ;; ChemDraw starts positive arcs at the tail and other shafts at the
-  ;; forward endpoint. Its curved equilibrium return shaft has its own order.
+(defn- dash-phase-needs-curves? [{:keys [line-type] :as arrow}]
   (and (= :dash line-type)
-       (let [head (arrows/head-shape arrow) tail (arrows/tail-shape arrow)
-             starts-at-tail? (some-> arc :angle pos?)]
-         (or (and arc (= :equilibrium arrow-type) (not= :none tail))
-             (if starts-at-tail?
-               (not= :none head)
-               (and (= :none head) (not= :none tail)))))))
+       (or (not= (native-dash-starts arrow) (arrows/dash-starts arrow))
+           ;; Keep an explicitly imported phase when a free-arrow witness is
+           ;; added. Otherwise it reads as a legacy Molsketch dashed line.
+           (and (= :none (:arrow-type arrow)) (:dash-starts arrow) (:free-reaction-arrow? arrow)))))
 
 (defn- transferable-arrow-curves [document]
   (let [{:keys [baseline tree]} (:cdx-source document)]
@@ -1512,7 +1529,7 @@
       (some arrow-curves/curved-retrosynthetic? curved)
       (conj "Curved retrosynthesis arrows open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (some dash-phase-needs-curves? curved)
-      (conj "Some dashed arrows open in ChemDraw as editable curve groups to keep the dashes aligned with their heads.")
+      (conj "Some dashed arrows open in ChemDraw as editable curve groups to keep the original dash positions.")
       (seq pairs)
       (conj (if (some (linked-arrows document) pairs)
               "Curved and reflected equilibrium arrows open in ChemDraw as editable curve groups. Linked groups retain a native reaction arrow."

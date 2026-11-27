@@ -77,17 +77,18 @@
                      (or free-reaction-arrow? (nil? cdx-path)))]
       [id (str free-arrow-tag-prefix (str/join "/" (coordinate-mark [from to])))])))
 
+(defn free-arrow-tag? [object {:keys [kind from to]}]
+  (when (and (= :arrow kind) from to)
+    (let [[suffix & others] (keep #(tag-suffix % free-arrow-tag-prefix) (:children object))]
+      (and (empty? others) suffix
+           (re-matches #"-?[0-9]{1,9}(?:/-?[0-9]{1,9}){3}" suffix)
+           (matching-coordinates? (mapv js/Number (str/split suffix #"/"))
+                                  (coordinate-mark [from to]))))))
+
 (defn read-free-arrows [tree document]
   (into #{}
-        (keep (fn [[id {:keys [kind cdx-path from to]}]]
-                (when (and (= :arrow kind) from to)
-                  (let [[suffix & others] (keep #(tag-suffix % free-arrow-tag-prefix)
-                                               (:children (get-in tree cdx-path)))]
-                    (when (and (empty? others) suffix
-                               (re-matches #"-?[0-9]{1,9}(?:/-?[0-9]{1,9}){3}" suffix)
-                               (matching-coordinates? (mapv js/Number (str/split suffix #"/"))
-                                                      (coordinate-mark [from to])))
-                      id)))))
+        (keep (fn [[id arrow]]
+                (when (free-arrow-tag? (get-in tree (:cdx-path arrow)) arrow) id)))
         (:objects document)))
 
 (defn- molecule-mark [document atoms]

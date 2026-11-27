@@ -388,26 +388,49 @@
                  ((juxt :kind :line-type arrows/head-shape arrows/tail-shape) reopened)))
           (is (< (v/distance (painted-start arrow) (painted-start reopened)) 0.01)))))))
 
-(deftest dashed-arrow-phase-follows-the-head-across-native-path-orders
-  (let [name "dashed-arrow-phase"
-        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
-        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
-        native-shafts (filter #(.hasAttribute % "stroke-dasharray") (array-seq (.getElementsByTagName native "path")))
-        native-start (fn [shaft]
-                       (mapv #(* 0.05 (js/Number %))
-                             (take 2 (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute shaft "d")))))
-        controls (map val (sort-by key (:objects document)))
-        anchors (mapcat (fn [{:keys [from to arrow-type] :as arrow}]
-                          (if (= :equilibrium arrow-type)
-                            [[to from] [from to]]
-                            [(if (= :none (arrows/head-shape arrow)) [from to] [to from])]))
-                        controls)
-        shafts (mapcat (fn [arrow] (filter :dash-length (arrows/ink-paths arrow (drawing/style document arrow)))) controls)
-        starts-at-head? (fn [[head tail] start] (< (v/distance head start) (v/distance tail start)))]
-    (is (= 12 (count shafts) (count anchors) (count native-shafts)))
-    (is (= [true true true false false true false true true true true false]
-           (mapv starts-at-head? anchors (map native-start native-shafts))))
-    (is (every? true? (map starts-at-head? anchors (map (comp ffirst :path) shafts))))))
+(defn dashed-shafts [document arrow]
+  (filter :dash-length (arrows/ink-paths arrow (drawing/style document arrow))))
+
+(deftest imported-dashes-start-where-chemdraw-paints-them
+  (doseq [[name shaft-count] [["dashed-arrow-phase" 12] ["dashed-arc-orders" 9]]
+          :let [document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+                native-shafts (filter #(.hasAttribute % "stroke-dasharray")
+                                      (array-seq (.getElementsByTagName native "path")))
+                native-point (fn [coordinates] (mapv #(* 0.05 (js/Number %)) coordinates))
+                shafts (mapcat (fn [[_ arrow]] (dashed-shafts document arrow))
+                               (sort-by key (:objects document)))]]
+    (is (= shaft-count (count shafts) (count native-shafts)))
+    (doseq [[{:keys [path dash-length]} native-shaft] (map vector shafts native-shafts)]
+      (let [numbers (re-seq #"-?\d+(?:\.\d+)?" (.getAttribute native-shaft "d"))
+            native-start (native-point (take 2 numbers))
+            native-end (native-point (take-last 2 numbers))
+            start (ffirst path)
+            end (peek (peek path))]
+        (is (< (v/distance native-start start) (v/distance native-start end)) name)
+        (is (< (v/distance native-end end) (v/distance native-end start)) name)
+        (is (< (abs (- (* 0.05 (js/Number (.getAttribute native-shaft "stroke-dasharray"))) dash-length))
+               0.025))))))
+
+(deftest imported-dash-positions-survive-editing-and-native-transfer
+  (let [fixture (fs/readFileSync "test/fixtures/transfer/dashed-arrow-phase.cdxml" "utf8")
+        document (cdxml/read fixture)
+        arrow (get-in document [:objects 4])
+        opposite (-> arrow (arrows/set-handle :bend [64 101]) (assoc-in [:style :hash-spacing] 6))
+        edited (assoc-in document [:objects 4] opposite)
+        painted-start (fn [doc mark] (-> (dashed-shafts doc mark) first :path ffirst))
+        exported (chemdraw/write-for-transfer edited)
+        group (first (filter arrow-curves/group? (source/objects exported)))]
+    (is (pos? (get-in arrow [:arc :angle])))
+    (is (neg? (get-in opposite [:arc :angle])))
+    (is (= (:from opposite) (painted-start edited opposite)))
+    (is (= 6 (cdx/read-coordinate (get-in group [:children 0 :properties 0x809]))))
+    (doseq [reopened [(cdxml/read (cdxml/write-for-transfer edited))
+                      (chemdraw/read (cdx/read (chemdraw/write-binary edited)))]]
+      (let [restored (get-in reopened [:objects 4])]
+        (is (= [:start] (:dash-starts restored)))
+        (is (near? 6 (:dash-length (first (dashed-shafts reopened restored)))))
+        (is (near-point? (painted-start edited opposite) (painted-start reopened restored)))))))
 
 (deftest arrowheads-and-equilibrium-shafts-have-real-bounds
   (let [object {:kind :arrow :from [0 0] :to [50 0] :arrow-type :equilibrium

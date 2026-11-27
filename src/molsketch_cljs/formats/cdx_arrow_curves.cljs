@@ -95,16 +95,18 @@
       (and forward (not-any? #(tagged? % forward-bytes) children))
       (update-in [:children forward :children] conj (object-tag forward-bytes)))))
 
-(defn- ink [{:keys [line-width bold-width color] :as style} arrow painted-dashes?]
+(defn- ink [{:keys [line-width bold-width color hash-spacing] :as style} arrow painted-dashes?]
   (let [{:keys [shafts heads decoration]} (arrows/layout arrow style)
         color (str/lower-case color)]
     (into []
           (filter (comp seq :path))
           (concat
-           (for [{:keys [path line-type stroke-width] :as shaft} shafts]
-             {:path (if painted-dashes? (arrows/painted-shaft-path shaft) path)
-              :color color :width (or stroke-width (if (= :bold line-type) bold-width line-width))
-              :flags (if (= :dash line-type) 2 0)})
+           (for [{:keys [path line-type stroke-width] :as shaft} shafts
+                 :let [dashed? (= :dash line-type)]]
+             (cond-> {:path (if painted-dashes? (arrows/painted-shaft-path shaft) path)
+                      :color color :width (or stroke-width (if (= :bold line-type) bold-width line-width))
+                      :flags (if dashed? 2 0)}
+               (and dashed? hash-spacing) (assoc :hash-spacing hash-spacing)))
            (mapcat (fn [{:keys [contour type]}]
                      (case type
                        :open [{:path contour :color color :width line-width :flags 1}]
@@ -127,16 +129,17 @@
         padded? (and (>= n 6) (zero? (mod n 3)))]
     (mapv vec (partition 4 3 (if padded? (subvec points 1 (dec n)) points)))))
 
-(defn native-curve [id {:keys [path color width flags]} color-id]
+(defn native-curve [id {:keys [path color width flags hash-spacing]} color-id]
   (let [color (cdx/bytes (color-id color) 2)]
     {:tag 0x8008 :id id :children []
      :properties (cond-> {0x301 color 0x807 (cdx/coordinate width)
                           0xa08 (cdx/bytes flags 2) 0xa23 (packed-path path)}
+                   hash-spacing (assoc 0x809 (cdx/coordinate hash-spacing))
                    (= flags 129) (assoc 0xa37 [2 0] 0x302 color))}))
 
 (def ^:private arrow-fields
   [:kind :arrow-type :from :to :arc :control :control2 :beziers :outer-controls :head :tail :head-type
-   :line-type :shaft-spacing :equilibrium-ratio :reflected-shafts? :no-go :no-go-size])
+   :line-type :dash-starts :shaft-spacing :equilibrium-ratio :reflected-shafts? :no-go :no-go-size])
 
 (defn project [source arrow style color-id fresh-id]
   (let [painted-dashes? (= :dash (:line-type arrow))
@@ -160,11 +163,16 @@
         field #(cdx/integer (props %) false)]
     {:color (get colors (field 0x301) "#000000")
      :width (if-let [data (props 0x807)] (cdx/read-coordinate data) inherited-width)
+     :hash-spacing (some-> (props 0x809) cdx/read-coordinate)
      :flags (bit-or (field 0xa08) (if (= 1 (field 0xa38)) 1 0))}))
 
 (defn- matching-paint? [expected actual scale]
   (and (= (:color expected) (:color actual)) (= (:flags expected) (:flags actual))
-       (< (abs (- (:width actual) (* scale (:width expected)))) 0.016)))
+       (< (abs (- (:width actual) (* scale (:width expected)))) 0.016)
+       (or (nil? (:hash-spacing expected))
+           ;; Older curve groups inherited the document's dash spacing.
+           (nil? (:hash-spacing actual))
+           (< (abs (- (:hash-spacing actual) (* scale (:hash-spacing expected)))) 0.016))))
 
 (defn restore [group colors inherited-width]
   (when-let [payload (marker group)]

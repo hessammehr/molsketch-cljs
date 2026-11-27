@@ -48000,6 +48000,67 @@ test("keep a short dashed shaft connected to its head through a bend and native 
   }
 });
 
+test("keep the imported dash origin while reshaping a ChemDraw arrow", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  const fixture = resolve(import.meta.dirname, "../fixtures/transfer/dashed-arrow-phase.cdxml");
+  const open = async (file, name) => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+  };
+  await open(fixture, "dashed-arrow-phase.cdxml");
+
+  const paths = canvas.locator("[data-canvas-layer] path[stroke-dasharray]");
+  const shaft = paths.nth(3);
+  const measure = () => shaft.evaluate(path => {
+    const start = path.getPointAtLength(0);
+    const middle = path.getPointAtLength(path.getTotalLength() / 2);
+    const dash = Number.parseFloat(path.getAttribute("stroke-dasharray"));
+    const ink = path.getPointAtLength(dash / 2).matrixTransform(path.getScreenCTM());
+    return { start: [start.x, start.y], middleY: middle.y, ink: [ink.x, ink.y] };
+  });
+  const original = await measure();
+  const originalPath = await shaft.getAttribute("d");
+  near(original.start[0], 48, 0.02);
+  near(original.start[1], 115, 0.02);
+  assert.ok(original.middleY > 120);
+  await page.mouse.click(...original.ink);
+  const handle = canvas.locator('[data-arrow-handle=":bend"]');
+  await handle.waitFor();
+  const box = await svgScreenBox(handle);
+  const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+  const newBend = [64 * a + 102 * c + e, 64 * b + 102 * d + f];
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(...newBend, { steps: 9 });
+  await page.mouse.up();
+  const edited = await measure();
+  const editedPath = await shaft.getAttribute("d");
+  assert.ok(edited.middleY < 113, JSON.stringify(edited));
+  edited.start.forEach((value, i) => near(value, original.start[i], 0.02));
+  const waitForPath = async d => {
+    await page.waitForFunction(d => document.querySelectorAll("[data-canvas-layer] path[stroke-dasharray]")[3]
+      ?.getAttribute("d") === d, d);
+  };
+  await canvas.press("ControlOrMeta+z");
+  await waitForPath(originalPath);
+  near((await measure()).middleY, original.middleY, 0.02);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPath(editedPath);
+  near((await measure()).middleY, edited.middleY, 0.02);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "reshaped-native-dashes", format);
+    await open(file, file.name);
+    await page.waitForFunction(() => document.querySelectorAll("[data-canvas-layer] path[stroke-dasharray]").length === 12);
+    const reopened = await measure();
+    near(reopened.start[0], edited.start[0], 0.02);
+    near(reopened.start[1], edited.start[1], 0.02);
+    near(reopened.middleY, edited.middleY, 0.02);
+  }
+  await screenshot(page, "native-dashes-after-bend.png");
+});
+
 test("pick arrowhead fill and target a bond through a dashed shaft", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
