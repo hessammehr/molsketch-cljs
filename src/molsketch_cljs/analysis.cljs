@@ -185,7 +185,7 @@
         (cond-> (assoc caption :analysis-basis (merge (or current old) members))
           (not= members (select-keys old [:atoms :bonds])) (assoc-in [:analysis-basis :basis-edited?] true))))))
 
-(defn reconcile [before document]
+(defn reconcile-captions [before document ids]
   (let [toolkit (rdkit/loaded)]
     (reduce (fn [doc id]
               (let [original (get-in before [:objects id])
@@ -201,4 +201,7 @@
                   (let [caption (if (:whole? basis) (rebind-caption document original caption) caption)]
                     (assoc-in doc [:objects id] (update-caption document toolkit caption)))
                   :else doc)))
-            document (marked-ids before))))
+            document ids)))
+
+(defn reconcile [before document]
+  (reconcile-captions before document (marked-ids before)))

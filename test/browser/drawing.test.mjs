@@ -4073,6 +4073,84 @@ test("fit two drawn rings into a visible spiro join from their vertices", async 
   assert.equal(await smiles(), "C1CCC2(CC1)CCOCC2");
 });
 
+test("fit a spiro join with its live caption clear of foreground artwork", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const formula = value => canvas.locator("text").filter({ hasText: `Chemical Formula: ${value}` });
+  const save = (format, name = "captioned-spiro-join") => saveChainFixture(page, tools, name, format);
+
+  await tool("Ring");
+  await click(350, 260);
+  await click(620, 260);
+  await countBonds(12);
+  await tool("Select");
+  await page.mouse.click(...await point([377, 275]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
+  const properties = page.getByRole("region", { name: "Molecular properties" });
+  await properties.getByRole("combobox", { name: "Analysis caption fields" }).selectOption("formula");
+  await properties.getByRole("button", { name: "Add live caption", exact: true }).click();
+  const before = formula("C6H12");
+  const joined = formula("C11H20");
+  await before.waitFor();
+  const source = await point([386, 260]);
+  const destination = await point([656, 260]);
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const aim = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 8 });
+    await ready.waitFor();
+  };
+
+  await aim();
+  const natural = await svgScreenBox(joined);
+  const naturalBonds = await lineGeometry(canvas);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  const obstacle = await dropTemplatePanel(page, canvas,
+    [natural.x + 6, natural.y + natural.height * 0.5], 8, 8, false);
+  const obstacleBox = await svgScreenBox(obstacle);
+  const intersects = a => a.x < obstacleBox.x + obstacleBox.width && a.x + a.width > obstacleBox.x &&
+    a.y < obstacleBox.y + obstacleBox.height && a.y + a.height > obstacleBox.y;
+  assert.ok(intersects(natural), "the panel is in the path of the carried caption");
+
+  await tool("Select");
+  await click(950, 410);
+  const original = await save("cdx", "before-captioned-spiro-join");
+  await save("svg", "before-captioned-spiro-join");
+  await aim();
+  const preview = await lineGeometry(canvas);
+  await screenshot(page, "captioned-spiro-join-preview.png");
+  const previewBox = await svgScreenBox(joined);
+  assert.ok(!intersects(previewBox), "the fitted preview keeps the caption clear of the panel");
+  assert.notDeepEqual(preview.slice(0, 6), naturalBonds.slice(0, 6));
+  assert.deepEqual(preview.slice(6), naturalBonds.slice(6));
+  preview.slice(0, 6).forEach((bond, i) => near(bondLength(bond), bondLength(naturalBonds[i]), 0.001));
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  await joined.waitFor();
+  await screenshot(page, "captioned-spiro-join.png");
+  assert.deepEqual(await svgScreenBox(joined), previewBox);
+  assert.deepEqual(await svgScreenBox(obstacle), obstacleBox);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2(CC1)CCCCC2");
+  const result = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await before.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await joined.waitFor();
+  assert.deepEqual((await save("cdx")).buffer, result.buffer);
+  for (const copy of [await save("svg"), result, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await joined.waitFor();
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCC2(CC1)CCCCC2");
+  }
+});
+
 test("join a carbon tip to a bonded nitrogen or oxygen with the expected formal charge", async t => {
   for (const [ring, key, element, identity] of [
     ["Benzene", "n", "N", "C[n+]1ccccc1"],

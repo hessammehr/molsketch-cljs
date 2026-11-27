@@ -1,5 +1,6 @@
 (ns molsketch-cljs.templates
-  (:require [molsketch-cljs.aromatic :as aromatic]
+  (:require [molsketch-cljs.analysis :as analysis]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
@@ -360,7 +361,7 @@
       {:overlapping-artwork objects :colliding-atoms labels :mechanism-arrows arrows
        :template-edges (mapv first strokes)})))
 
-(defn- label-obstruction [document ink attached strokes]
+(defn- ink-obstruction [document ink attached strokes]
   (when (seq ink)
     (let [labels (drawing/atom-label-contact document ink attached)
           bonds (drawing/bond-ink-contact document ink #{})
@@ -414,7 +415,7 @@
             edges)))
 
 (defn- attachment-placement [document fragment target anchor
-                             {:keys [angle turn axis clear? share? new-bond original-angle-priority]}]
+                             {:keys [angle turn axis clear? share? new-bond original-angle-priority place]}]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
         length (if axis (v/len axis) (get-in document [:style :bond-length]))
@@ -425,6 +426,10 @@
         fragment-points (mapv :pos (vals free-atoms))
         labelled (when (and clear? share?)
                    (filterv #(seq (drawing/atom-runs fragment %)) (keys free-atoms)))
+        artwork (when clear?
+                  (keep (fn [[id object]]
+                          (when (and (m/layerable-artwork? object) (not (m/background-artwork? fragment id))) id))
+                        (:objects fragment)))
         reach (+ length gap (reduce max 0 (map #(v/distance origin %) fragment-points)))
         occupied (filterv #(< (v/distance start %) reach) (map :pos (vals (cond-> (:nodes document) share? (dissoc target)))))
         old-bonds (when clear?
@@ -461,14 +466,17 @@
                      (list* original-direction host-directions alternatives)
                      (concat [host-directions] alternatives [original-direction]))]
     (reduce (fn [blocked {:keys [transform strokes]}]
-              (if-let [obstruction (when clear?
-                                     (or (stroke-obstruction document strokes #{target})
-                                         (when (seq labelled)
-                                           ;; Render at the proposed pose so the ink can take its new side of the atom.
-                                           (let [posed (m/transform-selection fragment #{} transform false)]
-                                             (label-obstruction document (atom-ink posed labelled) #{target} strokes)))))]
+              (if-let [obstruction (when clear? (stroke-obstruction document strokes #{target}))]
                 (or blocked {:ring-collision obstruction})
-                (reduced {:transform transform})))
+                (let [posed (when (or (seq labelled) (seq artwork))
+                              (m/transform-selection fragment #{} transform false))
+                      placement (when (and place (seq artwork)) (place transform))
+                      painted (or (:document placement) posed)
+                      ink (into (atom-ink posed labelled)
+                                (mapcat #(drawing/object-ink-regions painted %)) artwork)]
+                  (if-let [obstruction (ink-obstruction document ink #{target} strokes)]
+                    (or blocked {:ring-collision obstruction})
+                    (reduced {:transform transform :placement placement})))))
             nil
             (mapcat poses directions))))
 
@@ -556,11 +564,26 @@
              (and (= 1 (count bonds)) (terminal-single? document source)
                   (= (construction/join-identity source-node) (construction/join-identity target-node))))) :labelled)))
 
-(defn- fit-shared-vertex [document atoms source target kind]
+(defn- split-moving-fragment [document atoms items]
+  (let [attached (m/attached-object-items document atoms)
+        fragment (m/selected-document document (into items attached))
+        object-ids (map second attached)]
+    ;; Selection export also includes page-fixed captions, which stay put during a move.
+    [(update fragment :objects select-keys object-ids)
+     (-> document
+         (update :nodes #(apply dissoc % atoms))
+         (update :bonds #(apply dissoc % (keys (:bonds fragment))))
+         (update :objects #(apply dissoc % object-ids)))]))
+
+(defn- fit-shared-vertex [document atoms source target kind join]
   (let [items (m/molecular-items document atoms)
-        fragment (m/selected-document document items)
-        stationary (-> document (update :nodes #(apply dissoc % atoms))
-                       (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
+        [fragment stationary] (split-moving-fragment document atoms items)
+        captions (analysis/marked-ids fragment)
+        place (fn [transform]
+                (let [joined (join (m/transform-selection document items transform false))]
+                  (if (seq captions)
+                    (update joined :document #(analysis/reconcile-captions document % captions))
+                    joined)))
         linear? (and (= kind :unsaturated)
                      (m/linear-continuation? (:order (first (m/incident-bonds stationary target))) 1))
         original-angle-priority (when (and (= kind :labelled)
@@ -569,13 +592,15 @@
                                   ;; Matching labels can carry a drawn linkage, for example between sugar chairs.
                                   (if (= :C (get-in document [:nodes source :elem] :C)) :last :first))
         options (cond-> {:turn 0 :clear? true :share? true :original-angle-priority original-angle-priority}
+                  ;; A formula can widen when the two components become one molecule.
+                  (seq captions) (assoc :place place)
                   linear? (assoc :angle (construction/open-direction stationary target)))
-        {:keys [transform ring-collision]} (attachment-placement stationary fragment target source options)]
+        {:keys [transform placement ring-collision]} (attachment-placement stationary fragment target source options)]
     (when-not transform
       (throw (ex-info (stroke-obstruction-message "The joined group" ring-collision
                                                   "There is no clear orientation for the joined group")
                       {:ring-collision ring-collision})))
-    (m/transform-selection document items transform false)))
+    (or placement (place transform))))
 
 (defn fitted-join-anchor? [document id]
   (let [node (get-in document [:nodes id])]
@@ -597,18 +622,20 @@
                kind
                (fitted-join-anchor? document source)
                (or labelled? (>= (construction/substitutable-bond-room document source) added-order)))
-      (let [moved (fit-shared-vertex document atoms source target kind)
-            {joined :document :keys [vertex]}
-            (if (or labelled? (= :C (get-in document [:nodes source :elem] :C)))
-              {:document (construction/join-atoms moved source target) :vertex target}
-              (let [replacements (construction/hydrogen-replacements document {source added-order})
-                    joined (-> (m/join-atoms moved target source)
-                               (construction/consume-hydrogens source (get replacements source 0)))
-                    joined (drawing/reflow-imported-labels document joined [source])]
-                (doseq [end (m/neighbours document target)]
-                  (require-visible-attachment! joined (construction/edge-id joined source end) source))
-                {:document joined :vertex source}))]
-        {:document (mechanism-arrows/refit-merged-anchors document joined #{vertex}) :vertex vertex}))))
+      (fit-shared-vertex
+       document atoms source target kind
+       (fn [moved]
+         (let [{joined :document :keys [vertex]}
+               (if (or labelled? (= :C (get-in document [:nodes source :elem] :C)))
+                 {:document (construction/join-atoms moved source target) :vertex target}
+                 (let [replacements (construction/hydrogen-replacements document {source added-order})
+                       joined (-> (m/join-atoms moved target source)
+                                  (construction/consume-hydrogens source (get replacements source 0)))
+                       joined (drawing/reflow-imported-labels document joined [source])]
+                   (doseq [end (m/neighbours document target)]
+                     (require-visible-attachment! joined (construction/edge-id joined source end) source))
+                   {:document joined :vertex source}))]
+           {:document (mechanism-arrows/refit-merged-anchors document joined #{vertex}) :vertex vertex}))))))
 
 (defn move-branch
   "Rotate and reattach a branch, retaining its atom and bond IDs."
@@ -623,9 +650,7 @@
         (throw (ex-info "Choose an atom with room for the branch and no assigned stereochemistry" {:atom target})))
       (let [position #(get-in document [:nodes % :pos])
             selection (m/molecular-items cut atoms)
-            fragment (m/selected-document cut selection)
-            stationary (-> cut (update :nodes #(apply dissoc % atoms))
-                           (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
+            [fragment stationary] (split-moving-fragment cut atoms selection)
             axis (v/displacement (position moving) (position fixed))
             {:keys [transform ring-collision]} (attachment-placement stationary fragment target moving
                                                                       {:angle angle :turn turn :axis axis :clear? true

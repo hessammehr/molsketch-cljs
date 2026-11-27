@@ -97,7 +97,8 @@
     (-> (if input (read-input input link-steps?) (js/Promise.resolve m/blank))
         (.then analysis/await-pending)
         (.then (fn [document]
-                 (if (seq (cip/marked-items document))
+                 (if (or (seq (cip/marked-items document))
+                         (and plan (seq (analysis/marked-ids document))))
                    (.then (chemistry/ready!) (constantly document))
                    document)))
         (.then (fn [document]
