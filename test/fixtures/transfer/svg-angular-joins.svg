@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="100" viewBox="0 0 320 100">
+  <defs>
+    <clipPath id="trim"><rect width="320" height="83"/></clipPath>
+  </defs>
+  <g clip-path="url(#trim)" fill="none" stroke-width="14">
+    <path d="M20 85L55 27L90 85" stroke="#247b85" stroke-linejoin="miter" stroke-miterlimit="1.75"/>
+    <path d="M125 85L160 27L195 85" stroke="#b04634" stroke-linejoin="miter" stroke-miterlimit="2.25"/>
+    <path d="M230 85L265 27L300 85" stroke="#615891" stroke-linejoin="bevel"/>
+  </g>
+</svg>

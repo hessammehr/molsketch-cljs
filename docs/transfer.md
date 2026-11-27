@@ -28,6 +28,8 @@ EMF keeps fully open or closed SVG mask regions as vector cutouts, including mas
 
 EMF keeps SVG arrowheads and other vertex markers on paths, lines and polygons as vectors. It preserves solid colours borrowed from the line or fill. Save SVG to retain markers that borrow a gradient or pattern.
 
+EMF preserves bevels and fractional miter limits on embedded SVG strokes. Clipped or custom-miter strokes use filled vector outlines. Save SVG to retain the editable stroke settings.
+
 EMF carries supported SVG drop shadows as transparent image layers beneath the source artwork. Use SVG in Inkscape for the shadow and its editable filter settings.
 
 EMF keeps simple sRGB desaturation and colour adjustments as vectors when they can be applied directly to the source paints. Other supported colour matrices use image patches. Save SVG to retain the filter settings and source curves. [SVG colour matrices](https://www.w3.org/TR/filter-effects-1/#feColorMatrixElement)

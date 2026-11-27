@@ -206,14 +206,10 @@
 (defn- embedded-records [{:keys [page-project images sampled-paint! warn!] :as frame}
                          {:keys [kind matrix style segments text paths items] :as item}]
   (case kind
-    :path (let [evenodd? (= "evenodd" (:fill-rule style))
-                miter (:stroke-miterlimit style)
-                custom-miter? (and (:stroke style) (not= miter 4))]
+    :path (let [evenodd? (= "evenodd" (:fill-rule style))]
             (concat [(transform-record frame matrix)]
                     (when evenodd? [(record :fill-mode [1])])
-                    (when custom-miter? [(record :miter-limit [(js/Math.round miter)])])
                     (artwork-path frame style (segment-records frame segments))
-                    (when custom-miter? [(record :miter-limit [4])])
                     (when evenodd? [(record :fill-mode [2])])))
     :text (cons (transform-record frame matrix) (text-records frame style text))
     :image (when-let [placed (bitmap/prepare-image item images warn!)]

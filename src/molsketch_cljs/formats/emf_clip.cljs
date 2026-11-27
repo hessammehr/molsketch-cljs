@@ -2,6 +2,7 @@
   "Resolve SVG clips and binary masks into vector ink."
   (:require [clojure.string :as str]
             ["clipper-lib" :as clipper]
+            [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.polygon-clip :refer [combine integer-path intersection point precision]]
             [molsketch-cljs.stroke :as stroke]
@@ -102,36 +103,62 @@
     (integer-path (for [[a b] [[-1 -1] [1 -1] [1 1] [-1 1]]]
                     (v/translate center (v/translate (v/scale along a) (v/scale across b)))))))
 
-(defn- outline [contours style error]
-  (let [{:keys [stroke-linecap stroke-linejoin stroke-width stroke-miterlimit]} style
-        offset (clipper/ClipperOffset. stroke-miterlimit (* precision error))
+(defn- round-outline [contours linecap radius error]
+  (let [offset (clipper/ClipperOffset. 2 (* precision error))
         result #js []
-        radius (/ stroke-width 2)
-        join (case stroke-linejoin
-               "round" (.. clipper -JoinType -jtRound)
-               "bevel" (.. clipper -JoinType -jtSquare)
-               (.. clipper -JoinType -jtMiter))
-        cap (case stroke-linecap
+        cap (case linecap
               "round" (.. clipper -EndType -etOpenRound)
               "square" (.. clipper -EndType -etOpenSquare)
-              (.. clipper -EndType -etOpenButt))
-        squares (reduce (fn [squares {:keys [points closed? direction]}]
-                          (let [points (vec (dedupe points))]
-                            (cond
-                              (> (count points) 1)
-                              (do (.AddPath offset (integer-path points) join (if closed? (.. clipper -EndType -etClosedLine) cap))
-                                  squares)
-                              closed? squares
-                              (= "round" stroke-linecap)
-                              (do (.AddPath offset (integer-path points) (.. clipper -JoinType -jtRound) cap) squares)
-                              (= "square" stroke-linecap)
-                              (conj squares (square-cap (first points) (or direction [1 0]) radius))
-                              :else squares)))
-                        [] contours)]
+              (.. clipper -EndType -etOpenButt))]
+    (doseq [{:keys [points closed?]} contours
+            :when (or (> (count points) 1) (and (not closed?) (= "round" linecap)))]
+      (.AddPath offset (integer-path points) (.. clipper -JoinType -jtRound)
+                (if closed? (.. clipper -EndType -etClosedLine) cap)))
     (.Execute offset result (* precision radius))
-    (if (seq squares)
-      (combine (.. clipper -ClipType -ctUnion) (into-array (into squares (array-seq result))) nil nil)
-      result)))
+    result))
+
+(defn- end-caps [{:keys [points closed? direction]}]
+  (when-not closed?
+    (if (= 1 (count points))
+      [[(first points) (or direction [1 0])]]
+      [[(first points) (v/normalize (v/displacement (first points) (second points)) 1)]
+       [(peek points) (v/normalize (apply v/displacement (take-last 2 points)) 1)]])))
+
+(defn- union [paths]
+  (combine (.. clipper -ClipType -ctUnion) (into-array paths) nil nil))
+
+(defn- solid-path [points]
+  (let [path (integer-path points)]
+    (if (clipper/Clipper.Orientation path) path (.reverse path))))
+
+(defn- outline [contours style error]
+  (let [{:keys [stroke-linecap stroke-linejoin stroke-width stroke-miterlimit]} style
+        radius (/ stroke-width 2)
+        contours (mapv (fn [{:keys [points closed?] :as contour}]
+                         (let [points (vec (dedupe points))]
+                           (assoc contour :points (if (and closed? (> (count points) 1) (= (first points) (peek points)))
+                                                    (pop points) points))))
+                       contours)]
+    (if (= "round" stroke-linejoin)
+      (let [result (round-outline contours stroke-linecap radius error)
+            dots (when (= "square" stroke-linecap)
+                   (mapcat end-caps (filter #(= 1 (count (:points %))) contours)))]
+        (if (seq dots)
+          (union (concat (array-seq result) (map (fn [[at direction]] (square-cap at direction radius)) dots)))
+          result))
+      (let [miter (when-not (= "bevel" stroke-linejoin) stroke-miterlimit)
+            strips-and-joins (mapcat (fn [{:keys [points closed?]}]
+                                       (when (> (count points) 1)
+                                         (map solid-path (crossings/angular-stroke points stroke-width closed? miter))))
+                                     contours)
+            caps (case stroke-linecap
+                   "square" (map (fn [[at direction]] (square-cap at direction radius)) (mapcat end-caps contours))
+                   "round" (array-seq (round-outline (map (fn [[at _]] {:points [at]}) (mapcat end-caps contours))
+                                                     "round" radius error))
+                   nil)]
+        ;; Clipper's square join stays a full radius from the vertex. Union the
+        ;; actual bevel or miter with the two stroke strips instead.
+        (union (concat strips-and-joins caps))))))
 
 (defn- polygon-segments [polygons]
   (into [] (mapcat (fn [polygon]
@@ -546,6 +573,10 @@
   (and (seq stroke-dasharray) (or (some? stroke-path-length) (not (zero? stroke-dashoffset))
                                  (some zero? stroke-dasharray))))
 
+(defn- custom-miter? [{:keys [stroke-linejoin stroke-miterlimit]}]
+  (and (some? stroke-miterlimit) (not= 4 stroke-miterlimit)
+       (not (#{"round" "bevel"} stroke-linejoin))))
+
 (defn- stroke-items [{:keys [style matrix] :as item} clip outline-stroke? {:keys [warn!] :as options}]
   (let [{:keys [stroke stroke-gradient stroke-pattern]} style]
     (try
@@ -561,7 +592,8 @@
   (when-let [bounds (path-ink-bounds item)]
     (when (or (nil? clip) (v/boxes-intersect? (:bounds clip) bounds))
       (let [clip (when (and clip (not (covers? clip bounds))) clip)
-            outline-stroke? (or sample-paints? (:non-scaling-stroke? style) (vector-dashes? style))]
+            outline-stroke? (or sample-paints? (:non-scaling-stroke? style)
+                                (vector-dashes? style) (custom-miter? style))]
         (if (or clip outline-stroke? (map? (:fill style)) (map? (:stroke style))
                 (some style [:fill-gradient :stroke-gradient :fill-pattern :stroke-pattern :stroke-first?]))
           (let [fills (fill-items item clip options)

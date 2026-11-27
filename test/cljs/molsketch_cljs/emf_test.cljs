@@ -44,6 +44,33 @@
       (mapv #(bit-and 255 (unsigned-bit-shift-right pixel %)) [16 8 0 24]))
     [0 0 0 0]))
 
+(deftest angular-svg-stroke-bounds-use-the-specified-join
+  (let [corner "M20 85L55 27L90 85"
+        bounds (fn [path style]
+                 (let [scene (emf-svg/scene [:svg {:width 120 :height 100 :overflow "visible"}
+                                             [:path (merge {:d path :stroke "#247b85" :stroke-width 14
+                                                            :fill "none"} style)]]
+                                            #(throw (js/Error. %)) (constantly {}))]
+                   (emf-clip/stroke-box (first scene))))
+        arm-length (js/Math.hypot 35 58)
+        bevel-top (- 27 (* 7 (/ 35 arm-length)))
+        miter-top (- 27 (* 7 (/ arm-length 35)))
+        top #(second (bounds corner %))]
+    (doseq [style [{:stroke-linejoin "bevel"}
+                   {:stroke-miterlimit 1.75}
+                   {:stroke-miterlimit 1.93}]]
+      (is (< (abs (- (top style) bevel-top)) 0.001) (str style)))
+    (doseq [limit [1.94 2.25 4]]
+      (is (< (abs (- (top {:stroke-miterlimit limit}) miter-top)) 0.001) (str limit)))
+    (is (< (abs (- (second (bounds "M40 80L55 10L70 80" {}))
+                   (- 10 (* 7 (/ 15 (js/Math.hypot 15 70)))))) 0.001))
+    (is (= [13 30 97 44] (bounds "M20 37H90" {:stroke-linecap "square"})))
+    (is (every? #(< (abs %) 0.004)
+                (map - [13 30 97 44] (bounds "M20 37H90" {:stroke-linecap "round"}))))
+    (is (every? #(< (abs %) 0.004)
+                (map - [13 30 27 44] (bounds "M20 37h0" {:stroke-linecap "round"}))))
+    (is (nil? (bounds "M20 37h0" {})))))
+
 (deftest unsupported-filter-inputs-are-removed-without-altering-surrounding-artwork
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'><defs>"
                     "<filter id='remote'><feImage href='https://example.org/source.png'/></filter>"

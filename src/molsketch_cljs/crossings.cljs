@@ -106,25 +106,39 @@
 (defn coordinates [text]
   (mapv vec (partition 2 (map js/parseFloat (str/split text #"[ ,]+")))))
 
-(defn polygon-stroke [vertices width linejoin]
-  (let [half (/ width 2)
-        edges (mapv vector vertices (concat (rest vertices) [(first vertices)]))
+(defn- angular-join [radius miter-limit at previous next]
+  (let [turn (cross previous next)]
+    (when (> (abs turn) 1e-8)
+      (let [side (* radius (- (js/Math.sign turn)))
+            a (v/scale previous side) b (v/scale next side)
+            denominator (+ 1 (v/inner-product previous next))
+            ;; The miter extends by sqrt(2 / denominator) times the radius.
+            outer (cond-> [a]
+                    (and miter-limit (pos? denominator) (>= (* denominator miter-limit miter-limit) 2))
+                    (conj (v/scale (v/translate a b) (/ 1 denominator))))]
+        (into [at] (map #(v/translate at %)) (conj outer b))))))
+
+(defn angular-stroke
+  "Butt-ended strips and angular joins. A nil miter limit gives bevel joins."
+  [vertices width closed? miter-limit]
+  (let [radius (/ width 2)
+        edges (if closed? (v/polygon-edges vertices) (partition 2 1 vertices))
         normals (mapv #(apply normal %) edges)
-        caps (mapv #(stroke-outline % width) edges)]
-    ;; Keep the hole in a stroked polygon. The separate miter joins extend
-    ;; past the butt-capped edges without cutting a seam at the first vertex.
-    (into caps
-          (keep (fn [[at previous next]]
-                  (let [turn (cross previous next)]
-                    (when (> (abs turn) 1e-8)
-                      (let [side (* half (- (js/Math.sign turn)))
-                            a (v/scale previous side) b (v/scale next side)
-                            denominator (+ 1 (v/inner-product previous next))
-                            outer (cond-> [a]
-                                    (and (not= "bevel" linejoin) (> denominator 0.125))
-                                    (conj (v/scale (v/translate a b) (/ 1 denominator))))]
-                        (into [at] (map #(v/translate at %)) (conj outer b)))))))
-          (map vector vertices (cons (peek normals) normals) normals))))
+        strips (mapv (fn [[a b] normal]
+                       (let [offset (v/scale normal radius)
+                             opposite (v/invert offset)]
+                         [(v/translate a offset) (v/translate b offset)
+                          (v/translate b opposite) (v/translate a opposite)]))
+                     edges normals)
+        joins (if closed?
+                (map vector vertices (cons (peek normals) normals) normals)
+                (map vector (rest vertices) normals (rest normals)))]
+    (into strips
+          (keep (fn [[at previous next]] (angular-join radius miter-limit at previous next)))
+          joins)))
+
+(defn polygon-stroke [vertices width linejoin]
+  (angular-stroke vertices width true (when (not= "bevel" linejoin) 4)))
 
 (defn ink [[tag {:keys [x1 y1 x2 y2 stroke stroke-width stroke-dasharray stroke-linejoin fill points]} :as primitive] dash?]
   (case tag

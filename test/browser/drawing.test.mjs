@@ -1499,7 +1499,8 @@ async function changedSvgPixels(page, original, portable, size) {
 }
 
 async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
-  minimumColours = 0, textRuns, opaqueImages = 0, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320], pixelCheck }) {
+  minimumColours = 0, textRuns, opaqueImages = 0, alphaImages = 0, emfNotice = "Drawing exported", dropAt = [600, 320],
+  pixelCheck, checkEmf }) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL(`../fixtures/transfer/${fixture}`, import.meta.url), "utf8");
   const reference = pixelCheck && (pixelCheck.reference
@@ -1549,6 +1550,7 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
   assert.ok(new Set(colours).size >= minimumColours);
   assert.equal(emf.filter(record => record.kind === 81).length, opaqueImages);
   assert.equal(emf.filter(record => record.kind === 114).length, alphaImages);
+  checkEmf?.(emf);
   if (textRuns) {
     assert.deepEqual(emf.filter(record => record.kind === 84).map(({ bytes }) => {
       const start = bytes.readUInt32LE(48);
@@ -2066,6 +2068,30 @@ test("export clipped and dashed SVG gradient strokes as vectors", t => checkVect
   sourceSelector: "path[pathLength][stroke-dashoffset]", clipCount: 2, fillColours: [0xadaea4, 0x887e3b],
   minimumColours: 45,
 }));
+
+test("preserve bevel and fractional miter joins in clipped SVG artwork exported to EMF", t => {
+  const colours = [0x857b24, 0x3446b0, 0x915861];
+  return checkVectorClipExport(t, {
+    fixture: "svg-angular-joins.svg", filename: "Benzene with angular vector strokes",
+    sourceSelector: "path[stroke-miterlimit='1.75']", clipCount: 2, fillColours: colours,
+    dropAt: [683, 320], pixelCheck: { size: [320, 100] },
+    checkEmf(records) {
+      const tops = colours.map(colour => {
+        const brush = records.findIndex(({ kind, bytes }) => kind === 39 && bytes.readUInt32LE(16) === colour);
+        const path = records.slice(brush + 1);
+        const end = path.findIndex(({ kind }) => kind === 62);
+        assert.ok(end > 0);
+        const y = path.slice(0, end).filter(({ kind }) => kind === 27 || kind === 54)
+          .map(({ bytes }) => bytes.readInt32LE(12) / 50);
+        assert.ok(y.length >= 6);
+        return Math.min(...y);
+      });
+      const length = Math.hypot(35, 58);
+      near(tops[0], tops[2], 0.02);
+      near(tops[0] - tops[1], 0.75 * 7 * (length / 35 - 35 / length), 0.03);
+    },
+  });
+});
 
 test("export fixed-width strokes under nonuniform SVG transforms", t => checkVectorClipExport(t, {
   fixture: "fixed-width-callouts.svg", filename: "Benzene beside fixed-width callouts",
