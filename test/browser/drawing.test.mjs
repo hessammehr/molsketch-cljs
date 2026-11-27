@@ -3790,6 +3790,88 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   }
 });
 
+test("fit a drawn fragment onto a terminal alkene or alkyne", async t => {
+  for (const [order, angle, identity] of [[2, 120, "C=CCF"], [3, 180, "C#CCF"]]) {
+    await t.test(identity, async t => {
+      const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+      const status = page.getByRole("status");
+      const save = (format, name = order === 2 ? "joined-alkene" : "joined-alkyne") =>
+        saveChainFixture(page, tools, name, format);
+      // The alkyne target is also reachable by pivoting the terminal C–C bond.
+      const source = order === 2 ? [260, 220] : [524, 244];
+      const pivot = order === 2 ? [260, 256] : [560, 244];
+      const fluorine = order === 2 ? [229, 274] : [578, 213];
+      await tool("Bond");
+      await drag(source, pivot);
+      await drag(pivot, fluorine);
+      await drag([560, 280], [596, 280]);
+      await countBonds(3);
+      await tool("Select");
+      await page.mouse.move(...await point(fluorine));
+      await canvas.press("f");
+      await page.mouse.move(...await point([578, 280]));
+      await canvas.press(String(order));
+      const original = await save("cdx", "before-unsaturated-join");
+      const inspect = async () => {
+        const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+        const atoms = Object.fromEntries(Array.from(xml.getElementsByTagName("n"),
+          node => [node.getAttribute("id"), node.getAttribute("p").split(" ").map(Number)]));
+        const bonds = Array.from(xml.getElementsByTagName("b"), bond => ({
+          ends: [bond.getAttribute("B"), bond.getAttribute("E")],
+          order: Number(bond.getAttribute("Order") || 1),
+        }));
+        const host = bonds.find(bond => bond.order === order).ends;
+        return { atoms, bonds, host: host.map(id => atoms[id]), site: host[0] };
+      };
+      const before = await inspect();
+      const aim = async () => {
+        await page.mouse.move(...await point(source));
+        await page.mouse.down();
+        await page.mouse.move(...await point([560, 280]), { steps: 8 });
+        await canvas.locator('[data-atom-join="ready"]').waitFor({ timeout: 1500 });
+      };
+      await aim();
+      await canvas.press("Escape");
+      await page.mouse.up();
+      assert.deepEqual((await save("cdx", "cancelled-unsaturated-join")).buffer, original.buffer);
+
+      await aim();
+      await screenshot(page, order === 2 ? "joined-alkene-preview.png" : "joined-alkyne-preview.png");
+      const preview = await lineGeometry(canvas);
+      await page.mouse.up();
+      await status.getByText("Atoms joined", { exact: true }).waitFor();
+      assert.deepEqual(await lineGeometry(canvas), preview);
+      const after = await inspect();
+      assert.deepEqual(after.host, before.host);
+      const donor = after.bonds.find(bond => bond.order === 1 && bond.ends.includes(after.site));
+      const [origin, peer] = after.host;
+      const tail = after.atoms[donor.ends.find(id => id !== after.site)];
+      const fixed = peer.map((coordinate, i) => coordinate - origin[i]);
+      const moved = tail.map((coordinate, i) => coordinate - origin[i]);
+      const length = Math.hypot(...moved);
+      const dot = fixed[0] * moved[0] + fixed[1] * moved[1];
+      assert.ok(Math.abs(length - Math.hypot(...fixed)) < 0.01);
+      assert.ok(Math.abs(dot / (length * Math.hypot(...fixed)) - Math.cos(angle * Math.PI / 180)) < 0.001);
+      assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+
+      const joined = await save("cdx");
+      await canvas.press("ControlOrMeta+z");
+      await status.getByText("Undone", { exact: true }).waitFor();
+      assert.deepEqual((await save("cdx", "undone-unsaturated-join")).buffer, original.buffer);
+      await canvas.press("ControlOrMeta+Shift+z");
+      await status.getByText("Redone", { exact: true }).waitFor();
+      assert.deepEqual((await save("cdx", "redone-unsaturated-join")).buffer, joined.buffer);
+      for (const copy of [await save("svg"), joined, await save("cdxml")]) {
+        await tools.getByLabel("File", { exact: true }).click();
+        await tools.locator("input[type=file]").setInputFiles(copy);
+        await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+        await countBonds(3);
+        assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+      }
+    });
+  }
+});
+
 test("fit a manually joined branch clear of artwork at its atom label", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

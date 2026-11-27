@@ -2085,6 +2085,36 @@
     (is (thrown-with-msg? js/Error #"valence" (construction/join-atoms deuterium 1 2)))
     (is (thrown-with-msg? js/Error #"room for the join" (agent/execute {:document deuterium} command)))))
 
+(deftest a-fitted-join-to-a-terminal-multiple-bond-keeps-the-receiving-atom
+  (let [length (:bond-length m/default-style)
+        site [120 80]
+        end (v/translate site [length 0])
+        join {:op "join" :from 1 :to 2 :fit true :id "shared"}
+        inspect #(agent/execute {:document % :ids {}} join)]
+    (doseq [order [2 3]]
+      (let [base (-> (assoc m/blank :nodes {1 {:pos [45 80]}
+                                            2 {:pos site}
+                                            3 {:pos [45 (+ 80 length)]}
+                                            4 {:pos end}})
+                     (m/connect 1 3))
+            id (m/next-id base)
+            base (m/connect base 2 4 {:order order})
+            {joined :document :keys [ids]} (inspect base)
+            moved (v/displacement site (get-in joined [:nodes 3 :pos]))]
+        (is (= [:nodes 2] (ids "shared")))
+        (is (= site (get-in joined [:nodes 2 :pos])))
+        (is (= end (get-in joined [:nodes 4 :pos])))
+        (is (= order (get-in joined [:bonds id :order])))
+        (is (< (abs (- length (v/len moved))) 1e-8))
+        (is (< (abs (- (if (= order 3) 180 120) (abs (v/angle moved)))) 1e-8))
+        (is (thrown-with-msg? js/Error #"compatible attachment atoms"
+                              (inspect (assoc-in base [:nodes 1 :elem] :N))))
+        (is (thrown-with-msg? js/Error #"compatible attachment atoms"
+                              (inspect (assoc-in base [:bonds id :query-order] :single-or-double))))
+        (when (= 2 order)
+          (is (thrown-with-msg? js/Error #"compatible attachment atoms"
+                                (inspect (assoc-in base [:bonds id :mol-stereo] 3)))))))))
+
 (deftest graft-a-template-along-an-existing-bond
   (async done
     (let [request (plan m/blank #{} [{:op "ring" :at [38 66] :angle 30

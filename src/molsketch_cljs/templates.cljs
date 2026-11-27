@@ -515,11 +515,10 @@
          (not-any? node [:ring-bond-count :unsaturation :substitution-count])
          (branch-junction? document id))))
 
-(defn- cyclic-pi-bond? [document id bond]
-  (and (#{1.5 2} (:order bond))
+(defn- plain-pi-bond? [bond orders]
+  (and (orders (:order bond))
        (#{:solid :bold} (:display bond :solid))
-       (nil? (:query-order bond))
-       (m/ring-path document id (first (disj (:nodes bond) id)))))
+       (nil? (:query-order bond))))
 
 (defn- plain-join-junction? [document atom]
   (and (branch-junction? document atom)
@@ -529,17 +528,21 @@
   (let [[bond & others] (m/incident-bonds document atom)]
     (and bond (empty? others) (construction/joinable-single-bond? atom bond) (plain-join-junction? document atom))))
 
-(defn- fitted-join-kind [document source target]
+(defn fitted-join-kind
+  "Classify a receiving atom that can accept a rigid join preview."
+  [document source target]
   (let [bonds (m/incident-bonds document target)
         source-node (get-in document [:nodes source])
         target-node (get-in document [:nodes target])
         carbon-donor? (= :C (:elem source-node :C))]
     (cond
-      ;; Sharing a skeletal carbon can replace an aromatic hydrogen while
-      ;; retaining the receiving ring's bond orders and delocalisation.
-      (and (seq bonds) (plain-carbon-vertex? document target)
-           (every? #(or (construction/joinable-single-bond? target %)
-                        (and carbon-donor? (cyclic-pi-bond? document target %))) bonds)) :skeletal
+      (and (seq bonds) (plain-carbon-vertex? document target))
+      (cond
+        (and carbon-donor? (= 1 (count bonds)) (plain-pi-bond? (first bonds) #{2 3})) :unsaturated
+        ;; An aromatic hydrogen can give way without changing the ring's bond orders.
+        (every? #(or (construction/joinable-single-bond? target %)
+                     (and carbon-donor? (plain-pi-bond? % #{1.5 2})
+                          (m/ring-path document target (first (disj (:nodes %) target))))) bonds) :skeletal)
       (and (seq bonds) (not (m/skeletal-carbon? target-node)) (m/allowed-valences target-node)
            (plain-join-junction? document target) (every? #(construction/joinable-single-bond? target %) bonds)
            (if carbon-donor?
@@ -547,17 +550,16 @@
              (and (= 1 (count bonds)) (terminal-single? document source)
                   (= (construction/join-identity source-node) (construction/join-identity target-node))))) :labelled)))
 
-(defn fitted-join-target? [document source target]
-  (some? (fitted-join-kind document source target)))
-
-(defn- fit-shared-vertex [document atoms source target keep-orientation?]
+(defn- fit-shared-vertex [document atoms source target kind]
   (let [items (m/molecular-items document atoms)
         fragment (m/selected-document document items)
         stationary (-> document (update :nodes #(apply dissoc % atoms))
                        (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
-        {:keys [transform ring-collision]}
-        (attachment-placement stationary fragment target source
-                              {:turn 0 :clear? true :share? true :keep-orientation? keep-orientation?})]
+        linear? (and (= kind :unsaturated)
+                     (m/linear-continuation? (:order (first (m/incident-bonds stationary target))) 1))
+        options (cond-> {:turn 0 :clear? true :share? true :keep-orientation? (= kind :labelled)}
+                  linear? (assoc :angle (construction/open-direction stationary target)))
+        {:keys [transform ring-collision]} (attachment-placement stationary fragment target source options)]
     (when-not transform
       (throw (ex-info (stroke-obstruction-message "The joined group" ring-collision
                                                   "There is no clear orientation for the joined group")
@@ -583,7 +585,7 @@
                kind
                (fitted-join-anchor? document source)
                (>= (construction/substitutable-bond-room document site) added-order))
-      (let [moved (fit-shared-vertex document atoms source target labelled?)
+      (let [moved (fit-shared-vertex document atoms source target kind)
             {joined :document :keys [vertex]}
             (if (or labelled? (= :C (get-in document [:nodes source :elem] :C)))
               {:document (construction/join-atoms moved source target) :vertex target}

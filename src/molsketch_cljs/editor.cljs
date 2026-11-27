@@ -3047,15 +3047,15 @@
                                                  (not (covering-object document point [:nodes id]))
                                                  (not (covering-object document pos [:nodes id])))
                                       :let [reachable? (terminal-join-reachable? terminal pos)
-                                            can-fit? (and @fit? (not (@component id))
-                                                          (templates/fitted-join-target? document anchor id))]
-                                      :when (or reachable? can-fit?)]
-                                  [id reachable? can-fit?])))
+                                            fit-kind (when (and @fit? (not (@component id)))
+                                                       (templates/fitted-join-kind document anchor id))]
+                                      :when (or reachable? fit-kind)]
+                                  [id reachable? fit-kind])))
           ;; The printed part being held leads when it reaches another atom.
-          [target reachable? can-fit?] (some candidate-at (distinct (if pointer [pointer proposed] [proposed])))]
+          [target reachable? fit-kind] (some candidate-at (distinct (if pointer [pointer proposed] [proposed])))]
       (when target
         (if (= target (:target previous)) previous
-          (or (when (and can-fit? (or (nil? terminal) (not reachable?)))
+          (or (when (and fit-kind (or (nil? terminal) (not reachable?) (= :unsaturated fit-kind)))
                 (join-dragged-fragment document anchor target))
               (when reachable?
                 (try
@@ -3063,7 +3063,7 @@
                     (prepare-join document {:target target :document joined
                                             :selection (m/molecular-items joined (m/component joined target))}))
                   (catch :default error
-                    (or (when (and terminal can-fit? (= :incompatible-atoms (:reason (ex-data error))))
+                    (or (when (and terminal fit-kind (= :incompatible-atoms (:reason (ex-data error))))
                           (join-dragged-fragment document anchor target))
                         (join-failure {:target target} error)))))))))))
 
