@@ -3992,6 +3992,87 @@ test("fit a nearby carbon fragment onto a manually drawn branch tip", async t =>
   }
 });
 
+test("fit two drawn rings into a visible spiro join from their vertices", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "dragged-spiro-join") => saveChainFixture(page, tools, name, format);
+  await tool("Ring");
+  await click(350, 260);
+  await click(620, 260);
+  await countBonds(12);
+  await tool("Select");
+  const source = await point([386, 260]);
+  const destination = await point([656, 260]);
+  const original = await lineGeometry(canvas);
+  const originalFile = await save("cdx", "before-spiro-join");
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const aim = async () => {
+    await page.mouse.move(...source);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 8 });
+    await ready.waitFor();
+    return lineGeometry(canvas);
+  };
+
+  const preview = await aim();
+  const sharedX = Math.max(...original.slice(6).flatMap(([x1, , x2]) => [x1, x2]));
+  assert.deepEqual(preview.slice(6), original.slice(6));
+  assert.ok(preview.slice(0, 6).every(([x1, , x2]) => Math.min(x1, x2) >= sharedX - .001),
+    "the incoming ring occupies the clear side of the shared vertex");
+  preview.slice(0, 6).forEach((bond, i) => near(bondLength(bond), bondLength(original[i]), 0.001));
+  await screenshot(page, "spiro-join-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await ready.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, originalFile.buffer);
+
+  await page.mouse.dblclick(...source);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  assert.deepEqual(await aim(), preview);
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await smiles(), "C1CCC2(CC1)CCCCC2");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, originalFile.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const joined = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot", exact: true }).inputValue());
+  const sourceX = Math.max(...original.slice(0, 6).flatMap(([x1, , x2]) => [x1, x2]));
+  const nodeAt = x => snapshot.nodes.find(node => Math.abs(node.pos[0] - x) < 0.001).id;
+  const plan = { version: 1, base: snapshot.revision,
+    commands: [{ op: "join", from: nodeAt(sourceX), to: nodeAt(sharedX), fit: true }] };
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify(plan));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByRole("img", { name: "After commands" }).waitFor();
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual((await save("cdx", "spiro-join-commands")).buffer, joined.buffer);
+
+  for (const copy of [await save("svg"), joined, await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal(await smiles(), "C1CCC2(CC1)CCCCC2");
+  }
+  const native = "spiro-drop-edited.cdxml";
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native", native));
+  await status.getByText(`Opened ${native}`, { exact: false }).waitFor();
+  await countBonds(12);
+  assert.equal(await smiles(), "C1CCC2(CC1)CCOCC2");
+});
+
 test("join a carbon tip to a bonded nitrogen or oxygen with the expected formal charge", async t => {
   for (const [ring, key, element, identity] of [
     ["Benzene", "n", "N", "C[n+]1ccccc1"],

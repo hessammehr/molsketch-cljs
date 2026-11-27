@@ -580,8 +580,10 @@
 (defn fitted-join-anchor? [document id]
   (let [node (get-in document [:nodes id])]
     (if (= :C (:elem node :C))
-      (let [[bond & more] (m/incident-bonds document id)]
-        (and bond (empty? more) (construction/joinable-single-bond? id bond) (plain-carbon-vertex? document id)))
+      (let [bonds (m/incident-bonds document id)]
+        (and (seq bonds) (plain-carbon-vertex? document id)
+             (every? #(construction/joinable-single-bond? id %) bonds)
+             (pos? (construction/substitutable-bond-room document id))))
       (branch-junction? document id))))
 
 (defn fit-atom-join
