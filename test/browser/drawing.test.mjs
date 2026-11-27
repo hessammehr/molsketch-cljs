@@ -3899,6 +3899,91 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   }
 });
 
+test("join a carbon tip to a bonded nitrogen or oxygen with the expected formal charge", async t => {
+  for (const [ring, key, element, identity] of [
+    ["Benzene", "n", "N", "C[n+]1ccccc1"],
+    ["Ring", "o", "O", "C[O+]1CCCCC1"],
+  ]) {
+    await t.test(identity, async t => {
+      const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+      const status = page.getByRole("status");
+      const save = (format, name = `joined-cation-${element}`) => saveChainFixture(page, tools, name, format);
+      await tool("Bond");
+      await drag([245, 220], [245, 256]);
+      await tool(ring);
+      await click(630, 280);
+      await countBonds(7);
+      await tool("Select");
+      await page.mouse.move(...await point([594, 280]));
+      await canvas.press(key);
+      const neutral = canvas.locator("text").filter({ hasText: new RegExp(`^${element}$`) });
+      const charged = canvas.locator("text").filter({ hasText: new RegExp(`^(${element}\\+|\\+${element})$`) });
+      await neutral.waitFor();
+      const initial = await save("cdx", `before-joined-cation-${element}`);
+      const parse = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+      const inspect = async () => {
+        const xml = parse(await save("cdxml"));
+        const node = Array.from(xml.getElementsByTagName("n"))
+          .find(node => node.getAttribute("Element") === (key === "n" ? "7" : "8"));
+        return {
+          node,
+          positions: Array.from(node.parentNode.getElementsByTagName("n"), atom => atom.getAttribute("p")),
+          bonds: Array.from(xml.getElementsByTagName("b")),
+          fragments: xml.getElementsByTagName("fragment").length,
+        };
+      };
+      const before = await inspect();
+      const aim = async () => {
+        const target = await svgGlyphPoint(neutral);
+        await page.mouse.move(...await point([245, 220]));
+        await page.mouse.down();
+        await page.mouse.move(...target, { steps: 8 });
+        await canvas.locator('[data-atom-join="ready"]').waitFor({ timeout: 1500 });
+        await charged.waitFor();
+      };
+      await aim();
+      await canvas.press("Escape");
+      await page.mouse.up();
+      await neutral.waitFor();
+      assert.deepEqual((await save("cdx", `cancelled-cation-${element}`)).buffer, initial.buffer);
+      await aim();
+      const preview = await lineGeometry(canvas);
+      await screenshot(page, `joined-cation-preview-${element}.png`);
+      await page.mouse.up();
+      await status.getByText("Atoms joined", { exact: true }).waitFor();
+      assert.deepEqual(await lineGeometry(canvas), preview);
+      const after = await inspect();
+      assert.equal(after.fragments, 1);
+      assert.equal(after.node.getAttribute("Charge"), "1");
+      assert.equal(after.node.getAttribute("p"), before.node.getAttribute("p"));
+      assert.equal(Number(after.node.getAttribute("NumHydrogens")), 0);
+      assert.ok(before.positions.every(position => after.positions.includes(position)));
+      const arm = after.positions.find(position => !before.positions.includes(position));
+      const [x, y] = after.node.getAttribute("p").split(" ").map(Number);
+      const [endX, endY] = arm.split(" ").map(Number);
+      assert.ok(Math.abs(x - endX - 14.4) < 0.008 && Math.abs(y - endY) < 0.008);
+      const orders = bonds => bonds.map(bond => Number(bond.getAttribute("Order") || 1)).sort();
+      assert.deepEqual(orders(after.bonds), orders(before.bonds));
+      const smiles = async () => (await save("smiles")).buffer.toString().trim();
+      assert.equal(await smiles(), identity);
+      const joined = await save("cdx");
+      await canvas.press("ControlOrMeta+z");
+      await neutral.waitFor();
+      assert.deepEqual((await save("cdx", `undone-cation-${element}`)).buffer, initial.buffer);
+      await canvas.press("ControlOrMeta+Shift+z");
+      await charged.waitFor();
+      assert.deepEqual((await save("cdx", `redone-cation-${element}`)).buffer, joined.buffer);
+      for (const copy of [await save("svg"), joined, await save("cdxml")]) {
+        await tools.getByLabel("File", { exact: true }).click();
+        await tools.locator("input[type=file]").setInputFiles(copy);
+        await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+        await countBonds(7);
+        assert.equal(await smiles(), identity);
+      }
+    });
+  }
+});
+
 test("fit a drawn fragment onto a terminal alkene or alkyne", async t => {
   for (const [order, angle, identity] of [[2, 120, "C=CCF"], [3, 180, "C#CCF"]]) {
     await t.test(identity, async t => {

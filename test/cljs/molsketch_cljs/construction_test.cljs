@@ -427,6 +427,31 @@
     (is (= [nil 1 3] [(get-in dative [:nodes 1 :charge]) (get-in dative [:nodes 5 :charge])
                       (m/bond-order dative 1)]))))
 
+(deftest carbon-tip-joins-apply-the-receiving-atoms-covalent-valence
+  (doseq [[node orders charge] [[{:elem :N} [2 1] 1]
+                                [{:elem :N} [1.5 1.5] 1]
+                                [{:elem :N :hydrogen-count 1} [1.5 1.5] 0]
+                                [{:elem :N} [1 1 1] 1]
+                                [{:elem :O} [1 1] 1]
+                                [{:elem :O :hydrogen-count 1} [1] 0]
+                                [{:elem :B} [1 1 1] -1]]]
+    (let [base (assoc m/blank :nodes {1 {:pos [-50 0]} 2 (assoc node :pos [0 0]) 3 {:pos [-64 0]}})
+          [drawing _] (reduce (fn [[document x] order]
+                                (let [[document atom] (m/add-atom document [x 10])]
+                                  [(m/connect document 2 atom {:order order}) (+ x 14)]))
+                              [(m/connect base 1 3) 14] orders)
+          joined (construction/join-atoms drawing 1 2)
+          [drawing atom] (m/add-atom drawing [-14 0])
+          drawn (construction/draw-bond drawing 2 atom {})]
+      (is (= charge (get-in joined [:nodes 2 :charge] 0) (get-in drawn [:nodes 2 :charge] 0)))
+      (is (zero? (m/hydrogens joined 2)))
+      (is (= [0 0] (get-in joined [:nodes 2 :pos])))))
+  (let [base (assoc m/blank :nodes {1 {:pos [-45 0]} 2 {:pos [0 0] :elem :N :charge 1}
+                                  3 {:pos [-59 0]} 4 {:pos [14 0]} 5 {:pos [0 14]}
+                                  6 {:pos [0 -14]} 7 {:pos [-14 0]}})
+        saturated (reduce #(m/connect %1 2 %2) (m/connect base 1 3) [4 5 6 7])]
+    (is (thrown-with-msg? js/Error #"valence" (construction/join-atoms saturated 1 2)))))
+
 (deftest covalent-ion-labels-survive-the-chemdraw-resave
   (async done
     (let [browser (cdxml/read (fs/readFileSync "test/fixtures/transfer/oxonium-and-pyridinium.cdxml" "utf8"))

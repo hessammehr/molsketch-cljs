@@ -520,6 +520,9 @@
        (#{:solid :bold} (:display bond :solid))
        (nil? (:query-order bond))))
 
+(defn- ring-bond-at? [document atom bond]
+  (m/ring-path document atom (first (disj (:nodes bond) atom))))
+
 (defn- plain-join-junction? [document atom]
   (and (branch-junction? document atom)
        (not-any? (get-in document [:nodes atom]) [:ring-bond-count :unsaturation :substitution-count :hydrogen-query])))
@@ -534,17 +537,17 @@
   (let [bonds (m/incident-bonds document target)
         source-node (get-in document [:nodes source])
         target-node (get-in document [:nodes target])
-        carbon-donor? (= :C (:elem source-node :C))]
+        carbon-donor? (= :C (:elem source-node :C))
+        shareable? #(or (construction/joinable-single-bond? target %)
+                        (and carbon-donor? (plain-pi-bond? % #{1.5 2}) (ring-bond-at? document target %)))]
     (cond
       (and (seq bonds) (plain-carbon-vertex? document target))
       (cond
         (and carbon-donor? (= 1 (count bonds)) (plain-pi-bond? (first bonds) #{2 3})) :unsaturated
         ;; An aromatic hydrogen can give way without changing the ring's bond orders.
-        (every? #(or (construction/joinable-single-bond? target %)
-                     (and carbon-donor? (plain-pi-bond? % #{1.5 2})
-                          (m/ring-path document target (first (disj (:nodes %) target))))) bonds) :skeletal)
+        (every? shareable? bonds) :skeletal)
       (and (seq bonds) (not (m/skeletal-carbon? target-node)) (m/allowed-valences target-node)
-           (plain-join-junction? document target) (every? #(construction/joinable-single-bond? target %) bonds)
+           (plain-join-junction? document target) (every? shareable? bonds)
            (if carbon-donor?
              (construction/join-placeholder? document source)
              (and (= 1 (count bonds)) (terminal-single? document source)
@@ -557,7 +560,10 @@
                        (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
         linear? (and (= kind :unsaturated)
                      (m/linear-continuation? (:order (first (m/incident-bonds stationary target))) 1))
-        options (cond-> {:turn 0 :clear? true :share? true :keep-orientation? (= kind :labelled)}
+        keep-orientation? (and (= kind :labelled)
+                               (not-any? (partial ring-bond-at? stationary target)
+                                         (m/incident-bonds stationary target)))
+        options (cond-> {:turn 0 :clear? true :share? true :keep-orientation? keep-orientation?}
                   linear? (assoc :angle (construction/open-direction stationary target)))
         {:keys [transform ring-collision]} (attachment-placement stationary fragment target source options)]
     (when-not transform
@@ -579,12 +585,11 @@
   (let [atoms (m/component document source)
         kind (fitted-join-kind document source target)
         labelled? (= :labelled kind)
-        [site incoming] (if labelled? [target source] [source target])
-        added-order (m/bond-order document incoming)]
+        added-order (m/bond-order document target)]
     (when (and (not (atoms target))
                kind
                (fitted-join-anchor? document source)
-               (>= (construction/substitutable-bond-room document site) added-order))
+               (or labelled? (>= (construction/substitutable-bond-room document source) added-order)))
       (let [moved (fit-shared-vertex document atoms source target kind)
             {joined :document :keys [vertex]}
             (if (or labelled? (= :C (get-in document [:nodes source :elem] :C)))

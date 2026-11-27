@@ -189,19 +189,22 @@
                    (atoms/update-node node {:hydrogen-count (max 0 (- hydrogen-count (js/Math.ceil order)))}))
       document)))
 
+(defn- covalent-order [document id]
+  (let [{:keys [elem hydrogen-count]} (get-in document [:nodes id])
+        order (m/bond-order document id)
+        donor? (or (= elem :O) (and (= elem :N) (pos? (or hydrogen-count 0))))]
+    ;; Two aromatic bonds at a lone-pair donor contribute two to its valence.
+    (if (and donor? (= 2 (count (filter #(= 1.5 (:order %)) (m/incident-bonds document id)))))
+      (dec order)
+      order)))
+
 (defn- inferred-bond-charge [document id added replaced]
   (let [{:keys [elem charge valence radical hydrogen-count abbreviation]
          :or {charge 0 hydrogen-count 0} :as node} (get-in document [:nodes id])
         candidate ({:B -1 :N 1 :O 1} elem)]
     (when (and (pos? added) candidate (zero? charge) (nil? valence) (nil? abbreviation)
                (zero? (or radical 0)) (atoms/simple-label? node))
-      (let [bonds (m/incident-bonds document id)
-            order (reduce + (map #(m/bond-valence % id) bonds))
-            ;; In an aromatic connection table the two 1.5 bonds at a lone-pair donor
-            ;; contribute two to its covalent valence. Pyridine N has no written H.
-            donor? (or (= elem :O) (and (= elem :N) (pos? hydrogen-count)))
-            order (if (and donor? (= 2 (count (filter #(= 1.5 (:order %)) bonds)))) (dec order) order)
-            before (+ order hydrogen-count)
+      (let [before (+ (covalent-order document id) hydrogen-count)
             after (+ before added (- replaced))
             neutral-limit (peek (m/valences elem))]
         (when (and (<= before neutral-limit) (> after neutral-limit)
@@ -425,18 +428,21 @@
             moving (or moving (if (component to) #{[:nodes from]} (m/molecular-items document component)))
             offset (v/displacement (:pos source) (:pos target))
             joined (-> (m/transform-selection document moving #(v/translate % offset)) (m/join-atoms from to))
-            valences (or (m/allowed-valences target) (when (= :H (:elem target)) [1]))
-            joined-order (m/bond-order joined to)
-            added (- joined-order (m/bond-order document to))
+            added (- (m/bond-order joined to) (m/bond-order document to))
             hydrogens (or (:hydrogen-count target) 0)
-            limit (when (seq valences) (apply max valences))
             ;; A bonded target can substitute a written hydrogen. A standalone
             ;; formula keeps its explicit composition when used as a label.
             replaced (when (and (pos? hydrogens) (pos? added) (or (not placeholder?) (seq incoming)))
                        (let [room (max 0 (- (inferred-hydrogens document to) hydrogens))]
                          (min hydrogens (- added room))))
-            joined (consume-hydrogens joined to (or replaced 0))
-            order (+ joined-order (get-in joined [:nodes to :hydrogen-count] 0) (m/radical-valence target))]
+            charge (when (and placeholder? (seq incoming))
+                     (inferred-bond-charge document to added (or replaced 0)))
+            joined (cond-> (consume-hydrogens joined to (or replaced 0))
+                     charge (set-inferred-charge to charge))
+            node (get-in joined [:nodes to])
+            valences (or (m/allowed-valences node) (when (= :H (:elem node)) [1]))
+            limit (when (seq valences) (apply max valences))
+            order (+ (covalent-order document to) added (or (:hydrogen-count node) 0) (m/radical-valence node))]
         (when (and limit (> order limit))
           (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
         (mechanism-arrows/refit-merged-anchors document (drawing/reflow-imported-labels document joined #{to}) #{to})))))

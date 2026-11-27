@@ -2074,7 +2074,8 @@
         moved (get-in joined [:nodes 3 :pos])
         deuterium (-> base (update-in [:nodes 2] dissoc :hydrogen-count)
                       (assoc-in [:nodes 20] {:elem :H :isotope 2 :pos [120 94]})
-                      (m/connect 2 20))]
+                      (m/connect 2 20))
+        deuterated-cation (:document (agent/execute {:document deuterium} command))]
     (is (= [:nodes 2] (ids "shared")))
     (is (= #{3 4 5} (set (m/neighbours joined 2))))
     (is (= {:pos site :elem :N :isotope 15 :hydrogen-count 0}
@@ -2082,8 +2083,9 @@
     (is (= (select-keys (:nodes base) [4 5]) (select-keys (:nodes joined) [4 5])))
     (is (< (v/distance moved (v/translate site (v/rotate-degrees [length 0] 60))) 1e-8))
     (is (= 0 (get-in (construction/join-atoms base 1 2) [:nodes 2 :hydrogen-count])))
-    (is (thrown-with-msg? js/Error #"valence" (construction/join-atoms deuterium 1 2)))
-    (is (thrown-with-msg? js/Error #"room for the join" (agent/execute {:document deuterium} command)))))
+    (is (= 1 (get-in deuterated-cation [:nodes 2 :charge])))
+    (is (= #{3 4 5 20} (set (m/neighbours deuterated-cation 2))))
+    (is (= (get-in deuterium [:nodes 20]) (get-in deuterated-cation [:nodes 20])))))
 
 (deftest a-fitted-join-to-a-terminal-multiple-bond-keeps-the-receiving-atom
   (let [length (:bond-length m/default-style)
