@@ -154,23 +154,27 @@
                 (every? #(set/subset? (component-of %) members) ids)))
             molecules)))
 
-(defn- adjacent-shafts? [document left right]
-  (let [{:keys [from to] :as original} (get-in document [:objects left])
-        updated (get-in document [:objects right])
-        gap (* 0.65 (get-in document [:style :bond-length]))]
-    (and (not= left right) (= :arrow (:kind original) (:kind updated))
-         from to (:from updated) (:to updated)
-         (not-any? #(some % [:arc :control :control2 :beziers]) [original updated])
-         (= (:arrow-type original :normal) (:arrow-type updated :normal))
-         (< (v/distance from (:from updated)) gap)
-         (< (v/distance (v/displacement from to) (v/displacement (:from updated) (:to updated))) 0.02))))
+(defn- adjacent-shafts?
+  ([document left right] (adjacent-shafts? document left right 0.02))
+  ([document left right span-tolerance]
+   (let [{:keys [from to] :as original} (get-in document [:objects left])
+         updated (get-in document [:objects right])
+         gap (* 0.65 (get-in document [:style :bond-length]))]
+     (and (not= left right) (= :arrow (:kind original) (:kind updated))
+          from to (:from updated) (:to updated)
+          (not-any? #(some % [:arc :control :control2 :beziers]) [original updated])
+          (= (:arrow-type original :normal) (:arrow-type updated :normal))
+          (< (v/distance from (:from updated)) gap)
+          (< (v/distance (v/displacement from to) (v/displacement (:from updated) (:to updated)))
+             span-tolerance)))))
 
 (defn parallel-step-arrows?
-  "Detect nearby straight shafts of the same direction and length near a reaction step."
+  "Warn about nearby straight shafts that are visually parallel and equal in length."
   [document]
   (let [linked (into #{} (mapcat :arrows) (mapcat val (:schemes (m/retain-schemes document))))
-        arrows (into [] (keep (fn [[id object]] (when (= :arrow (:kind object)) id))) (:objects document))]
-    (some (fn [id] (some #(adjacent-shafts? document id %) arrows)) linked)))
+        arrows (into [] (keep (fn [[id object]] (when (= :arrow (:kind object)) id))) (:objects document))
+        tolerance (max 0.02 (/ (get-in document [:style :line-width]) 2))]
+    (some (fn [id] (some #(adjacent-shafts? document id % tolerance) arrows)) linked)))
 
 (defn- adjacent-step? [document saved native]
   (and (= 1 (count (:arrows saved)) (count (:arrows native)))
@@ -259,6 +263,11 @@
         uses (frequencies (mapcat identity matches))]
     (into #{} cat (filter #(every? (fn [arrows] (= 1 (uses arrows))) %) matches))))
 
+(defn- insert-condition [step [role rank entry]]
+  (update step role (fn [entries]
+                      (let [slot (min rank (count entries))]
+                        (into (conj (subvec entries 0 slot) entry) (subvec entries slot))))))
+
 (defn- restore-reagents [models keyed records]
   (let [steps (mapcat val models)
         assigned (into #{} (mapcat :atoms) (mapcat #(mapcat % m/reaction-condition-roles) steps))
@@ -277,11 +286,7 @@
                                     (when (seq entries) [(:id native) entries]))))))
                       records)]
     (when (seq repairs)
-      (let [insert (fn [step [role rank entry]]
-                     (update step role (fn [entries]
-                                         (let [slot (min rank (count entries))]
-                                           (into (conj (subvec entries 0 slot) entry) (subvec entries slot))))))
-            repair-step (fn [step] (reduce insert step (repairs (:id step))))]
+      (let [repair-step (fn [step] (reduce insert-condition step (repairs (:id step))))]
         {:repair-step repair-step
          :restored-reagent-atoms (into #{} (mapcat (fn [[_ _ entry]] (:atoms entry))) (mapcat val repairs))}))))
 
@@ -411,8 +416,42 @@
                     [(:id native) (merge native (select-keys saved m/reaction-condition-roles))])))))]
     (into {} (keep repair) recorded)))
 
+(defn- restore-unclaimed-conditions [native saved claims]
+  (reduce insert-condition native
+          (for [role m/reaction-condition-roles
+                [index {:keys [object atoms] :as entry}] (map-indexed vector (saved role))
+                :when (if object (not (contains? claims [:objects object]))
+                        (not-any? #(contains? claims [:nodes %]) atoms))]
+            [role index entry])))
+
+(defn- repair-partial-shaft-sets [recorded models free-steps]
+  (let [steps (mapcat val models)
+        occupied (into #{} (mapcat :arrows) (concat steps free-steps))
+        claims (into #{} (mapcat reactions/step-item-claims) (concat steps free-steps))]
+    (into {}
+          (keep (fn [{saved :step}]
+                  (when (next (:arrows saved))
+                    (let [arrows (set (:arrows saved))
+                          [match & others] (filter #(and (seq (:arrows %)) (every? arrows (:arrows %))) steps)
+                          missing (remove (set (:arrows match)) (:arrows saved))]
+                      ;; A native save can keep only one shaft and drop its shared
+                      ;; condition. Trust the witnessed artwork and unchanged roles.
+                      (when (and match (empty? others) (seq missing) (not-any? occupied missing)
+                                 (every? #(= (reactions/molecule-sets saved %) (reactions/molecule-sets match %))
+                                         m/reaction-molecule-roles))
+                        [(:id match) (restore-unclaimed-conditions (assoc match :arrows (:arrows saved)) saved claims)])))))
+          recorded)))
+
 (defn restore [document models marks unassigned free-steps & [following]]
   (let [recorded (intact-witnesses document models marks)
+        component-of (when (seq recorded)
+                       (into {} (for [component (m/components document) atom component] [atom component])))
+        intact? (every? #(matches-participants? component-of (:step %)) recorded)
+        shaft-repairs (when (and intact? (some (comp next :arrows :step) recorded))
+                        (repair-partial-shaft-sets recorded models free-steps))
+        models (if (seq shaft-repairs)
+                 (update-vals models #(mapv (fn [step] (get shaft-repairs (:id step) step)) %))
+                 models)
         groups (group-by :scheme recorded)
         saved (mapv (comp :arrows :step) recorded)
         known (set (mapcat identity saved))
@@ -436,10 +475,8 @@
                                     (collapsed-annotation-steps document recorded keyed))
                               (steps-replaced-by-free-arrows recorded keyed free-steps)))
             restore-all? (or duplicated? (seq substituted))
-            component-of (into {} (for [component (m/components document) atom component] [atom component]))
             native-routes (->> (vals models) (map #(mapv :arrows %)) (filter #(some (partial some known) %)) set)
             saved-routes (into #{} (map (fn [entries] (mapv (comp :arrows :step) (sort-by :rank entries)))) (vals groups))
-            intact? (every? #(matches-participants? component-of (:step %)) recorded)
             grouped (when (and intact? (seq (:groups document)))
                       (grouped-repairs document keyed recorded unassigned))
             open-ends (when (and intact? (seq following)) (repair-open-ends document recorded keyed following))
@@ -481,8 +518,8 @@
              :restored-reagent-atoms restored-reagent-atoms
              :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))})
 
-          (or repair-step (seq repairs))
+          (or repair-step (seq repairs) (seq shaft-repairs))
           {:schemes (if repair-step (update-vals models #(mapv repair-step %)) models)
-           :restored-arrows (into #{} (mapcat :arrows) (vals role-repairs))
+           :restored-arrows (into #{} (mapcat :arrows) (concat (vals role-repairs) (vals shaft-repairs)))
            :restored-condition-sides? (boolean (seq curved-rows))
            :restored-reagent-atoms restored-reagent-atoms})))))

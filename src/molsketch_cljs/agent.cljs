@@ -1095,7 +1095,8 @@
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-reaction document (get-in document [:schemes id]))))
       "reverse-reaction" (let [scheme (reference context :schemes (:scheme command))
-                               draft (reaction-edit/reverse-route {:base document :steps (get-in document [:schemes scheme]) :active 0})
+                               draft (reaction-edit/reverse-route {:base document :scheme scheme
+                                                                   :steps (get-in document [:schemes scheme]) :active 0})
                                error (or (:error draft) (reaction-edit/validation-error draft))]
                            (require! (nil? error) error)
                            (assoc context :document (reactions/apply-draft (reaction-edit/preview-artwork draft) scheme (:steps draft))))

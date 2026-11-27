@@ -176,6 +176,52 @@
     (is (= (get-in document [:schemes 3 0 :below]) (get-in reversed [:schemes 3 0 :below])))
     (is (= :O (get-in reversed [:nodes 1 :elem])))))
 
+(deftest reversing-a-route-fits-a-shared-condition-against-the-whole-step
+  (let [arrow {:kind :arrow :from [60 90] :to [130 90]
+               :style {:head-length 10 :head-center 6 :head-width 14}}
+        companion {:kind :arrow :from [60 72] :to [130 72]}
+        caption {:kind :text :text "H2O" :pos [70 101] :text-anchor "middle"}
+        step {:id 9 :arrows [2 1] :below [{:object 3}]}
+        document (assoc m/blank :objects {1 arrow 2 companion 3 caption} :schemes {8 [step]})
+        reversed (geometry/reverse-arrows document [2 1])
+        overlap (fn [doc arrow]
+                  (let [ink {:box (drawing/bounds doc [] [3])}]
+                    (some #(drawing/ink-contact? ink %) (drawing/arrow-paint-regions doc arrow))))
+        existing (assoc-in document [:objects 2] (assoc companion :from [60 98] :to [130 98]))
+        draft-base (assoc-in document [:schemes 8 0 :below] [])
+        draft (edit/reverse-route {:base draft-base :scheme 8 :steps [step] :active 0})]
+    (is (overlap document (arrows/reverse-direction arrow)))
+    (is (not (overlap reversed (get-in reversed [:objects 1]))))
+    (is (= 70 (get-in reversed [:objects 3 :pos 0])))
+    (is (> (get-in reversed [:objects 3 :pos 1]) 101))
+    (is (= reversed (geometry/reverse-arrows document [1 2])))
+    (is (= caption (get-in (geometry/reverse-arrow document 1) [:objects 3])))
+    (is (overlap existing (get-in existing [:objects 2])))
+    (is (= caption (get-in (geometry/reverse-arrows existing [1 2]) [:objects 3])))
+    (is (= (:objects reversed) (:objects (edit/preview-artwork draft))))
+    (is (= [{:object 3}] (get-in draft [:steps 0 :below])))))
+
+(deftest native-resave-recovers-a-shared-condition-and-its-missing-shaft
+  (let [name "reversed-shared-condition.cdxml"
+        input (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name) "utf8"))
+        raw (fs/readFileSync (str "test/fixtures/native/" name) "utf8")
+        saved (cdxml/read raw)
+        moved (cdxml/read (str/replace-first raw "Tail3D=\"164.80 96 0\"" "Tail3D=\"164.80 97 0\""))
+        natively-claimed (cdxml/read (str/replace-first raw "ReactionStepObjectsBelowArrow=\"51\""
+                                                        "ReactionStepObjectsBelowArrow=\"51 49\""))
+        steps #(vec (reaction-smiles/steps %))
+        shared #(second (steps %))
+        cap (fn [doc] (get-in doc [:objects (get-in (shared doc) [:below 0 :object])]))]
+    (is (= 1 (count (:schemes saved))))
+    (is (= [1 2] (mapv (comp count :arrows) (steps saved))))
+    (is (= "H2O" (:text (cap saved))))
+    (is (< (v/distance (:pos (cap input)) (:pos (cap saved))) 0.006))
+    (is (= [1 1] (mapv (comp count :arrows) (steps moved))))
+    (is (empty? (:below (shared moved))))
+    (is (= [1 2] (mapv (comp count :arrows) (steps natively-claimed))))
+    (is (empty? (:below (shared natively-claimed))))
+    (is (some #(= "H2O" (get-in natively-claimed [:objects (:object %) :text])) (:below (first (steps natively-claimed)))))))
+
 (deftest a-route-reversal-previews-each-shaft-and-preserves-linked-separators
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-route-separators.cdxml" "utf8"))
         [scheme steps] (first (:schemes source))

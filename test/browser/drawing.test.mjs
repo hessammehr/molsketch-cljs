@@ -44765,8 +44765,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }
 });
 
-test("reverse a linked arrow without covering the condition near its tail", async t => {
-  const { page, canvas, tools, countBonds } = await drawing(t);
+async function conditionAtArrowTailFile(parallel = false) {
   const source = await readFile(resolve(import.meta.dirname, "../fixtures/transfer/condition-at-pointer.cdxml"), "utf8");
   const tree = new DOMParser().parseFromString(source, "application/xml");
   const arrow = tree.getElementById("44");
@@ -44776,13 +44775,29 @@ test("reverse a linked arrow without covering the condition near its tail", asyn
   arrow.setAttribute("HeadSize", "1250");
   condition.setAttribute("p", `${x + 11} ${y + 10}`);
   condition.removeAttribute("BoundingBox");
+  if (parallel) {
+    const upper = arrow.cloneNode(false);
+    const [end] = arrow.getAttribute("Head3D").split(" ").map(Number);
+    upper.setAttribute("id", "980");
+    upper.setAttribute("Tail3D", `${x} ${y - 15} 0`);
+    upper.setAttribute("Head3D", `${end} ${y - 15} 0`);
+    upper.setAttribute("ArrowheadWidth", "284");
+    upper.setAttribute("HeadSize", "563");
+    arrow.parentElement.insertBefore(upper, arrow);
+    tree.getElementById("46").setAttribute("ReactionStepArrows", "980 44");
+  }
+  return { name: "condition-at-arrow-tail.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(tree)) };
+}
+
+test("reverse a linked arrow without covering the condition near its tail", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
   const open = async file => {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   };
-  await open({ name: "condition-at-arrow-tail.cdxml", mimeType: "application/xml",
-    buffer: Buffer.from(new XMLSerializer().serializeToString(tree)) });
+  await open(await conditionAtArrowTailFile());
   await countBonds(22);
   const rings = await lineGeometry(canvas);
   const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
@@ -44845,6 +44860,88 @@ test("reverse a linked arrow without covering the condition near its tail", asyn
     near(yActual - yNext, titleAfter[1] - nextBefore[1], 0.03);
     assert.deepEqual(await identity(), newIdentity);
   }
+});
+
+test("reverse a route with two shafts sharing one reaction condition", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const open = async file => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+  };
+  await open(await conditionAtArrowTailFile(true));
+  const strokes = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const caption = value => canvas.locator("text").filter({ hasText: new RegExp(`^${value}$`) });
+  const position = text => caption(text).evaluate(node => [Number(node.getAttribute("x")), Number(node.getAttribute("y"))]);
+  const labels = () => Promise.all([position("H2O"), position("Heat")]);
+  const before = await labels();
+  const bonds = await lineGeometry(canvas);
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const actions = scheme.getByRole("button", { name: "Reaction step actions", exact: true });
+  const previewReverse = async () => {
+    await page.mouse.click(...await strokes.first().evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    }));
+    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    await chooseReactionAction(actions, "Reverse route");
+    await page.waitForFunction(() => {
+      const shafts = [...document.querySelectorAll('[data-canvas-layer] path[fill="none"][stroke-width]')];
+      return shafts.length === 3 && shafts.every(path =>
+        path.getPointAtLength(0).x > path.getPointAtLength(path.getTotalLength()).x);
+    });
+    const after = await labels();
+    near(after[0][0], before[0][0]);
+    assert.ok(after[0][1] > before[0][1] + 1, "the shared caption clears the head on the lower shaft");
+    assert.deepEqual(after[1], before[1]);
+    assert.deepEqual(await lineGeometry(canvas), bonds);
+    return after;
+  };
+  const preview = await previewReverse();
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await labels(), before);
+  assert.deepEqual(await previewReverse(), preview);
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await labels(), preview);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await labels(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await labels(), preview);
+  await canvas.press("Escape");
+  await screenshot(page, "reversed-route-shared-condition.png");
+  const save = (format, name = "reversed-shared-condition") => saveChainFixture(page, tools, name, format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const records = await identity();
+  assert.equal(records, "c1ccccc1>>c1ccc2c(c1)CCC2\nc1ccc2c(c1)CCC2>>c1ccccc1");
+  const verifyReopen = async file => {
+    await open(file);
+    const [water, heat] = await labels();
+    near(water[0] - heat[0], preview[0][0] - preview[1][0], 0.03);
+    near(water[1] - heat[1], preview[0][1] - preview[1][1], 0.03);
+    assert.deepEqual(await identity(), records);
+  };
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    if (format === "cdxml") {
+      const tree = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+      const steps = [...tree.getElementsByTagName("step")];
+      assert.equal(steps.length, 2);
+      const shared = steps.find(step => step.getAttribute("ReactionStepArrows").trim().split(/\s+/).length === 2);
+      assert.equal(shared.getAttribute("ReactionStepObjectsBelowArrow"), "49");
+    }
+    await verifyReopen(file);
+  }
+  await verifyReopen({ name: "native-shared-condition.cdxml", mimeType: "application/xml",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/native/reversed-shared-condition.cdxml")) });
+  const native = new DOMParser().parseFromString((await save("cdxml", "recovered-shared-condition")).buffer.toString(),
+    "application/xml");
+  assert.deepEqual([...native.getElementsByTagName("step")].map(step => step.getAttribute("ReactionStepArrows").split(" ").length),
+    [1, 2]);
 });
 
 test("place and resize the barbs of a short balanced equilibrium arrow", async t => {

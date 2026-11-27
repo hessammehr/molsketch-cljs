@@ -172,10 +172,9 @@
     (when (every? #(or (= :bonds (first %)) (= 1 (uses %))) items)
       items)))
 
-(defn- condition-rows [document arrow-ids excluded]
+(defn- condition-row-plans [document steps arrow-ids excluded]
   (when (seq arrow-ids)
-    (let [steps (mapcat val (:schemes document))
-          moving (filter #(and (seq (:arrows %)) (every? arrow-ids (:arrows %))) steps)
+    (let [moving (filter #(and (seq (:arrows %)) (every? arrow-ids (:arrows %))) steps)
           uses (frequencies (mapcat reactions/step-item-claims steps))]
       (for [step moving
             role m/reaction-condition-roles
@@ -183,7 +182,10 @@
                   allowed (into #{} cat entries)
                   items (into #{} cat (filter #(set/subset? (m/expand-selection document %) allowed) entries))]
             :when (seq items)]
-        items))))
+        {:arrows (:arrows step) :items items}))))
+
+(defn- condition-rows [document arrow-ids excluded]
+  (map :items (condition-row-plans document (mapcat val (:schemes document)) arrow-ids excluded)))
 
 (defn with-conditions [document selection & [excluded]]
   (let [arrows (into #{} (keep (fn [[kind id]]
@@ -2324,31 +2326,52 @@
         (throw (ex-info (str "This arrow would cross " (mechanism-arrows/obstruction-description obstacles))
                         {:feature :reaction-arrow-clearance :arrow id :obstacles obstacles}))))))
 
-(defn- gained-condition-rows [document id before after]
+(defn- touches-paint? [paint ink]
+  (some #(drawing/ink-contact? % ink) paint))
+
+(defn- clear-condition-ink [document items paint]
+  (let [atoms (m/selection-nodes document items)
+        bonds (keep (fn [[kind id]] (when (= kind :bonds) id)) items)
+        ink (into (molecule-ink document atoms bonds)
+                  (mapcat #(drawing/object-ink-regions document %))
+                  (condition-object-ids [items]))]
+    (remove (partial touches-paint? paint) ink)))
+
+(defn- gained-condition-contact? [document id before after]
   (when-let [rows (seq (condition-rows document #{id} #{}))]
     (let [previous (drawing/arrow-paint-regions document before)
-          proposed (drawing/arrow-paint-regions document after)
-          touches? (fn [paint ink] (some #(drawing/ink-contact? % ink) paint))]
-      (filter (fn [items]
-                (let [atoms (m/selection-nodes document items)
-                      bonds (keep (fn [[kind id]] (when (= :bonds kind) id)) items)
-                      ink (into (molecule-ink document atoms bonds)
-                                (mapcat #(drawing/object-ink-regions document %))
-                                (condition-object-ids [items]))]
-                  (some #(and (touches? proposed %) (not (touches? previous %))) ink)))
-              rows))))
+          proposed (drawing/arrow-paint-regions document after)]
+      (some #(some (partial touches-paint? proposed) (clear-condition-ink document % previous)) rows))))
 
-(defn reverse-arrow [document id]
+(defn- reverse-arrow-geometry [document id]
   (let [before (get-in document [:objects id])
         reversed (arrows/reverse-direction before)
-        fitted (mechanism-arrows/refit-appearance document id reversed {:original-ends {:from :to :to :from}})
-        updated (assoc-in document [:objects id] fitted)]
-    (if-let [rows (seq (gained-condition-rows document id before fitted))]
-      ;; Reversal swaps the endpoints. Keep the condition's position along
-      ;; the shaft and clear only the newly painted ink.
-      (fit-carried-captions document (fit-carried-reagents document updated id rows true) id
-                           (carried-captions document updated rows) true)
-      updated)))
+        fitted (mechanism-arrows/refit-appearance document id reversed {:original-ends {:from :to :to :from}})]
+    (assoc-in document [:objects id] fitted)))
+
+(defn reverse-arrows [document ids & [steps]]
+  (let [ids (set ids)
+        updated (reduce reverse-arrow-geometry document (sort ids))
+        rows (condition-row-plans document (or steps (mapcat val (:schemes document))) ids #{})]
+    (reduce (fn [result {:keys [arrows items]}]
+              ;; Compare the entire step after turning its arrows. The shaft
+              ;; that gains contact supplies the normal for clearing the row.
+              (let [old-paint (into [] (mapcat #(drawing/arrow-paint-regions document (get-in document [:objects %]))) arrows)
+                    free-ink (clear-condition-ink document items old-paint)
+                    shaft (when (seq free-ink)
+                            (some (fn [id]
+                                    (let [paint (drawing/arrow-paint-regions updated (get-in updated [:objects id]))]
+                                      (when (some (partial touches-paint? paint) free-ink) id)))
+                                  arrows))]
+                (if shaft
+                  (let [row [items]]
+                    (fit-carried-captions document (fit-carried-reagents document result shaft row true) shaft
+                                         (carried-captions document result row) true))
+                  result)))
+            updated rows)))
+
+(defn reverse-arrow [document id]
+  (reverse-arrows document [id]))
 
 (defn update-arrow-appearance [document id updated & [{:keys [allow-overlap? clearance-base]}]]
   (let [before (get-in document [:objects id])
@@ -2357,7 +2380,7 @@
     ;; The centreline did not move. Leave placed conditions where they are
     ;; unless the new stroke or head actually reaches their ink.
     (if (and (= (arrows/path before) (arrows/path fitted))
-             (not (seq (gained-condition-rows document id before fitted))))
+             (not (gained-condition-contact? document id before fitted)))
       (assoc-in document [:objects id] fitted)
       (update-arrow document id fitted true))))
 

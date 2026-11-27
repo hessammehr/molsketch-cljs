@@ -1560,7 +1560,9 @@
       (some (partial reaction/grouped-participants? document) steps)
       (conj "ChemDraw can reassign reaction roles when the arrow and both sides share a group. Check the roles before using the reaction in ChemDraw.")
       (routes/parallel-step-arrows? document)
-      (conj "ChemDraw 18 can reassign or merge steps with close parallel arrows when it re-saves this drawing."))))
+      (conj "ChemDraw 18 can reassign or merge steps with close parallel arrows when it re-saves this drawing.")
+      (some (comp next :arrows) steps)
+      (conj "ChemDraw 18 can drop shafts and shared conditions from a reaction step on re-save. Molsketch can restore the links when the artwork and participants still match."))))
 
 (declare write write-for-transfer)
 

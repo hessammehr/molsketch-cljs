@@ -129,7 +129,7 @@
 (defn reversible-route? [{:keys [steps]}]
   (or (next steps) (next (:arrows (first steps)))))
 
-(defn reverse-route [{:keys [base steps active reversed-arrows caption-artwork] :as draft}]
+(defn reverse-route [{:keys [base scheme steps active reversed-arrows caption-artwork] :as draft}]
   (let [arrows (into #{} (mapcat :arrows) steps)
         step-ids (into #{} (keep :id) steps)
         external-arrows (into #{} (comp (remove (comp step-ids :id)) (mapcat :arrows))
@@ -141,7 +141,8 @@
       (try
         (let [reversed (reduce (fn [ids id] (if (ids id) (disj ids id) (conj ids id))) (or reversed-arrows #{}) arrows)
               preview (when (seq reversed)
-                        (reduce geometry/reverse-arrow (or caption-artwork base) (sort reversed)))]
+                        (let [other-steps (remove (comp step-ids :id) (mapcat val (dissoc (:schemes base) scheme)))]
+                          (geometry/reverse-arrows (or caption-artwork base) reversed (concat other-steps steps))))]
           (-> draft
               (assoc :steps (mapv reactions/reverse-step (rseq steps)) :active (- (dec (count steps)) active)
                      :reversed-arrows reversed :direction-preview preview
