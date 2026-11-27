@@ -240,6 +240,7 @@
 (defn transform-artwork [document selection f & [stationary reflected?]]
   ;; Move the visible centre of a caption while keeping its own baseline angle.
   (let [atoms (m/selection-nodes document selection)
+        selection (into (set selection) (m/attached-object-items document atoms))
         transformed (reduce (fn [result [kind id]]
                               (let [object (get-in document [:objects id])]
                                 (if (and (= kind :objects) (= :text (:kind object)))

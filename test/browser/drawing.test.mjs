@@ -14050,6 +14050,41 @@ test("drop native formula and mass annotations beside an editable reaction", asy
   await labels.first().waitFor();
   checkRecords(await save("cdxml", "single-live-analysis"), 1);
   const first = await save("cdx", "single-live-analysis");
+  const labelStart = await svgScreenBox(labels.first());
+  const singleBefore = await lineGeometry(canvas);
+  const bond = canvas.locator("[data-bond] line").nth(original.length);
+  const [x, y] = await bond.evaluate(line => {
+    const position = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [position.x, position.y];
+  });
+  await page.mouse.dblclick(x, y);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 45, y + 64, { steps: 5 });
+  await page.mouse.up();
+  assert.notDeepEqual((await lineGeometry(canvas)).slice(original.length),
+    singleBefore.slice(original.length), "the imported molecule remains editable");
+  const labelMoved = await svgScreenBox(labels.first());
+  near(labelMoved.x - labelStart.x, 45, 1);
+  near(labelMoved.y - labelStart.y, 64, 1);
+  checkRecords(await save("cdxml", "moved-live-analysis"), 1);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, first.buffer);
+
+  const [gx, gy] = await svgGlyphPoint(labels.first());
+  await page.mouse.move(gx, gy);
+  await page.mouse.down();
+  await page.mouse.move(gx + 23, gy + 20, { steps: 5 });
+  await page.mouse.up();
+  near((await svgScreenBox(labels.first())).x - labelStart.x, 23, 1);
+  assert.deepEqual(await lineGeometry(canvas), singleBefore);
+  checkRecords(await save("cdxml", "repositioned-analysis-caption"), 1);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, first.buffer);
+
   await drop("cdxml", [782, 520]);
   await countBonds(21);
   await labels.nth(1).waitFor();

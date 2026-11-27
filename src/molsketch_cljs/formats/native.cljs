@@ -28,7 +28,7 @@
                           (update :nodes update-vals symbols/identify-lone-pairs)
                           (chemdraw/reserve-source-ids (get-in document [:cdx-source :tree]))
                           chemdraw/restore-legacy-brackets chemdraw/restore-legacy-alternatives
-                          chemdraw/restore-legacy-caption-rotations
+                          chemdraw/restore-legacy-caption-rotations chemdraw/restore-legacy-analysis
                           model/retain-arrow-anchors))))
 
 (defn write [document] (pr-str (chemdraw/compact-source (cip/cache-values document))))

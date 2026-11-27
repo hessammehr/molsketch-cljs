@@ -420,6 +420,32 @@
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
 
+(defn- attach-analysis-captions [document objects]
+  (let [analyses (filter #(and (source/chemical-property? %)
+                               (when-let [active (prop % 0xbb2)]
+                                 (or (empty? active) (pos? (cdx/integer active false))))
+                               (prop % 0xbb1)) objects)]
+    (if-not (seq analyses) document
+      (let [by-id (into {} (comp (filter #(and (pos? (:id %)) (#{0x8002 0x8003 0x8004 0x8005} (:tag %))))
+                                 (map (juxt :id identity))) objects)]
+        (letfn [(members [{:keys [tag id children]}]
+                  (case tag
+                    (0x8002 0x8003) (into #{} (mapcat members) children)
+                    0x8004 (when (get-in document [:nodes id]) #{[:nodes id]})
+                    0x8005 (when (get-in document [:bonds id]) #{[:bonds id]})
+                    nil))]
+          (reduce-kv (fn [doc id records]
+                       (let [caption (get-in doc [:objects id])
+                             basis (map #(members (by-id %)) (mapcat #(id-list % 0xb82) records))]
+                         (if (and (= :text (:kind caption)) (nil? (:analysis-basis caption))
+                                  (seq basis) (every? seq basis))
+                           (let [items (into #{} cat basis)]
+                             (assoc-in doc [:objects id :analysis-basis]
+                                       (cond-> {:atoms (m/selection-nodes doc items)
+                                                :bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)}
+                                         (some #(= 3 (number-prop % 0xd06 0)) records) (assoc :page-fixed? true))))
+                           doc))) document (group-by #(number-prop % 0xbb1 0) analyses)))))))
+
 (defn read-ordered-stereo [objects bonds]
   (let [bonds (into {} (map (fn [object] [(:id object) (read-bond-data object)])) bonds)
         marked (into #{} (keep m/wedged-atom) (vals bonds))
@@ -917,6 +943,7 @@
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             document (double-position/restore tree document)
+            document (attach-analysis-captions document objects)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
                     legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows
@@ -2510,6 +2537,13 @@
                                     (assoc :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics]))
                                     (get-in paths [:cdx-source :ring-fill-graphics])
                                     (assoc :ring-fill-graphics (get-in paths [:cdx-source :ring-fill-graphics])))))))
+
+(defn restore-legacy-analysis [document]
+  (if-let [tree (get-in document [:cdx-source :tree])]
+    (let [objects (source/objects tree)]
+      (-> (attach-analysis-captions document objects)
+          (update-in [:cdx-source :baseline] #(when % (attach-analysis-captions % objects)))))
+    document))
 
 (defn restore-legacy-brackets [document]
   (let [{:keys [tree baseline]} (:cdx-source document)]

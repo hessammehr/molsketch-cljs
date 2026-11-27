@@ -114,6 +114,31 @@
              "Chemical Formula: C2H6O\nExact Mass: 46.04\nMolecular Weight: 46.07"}
            (set (map display records))))))
 
+(deftest carry-a-native-analysis-caption-only-with-its-complete-basis
+  (let [input (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdxml" "utf8")
+        document (cdxml/read input)
+        basis {:atoms #{3 4 5} :bonds #{6 7}}
+        whole (m/molecular-items document (:atoms basis))
+        move #(v/translate % [23 67])
+        moved (m/transform-selection document whole move)
+        lone (m/transform-selection document #{[:nodes 3]} move)
+        caption [:objects 8]
+        position (conj caption :pos)
+        metadata (conj caption :analysis-basis)
+        legacy (-> document (update-in caption dissoc :analysis-basis)
+                   (update-in (into [:cdx-source :baseline] caption) dissoc :analysis-basis))
+        page-fixed (cdxml/read (str/replace input "ChemicalPropertyIsActive=\"yes\""
+                                          "ChemicalPropertyIsActive=\"yes\" PositioningType=\"absolute\""))]
+    (is (= basis (get-in document metadata) (get-in (-> legacy native/write native/read) metadata)))
+    (is (= (move (get-in document position)) (get-in moved position)))
+    (is (= (get-in document position) (get-in lone position)))
+    (is (= #{8} (set (keys (:objects (m/copy-document document whole))))))
+    (is (nil? (get-in (m/copy-document document #{caption}) metadata)))
+    (is (nil? (get-in (m/delete-selection document #{[:bonds 7]}) metadata)))
+    (is (= basis (get-in (-> moved svg/write svg/read) metadata)))
+    (is (= (get-in page-fixed position) (get-in (m/transform-selection page-fixed whole move) position)))
+    (is (true? (get-in page-fixed (conj metadata :page-fixed?))))))
+
 (deftest portable-drawings-reserve-hidden-ids-when-pasting-then-drawing
   (let [host (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
                               "<n id='3' p='45 54'/><n id='4' p='60 54'/><b id='5' B='3' E='4'/>"

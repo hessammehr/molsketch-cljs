@@ -128,6 +128,8 @@
    [0xc04 "ReactionStepArrows" :ids] [0xc05 "ReactionStepObjectsAboveArrow" :ids] [0xc06 "ReactionStepObjectsBelowArrow" :ids]
    [0xc07 "ReactionStepAtomMapManual" :ids] [0xc08 "ReactionStepAtomMapAuto" :ids]
    [0xd00 "TagType" :enum {0 "Unknown" 1 "Double" 2 "Long" 3 "String"}] [0xd04 "Persistent" :bool]
+   [0xd06 "PositioningType" :enum8 {0 "auto" 1 "angle" 2 "offset" 3 "absolute"}]
+   [0xd07 "PositioningAngle" :angle] [0xd08 "PositioningOffset" :point]
    [0x1100 "Integral" :bool]])
 
 (def by-tag (into {} (map (juxt first identity) properties)))
