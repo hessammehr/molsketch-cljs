@@ -126,10 +126,10 @@
                            (v/inside-polygon? edges point))]
             id))))
 
-(defn- ring-atom-obstacles [document points edges bond attachments]
+(defn- ring-atom-obstacles [document enclosure edges bond attachments]
   (let [radius (/ (:line-width (drawing/style document nil)) 2)
-        enclosed (enclosed-atoms document points attachments)
-        seam (when (and bond (seq enclosed)) (subvec points 0 2))
+        enclosed (if enclosure (enclosed-atoms document enclosure attachments) #{})
+        seam (when (and bond (seq enclosed)) (subvec enclosure 0 2))
         ;; A molecule that already crosses the retained seam can stay in place.
         ;; Its atoms still have to clear the new edges.
         spanning (when seam
@@ -602,7 +602,7 @@
         (throw (ex-info "This side of the bond already bounds a ring"
                         {:ring-collision (assoc layout :occupied-face (:points face))}))))
     (let [automatic? (and anchor-atom (nil? angle))
-          check-atoms? (and (or bond anchor-atom) (not allow-overlap?))
+          attached? (or bond anchor-atom)
           attachment-ids (cond
                            bond (into #{} (keep identity) (:shared layout))
                            anchor-atom #{anchor-atom}
@@ -615,13 +615,14 @@
                                                   (when-let [crossed (not-empty (crossing-bonds source edges bond))]
                                                     {:crossing-bonds crossed}))
                                                 (when-not allow-overlap?
-                                                  (when-let [crossed (not-empty (drawing/mechanism-arrows-across source strokes
-                                                                                                           attachment-ids))]
-                                                    {:mechanism-arrows crossed}))
-                                                (when check-atoms?
-                                                  (or (when-let [crossed (not-empty (drawing/foreground-artwork-across source strokes))]
+                                                  (or (when-let [crossed (not-empty (drawing/mechanism-arrows-across source strokes
+                                                                                                                  attachment-ids))]
+                                                        {:mechanism-arrows crossed})
+                                                      (when-let [crossed (not-empty (drawing/foreground-artwork-across source strokes))]
                                                         {:overlapping-artwork crossed})
-                                                      (not-empty (ring-atom-obstacles source (:points candidate) edges bond attachment-ids)))))]
+                                                      ;; Free rings can surround guests. Their edges still need clear ink.
+                                                      (not-empty (ring-atom-obstacles source (when attached? (:points candidate))
+                                                                                      edges bond attachment-ids)))))]
                             (assoc blocked :document source))))
           blocked (obstruction layout)
           adjusted (when (and blocked automatic?)

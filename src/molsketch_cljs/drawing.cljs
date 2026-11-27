@@ -13,6 +13,7 @@
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shapes :as shapes]
@@ -2370,15 +2371,36 @@
 (defn mechanism-arrows-across [document strokes attached]
   (mechanism-arrow-contact document (map stroke-region strokes) attached))
 
+(defn- label-contact-box [document id]
+  (when (seq (atom-runs document id))
+    (let [[a b] (:box (label-layout document id))]
+      (into a b))))
+
+(defonce ^:private label-contact-indexes (js/WeakMap.))
+
+(defn- label-contact-index [document]
+  (or (.get label-contact-indexes document)
+      (let [index (pick-bounds/index second
+                     (for [id (keys (:nodes document))
+                           :let [box (label-contact-box document id)] :when box]
+                       [id box]))]
+        (.set label-contact-indexes document index)
+        index)))
+
 (defn atom-label-contact
-  ([document marks attached] (atom-label-contact document marks attached (keys (:nodes document))))
+  ([document marks attached]
+   (let [index (label-contact-index document)]
+     (into #{}
+           (for [{:keys [box] :as mark} marks :when box
+                 [id bounds] (pick-bounds/overlapping index box)
+                 :when (and (not (attached id)) (ink-contact? mark {:box bounds}))]
+             id))))
   ([document marks attached ids]
    (into #{}
          (for [id ids
-               :when (and (not (attached id)) (seq (atom-runs document id)))
-               :let [[[left top] [right bottom]] (:box (label-layout document id))
-                     label {:box [left top right bottom]}]
-               :when (some #(ink-contact? % label) marks)]
+               :when (not (attached id))
+               :let [box (label-contact-box document id)]
+               :when (and box (some #(ink-contact? % {:box box}) marks))]
            id))))
 
 (defn atom-labels-across [document strokes attached]

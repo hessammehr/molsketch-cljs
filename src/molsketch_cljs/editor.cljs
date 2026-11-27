@@ -1021,7 +1021,7 @@
                                           :template-fusion (when-not coincident? " · Hold ⌘/Ctrl to allow overlap")
                                           :template-attachment " · Drag to aim or hold ⌘/Ctrl to allow overlap"
                                           :branch-placement " · Drag to aim"
-                                          " · Drag to try another placement · Hold Alt to allow it")))
+                                          " · Aim for clear space or hold Alt to allow overlap")))
       side (assoc :side side))))
 
 (defn template-placement [document {:keys [fragment anchor angle edge side import-source branch share-atom? relocate] :as template}

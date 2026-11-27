@@ -150,8 +150,10 @@
       (is (every? #(< (abs (- length (apply v/distance %))) 1e-8) (partition 2 1 (conj points (first points)))))
       (is (every? #(= 2 (count (m/neighbours document %))) atoms))))
   (let [before (assoc m/blank :nodes {1 {:pos [0 0] :elem :C}})
-        separate (:document (construction/ring before {:at [0 0]}))
+        separate (:document (construction/ring before {:at [0 0] :allow-overlap? true}))
         attached (:document (construction/ring before {:atom 1}))]
+    (is (thrown-with-msg? js/Error #"would touch an atom"
+                          (construction/ring before {:at [0 0]})))
     (is (= 7 (count (:nodes separate))))
     (is (= 2 (count (m/components separate))))
     (is (= 6 (count (:nodes attached))))
@@ -234,7 +236,9 @@
       (is (thrown-with-msg? js/Error #"already occupies" (construction/ring base candidate))))
     (is (= 2 (count (m/components (:document (construction/ring base (update options :at v/translate [32 0])))))))
     (let [open (update base :bonds dissoc bond)]
-      (is (seq (:points (construction/ring-layout open options)))))))
+      (is (thrown-with-msg? js/Error #"would touch an atom"
+                            (construction/ring-layout open options)))
+      (is (seq (:points (construction/ring-layout open (assoc options :allow-overlap? true))))))))
 
 (deftest different-ring-sizes-respect-the-occupied-side-of-a-fusion-edge
   (let [{base :document [seam] :bonds} (construction/ring m/blank {:at [0 0]})
@@ -279,6 +283,25 @@
       (let [overlaid (:document (construction/ring crowded (assoc options :allow-overlap? true)))]
         (is (= position (get-in overlaid [:nodes oxygen :pos])))
         (is (= 6 (count (:bonds overlaid))))))))
+
+(deftest a-free-ring-can-surround-an-atom-while-keeping-its-edges-clear
+  (let [options {:at [0 0]}
+        points (:points (construction/ring-layout m/blank options))
+        centre (v/box-center (v/points-box points))
+        on-edge (v/scale (v/translate (points 2) (points 3)) 0.5)
+        [base guest] (m/add-atom m/blank centre {:elem :Cl :label "Cl" :label-alignment :center})
+        [crowded edge-atom] (m/add-atom base on-edge {:elem :O})
+        [labelled offset-atom] (m/add-atom base [60 60]
+                                          {:elem :Cl :label "Cl" :label-pos (v/translate on-edge [-1 2])
+                                           :label-box [(v/translate on-edge [-2 -2]) (v/translate on-edge [2 2])]})]
+    (is (= points (:points (construction/ring-layout base options))))
+    (doseq [[document atom] [[crowded edge-atom] [labelled offset-atom]]]
+      (is (= #{atom}
+             (try (construction/ring-layout document options)
+                  (catch :default error (get-in (ex-data error) [:ring-collision :colliding-atoms]))))))
+    (let [{:keys [document]} (construction/ring crowded (assoc options :allow-overlap? true))]
+      (is (= 6 (count (:bonds document))))
+      (is (= [centre on-edge] (mapv #(get-in document [:nodes % :pos]) [guest edge-atom]))))))
 
 (deftest automatic-atom-ring-placement-avoids-nearby-bonds
   (let [{base :document [junction] :atoms}

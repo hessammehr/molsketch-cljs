@@ -30811,6 +30811,79 @@ test("fuse rings away from a foreground panel or draw over it as a backdrop", as
   }
 });
 
+test("preview a free ring against foreground artwork before placing it", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag([530, 190], [610, 306]);
+  await status.getByText(/^Rectangle · Drag to draw/).waitFor();
+  const frame = canvas.locator("[data-shape]");
+  const outline = await frame.getAttribute("d");
+  await tool("Ring");
+  const centre = await point([507, 245]);
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const obstruction = blocked.locator("[data-ring-artwork]");
+  await page.mouse.move(...centre);
+  await obstruction.waitFor();
+  await status.getByText(/Ring would overlap foreground artwork/).waitFor();
+  await screenshot(page, "new-ring-blocked-by-frame.png");
+  await page.mouse.click(...centre);
+  await countBonds(0);
+  await page.mouse.move(...await point([470, 245]));
+  await canvas.locator("polygon[data-ring-preview]").waitFor();
+  await page.mouse.move(...centre);
+  await obstruction.waitFor();
+
+  await page.mouse.down();
+  await page.mouse.move(...await point([524, 243]), { steps: 4 });
+  await obstruction.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await countBonds(6);
+  await page.keyboard.up("Alt");
+  await obstruction.waitFor();
+  await countBonds(0);
+  await page.mouse.up();
+  await countBonds(0);
+
+  await page.keyboard.down("Alt");
+  await page.mouse.click(...centre);
+  await page.keyboard.up("Alt");
+  await countBonds(6);
+  const deliberate = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await tool("Select");
+  await page.mouse.click(...await point([530, 245]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await tool("Ring");
+  await page.mouse.move(...centre);
+  await canvas.locator("polygon[data-ring-preview]").waitFor();
+  await page.mouse.click(...centre);
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), deliberate);
+  assert.equal(await frame.getAttribute("d"), outline);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+  await tool("Select");
+  await screenshot(page, "new-ring-with-backdrop.png");
+  const save = format => saveChainFixture(page, tools, "new-ring-with-backdrop", format);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const artwork of files) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(artwork);
+    await status.getByText(`Opened ${artwork.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await frame.waitFor();
+    if (artwork.name.endsWith(".svg")) assert.equal(await frame.getAttribute("d"), outline);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1");
+  }
+});
+
 test("fuse a ring and a template through the clear interior of an SVG frame", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
