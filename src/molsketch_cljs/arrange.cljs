@@ -1698,7 +1698,7 @@
   (apply-layout (translation-placement document (translation document selection offset options) options)))
 
 (defn- check-transform-placement [document layout options]
-  (check-placement-clearance document layout options
+  (check-placement-clearance document layout (assoc options :check-captions? true)
                              "The transform would overlap another molecule"
                              "The transform would put a molecule under foreground artwork"))
 

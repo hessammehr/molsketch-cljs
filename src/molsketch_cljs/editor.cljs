@@ -4966,8 +4966,7 @@
               :ungroup (m/ungroup-items doc selection)
               :layer [(arrange/layer-artwork doc selection argument) selection]
               :reflect [(arrange/reflect doc selection argument) selection]
-              :rotate [(arrange/rotate doc selection argument nil) selection]
-              :scale [(arrange/scale doc selection argument nil) selection])
+              (:rotate :scale) [(arrange/pivot-transform doc selection {:operation operation :value argument} nil) selection])
             message (case operation
                       :group "Selection grouped"
                       :ungroup "Selection ungrouped"

@@ -738,9 +738,10 @@
     :bridge (let [length (+ (:bridge-length @app-state 1) (if (pos? angle) -1 1))]
               (swap! app-state editor/bridge-option :bridge-length (min bridges/max-atoms (max 1 length))))
     (try
-      (swap! app-state editor/commit (arrange/rotate (current session) (:selection @app-state) angle nil))
+      (swap! app-state editor/commit
+             (arrange/pivot-transform (current session) (:selection @app-state) {:operation :rotate :value angle} nil))
       (catch :default error
-        (if (= :mechanism-clearance (:feature (ex-data error)))
+        (if (#{:mechanism-clearance :artwork-overlap :molecule-overlap} (:feature (ex-data error)))
           (swap! app-state assoc :message (.-message error))
           (throw error))))))
 

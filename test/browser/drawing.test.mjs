@@ -9144,10 +9144,13 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
     return [p.x, p.y];
   });
   const handle = await grip.boundingBox();
-  const start = [handle.x + handle.width / 2, handle.y + handle.height / 2];
-  const radius = cy - start[1];
+  const gripCentre = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+  const radius = cy - gripCentre[1];
   const targetAngle = Math.PI * 0.19;
-  const target = [cx + radius * Math.sin(targetAngle), cy - radius * Math.cos(targetAngle)];
+  // WebKit delivers integer mouse coordinates. Use the same pixel travel in both engines.
+  const start = gripCentre.map(Math.round);
+  const target = [cx + radius * Math.sin(targetAngle), cy - radius * Math.cos(targetAngle)].map(Math.round);
+  const freeAngle = Math.atan2(target[0] - start[0], radius - (target[1] - start[1])) * 180 / Math.PI;
   const angle = async () => Number((await caption.getAttribute("transform"))?.match(/^rotate\(([^ ]+)/)?.[1] ?? 0);
   const waitAngle = value => page.waitForFunction(value => {
     const text = [...document.querySelectorAll("svg.canvas text")].find(el => el.textContent === "Yield in H2O");
@@ -9161,7 +9164,7 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
   };
   await turn();
   await page.keyboard.down("Alt");
-  await waitAngle(34.2);
+  await waitAngle(freeAngle);
   await screenshot(page, "rotating-new-caption.png");
   await page.keyboard.up("Alt");
   await waitAngle(30);
@@ -61963,6 +61966,128 @@ test("preview molecule and painted artwork overlaps during an exact reaction tra
     assert.deepEqual((await save("smiles")).buffer, identity);
   }
   await screenshot(page, "exact-transform-clear-beside-frame.png");
+});
+
+test("preview a caption scaling onto foreground artwork from the panel and the grip", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, drag, point, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  await tool("Text");
+  await canvas.click({ position: { x: 532, y: 489 }, modifiers: ["Alt"] });
+  const placement = page.getByRole("dialog", { name: "Place caption" });
+  await placement.getByRole("textbox", { name: "Caption", exact: true }).fill("Isolated product");
+  await placement.getByRole("button", { name: "Place", exact: true }).click();
+  await placement.waitFor({ state: "detached" });
+  const label = caption("Isolated product");
+  const initial = await svgScreenBox(label);
+  const [left, top] = await point([0, 0]);
+  const edge = [initial.x + initial.width + 15 - left, initial.y - 3 - top];
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag(edge, [edge[0] + 34, edge[1] + initial.height + 6]);
+  await tool("Select");
+  await page.mouse.click(...await point(edge), { button: "right" });
+  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  const panel = canvas.locator('[data-shape][fill]:not([fill="none"])');
+  await panel.waitFor();
+  const perimeter = await panel.getAttribute("d");
+  const save = format => saveChainFixture(page, tools, "caption-transform-clearance", format);
+  const original = await save("cdx");
+  const bonds = await lineGeometry(canvas);
+  const identity = (await save("smiles")).buffer;
+
+  const status = page.getByRole("status");
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const warning = "The layout would overlap a caption or formula";
+  const overlap = canvas.locator("[data-layout-artwork-overlap]");
+  const source = canvas.locator("[data-layout-original-position]");
+  const selectCaption = () => clickSvgGlyph(page, label);
+  await selectCaption();
+  await chooseArrangement(tools, "Transform…");
+  await scale.fill("200");
+  await screenshot(page, "exact-scale-caption-overlap.png");
+  await dialog.getByRole("alert").getByText(warning, { exact: true }).waitFor();
+  assert.equal(await overlap.count(), 2);
+  await source.waitFor({ state: "attached" });
+  assert.equal(await apply.isDisabled(), true);
+  await scale.press("Enter");
+  await dialog.getByRole("alert").waitFor();
+  await dialog.getByRole("checkbox", { name: "Allow overlap", exact: true }).click();
+  await dialog.getByRole("alert").waitFor({ state: "detached" });
+  assert.equal(await apply.isEnabled(), true);
+  await overlap.first().waitFor({ state: "attached" });
+  await scale.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await selectCaption();
+  await canvas.press(">");
+  await status.getByText("Selection arranged", { exact: true }).waitFor();
+  await canvas.press(">");
+  await status.getByText(warning, { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  const centre = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  async function startScale() {
+    await selectCaption();
+    const pivot = await centre(canvas.locator("[data-transform-frame] polygon"));
+    const grip = await centre(canvas.locator('[data-transform-handle="2"]'));
+    const at = factor => grip.map((value, i) => pivot[i] + (value - pivot[i]) * factor);
+    await page.mouse.move(...grip);
+    await page.keyboard.down("Alt");
+    await page.mouse.down();
+    await page.mouse.move(...at(2), { steps: 4 });
+    await status.getByText(new RegExp(warning + ".*allows overlap")).waitFor();
+    await overlap.first().waitFor({ state: "attached" });
+    return at;
+  }
+  async function release() {
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await overlap.first().waitFor({ state: "detached" });
+  }
+
+  await startScale();
+  await screenshot(page, "grip-scale-caption-overlap.png");
+  await release();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  const at = await startScale();
+  await page.mouse.move(...at(1.08), { steps: 4 });
+  await overlap.first().waitFor({ state: "detached" });
+  await status.getByText(/^Scale 10[6-9]%$/).waitFor();
+  const clear = await svgScreenBox(label);
+  assert.ok(clear.width > initial.width + 4);
+  await release();
+  assert.deepEqual(await svgScreenBox(label), clear);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  assert.equal(await panel.getAttribute("d"), perimeter);
+  const after = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText("Opened " + saved.name, { exact: false }).waitFor();
+    await countBonds(17);
+    await label.waitFor();
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    await panel.waitFor();
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
 });
 
 test("open exact transforms from a selection grip in a narrow drawing", async t => {
