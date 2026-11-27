@@ -34535,6 +34535,92 @@ test("keep atom-relative SDF labels attached through a drag, edit and reopen", a
   assert.deepEqual(await lineGeometry(canvas), fittedBonds);
 });
 
+test("clean an SDF molecule with its relative data caption and clear nearby artwork", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const caption = canvas.getByText("carbonyl resonance", { exact: true });
+  const pageCaption = canvas.getByText("assigned by comparison", { exact: true });
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "cleaned-relative-sdf-label") => saveChainFixture(page, tools, name, format);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+  };
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const dialog = page.getByRole("dialog", { name: "Drawing commands" });
+    const document = JSON.parse(await dialog.getByLabel("Drawing snapshot").inputValue());
+    await dialog.getByRole("button", { name: "Close drawing commands" }).click();
+    return document;
+  };
+  const offset = doc => {
+    const label = doc.objects.find(object => object.text === "carbonyl resonance");
+    const anchor = doc.nodes.find(atom => atom.id === label["mol-data"].anchor);
+    assert.equal(anchor.elem, "O");
+    return label.pos.map((p, i) => p - anchor.pos[i]);
+  };
+  const fixture = await readFile(resolve(import.meta.dirname, "../fixtures/transfer/relative-data-labels.sdf"), "utf8");
+  const distorted = fixture.replace("    1.3020    1.4551", "    1.3020    4.4551");
+  assert.notEqual(distorted, fixture);
+  await open({ name: "distorted-relative-data-labels.sdf", mimeType: "chemical/x-mdl-sdfile", buffer: Buffer.from(distorted) });
+  await tool("Select");
+  await caption.waitFor();
+  const source = await snapshot();
+  const original = await lineGeometry(canvas);
+  const oldCaption = await svgScreenBox(caption);
+  const stationary = await svgScreenBox(pageCaption);
+  const ends = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  const bond = ends[0].map((p, i) => (p + ends[1][i]) / 2);
+  const clean = async () => {
+    await page.mouse.dblclick(...bond);
+    await canvas.locator("[data-transform-frame]").waitFor();
+    await tools.getByRole("button", { name: "Clean geometry", exact: true }).click();
+    await status.getByText("Cleaned 1 molecule", { exact: true }).waitFor();
+  };
+  const checkOffset = doc => offset(doc).forEach((p, i) => near(p, offset(source)[i], 0.001));
+  await clean();
+  const preferred = await lineGeometry(canvas);
+  assert.notDeepEqual(preferred.slice(0, 6), original.slice(0, 6));
+  checkOffset(await snapshot());
+  const natural = await svgScreenBox(caption);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await svgScreenBox(caption), oldCaption);
+
+  const panel = await dropTemplatePanel(page, canvas, [natural.x + 4, natural.y + natural.height / 2], 5, 5, false);
+  const obstacle = await svgScreenBox(panel);
+  const overlaps = b => b.x < obstacle.x + obstacle.width && b.x + b.width > obstacle.x &&
+    b.y < obstacle.y + obstacle.height && b.y + b.height > obstacle.y;
+  assert.ok(overlaps(natural) && !overlaps(oldCaption), "the panel blocks the caption's first cleanup pose");
+  await click(960, 465);
+  const before = await save("svg", "blocked-relative-sdf-label");
+  await clean();
+  const fitted = await lineGeometry(canvas);
+  assert.notDeepEqual(fitted.slice(0, 6), preferred.slice(0, 6));
+  assert.deepEqual(fitted.slice(6), original.slice(6));
+  checkOffset(await snapshot());
+  assert.ok(!overlaps(await svgScreenBox(caption)), "the alternative pose keeps the relative caption clear");
+  assert.deepEqual(await svgScreenBox(pageCaption), stationary);
+  assert.deepEqual(await svgScreenBox(panel), obstacle);
+  await screenshot(page, "cleaned-relative-sdf-label.png");
+  const result = await save("svg");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("svg")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("svg")).buffer, result.buffer);
+  const sdf = await save("sdf");
+  assert.match(sdf.buffer.toString(), /^M  SDD\s+1\s+0\.6000\s+2\.0000\s+DR\b/m);
+  for (const copy of [result, sdf]) {
+    await open(copy);
+    checkOffset(await snapshot());
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CCOC(C)=O.O=C1CCCCC1");
+  }
+});
+
 test("edit and copy atom data labels from mixed-version SDF records", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

@@ -952,9 +952,9 @@
         (concat
          (for [id atoms :let [[l t r b :as box] (drawing/bounds document [id] [])]
                :when (and (< l r) (< t b))]
-           [[:nodes id] {:box box}])
+           [[:nodes id] [{:box box}]])
          (for [id bonds]
-           [[:bonds id] (cleanup-stroke document (get-in document [:bonds id]))]))))
+           [[:bonds id] [(cleanup-stroke document (get-in document [:bonds id]))]]))))
 
 (defn- cleanup-followers [document atoms]
   (into #{}
@@ -968,26 +968,39 @@
                                 (some atoms (mapcat identity (mapcat step m/reaction-molecule-roles)))))
                          (mapcat val (:schemes document)))))))
 
-(defn- geometry-clearance [document original atoms bonds]
-  (let [following (cleanup-followers document atoms)
+(defn- clear-ink? [before after before-obstacle after-obstacle]
+  (let [touches? (fn [marks regions]
+                   (some (fn [mark] (some #(drawing/ink-contact? mark %) regions)) marks))]
+    (or (not (touches? after after-obstacle)) (touches? before before-obstacle))))
+
+(defn- geometry-clearance [document atoms bonds caption-ids]
+  (let [following (into (cleanup-followers document atoms) caption-ids)
         stationary (chemical-ink document (remove atoms (keys (:nodes document)))
                                  (remove bonds (keys (:bonds document))))
-        obstacles (into (mapv vector (vals stationary))
+        obstacles (into (vec (vals stationary))
                         (keep (fn [[id object]]
                                 (when-not (or (following id) (m/background-artwork? document id))
                                   (not-empty (if (= :arrow (:kind object))
                                                (drawing/arrow-paint-regions document object)
                                                (drawing/object-ink-regions document id))))))
                         (:objects document))
-        before (chemical-ink original atoms bonds)]
+        captions (into #{} (comp (remove #(m/background-artwork? document %)) (map #(vector :objects %))) caption-ids)
+        ink (fn [drawing]
+              (into (chemical-ink drawing atoms bonds)
+                    (map (fn [[_ id :as item]] [item (drawing/object-ink-regions drawing id)])) captions))
+        before (ink document)]
     (fn [candidate]
-      (every? (fn [[item ink]]
-                ;; Existing contacts remain valid. Treat an arrow or graphic
-                ;; as one obstacle even when its ink is represented in strips.
-                (not-any? (fn [regions]
-                            (and (some #(drawing/ink-contact? ink %) regions)
-                                 (not-any? #(drawing/ink-contact? (before item) %) regions))) obstacles))
-              (chemical-ink candidate atoms bonds)))))
+      (let [after (ink candidate)]
+        ;; Keep existing contacts. Treat the strips of an arrow or graphic as one object.
+        (and (every? (fn [[item marks]]
+                       (every? #(clear-ink? (before item) marks % %) obstacles))
+                     after)
+             (every? (fn [caption]
+                       (every? (fn [[other marks]]
+                                 (or (= other caption)
+                                     (clear-ink? (before caption) (after caption) (before other) marks)))
+                               after))
+                     captions))))))
 
 (defn- fit-edited-geometry [before candidate & [{:keys [reclip-anchors?]}]]
   (try
@@ -1006,6 +1019,21 @@
 (defn- merge-cleaned-geometry [document candidate]
   (-> document (update :nodes merge (:nodes candidate)) (update :bonds merge (:bonds candidate))))
 
+(defn- cleanup-placement [document atoms bonds & [options]]
+  (let [anchors (into {} (keep (fn [[id caption]]
+                                (let [anchor (get-in caption [:mol-data :anchor])]
+                                  (when (atoms anchor) [id anchor]))))
+                      (:objects document))
+        clear? (geometry-clearance document atoms bonds (keys anchors))]
+    (fn [candidate]
+      (let [candidate (reduce-kv (fn [drawing id anchor]
+                                   (let [path [:nodes anchor :pos]
+                                         offset (v/displacement (get-in document path) (get-in drawing path))]
+                                     (if (= [0 0] offset) drawing
+                                       (update-in drawing [:objects id :pos] v/translate offset))))
+                                 (merge-cleaned-geometry document candidate) anchors)]
+        (when (clear? candidate) (fit-edited-geometry document candidate options))))))
+
 (defn draw-as-chair [document id]
   (let [site (chairs/site document id)]
     (when-not site
@@ -1014,7 +1042,7 @@
           atoms (m/component document (first ring))
           items (m/molecular-items document atoms)
           bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)
-          clear? (geometry-clearance document document atoms bonds)
+          clear? (geometry-clearance document atoms bonds #{})
           place #(when (clear? %) (fit-edited-geometry document % {:reclip-anchors? true}))]
       (-> (tetrahedral-table document items true)
           (.then (fn [{:keys [table] :as baseline}]
@@ -1031,11 +1059,8 @@
                    (or (some identity (array-seq results))
                        (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))))))))
 
-(defn- clear-cleanup-placement [document original cleaned]
-  (let [clear? (geometry-clearance document original (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))
-        fit (fn [candidate]
-              (when (clear? candidate)
-                (fit-edited-geometry document (merge-cleaned-geometry document candidate))))]
+(defn- clear-cleanup-placement [document cleaned]
+  (let [fit (cleanup-placement document (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))]
     (or (fit cleaned)
         (let [center (centroid (map :pos (vals (:nodes cleaned))))]
           (some #(fit (arrange/rotate cleaned #{} % center))
@@ -1063,22 +1088,20 @@
       (-> (cleanup-template original)
           (.then (fn [{:keys [positions graph identity stereo]}]
                    (let [preview (fn [{:keys [atoms] :as side}]
-                                   (-> (js/Promise.resolve nil)
-                                       (.then (fn [_]
-                                                (let [bonds (into #{} (keep (fn [[id bond]] (when (every? atoms (:nodes bond)) id)))
-                                                                  (:bonds original))
-                                                      candidate (place-cleaned-branch original positions side)]
-                                                  (when-not ((geometry-clearance document original atoms bonds) candidate)
-                                                    (throw (ex-info "The cleaned branch would overlap nearby artwork" {})))
-                                                  (verified-cleanup candidate identity graph stereo bonds))))
-                                       (.then (fn [candidate]
-                                                (if-let [placed (fit-edited-geometry document (merge-cleaned-geometry document candidate)
-                                                                                     {:reclip-anchors? true})]
-                                                  (if (= document placed)
-                                                    (assoc side :unchanged? true :error "This branch is already clean")
-                                                    (assoc side :preview placed))
-                                                  (assoc side :error "The cleaned branch leaves too little room for its arrows"))))
-                                       (.catch #(assoc side :error (.-message %)))))]
+                                   (let [bonds (into #{} (keep (fn [[id bond]] (when (every? atoms (:nodes bond)) id)))
+                                                     (:bonds original))
+                                         fit (cleanup-placement document atoms bonds {:reclip-anchors? true})]
+                                     (-> (js/Promise.resolve nil)
+                                         (.then (fn [_]
+                                                  (verified-cleanup (place-cleaned-branch original positions side)
+                                                                    identity graph stereo bonds)))
+                                         (.then (fn [candidate]
+                                                  (if-let [placed (fit candidate)]
+                                                    (if (= document placed)
+                                                      (assoc side :unchanged? true :error "This branch is already clean")
+                                                      (assoc side :preview placed))
+                                                    (assoc side :error "The cleaned branch would overlap nearby artwork"))))
+                                         (.catch #(assoc side :error (.-message %))))))]
                      (js/Promise.all (into-array (map preview sides))))))
           (.then vec)))))
 
@@ -1094,16 +1117,16 @@
                 :let [part (m/selected-document document (m/molecular-items document ids))]]
             (-> (js/Promise.resolve nil)
                 (.then #(cleaned-component part))
-                (.then #(when (not= part %) {:original part :part %}))
+                (.then #(when (not= part %) {:part %}))
                 (.catch (fn [error] {:error (.-message error) :atoms (vec (sort ids))}))))))
         (.then (fn [results]
-                 (reduce (fn [{:keys [document] :as result} {:keys [part original error] :as entry}]
+                 (reduce (fn [{:keys [document] :as result} {:keys [part error] :as entry}]
                            (cond
                              error (update result :skipped conj entry)
-                             part (if-let [placed (clear-cleanup-placement document original part)]
+                             part (if-let [placed (clear-cleanup-placement document part)]
                                     (if (= document placed) result
                                       (assoc (update result :cleaned inc) :document placed))
-                                    (update result :skipped conj {:atoms (vec (sort (keys (:nodes original))))
+                                    (update result :skipped conj {:atoms (vec (sort (keys (:nodes part))))
                                                                   :error "Cleaned geometry would overlap nearby artwork"}))
                              :else result))
                          {:document document :cleaned 0 :skipped []} (array-seq results)))))))

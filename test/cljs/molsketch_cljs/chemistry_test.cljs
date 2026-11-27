@@ -612,8 +612,14 @@
     (-> (chemistry/read-smiles "C[C@H](O)CC/C=C/F")
         (.then (fn [reference]
                  (let [attachment (some (fn [[id bond]] (when (= #{2 4} (:nodes bond)) id)) (:bonds reference))
-                       before (m/transform-selection reference (into #{} (map #(vector :nodes %) [5 6 7 8]))
-                                                      #(v/translate % [9 10]))]
+                       distorted (m/transform-selection reference (into #{} (map #(vector :nodes %) [5 6 7 8]))
+                                                        #(v/translate % [9 10]))
+                       caption (m/next-id distorted)
+                       offset [4 -34]
+                       before (assoc-in distorted [:objects caption]
+                                        {:kind :text :text "Terminal assignment"
+                                         :pos (v/translate (get-in distorted [:nodes 8 :pos]) offset)
+                                         :mol-data {:field "Assignment" :atoms #{8} :anchor 8}})]
                    (-> (chemistry/branch-cleanups before attachment)
                        (.then (fn [sides]
                                 (let [{:keys [preview error]} (first (filter #(= 2 (:fixed %)) sides))
@@ -627,6 +633,8 @@
                                          (select-keys (:nodes preview) [1 2 3 4])))
                                   (is (= (get-in before [:bonds attachment]) (get-in preview [:bonds attachment])))
                                   (is (not= (get-in before [:nodes 8 :pos]) (get-in preview [:nodes 8 :pos])))
+                                  (is (< (v/distance (get-in preview [:objects caption :pos]) (v/translate [x y] offset)) 1e-8))
+                                  (is (= (get-in before [:objects caption :mol-data]) (get-in preview [:objects caption :mol-data])))
                                   (js/Promise.all #js [(chemistry/write-smiles before)
                                                        (chemistry/write-smiles preview)
                                                        (chemistry/branch-cleanups obstructed attachment)]))))))))
