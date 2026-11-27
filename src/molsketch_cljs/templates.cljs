@@ -413,7 +413,8 @@
                   (some #(and (not= start %) (< (v/distance-line-section a b %) gap)) occupied)))
             edges)))
 
-(defn- attachment-placement [document fragment target anchor {:keys [angle turn axis clear? share? new-bond keep-orientation?]}]
+(defn- attachment-placement [document fragment target anchor
+                             {:keys [angle turn axis clear? share? new-bond original-angle-priority]}]
   (let [start (get-in document [:nodes target :pos])
         origin (get-in fragment [:nodes anchor :pos])
         length (if axis (v/len axis) (get-in document [:style :bond-length]))
@@ -435,8 +436,7 @@
                            share? [(construction/open-direction fragment anchor)]
                            axis [(v/angle axis)]
                            :else (attachment-directions fragment anchor))
-        ;; A matching atom can keep its drawn pose if that pose fits the host.
-        original-direction (when keep-orientation? [(- (first local-directions) 180)])
+        original-direction (when original-angle-priority [(- (first local-directions) 180)])
         overlap (fn [point other] (max 0 (- 0.95 (/ (v/distance-squared point other) (* length length)))))
         poses (fn [directions]
                 (sort-by :rank
@@ -456,7 +456,10 @@
         ;; Try the usual bond angles before looking for nearby clear alternatives.
         alternatives (when (and (not axis) (nil? angle) (zero? turn))
                        (for [offset [15 30 45 60 75 90]]
-                         (for [direction host-directions sign [-1 1]] (+ direction (* sign offset)))))]
+                         (for [direction host-directions sign [-1 1]] (+ direction (* sign offset)))))
+        directions (if (= :first original-angle-priority)
+                     (list* original-direction host-directions alternatives)
+                     (concat [host-directions] alternatives [original-direction]))]
     (reduce (fn [blocked {:keys [transform strokes]}]
               (if-let [obstruction (when clear?
                                      (or (stroke-obstruction document strokes #{target})
@@ -467,7 +470,7 @@
                 (or blocked {:ring-collision obstruction})
                 (reduced {:transform transform})))
             nil
-            (mapcat poses (list* original-direction host-directions alternatives)))))
+            (mapcat poses directions))))
 
 (defn- require-visible-attachment! [document id target]
   (let [bond (get-in document [:bonds id])
@@ -560,10 +563,12 @@
                        (update :bonds #(apply dissoc % (keys (:bonds fragment)))))
         linear? (and (= kind :unsaturated)
                      (m/linear-continuation? (:order (first (m/incident-bonds stationary target))) 1))
-        keep-orientation? (and (= kind :labelled)
-                               (not-any? (partial ring-bond-at? stationary target)
-                                         (m/incident-bonds stationary target)))
-        options (cond-> {:turn 0 :clear? true :share? true :keep-orientation? keep-orientation?}
+        original-angle-priority (when (and (= kind :labelled)
+                                           (not-any? (partial ring-bond-at? stationary target)
+                                                     (m/incident-bonds stationary target)))
+                                  ;; Matching labels can carry a drawn linkage, for example between sugar chairs.
+                                  (if (= :C (get-in document [:nodes source :elem] :C)) :last :first))
+        options (cond-> {:turn 0 :clear? true :share? true :original-angle-priority original-angle-priority}
                   linear? (assoc :angle (construction/open-direction stationary target)))
         {:keys [transform ring-collision]} (attachment-placement stationary fragment target source options)]
     (when-not transform

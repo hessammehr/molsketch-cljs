@@ -4107,6 +4107,7 @@ test("fit a manually joined branch clear of artwork at its atom label", async t 
   await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
   await tool("Rectangle");
   await drag([x, y], [x + 5, y + 4]);
+  await status.getByText(/^Rectangle · Drag to draw/).waitFor();
   const frame = canvas.locator("[data-shape]");
   const stationary = await frame.getAttribute("d");
   const obstacle = await svgScreenBox(frame);
@@ -4261,7 +4262,9 @@ test("fit a wedged substituent onto a manually drawn branch", async t => {
   }
 });
 
-async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogens, identity = "CCOC" }) {
+async function checkTerminalJoin(t, {
+  name, label, element = 8, hydrogens, identity = "CCOC", donorEnd = [662, 255], initialAngle = 0,
+}) {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
@@ -4288,10 +4291,12 @@ async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogen
       .map(ends => nodes.get(ends.find(other => other !== id))) };
   };
   const distance = ([x, y], [xx, yy]) => Math.hypot(x - xx, y - yy);
+  const direction = ({ position }, { position: origin }) => position.map((value, i) => value - origin[i]);
+  const angle = ([a, b], [x, y]) => Math.atan2(Math.abs(a * y - b * x), a * x + b * y) * 180 / Math.PI;
 
   await tool("Bond");
   await drag([231, 255], [282, 255]);
-  await drag([611, 255], [662, 255]);
+  await drag([611, 255], donorEnd);
   await countBonds(2);
   if (label) {
     await page.mouse.move(...await lineEnd(canvas, 0, 2));
@@ -4315,8 +4320,7 @@ async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogen
   const fragments = (await inspect()).sort((a, b) => b.nodes.size - a.nodes.size);
   const fixed = ports(fragments[0], true);
   const moving = ports(fragments[1], !label);
-  assert.deepEqual(fixed.neighbours[0].position.map((v, i) => v - fixed.atom.position[i]),
-    moving.neighbours[0].position.map((v, i) => v - moving.atom.position[i]));
+  near(angle(direction(fixed.neighbours[0], fixed.atom), direction(moving.neighbours[0], moving.atom)), initialAngle, 0.02);
   if (label) assert.equal(fixed.atom.hydrogens, hydrogens);
 
   const from = await screen(moving.atom.position);
@@ -4384,13 +4388,22 @@ async function checkParallelTerminalJoin(t, { name, label, element = 8, hydrogen
 }
 
 test("join two drawn alcohols without stacking their carbon bonds", t =>
-  checkParallelTerminalJoin(t, { name: "aligned-ether-join" }));
+  checkTerminalJoin(t, { name: "aligned-ether-join" }));
 
 test("join a skeletal endpoint to a written hydroxyl", t =>
-  checkParallelTerminalJoin(t, { name: "written-hydroxyl-join", label: "OH", hydrogens: 1 }));
+  checkTerminalJoin(t, { name: "written-hydroxyl-join", label: "OH", hydrogens: 1 }));
 
 test("join a skeletal endpoint to a written amine", t =>
-  checkParallelTerminalJoin(t, { name: "written-amine-join", label: "NH2", element: 7, hydrogens: 2, identity: "CCNC" }));
+  checkTerminalJoin(t, { name: "written-amine-join", label: "NH2", element: 7, hydrogens: 2, identity: "CCNC" }));
+
+test("fit acute incoming fragments at a hydroxyl or amine", async t => {
+  for (const options of [
+    { name: "acute-ether-join", label: "OH", hydrogens: 1 },
+    { name: "acute-amine-join", label: "NH2", element: 7, hydrogens: 2, identity: "CCNC" },
+  ]) {
+    await t.test(options.name, t => checkTerminalJoin(t, { ...options, donorEnd: [638, 208], initialAngle: 60 }));
+  }
+});
 
 async function checkTerminalCarbonDrop(t, scaffold) {
   const benzene = scaffold === "naphthalene";
@@ -29033,6 +29046,21 @@ test("assemble Kanamycin A from chair templates and share two glycosidic oxygens
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   const files = [];
   for (const format of ["cdx", "cdxml", "svg", "sdf"]) files.push(await save(format));
+  const atomPositions = buffer => {
+    const xml = new DOMParser().parseFromString(buffer.toString(), "application/xml");
+    return new Map(Array.from(xml.getElementsByTagName("n"), node =>
+      [node.getAttribute("id"), node.getAttribute("p").split(" ").map(Number)]));
+  };
+  const expected = atomPositions(await readFile(new URL("../fixtures/transfer/kanamycin-chair-assembly.cdxml", import.meta.url)));
+  const actual = atomPositions(files.find(file => file.name.endsWith(".cdxml")).buffer);
+  const first = expected.keys().next().value;
+  const translation = actual.get(first).map((value, axis) => value - expected.get(first)[axis]);
+  assert.equal(actual.size, expected.size);
+  for (const [id, point] of expected) {
+    const position = actual.get(id);
+    assert.ok(position, `Kanamycin atom ${id}`);
+    near(Math.hypot(...point.map((value, axis) => position[axis] - translation[axis] - value)), 0, 0.015);
+  }
   for (const file of files) {
     await fileMenu.click();
     await tool("New drawing");
