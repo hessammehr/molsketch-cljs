@@ -44758,6 +44758,78 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }
 });
 
+test("place and resize the barbs of a short balanced equilibrium arrow", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(384, 282);
+  await click(631, 282);
+  await countBonds(12);
+  const rings = await lineGeometry(canvas);
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([483, 282], [531, 282]);
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await selectFormatOption(inspector, "Shaft style", "Shaft styles", "Dashed");
+  await openArrowSettings(inspector);
+  await inspector.getByLabel("Shaft gap (pt)").fill("4.2");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+
+  const shafts = canvas.locator("[data-canvas-layer] path[stroke-dasharray]");
+  const measure = () => shafts.evaluateAll(paths => paths.map(path => {
+    const pair = path.parentElement;
+    const index = [...pair.children].indexOf(path);
+    const head = pair.children[index + 2];
+    const tip = head.getPointAtLength(0);
+    const start = path.getPointAtLength(0);
+    const end = path.getPointAtLength(path.getTotalLength());
+    return { tip: [tip.x, tip.y], start: [start.x, start.y], end: [end.x, end.y] };
+  }));
+  const balanced = await measure();
+  assert.equal(balanced.length, 2);
+  const [a, b] = balanced;
+  near(a.tip[0] - b.end[0], 2.1, 0.025);
+  near(a.end[0] - b.tip[0], 2.1, 0.025);
+  near(b.start[1] - a.start[1], 4.2, 0.025);
+  near(a.tip[0] - a.start[0], 4.422, 0.025);
+  near(b.start[0] - b.tip[0], 4.422, 0.025);
+  const ringAfterEdit = await lineGeometry(canvas);
+  assert.deepEqual(ringAfterEdit, rings);
+
+  await canvas.press("Escape");
+  await page.mouse.click(...await shafts.first().evaluate(shaft => {
+    const length = Number.parseFloat(shaft.getAttribute("stroke-dasharray"));
+    const p = shaft.getPointAtLength(length / 2).matrixTransform(shaft.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const balance = page.getByRole("combobox", { name: "Balance", exact: true });
+  await balance.selectOption({ label: "Forward longer" });
+  await page.waitForFunction(end => {
+    const shaft = document.querySelector("[data-canvas-layer] path[stroke-dasharray]");
+    return end - shaft.getPointAtLength(0).x > 1.5;
+  }, a.start[0]);
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(end => {
+    const shaft = document.querySelector("[data-canvas-layer] path[stroke-dasharray]");
+    return Math.abs(end - shaft.getPointAtLength(0).x) < 0.02;
+  }, a.start[0]);
+  await screenshot(page, "straight-balanced-equilibrium.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await canvas.press("Escape");
+    const file = await saveChainFixture(page, tools, "straight-balanced-equilibrium", format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    const result = await measure();
+    assert.equal(result.length, 2);
+    result.forEach((arm, i) => {
+      for (const key of ["tip", "start", "end"]) arm[key].forEach((coord, j) => near(coord, balanced[i][key][j], 0.025));
+    });
+  }
+});
+
 test("reopen hollow, open, and right-barbed Bézier arrows with their controls", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });

@@ -1683,7 +1683,7 @@
                    new-id (m/next-id document)
                    new-arrow (select-keys arrow [:kind :from :to :arc :control :control2 :beziers :outer-controls
                                                 :arrow-type :head :tail :head-type :line-type :dash-starts :no-go :no-go-size
-                                                :shaft-spacing :equilibrium-ratio :reflected-shafts? :style])
+                                                :shaft-spacing :equilibrium-ratio :reflected-shafts? :equilibrium-head-profile :style])
                    upstream (-> step (assoc :products intermediate :pluses (:reactants pluses))
                                 (reactions/update-maps (constantly [])))
                    downstream {:arrows [new-id] :reactants intermediate :products (:products step)

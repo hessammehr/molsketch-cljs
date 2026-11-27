@@ -37,7 +37,8 @@
   (if (= type (:arrow-type object))
     object
     (cond-> (-> object
-                (dissoc :head :tail :head-type :no-go :no-go-size :shaft-spacing :equilibrium-ratio :dash-starts)
+                (dissoc :head :tail :head-type :no-go :no-go-size :shaft-spacing :equilibrium-ratio
+                        :equilibrium-head-profile :dash-starts)
                 (assoc :arrow-type type)
                 (merge (case type
                          :equilibrium {:head :half-left :tail :half-left}
@@ -499,19 +500,41 @@
 (defn straight-equilibrium [object style spacing ratio]
   (let [{:keys [from to]} object
         direction (v/normalize (v/displacement from to) 1)
+        across (normal direction)
         length (v/distance from to)
-        style (assoc style :half-wing-allowance 0.1 :head-overlap 0.05)
+        head (head-shape object) tail (tail-shape object)
+        outward-barbs? (and (= :half-left head tail) (not= :legacy (:equilibrium-head-profile object)))
+        balanced-barbs? (and (= 1 ratio) outward-barbs?)
+        ;; Equal outward barbs reach beyond each endpoint by half the gap.
+        ;; The opposite shaft still starts at its original endpoint.
+        extension (if balanced-barbs? (/ spacing 2) 0)
+        style (cond-> (assoc style :half-wing-allowance 0.1 :head-overlap 0.05)
+                (and outward-barbs? (= :bold (:line-type object)))
+                (assoc :line-width (:bold-width style)))
         branch (fn [offset reduction shape reverse?]
-                 (let [delta (v/scale (normal direction) offset)
+                 (let [delta (v/scale across offset)
                        inset (min length (if (= shape :none) 0 (:head-center style)))
                        trim (/ (- length (+ inset (/ (- length inset) reduction))) 2)
-                       a (v/translate from (v/translate delta (v/scale direction trim)))
-                       b (v/translate to (v/translate delta (v/scale direction (- trim))))]
-                   (spline-layout (assoc object :from (if reverse? b a) :to (if reverse? a b)
-                                         :head shape :tail :none)
-                                  (cond-> style reverse? (assoc :half-rear-inset (:line-width style))))))]
-    [(branch (/ spacing -2) (max 1 (/ 1 ratio)) (head-shape object) false)
-     (branch (/ spacing 2) (max 1 ratio) (tail-shape object) true)]))
+                       ;; Shortening the forward shaft trims its bare end by
+                       ;; the selected fraction of the full anchor span.
+                       start-trim (if (and outward-barbs? (not reverse?)) (/ (- length (/ length reduction)) 2) trim)
+                       a (v/translate from (v/translate delta (v/scale direction start-trim)))
+                       b (v/translate to (v/translate delta (v/scale direction (- trim))))
+                       tip (v/translate (if reverse? a b) (v/scale direction (if reverse? (- extension) extension)))
+                       layout (spline-layout (assoc object :from (if reverse? b a) :to tip :head shape :tail :none)
+                                             (cond-> style reverse? (assoc :half-rear-inset (:line-width style))))]
+                   (if (and balanced-barbs? (= :hollow (:head-type object)))
+                     (let [shift (v/scale across (/ (:line-width style) (if reverse? 2 -2)))]
+                       (update layout :heads
+                               (fn [heads]
+                                 (mapv (fn [head]
+                                         (update head :contour
+                                                 (fn [path]
+                                                   (mapv (fn [segment] (mapv #(v/translate % shift) segment)) path))))
+                                       heads))))
+                     layout)))]
+    [(branch (/ spacing -2) (max 1 (/ 1 ratio)) head false)
+     (branch (/ spacing 2) (max 1 ratio) tail true)]))
 
 (defn equilibrium-layout [object style]
   (let [spacing (shaft-spacing object style)

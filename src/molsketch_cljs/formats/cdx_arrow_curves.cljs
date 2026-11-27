@@ -55,7 +55,8 @@
 
 (defn curve-pair? [arrow]
   (and (= :equilibrium (:arrow-type arrow))
-       (or (:reflected-shafts? arrow) (:arc arrow) (:control arrow) (seq (:beziers arrow)))))
+       (or (:reflected-shafts? arrow) (:arc arrow) (:control arrow) (seq (:beziers arrow))
+           (= :legacy (:equilibrium-head-profile arrow)))))
 
 (defn elliptical-pair? [{:keys [arc] :as arrow}]
   (and (curve-pair? arrow)
@@ -139,7 +140,7 @@
 
 (def ^:private arrow-fields
   [:kind :arrow-type :from :to :arc :control :control2 :beziers :outer-controls :head :tail :head-type
-   :line-type :dash-starts :shaft-spacing :equilibrium-ratio :reflected-shafts? :no-go :no-go-size])
+   :line-type :dash-starts :shaft-spacing :equilibrium-ratio :reflected-shafts? :equilibrium-head-profile :no-go :no-go-size])
 
 (defn project [source arrow style color-id fresh-id]
   (let [painted-dashes? (= :dash (:line-type arrow))
@@ -174,40 +175,48 @@
            (nil? (:hash-spacing actual))
            (< (abs (- (:hash-spacing actual) (* scale (:hash-spacing expected)))) 0.016))))
 
+(defn- restore-ink [group colors inherited-width arrow painted-dashes?]
+  (let [expected (ink (:style arrow) arrow painted-dashes?)
+        shapes (remove #(or (= 0x8011 (:tag %)) (carrier? %)) (:children group))
+        actual (mapv unpacked-path shapes)
+        original-points (vec (mapcat identity (:path (first expected))))
+        saved-points (vec (mapcat identity (first actual)))
+        origin (first original-points)
+        index (apply max-key #(v/distance origin (original-points %)) (range (count original-points)))
+        axis (v/displacement origin (original-points index))
+        measured (v/displacement (first saved-points) (saved-points index))
+        scale (/ (v/len measured) (v/len axis))
+        transform (v/xform-from-to axis measured)
+        move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
+    ;; Collapse the group only if every visible curve still agrees with a
+    ;; single transform. Independent native edits keep their own geometry.
+    (when (and (= :arrow (:kind arrow)) (or (:arc arrow) (curve-pair? arrow) (bezier? arrow) painted-dashes?)
+               (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
+               (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
+               (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)
+                                  expected shapes))
+               (every? true? (for [[part path] (map vector expected actual)]
+                               (and (= (count (:path part)) (count path))
+                                    (every? #(< % 0.025)
+                                            (map (fn [p q] (v/distance (move p) q))
+                                                 (mapcat identity (:path part)) (mapcat identity path)))))))
+      (cond-> (m/transform-object arrow move)
+        (or (curve-pair? arrow) (curved-retrosynthetic? arrow))
+        (assoc :shaft-spacing (* scale (arrows/shaft-spacing arrow (:style arrow))))
+        (:no-go-size arrow) (update :no-go-size * scale)
+        true (update :style (fn [style]
+                              (reduce (fn [result key] (cond-> result (some? (get style key)) (update key * scale)))
+                                      style [:line-width :bold-width :hash-spacing :head-length :head-center :head-width])))))))
+
 (defn restore [group colors inherited-width]
   (when-let [payload (marker group)]
     (try
       (let [{:keys [painted-dashes?] :as payload} (reader/read-string (apply str (map char payload)))
-            arrow (dissoc payload :painted-dashes?)
-            expected (ink (:style arrow) arrow painted-dashes?)
-            shapes (remove #(or (= 0x8011 (:tag %)) (carrier? %)) (:children group))
-            actual (mapv unpacked-path shapes)
-            original-points (vec (mapcat identity (:path (first expected))))
-            saved-points (vec (mapcat identity (first actual)))
-            origin (first original-points)
-            index (apply max-key #(v/distance origin (original-points %)) (range (count original-points)))
-            axis (v/displacement origin (original-points index))
-            measured (v/displacement (first saved-points) (saved-points index))
-            scale (/ (v/len measured) (v/len axis))
-            transform (v/xform-from-to axis measured)
-            move #(v/translate (first saved-points) (transform (v/displacement origin %)))]
-        ;; Collapse the group only if every visible curve still agrees with a
-        ;; single transform. Independent native edits keep their own geometry.
-        (when (and (= :arrow (:kind arrow)) (or (:arc arrow) (curve-pair? arrow) (bezier? arrow) painted-dashes?)
-                   (> (v/len axis) 1e-8) (> (v/len measured) 1e-8)
-                   (= (count expected) (count actual)) (every? #(= 0x8008 (:tag %)) shapes)
-                   (every? true? (map #(matching-paint? %1 (curve-paint %2 colors inherited-width) scale)
-                                      expected shapes))
-                   (every? true? (for [[part path] (map vector expected actual)]
-                                   (and (= (count (:path part)) (count path))
-                                        (every? #(< % 0.025)
-                                                (map (fn [p q] (v/distance (move p) q))
-                                                     (mapcat identity (:path part)) (mapcat identity path)))))))
-          (cond-> (m/transform-object arrow move)
-            (or (curve-pair? arrow) (curved-retrosynthetic? arrow))
-            (assoc :shaft-spacing (* scale (arrows/shaft-spacing arrow (:style arrow))))
-            (:no-go-size arrow) (update :no-go-size * scale)
-            true (update :style (fn [style]
-                                  (reduce (fn [result key] (cond-> result (some? (get style key)) (update key * scale)))
-                                          style [:line-width :bold-width :hash-spacing :head-length :head-center :head-width]))))))
+            arrow (dissoc payload :painted-dashes?)]
+        (or (restore-ink group colors inherited-width arrow painted-dashes?)
+            ;; Earlier straight pairs can carry different tip and shaft geometry.
+            (when (and (= :equilibrium (:arrow-type arrow))
+                       (not (or (:equilibrium-head-profile arrow) (:arc arrow) (bezier? arrow))))
+              (restore-ink group colors inherited-width
+                           (assoc arrow :equilibrium-head-profile :legacy) painted-dashes?))))
       (catch :default _ nil))))

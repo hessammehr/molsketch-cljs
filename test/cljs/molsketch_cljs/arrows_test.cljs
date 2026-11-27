@@ -1654,7 +1654,8 @@
                (let [data (.getAttribute (nth paths index) "d")
                      [a b c d] (map #(v/scale (vec %) 0.05)
                                    (partition 2 (map js/Number (re-seq #"-?\d+(?:\.\d+)?" data))))]
-                 [(curves/line (curves/interpolate a d 0.5) (curves/interpolate b c 0.5))]))]
+                 (if c [(curves/line (curves/interpolate a d 0.5) (curves/interpolate b c 0.5))]
+                   [(curves/line a b)])))]
     {:shaft (apply max (map #(path-difference (axis %1) (:path %2)) [shaft-a shaft-b] shafts))
      :head (apply max (map #(path-difference (native %1) (:contour %2)) [head-a head-b] heads))}))
 
@@ -1670,6 +1671,37 @@
         (println "Reference equilibrium shaft endpoint difference" shaft "pt; head contour difference" head "pt")
         (is (< shaft 0.001) (str comparison))
         (is (< head 0.005) (str comparison))))))
+
+(deftest native-straight-equilibrium-heads-extend-only-at-equal-balance
+  (doseq [[name starts] [["straight-equilibrium-heads" [0 6 12 18 22 28 34 40 46 52 58]]
+                          ["short-straight-equilibrium" [0 6 12 18 24 30]]]
+          :let [document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                svg (str "test/fixtures/native/" name ".svg")]]
+    (doseq [[index start] (map-indexed vector starts)
+            :let [id (inc index)
+                  back (if (= [name id] ["straight-equilibrium-heads" 4]) 3 4)
+                  paths (mapv #(+ start %) [0 1 2 back])
+                  {:keys [shaft head] :as comparison} (native-equilibrium-comparison document svg id paths)]]
+      (is (< shaft 0.014) (str name " " id " " comparison))
+      (is (< head 0.06) (str name " " id " " comparison)))))
+
+(deftest older-straight-equilibrium-curve-groups-keep-editable-heads
+  (let [arrow (-> (editor/arrow-draft :equilibrium [60 80] [110 80])
+                  (assoc :shaft-spacing 3 :equilibrium-head-profile :legacy)
+                  (m/transform-object (v/reflection-through [60 80] [110 80])))
+        style (drawing/style m/blank arrow)
+        projected (arrow-curves/project {:id 1 :children []} arrow style (constantly 0)
+                                        (let [id (atom 1)] #(swap! id inc)))
+        legacy-group (update-in projected [:children 4 :properties 0x8]
+                                (fn [marker]
+                                  (->> (str/replace (apply str (map char marker)) " :equilibrium-head-profile :legacy" "")
+                                       (mapv #(.charCodeAt % 0)))))
+        restored (arrow-curves/restore legacy-group {0 "#000000"} (:line-width style))]
+    (is (= :legacy (:equilibrium-head-profile restored)))
+    (is (= :equilibrium (:arrow-type restored)))
+    (is (every? #(< % 0.001)
+                (map path-difference (arrows/painted-paths arrow style)
+                     (arrows/painted-paths restored (:style restored)))))))
 
 (defn arc-comparisons [document native specs]
   (mapv (fn [[id shaft-index & head-indexes]]

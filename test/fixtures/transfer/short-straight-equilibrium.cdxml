@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BoldWidth="2" BondLength="14.3984375" BondSpacing="18" CaptionFace="0" CaptionFont="3" CaptionSize="10" HashSpacing="1.92755126953125" LabelFace="96" LabelFont="3" LabelSize="10" LineWidth="0.907073974609375" MarginWidth="1.6015625">
+  <page id="30">
+    <arrow id="1" Tail3D="64 48 0" Head3D="122 48 0" ArrowheadCenterSize="493" ArrowheadWidth="284" HeadSize="563" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" LineType="Solid" ArrowEquilibriumRatio="45" ArrowShaftSpacing="300" LineWidth="0.907073974609375" />
+    <arrow id="2" Tail3D="64 72 0" Head3D="122 72 0" ArrowheadCenterSize="493" ArrowheadWidth="284" HeadSize="563" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" LineType="Dashed" ArrowEquilibriumRatio="45" ArrowShaftSpacing="300" LineWidth="0.907073974609375" />
+    <arrow id="3" Tail3D="64 96 0" Head3D="122 96 0" ArrowheadCenterSize="493" ArrowheadWidth="284" HeadSize="563" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" LineType="Bold" ArrowEquilibriumRatio="45" ArrowShaftSpacing="300" LineWidth="0.907073974609375" />
+    <arrow id="4" Tail3D="64 120 0" Head3D="122 120 0" ArrowheadCenterSize="493" ArrowheadWidth="284" HeadSize="563" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" LineType="Solid" ArrowEquilibriumRatio="240" ArrowShaftSpacing="300" LineWidth="0.907073974609375" />
+    <arrow id="5" Tail3D="64 144 0" Head3D="122 144 0" ArrowheadCenterSize="493" ArrowheadWidth="284" HeadSize="563" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" LineType="Dashed" ArrowEquilibriumRatio="240" ArrowShaftSpacing="300" LineWidth="0.907073974609375" />
+    <arrow id="6" Tail3D="64 168 0" Head3D="122 168 0" ArrowheadCenterSize="493" ArrowheadWidth="284" HeadSize="563" ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowheadType="Solid" LineType="Bold" ArrowEquilibriumRatio="240" ArrowShaftSpacing="300" LineWidth="0.907073974609375" />
+  </page>
+</CDXML>
