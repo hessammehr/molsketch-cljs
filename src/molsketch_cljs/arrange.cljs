@@ -1091,26 +1091,36 @@
   (let [bonds (into [] (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id))) (:bonds document))
         attached (conj atoms fixed)
         artwork? (some m/layerable-artwork? (vals (:objects document)))
+        carried (into #{} (keep (fn [[_ id]]
+                                  (when (and (m/layerable-artwork? (get-in document [:objects id]))
+                                             (not (m/background-artwork? document id))) id)))
+                      (m/attached-object-items document atoms))
+        label-ink (fn [candidate id]
+                    (let [{:keys [runs box]} (drawing/label-layout candidate id)]
+                      (when (seq runs) {:box (into (first box) (second box))})))
         contacts (fn [candidate]
                    (let [strokes (into [] (mapcat #(drawing/bond-paint-regions candidate %)) bonds)
-                         labels (when artwork?
-                                  (keep (fn [id]
-                                          (let [{:keys [runs box]} (drawing/label-layout candidate id)]
-                                            (when (seq runs) {:box (into (first box) (second box))})))
-                                        attached))]
-                     {:nodes (drawing/atom-label-contact document strokes attached)
+                         labels (into [] (keep #(label-ink candidate %)) atoms)
+                         ink (into labels (mapcat #(drawing/object-ink-regions candidate %)) carried)
+                         pivot-label (label-ink candidate fixed)
+                         marks (cond-> (into strokes ink) pivot-label (conj pivot-label))]
+                     {:nodes (drawing/atom-label-contact document marks attached)
+                      :bonds (when (seq ink) (drawing/bond-ink-contact document ink atoms))
                       :objects (when artwork?
-                                 (drawing/foreground-artwork-contact document (into strokes labels)))}))
+                                 (set/difference (drawing/foreground-artwork-contact document marks) carried))}))
         existing (delay (contacts document))]
     (fn [rotated]
       (when-not (identical? rotated document)
-        (let [{:keys [nodes objects]} (contacts rotated)
+        (let [{:keys [nodes bonds objects]} (contacts rotated)
               labels (set/difference nodes (:nodes @existing))
+              covered (set/difference bonds (:bonds @existing))
               ;; A linked condition that already followed the branch is checked by reaction layout.
               artwork (into #{} (filter #(= (get-in document [:objects %]) (get-in rotated [:objects %])))
                             (set/difference objects (:objects @existing)))]
-          (when (or (seq labels) (seq artwork))
-            {:nodes labels :objects artwork}))))))
+          (not-empty (cond-> {}
+                       (seq labels) (assoc :nodes labels)
+                       (seq covered) (assoc :bonds covered)
+                       (seq artwork) (assoc :objects artwork))))))))
 
 (defn branch-obstruction [{:keys [nodes bonds objects mechanism-arrows]}]
   (cond (seq nodes) "an atom label"
@@ -1128,7 +1138,7 @@
                   (let [{:keys [feature arrow]} (ex-data error)]
                     (if (= feature :mechanism-clearance) arrow (throw error)))))]
     (not-empty (cond-> (or ((branch-clearance before side) after) {})
-                 (seq crossed) (assoc :bonds crossed)
+                 (seq crossed) (update :bonds set/union crossed)
                  arrow (assoc :mechanism-arrows #{arrow})))))
 
 (defn preferred-branch-preview [sides]

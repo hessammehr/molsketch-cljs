@@ -642,6 +642,27 @@
       (is (= [-84 84] (:limits side)))
       (is (= -84 (arrange/branch-rotation-angle -120 (:limits side)))))))
 
+(deftest a-rotating-branch-keeps-its-attached-caption-clear
+  (let [source (-> m/blank
+                   (assoc :nodes {1 {:pos [0 0]} 2 {:pos [14 0]} 3 {:pos [28 0]}})
+                   (m/connect 1 2) (m/connect 2 3)
+                   (assoc-in [:objects 6] {:kind :text :text "Assigned" :pos [45 -15]
+                                            :analysis-basis {:atoms #{2 3} :bonds #{5}}}))
+        side {:fixed 1 :atoms #{2 3}}
+        rotate #(arrange/rotate-branch % side -90)
+        paint (first (drawing/object-ink-regions (rotate source) 6))
+        center (v/box-center (:box paint))
+        panel (assoc (shapes/from-corners :rectangle (v/translate center [-2 -2]) (v/translate center [2 2]))
+                     :filled? true)
+        near-panel (assoc-in source [:objects 7] panel)
+        back-panel (assoc-in near-panel [:objects 7 :layer] -1)
+        fixed-caption (assoc-in near-panel [:objects 6 :analysis-basis :page-fixed?] true)
+        obstacles #((arrange/branch-clearance % side) (rotate %))]
+    (is (= {:objects #{7}} (obstacles near-panel)))
+    (is (nil? (obstacles back-panel)))
+    (is (nil? (obstacles fixed-caption)))
+    (is (= (get-in fixed-caption [:objects 6]) (get-in (rotate fixed-caption) [:objects 6])))))
+
 (deftest branch-rotation-preserves-a-four-coordinate-stereocentre
   (async done
     (let [source (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [16 3] :elem :F}

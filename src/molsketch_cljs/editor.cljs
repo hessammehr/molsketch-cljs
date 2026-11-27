@@ -1856,7 +1856,7 @@
       (let [next-side (first (remove #(= (:moving side) (:moving %)) sides))]
         (update state :branch-edit #(-> % (assoc :side next-side :angle 0)
                                         (dissoc :pointing? :on-pivot? :limited? :reaction-spacing-message
-                                                :clearance :allow-overlap?)
+                                                :clearance :allow-overlap? :blocked-preview)
                                         show-branch-preview)))
       state)))
 
@@ -1874,7 +1874,7 @@
             obstacles (when-not allow-overlap? (clearance rotated))
             {:keys [document] :as reflow} (when-not obstacles (reaction-geometry/reflow-edited-participants base rotated))]
         (assoc draft :angle adjusted :preview document :limited? limited? :allow-overlap? allow-overlap?
-               :clearance clearance :obstacles obstacles
+               :clearance clearance :obstacles obstacles :blocked-preview (when obstacles rotated)
                :reaction-spacing-message (reaction-spacing-message reflow))))))
 
 (defn- set-branch-angle [state requested allow-overlap?]
@@ -1892,7 +1892,7 @@
       (some? angle) (set-branch-angle (update state :branch-edit assoc :pointing? true :on-pivot? false)
                                      (if alt angle (* 30 (js/Math.round (/ angle 30)))) align)
       (and aiming? pointing?) (update state :branch-edit #(-> % (assoc :on-pivot? true :angle 0)
-                                                               (dissoc :preview :limited? :obstacles :reaction-spacing-message)))
+                                                               (dissoc :preview :limited? :obstacles :blocked-preview :reaction-spacing-message)))
       :else state)))
 
 (defn step-branch-angle [state delta]

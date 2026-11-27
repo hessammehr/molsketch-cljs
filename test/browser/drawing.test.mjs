@@ -8432,7 +8432,7 @@ test("preview branch rotation clear of a neighbouring atom label", async t => {
   const obstruction = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   await page.keyboard.press("Escape");
   const water = await drawLargeWater(context, [obstruction[0] - left + 47, obstruction[1] - top]);
-  const box = await water.boundingBox();
+  const box = await svgScreenBox(water);
   assert.ok(obstruction[0] > box.x && obstruction[0] < box.x + box.width);
   assert.ok(obstruction[1] > box.y && obstruction[1] < box.y + box.height);
 
@@ -8505,6 +8505,93 @@ test("preview branch rotation clear of a neighbouring atom label", async t => {
     await countBonds(8);
     await waitForAngle(-30, 0.1);
     assert.equal((await save("smiles")).buffer.toString().trim(), "CCC1CCCCC1.O");
+  }
+});
+
+test("keep a rotating branch's terminal label clear of a stationary bond", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const controls = page.getByRole("toolbar", { name: "Rotate branch" });
+  const chlorine = canvas.locator("text").filter({ hasText: /^Cl$/ });
+  const save = (format, name = "terminal-label-branch-rotation") => saveChainFixture(page, tools, name, format);
+  const rotate = async () => {
+    await page.mouse.click(...await point([419, 250]), { button: "right" });
+    await page.getByRole("menuitem", { name: "Rotate branch…" }).click();
+    await controls.waitFor();
+  };
+  const atAngle = angle => page.waitForFunction(angle => {
+    const line = document.querySelectorAll("svg.canvas [data-bond] line")[6];
+    const dx = line.x2.baseVal.value - line.x1.baseVal.value;
+    const dy = line.y2.baseVal.value - line.y1.baseVal.value;
+    return Math.abs(Math.atan2(dy, dx) * 180 / Math.PI - angle) < 0.002;
+  }, angle);
+  const up = await point([501, 192]);
+  const down = await point([501, 423]);
+  await tool("Ring");
+  await click(365, 250);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Select");
+  await page.mouse.move(...await point([468, 232]));
+  await canvas.press("Shift+c");
+  await chlorine.waitFor();
+
+  await rotate();
+  await page.mouse.move(...down);
+  await atAngle(60);
+  const clipsLabel = await svgGlyphPoint(chlorine, true);
+  const label = await svgScreenBox(chlorine);
+  const tip = await lineEnd(canvas, 7, 2);
+  await canvas.press("Escape");
+  await tool("Bond");
+  const [left, top] = await point([0, 0]);
+  const [x, y] = [clipsLabel[0] - left, clipsLabel[1] - top];
+  assert.ok(clipsLabel[0] > tip[0] + 2 && clipsLabel[0] < label.x + label.width,
+    "the stationary bond can reach the Cl ink past the drawn branch stroke");
+  await drag([x, y - 18], [x, y + 18]);
+  await countBonds(9);
+  await tool("Select");
+  const before = await lineGeometry(canvas);
+  const original = await save("cdx", "before-terminal-label-branch-rotation");
+
+  await rotate();
+  await page.mouse.move(...down);
+  await status.getByText(/Branch would cross another bond/).waitFor({ timeout: 2000 });
+  const marked = canvas.locator("[data-branch-bond-obstacle]");
+  await marked.waitFor({ state: "attached" });
+  await canvas.locator("[data-branch-blocked-label]").waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await screenshot(page, "terminal-label-branch-rotation-blocked.png");
+  await page.keyboard.down("Control");
+  await atAngle(60);
+  await marked.waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await marked.waitFor({ state: "attached" });
+  await page.mouse.move(...up);
+  await atAngle(-30);
+  const preview = await lineGeometry(canvas);
+  await canvas.press("Enter");
+  await status.getByText("Branch rotated", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.deepEqual(preview.at(-1), before.at(-1));
+  await screenshot(page, "terminal-label-branch-rotation-clear.png");
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), "CC.ClCC1CCCCC1");
+  const joined = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await atAngle(0);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await atAngle(-30);
+  assert.deepEqual((await save("cdx")).buffer, joined.buffer);
+  for (const result of [await save("svg"), joined, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(result);
+    await status.getByText(`Opened ${result.name}`, { exact: false }).waitFor();
+    await countBonds(9);
+    assert.equal(await identity(), "CC.ClCC1CCCCC1");
   }
 });
 

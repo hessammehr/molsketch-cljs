@@ -1439,6 +1439,9 @@
     [:g {:data-stationary-mechanism-obstacle id :pointer-events "none" :aria-hidden true}
      (arrows/render arrow (assoc (drawing/style document arrow) :color "#A86B00"))]))
 
+(defn- bond-obstruction-overlay [document bonds attr]
+  (for [id bonds] ^{:key id} [:g {attr id} (bond-highlight document id "#A86B00" true)]))
+
 (defn- obstruction-overlay [document {:keys [nodes objects mechanism-arrows]} label-attr artwork-attr zoom]
   [:g {:pointer-events "none"}
    (atom-label-obstruction-overlay document nodes label-attr zoom)
@@ -4637,9 +4640,11 @@
                 :disabled (not (editor/extension-ready? placement))}
        (tool-icons/icon :apply)]]]))
 
-(defn branch-overlay [document {{:keys [fixed moving] candidate :preview} :side :keys [operation obstacles]} zoom]
+(defn branch-overlay [document {{:keys [fixed moving atoms] candidate :preview} :side
+                                :keys [operation obstacles blocked-preview]} zoom]
   (let [[x y] (get-in document [:nodes fixed :pos])
-        [end-x end-y] (get-in document [:nodes moving :pos])]
+        [end-x end-y] (get-in document [:nodes moving :pos])
+        candidate (or blocked-preview candidate)]
     [:g {:pointer-events "none" :fill "none" :stroke "#178478" :stroke-width (/ 1.4 zoom)}
      [:circle {:data-branch-pivot fixed :cx x :cy y :r (/ 7 zoom)}]
      (when (= :reflect operation)
@@ -4651,10 +4656,12 @@
          [:g {:data-branch-blocked-preview true :opacity 0.55
               :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))}
           (for [[id bond] (:bonds candidate) :when (some moved? (:nodes bond))]
-            ^{:key id} [bond-highlight candidate id "#A86B00" true])]))
+            ^{:key id} [bond-highlight candidate id "#A86B00" true])
+          (atom-label-obstruction-overlay candidate
+                                          (filter #(and (moved? %) (seq (drawing/atom-runs candidate %))) atoms)
+                                          :data-branch-blocked-label zoom)]))
      (when obstacles (obstruction-overlay document obstacles :data-branch-label :data-branch-artwork zoom))
-     (for [id (:bonds obstacles)]
-       ^{:key id} [:g {:data-branch-bond-obstacle id} (bond-highlight document id "#A86B00" true)])]))
+     (bond-obstruction-overlay document (:bonds obstacles) :data-branch-bond-obstacle)]))
 
 (defn equilibrium-balance [{:keys [app-state svg-element]} state]
   (when-let [id (editor/selected-equilibrium state)]
@@ -5938,7 +5945,9 @@
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
-                     (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom))])
+                     [:g {:pointer-events "none"}
+                      (obstruction-overlay document obstacles :data-atom-pivot-label :data-atom-pivot-artwork zoom)
+                      (bond-obstruction-overlay document (:bonds obstacles) :data-atom-pivot-bond-obstacle)])])
           (let [{:keys [before? expansion obstacles]} structure-preview]
             (when (and obstacles (not before?))
               (let [[label artwork bond] (if expansion
@@ -5946,8 +5955,7 @@
                                            [:data-ring-resize-label :data-ring-resize-artwork :data-ring-resize-bond])]
                 [:g {:pointer-events "none"}
                  (obstruction-overlay document obstacles label artwork zoom)
-                 (for [id (:bonds obstacles)]
-                   ^{:key id} [:g {bond id} (bond-highlight document id "#A86B00" true)])])))
+                 (bond-obstruction-overlay document (:bonds obstacles) bond)])))
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]
       (when-let [{:keys [arrow error]} arrow-placement]
