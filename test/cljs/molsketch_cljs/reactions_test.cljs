@@ -1853,15 +1853,34 @@
     (is (nil? (near (assoc boxes #{3} [10 8 25 21]) [40 17] [51 17])))
     (is (= #{1} (near (assoc boxes #{3} [2 10 18 24]) [40 17] [51 17])))))
 
+(deftest a-long-gap-drag-needs-two-clear-outward-matches
+  (let [boxes {#{1} [10 10 24 24] #{2} [160 10 174 24]}
+        tail [55 17]
+        head [125 17]
+        pick (fn [boxes from to]
+               (geometry/participants-across-gap boxes 14 from to (constantly true)))]
+    (is (= [#{1} #{2}] (pick boxes tail head)))
+    (is (= [#{2} #{1}] (pick boxes head tail)))
+    (is (nil? (pick {#{1} (boxes #{1})} tail head)))
+    (is (nil? (pick boxes [72 17] [108 17])))
+    (is (nil? (pick boxes [55 27] [125 27])))
+    (is (nil? (pick (assoc boxes #{3} [162 11 170 22]) tail head)))
+    (is (nil? (pick (assoc boxes #{2} [172 10 186 24]) tail head)))
+    (is (nil? (geometry/participants-across-gap boxes 14 tail head
+                 (fn [atoms _ _] (= atoms #{2})))))))
+
 (deftest native-resave-of-a-route-drawn-in-the-gaps-keeps-both-shafts
-  (let [[browser native :as documents]
-        (mapv #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/arrows-in-gaps.cdxml") "utf8"))
-              ["transfer" "native"])
-        endpoints (fn [document]
-                    (mapv (fn [step]
-                            (mapv (juxt :from :to) (map (:objects document) (:arrows step))))
-                          (reaction-smiles/steps document)))]
-    (doseq [document documents
+  (doseq [[name format] [["arrows-in-gaps" :cdxml] ["arrows-in-wide-gaps" :cdx]]
+          :let [browser (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                stem (str "test/fixtures/native/" name)
+                native (if (= :cdx format)
+                         (-> (fs/readFileSync (str stem ".cdx")) cdx/read chemdraw/read)
+                         (cdxml/read (fs/readFileSync (str stem ".cdxml") "utf8")))
+                endpoints (fn [document]
+                            (mapv (fn [step]
+                                    (mapv (juxt :from :to) (map (:objects document) (:arrows step))))
+                                  (reaction-smiles/steps document)))]]
+    (doseq [document [browser native]
             :let [[first-step second-step & rest] (reaction-smiles/steps document)]]
       (is (empty? rest))
       (is (= [6 6 5] (mapv #(count (first %)) [(:reactants first-step) (:products first-step) (:products second-step)])))

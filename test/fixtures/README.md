@@ -82,6 +82,8 @@ The branched repeat-unit sheet checks native-scale square and round marks crossi
 
 The arrows-in-gaps control draws both steps in the clear spaces between three molecules. The ChemDraw 18 CDXML re-save retains the shared intermediate and the caption on the second step. Its SVG provides an independent render of the same composition.
 
+The arrows-in-wide-gaps control places both shafts farther from their participants. The independently re-saved ChemDraw 18 CDX keeps the exact endpoints, shared intermediate and EtOH assignment on the second step.
+
 The direct-curved-reaction control comes from two drags between ring interiors and a move of the final product. Both ChemDraw 18 re-saves retain the visible curves and introduce an extra step record. Molsketch opens the two authored steps with their shared intermediate. The independent ChemDraw SVG records both shafts and their two filled heads.
 
 The clear-linked-bend control comes from bending the first arrow of a two-step route away from a nearby ring. The standalone walkthrough exercises the blocked bend and modifier override before committing the clear curve. The second arrow and all four molecules retain their positions in the independent ChemDraw SVG.

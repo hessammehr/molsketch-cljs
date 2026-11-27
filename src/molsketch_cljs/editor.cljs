@@ -1466,12 +1466,25 @@
 (defn- reaction-target [document point zoom]
   (or (curve-target document point zoom) (reaction-ring-target document point)))
 
+(defn- visible-participant? [document atoms point contact]
+  (let [item [:nodes (first atoms)]]
+    ;; Keep the arrow being drawn or edited out of the artwork hit test.
+    (not-any? #(covering-object document % item m/layerable-artwork?) [point contact])))
+
 (defn- inferred-participant [document {:keys [boxes unit]} point opposite]
   (reaction-geometry/participant-beyond boxes unit point opposite
-    (fn [atoms contact]
-      (let [item [:nodes (first atoms)]]
-        ;; Keep the arrow being drawn or edited out of the artwork hit test.
-        (not-any? #(covering-object document % item m/layerable-artwork?) [point contact])))))
+    (fn [atoms contact] (visible-participant? document atoms point contact))))
+
+(defn- inferred-gap-pair [document {:keys [boxes unit] :as context} start end]
+  (or (when-let [source (inferred-participant document context start end)]
+        (when-let [product (inferred-participant document context end start)]
+          [source product]))
+      (reaction-geometry/participants-across-gap boxes unit start end
+        (fn [atoms point contact]
+          (and (visible-participant? document atoms point contact)
+               (let [axis [point contact]]
+                 (empty? (drawing/foreground-artwork-contact document
+                           [{:axis axis :radius 0 :box (v/segment-box axis 0)}]))))))))
 
 (defn stereo-label-at [document [x y]]
   (some (fn [[id {:keys [box]}]]
@@ -3821,9 +3834,12 @@
                (let [picked-product (if curved?
                                       (curve-reaction-participant base end zoom arrow-type)
                                       (reaction-geometry/participant base (reaction-target base end zoom)))
-                     source (or reaction-source (when-not curved? (inferred-participant base @reaction-context start end)))
-                     product (or picked-product (when (and source (not curved?))
-                                                  (inferred-participant base @reaction-context end start)))
+                     [source product] (cond
+                                        curved? [reaction-source picked-product]
+                                        (or reaction-source picked-product)
+                                        [(or reaction-source (inferred-participant base @reaction-context start end))
+                                         (or picked-product (inferred-participant base @reaction-context end start))]
+                                        :else (inferred-gap-pair base @reaction-context start end))
                      complete? (and source product)
                      mechanism-end? (and source curved? (= :normal arrow-type) (nil? picked-product)
                                          (curve-contact base end zoom arrow-type))]
@@ -4680,7 +4696,7 @@
                  (nil? preview) (cancel-gesture state)
                  error (cond-> (assoc (cancel state) :selection (:before-selection gesture) :message curve-error)
                          blocked-arrow (assoc :blocked-arrow-message error))
-                 (:error reaction-link) (assoc (cancel state) :message (:error reaction-link))
+                 (:error reaction-link) (assoc (cancel state) :message (:error reaction-link) :arrow-preview-paused? true)
                  :else (let [curved? (curved-arrow-tool? state)
                              placed (if reaction-link (commit-reaction-arrow state doc id reaction-link) (commit state doc))]
                          (cond-> (repoint (cond-> placed

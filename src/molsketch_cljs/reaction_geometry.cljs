@@ -48,8 +48,8 @@
 (defn- padded-box [[l t r b] margin]
   (v/segment-box [[l t] [r b]] margin))
 
-(defn participant-beyond [boxes unit endpoint opposite & [visible?]]
-  (let [reach (* 1.5 unit)
+(defn participant-beyond [boxes unit endpoint opposite & [visible? reach]]
+  (let [reach (or reach (* 1.5 unit))
         probe (v/translate endpoint (v/normalize (v/displacement opposite endpoint) reach))
         margin (* 0.15 unit)
         [[nearest atoms entry] [second-distance]]
@@ -63,6 +63,16 @@
                    (let [contact (or (first (v/segment-box-interval endpoint probe (boxes atoms))) entry)]
                      (visible? atoms (curves/interpolate endpoint probe contact)))))
       atoms)))
+
+(defn participants-across-gap [boxes unit from to visible?]
+  ;; Give a longer shaft a wider reach only when its two outward rays agree.
+  (let [reach (min (* 3 unit) (/ (v/distance from to) 2))
+        pick (fn [end opposite]
+               (participant-beyond boxes unit end opposite #(visible? %1 end %2) reach))]
+    (when (> reach (* 1.5 unit))
+      (when-let [tail (pick from to)]
+        (when-let [head (pick to from)]
+          (when (not= tail head) [tail head]))))))
 
 (defn- endpoint-component? [source product atoms]
   (or (set/subset? atoms source) (set/subset? atoms product)))

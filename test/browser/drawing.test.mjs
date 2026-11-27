@@ -52430,16 +52430,26 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   await canvas.getByText("EtOH", { exact: true }).waitFor();
   await tool("Arrow");
 
-  await drag([300, 350], [468, 350]);
+  await drag([348, 350], [421, 350]);
   await shafts.first().waitFor({ state: "attached" });
   assert.equal(await status.getByText("Reaction step linked", { exact: true }).count(), 0);
   await canvas.press("ControlOrMeta+z");
   await shafts.first().waitFor({ state: "detached" });
 
-  await page.mouse.move(...await point([255, 350]));
+  const panel = await dropTemplatePanel(page, canvas, await point([271, 350]), 7, 16, false);
+  await tool("Arrow");
+  await drag([300, 350], [468, 350]);
+  await shafts.first().waitFor({ state: "attached" });
+  assert.equal(await status.getByText("Reaction step linked", { exact: true }).count(), 0);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.first().waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await panel.waitFor({ state: "detached" });
+
+  await page.mouse.move(...await point([300, 350]));
   await page.mouse.down();
-  await page.mouse.move(...await point([508, 350]), { steps: 5 });
-  await highlights.nth(1).waitFor();
+  await page.mouse.move(...await point([468, 350]), { steps: 5 });
+  await highlights.nth(1).waitFor({ timeout: 3000 });
   await page.keyboard.down("Alt");
   await highlights.first().waitFor({ state: "detached" });
   await page.keyboard.up("Alt");
@@ -52449,10 +52459,10 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   await status.getByText("Reaction step linked", { exact: true }).waitFor();
   const endpoints = await shafts.first().evaluate(shaft => [shaft, shaft.nextElementSibling].map(path =>
     path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).x));
-  near(endpoints[0], (await point([255, 350]))[0], 0.04);
-  near(endpoints[1], (await point([508, 350]))[0], 0.04);
+  near(endpoints[0], (await point([300, 350]))[0], 0.04);
+  near(endpoints[1], (await point([468, 350]))[0], 0.04);
 
-  await drag([636, 350], [884, 350]);
+  await drag([666, 350], [851, 350]);
   await shafts.nth(1).waitFor({ state: "attached" });
   await tool("Select");
   await canvas.press("ControlOrMeta+z");
@@ -52479,7 +52489,7 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
   assert.ok(steps[1].getAttribute("ReactionStepObjectsAboveArrow"));
   const binary = await save("cdx");
-  for (const file of [xml, binary]) {
+  for (const file of [xml, binary, await save("svg")]) {
     const menu = tools.getByLabel("File", { exact: true });
     await menu.click();
     await tools.getByRole("button", { name: "New drawing", exact: true }).click();
@@ -52711,17 +52721,22 @@ test("link a reaction arrow only to exposed participants", async t => {
     await page.mouse.move(...await point([636, 350]));
     await page.mouse.down();
     await page.mouse.move(...await point([x, 350]), { steps: 5 });
-    await shafts.nth(1).waitFor({ state: "attached" });
   };
-  for (const x of [950, 884]) {
-    await start(x);
-    assert.equal(await partners.count(), 0, `the covered ring at x=${x} must not link`);
-    if (x === 884) await screenshot(page, "reaction-link-covered-participant.png");
-    await page.mouse.up();
-    assert.equal(await identity(), "c1ccccc1>>C1CCCCC1\nC1CCCC1");
-    await canvas.press("ControlOrMeta+z");
-    await shafts.nth(1).waitFor({ state: "detached" });
-  }
+  await start(950);
+  await status.getByText(/The arrow would cross/).waitFor();
+  assert.equal(await partners.count(), 0);
+  assert.equal(await shafts.count(), 1);
+  await page.mouse.up();
+  assert.equal(await shafts.count(), 1);
+
+  await start(884);
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.equal(await partners.count(), 0);
+  await screenshot(page, "reaction-link-covered-participant.png");
+  await page.mouse.up();
+  assert.equal(await identity(), "c1ccccc1>>C1CCCCC1\nC1CCCC1");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
   await tool("Select");
   await page.mouse.click(...site, { button: "right" });
   await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
@@ -52804,7 +52819,10 @@ test("link a reaction through an SVG opening and show a painted obstruction", as
   await shafts.nth(1).waitFor({ state: "detached" });
 
   await tool("Select");
+  const openingY = (await panel.boundingBox()).y - 12;
   await drag([745, 308], [745, 296]);
+  await page.waitForFunction(y => Math.abs(document.querySelector("[data-svg-artwork]").getBoundingClientRect().y - y) < 0.05,
+    openingY);
   const moved = await panel.getAttribute("transform");
   assert.notEqual(moved, position);
   await begin();
