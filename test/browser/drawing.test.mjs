@@ -9198,7 +9198,7 @@ test("resize angled caption type from a canvas corner", async t => {
   await field.waitFor({ state: "detached" });
   const caption = canvas.locator("text").filter({ hasText: "Yield in H2O" });
   await tool("Select");
-  await caption.click();
+  await clickSvgGlyph(page, caption.locator("tspan").first());
   await canvas.press("]");
   await canvas.press("]");
   const frame = canvas.locator("[data-transform-frame] polygon");
@@ -33412,6 +33412,12 @@ test("keep atom-relative SDF labels attached through a drag, edit and reopen", a
     const box = item.getBoundingClientRect();
     return Math.abs(box.left - x) < 1.1 && Math.abs(box.top - y) < 1.1;
   }, { label, x, y });
+  // The first click selects a bond before the double-click selects its molecule.
+  const waitForCaptionFrame = async label => page.waitForFunction(({ x, y, width }) => {
+    const frame = document.querySelector("svg.canvas [data-transform-frame] polygon")?.getBoundingClientRect();
+    // SVG text extents can include a small font-dependent margin above the ink.
+    return frame && frame.top <= y + 2 && frame.left <= x && frame.right >= x + width;
+  }, await svgScreenBox(label));
 
   await open(resolve(import.meta.dirname, "../fixtures/transfer/relative-data-labels.sdf"));
   await countBonds(12);
@@ -33424,6 +33430,8 @@ test("keep atom-relative SDF labels attached through a drag, edit and reopen", a
   const to = await lineEnd(canvas, 0, 2);
   const aim = from.map((value, i) => (value + to[i]) / 2);
   await page.mouse.dblclick(...aim);
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  await waitForCaptionFrame(relative);
   await page.mouse.move(...aim);
   await page.mouse.down();
   await page.mouse.move(aim[0] - 60, aim[1] + 22, { steps: 6 });
@@ -33458,6 +33466,39 @@ test("keep atom-relative SDF labels attached through a drag, edit and reopen", a
     checkGroups(reopened);
     if (format === "svg") assert.deepEqual(reopened.buffer, saved.buffer);
   }
+  await tool("Select");
+  const a = await lineEnd(canvas, 0, 1);
+  const b = await lineEnd(canvas, 0, 2);
+  await page.mouse.dblclick(...a.map((value, i) => (value + b[i]) / 2));
+  await waitForCaptionFrame(revised);
+  await page.setViewportSize({ width: 360, height: 280 });
+  await canvas.press("Shift+f");
+  const shown = await svgScreenBox(revised);
+  const viewport = await canvas.boundingBox();
+  assert.ok(shown.x >= viewport.x && shown.y >= viewport.y &&
+            shown.x + shown.width <= viewport.x + viewport.width &&
+            shown.y + shown.height <= viewport.y + viewport.height,
+            "Fit selection brings the attached caption into view");
+  await screenshot(page, "fit-molecule-with-relative-sdf-caption.png");
+  const fullFrame = await svgScreenBox(frame);
+  const corner = [fullFrame.x + fullFrame.width, fullFrame.y + fullFrame.height];
+  const target = corner.map((value, i) => value - 0.32 * [fullFrame.width, fullFrame.height][i]);
+  const fittedBonds = await lineGeometry(canvas);
+  await page.mouse.move(...corner);
+  await page.mouse.down();
+  await page.mouse.move(...target, { steps: 5 });
+  const scaling = status.getByText(/^Scale \d+%/);
+  await scaling.waitFor();
+  assert.notDeepEqual(await lineGeometry(canvas), fittedBonds);
+  const resizedFrame = await svgScreenBox(frame);
+  const resizedCaption = await svgScreenBox(revised);
+  assert.ok(resizedFrame.x + resizedFrame.width >= resizedCaption.x + resizedCaption.width,
+    "the scale preview still encloses the attached caption at its rendered size");
+  await screenshot(page, "scale-molecule-with-relative-sdf-caption.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await scaling.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), fittedBonds);
 });
 
 test("edit and copy atom data labels from mixed-version SDF records", async t => {

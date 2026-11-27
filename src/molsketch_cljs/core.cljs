@@ -164,7 +164,7 @@
   (swap! app-state #(editor/arrange-selection (measure-viewport % @svg-element) operation argument)))
 
 (defn- fit-items! [{:keys [app-state svg-element]} state items]
-  (let [bounds (arrange/bounds (editor/document state) items)
+  (let [bounds (arrange/selection-bounds (editor/document state) items)
         measure! (fn [fit-bounds]
                    (flushSync (fn []
                                 (swap! app-state measure-viewport @svg-element fit-bounds)

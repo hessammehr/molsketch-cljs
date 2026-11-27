@@ -190,6 +190,13 @@
     (reaction-geometry/with-conditions document (set selection) (set stationary))
     (m/all-items document)))
 
+(defn- framed-items [document selection]
+  (let [items (transform-items document selection)]
+    (into items (m/attached-object-items document (m/selection-nodes document items)))))
+
+(defn selection-bounds [document selection]
+  (bounds document (when (seq selection) (framed-items document selection))))
+
 (defn translation [document selection offset & [{:keys [snap-reaction-angle? allow-overlap?]}]]
   (let [items (transform-items document selection)]
     (try
@@ -1263,7 +1270,7 @@
           object (get-in document [:objects (first objects)])
           caption (second (single-caption document selection))]
       (cond
-        (> (+ (count ids) (count objects)) 1) (box-frame (bounds document (transform-items document selection)) zoom nil)
+        (> (+ (count ids) (count objects)) 1) (box-frame (selection-bounds document selection) zoom nil)
         (artwork/embedded? object) (or (artwork-frame object zoom) (box-frame (bounds document selection) zoom nil))
         caption (caption-frame document caption zoom)
         (= :shape (:kind object)) (or (artwork-frame object zoom [:objects (first objects)] (drawing/style document object))
@@ -1359,7 +1366,7 @@
         captions (when (= :scale operation)
                    (keep (fn [[kind id]]
                            (when (and (= :objects kind) (= :text (get-in document [:objects id :kind]))) id))
-                         (transform-items document selection)))]
+                         (framed-items document selection)))]
     (if (seq captions)
       (let [[[l t] _ [r b]] (:corners moved)
             [left top right bottom] (drawing/bounds document [] captions)]

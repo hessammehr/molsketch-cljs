@@ -231,7 +231,7 @@ Open **Number atoms** from the chemical symbols drawer and click atoms in order.
 - The bend handle preserves the axis ratio and orientation of an imported elliptical arrow. New or edited elliptical pairs and unequal circular pairs open in ChemDraw as editable curve groups with the drawn spacing. Molsketch restores the shared bend handle and shaft settings when it reopens the group.
 - Bézier arrows with hollow or open heads, right barbs, wavy shafts, or custom head geometry open in ChemDraw as editable curve groups. Molsketch restores each arrow and its control handles when it reopens the group.
 - Drag, nudge, rotate, scale or flip a linked arrow to carry its conditions with it. When reshaping the arrow, captions stay upright and retain their clearance. Hold **Alt** during a handle drag to keep the conditions in place. Shared conditions can be moved directly.
-- **[ / ]** rotates by 15°. **F** away from an atom fits the drawing and **Shift-F** fits the selection. Use **⌘/Ctrl-+ / −** to zoom around the pointer while it is on the canvas.
+- **[ / ]** rotates by 15°. **F** away from an atom fits the drawing, and **Shift-F** fits the selection and its attached captions and brackets. Use **⌘/Ctrl-+ / −** to zoom around the pointer while it is on the canvas.
 
 ## Chemical symbols and brackets
 
