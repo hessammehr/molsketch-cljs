@@ -44703,8 +44703,12 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     return a.getTotalLength() < 0.4 * b.getTotalLength();
   });
   await screenshot(page, "curved-equilibrium-balance.png");
-  await canvas.press("Control+z");
-  await balance.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await page.waitForFunction(expected => {
+    const paths = [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')];
+    return paths.length === expected.length &&
+      paths.every((path, i) => Math.abs(path.getTotalLength() - expected[i]) < 1e-4);
+  }, balanced);
   assert.deepEqual(await lengths(), balanced);
   await selectShaft();
   await canvas.press("Enter");
@@ -44718,12 +44722,12 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   const edited = await lengths();
   near(edited[0] / edited[1], 0.5, 0.06);
   await waitForJoins();
-  await canvas.press("Control+z");
+  await canvas.press("ControlOrMeta+z");
   await page.waitForFunction(before => {
     const p = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
     return Math.abs(p.getTotalLength() - before) < 1e-4;
   }, original[0]);
-  await canvas.press("Control+Shift+z");
+  await canvas.press("ControlOrMeta+Shift+z");
   await click(746, 390);
   await screenshot(page, "curved-equilibrium.png");
 
@@ -47070,23 +47074,35 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   const distance = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const normal = [(a[1] - b[1]) / distance, (b[0] - a[0]) / distance];
   const rise = point => point.reduce((sum, value, i) => sum + (value - midpoint[i]) * normal[i], 0);
-  const moveToHeight = height => page.mouse.move(...grip.map((value, i) => value + normal[i] * (height - rise(grip))));
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointermove", event => {
+      svg.bendPointer = [event.clientX, event.clientY];
+    });
+  });
+  const readPointer = () => canvas.evaluate(svg => svg.bendPointer);
   const flat = page.getByText("Straight · ⌘/Ctrl frees the bend", { exact: true });
   await page.mouse.move(...grip);
   await page.mouse.down();
-  await moveToHeight(2);
+  const start = await readPointer();
+  const moveToHeight = async height => {
+    await page.mouse.move(...grip.map((value, i) => value + normal[i] * (height - rise(grip))));
+    // WebKit can round the event to an integer pixel before it reaches the editor.
+    const pointer = await readPointer();
+    return rise(grip.map((value, i) => value + pointer[i] - start[i]));
+  };
+  const shallow = await moveToHeight(2);
   await flat.waitFor();
   near(rise(await position("bend")), 0, 0.05);
   await page.keyboard.down("Control");
   await flat.waitFor({ state: "detached" });
-  near(rise(await position("bend")), 2, 0.12);
+  near(rise(await position("bend")), shallow, 0.12);
   await page.keyboard.up("Control");
   await flat.waitFor();
   const height = Math.abs(rise(grip)) * 0.74;
-  await moveToHeight(height);
+  const reversedHeight = await moveToHeight(height);
   await page.mouse.up();
   await flat.waitFor({ state: "detached" });
-  near(rise(await position("bend")), height, 0.12);
+  near(rise(await position("bend")), reversedHeight, 0.12);
   assert.deepEqual(await position("from"), a);
   assert.deepEqual(await position("to"), b);
   const after = await paths();
