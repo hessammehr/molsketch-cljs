@@ -1239,6 +1239,53 @@
           :else {:axis [p p]}))
       {:axis axis :primitives initial})))
 
+(defn- clear-painted-end [from to ink glyphs margin]
+  (let [touching (filter #(overlaps-label? ink [%]) glyphs)]
+    (if (seq touching)
+      (let [[dx dy :as axis] (v/normalize (v/displacement from to) 1)
+            angle (js/Math.atan2 dy dx)
+            across (arrows/normal axis)
+            offsets (map #(v/displacement from %) (mapcat identity ink))
+            width (* 2 (apply max (map #(abs (v/inner-product across %)) offsets)))
+            head (apply max (map #(typography/stroke-ink-clearance % from angle margin width) touching))
+            tail (apply min (map #(v/inner-product axis %) offsets))]
+        (v/translate from (v/scale axis (max 0 (- head tail)))))
+      from)))
+
+(defn- refit-stereo-ink [axis draw [first-label last-label] margin]
+  (loop [[from to :as axis] axis remaining 3]
+    (let [primitives (draw from to)
+          ink (vec (primitive-ink primitives))
+          start (clear-painted-end from to ink first-label margin)
+          end (clear-painted-end to from ink last-label margin)]
+      (cond
+        (and (seq ink) (= start from) (= end to)
+             (not (overlaps-label? ink (concat first-label last-label))))
+        {:axis axis :primitives primitives}
+        (and (pos? remaining)
+             (not= axis [start end])
+             (pos? (v/inner-product (v/displacement from to) (v/displacement start end))))
+        (recur [start end] (dec remaining))))))
+
+(defn- narrower-bold-widths [width minimum]
+  (take-while #(> % minimum) (rest (iterate #(/ % (js/Math.sqrt 2)) width))))
+
+(defn- stereo-bond [document bond [from :as axis] style attrs]
+  (let [draw (fn [style] #(stereo-primitives document bond %1 %2 style attrs))
+        normal (trim-shaped-bond document bond axis (draw style))
+        labels (mapv #(label-glyphs document % nil) (m/ends bond))
+        glyphs (mapcat identity labels)]
+    (if (or (empty? glyphs)
+            (and (seq (:primitives normal)) (not (overlaps-label? (primitive-ink (:primitives normal)) glyphs))))
+      normal
+      (let [refit #(refit-stereo-ink axis (draw (assoc style :bold-width %)) labels (:margin style))
+            width (:bold-width style)
+            minimum (min width (:line-width style))]
+        (or (refit width)
+            (some refit (narrower-bold-widths width minimum))
+            (refit minimum)
+            {:axis [from from]})))))
+
 (defn- wave-primitives [style attrs p q]
   (let [wave (arrows/wavy-path [(curves/line q p)] style true)]
     (list (with-meta [:path (assoc attrs :d (curves/data wave))] {:key :wave ::crossings/curve wave}))))
@@ -1258,10 +1305,9 @@
     ;; Keep the wave legible when label clipping would compress a whole lobe.
     (if (fits? width normal)
       normal
-      (let [minimum (min width (:line-width style))
-            smaller #(/ % (js/Math.sqrt 2))
-            widths (take-while #(> % minimum) (iterate smaller (smaller width)))]
-        (or (some (fn [width] (let [candidate (fit width)] (when (fits? width candidate) candidate))) widths)
+      (let [minimum (min width (:line-width style))]
+        (or (some (fn [width] (let [candidate (fit width)] (when (fits? width candidate) candidate)))
+                  (narrower-bold-widths width minimum))
             (fit minimum)
             normal
             {:axis [(first axis) (first axis)]})))))
@@ -1278,7 +1324,7 @@
         shaped (when visible
                  (case display
                    (:wedge :wedge-end :hash :hash-end :hollow :hollow-end)
-                   (trim-shaped-bond document b visible #(stereo-primitives document b %1 %2 s attrs))
+                   (stereo-bond document b visible s attrs)
                    :wavy (when-not (m/crossed-double? b) (wavy-bond document b visible s attrs))
                    nil))
         [p q :as axis] (or (:axis shaped) visible [pa pa])

@@ -19768,6 +19768,75 @@ test("a wide wavy bond clears both labels in the editor's exported drawing", asy
   }
 });
 
+test("keep a short hollow stereobond visible beside a nitrogen isotope label", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const centre = [430, 280], nitrogen = [459, 274], chlorine = [405, 257];
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag(centre, nitrogen);
+  await drag(centre, chlorine);
+  await drag(centre, [419, 312]);
+  await page.keyboard.up("Alt");
+  await countBonds(3);
+  await tool("Text");
+  const atom = page.getByRole("textbox", { name: "Atom or label" });
+  for (const [position, formula] of [[nitrogen, "¹⁵NH₂"], [chlorine, "Cl"]]) {
+    await click(...position);
+    await atom.fill(formula);
+    await atom.press("Enter");
+    await atom.waitFor({ state: "detached" });
+  }
+  const label = canvas.getByText(/^(15NH2|H215N)$/);
+  await label.waitFor();
+  await tool("Select");
+  const firstBond = canvas.locator("[data-bond] line").first();
+  const site = await firstBond.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...site);
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(edit);
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Length (pt)", { exact: true }).fill("12");
+  await edit.getByLabel("Stroke", { exact: true }).selectOption({ label: "Hollow wedge from 1" });
+  const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
+  await wedge.waitFor();
+  const outline = () => wedge.evaluate(polygon => Array.from(polygon.points, ({ x, y }) => [x, y]).flat());
+  const preview = await outline();
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(await outline(), preview);
+  await click(770, 510);
+  await screenshot(page, "compact-isotope-hollow-wedge.png");
+  await canvas.press("ControlOrMeta+z");
+  await wedge.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await wedge.waitFor();
+  assert.deepEqual(await outline(), preview);
+
+  const save = format => saveChainFixture(page, tools, "compact-isotope-hollow-wedge", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.match(identity, /^C\[C@{1,2}H\]\(\[15NH2\]\)Cl$/);
+  const svg = await save("svg");
+  assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
+    bondSelector: '[data-bond]:has(polygon[fill="none"])', labelText: await label.textContent(),
+  }), 0);
+  for (const file of [svg, await save("cdx"), await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await wedge.waitFor();
+    const restored = await outline();
+    assert.equal(restored.length, preview.length);
+    restored.forEach((value, i) => near(value, preview[i], 0.002));
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("a widened hollow wedge clears the isotope ink and retains its stereochemistry", async t => {
   const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
   await tool("Bond");

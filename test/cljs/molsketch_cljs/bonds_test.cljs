@@ -400,6 +400,23 @@
         (when (= id 210) (is (< (abs (- 1.2 stroke-width)) 1e-5)))
         (is (< error tolerance) (str "Bond " id " perimeter error " error " pt"))))))
 
+(deftest the-short-isotope-wedge-remains-visible-through-native-saves
+  (let [name "compact-isotope-hollow-wedge"
+        stem (str "test/fixtures/native/" name)
+        read-xml #(cdxml/read (fs/readFileSync (str % ".cdxml") "utf8"))
+        browser (read-xml (str "test/fixtures/transfer/" name))
+        binary (-> (fs/readFileSync (str stem ".cdx")) cdx/read chemdraw/read)
+        native (first (native-polygons (str stem ".svg")
+                                       #(= "transparent" (.getAttribute % "fill"))))]
+    (doseq [document [browser binary (read-xml stem)]]
+      (is (= 15 (get-in document [:nodes 2 :isotope])))
+      (is (= :hollow (get-in document [:bonds 3 :display])))
+      (is (< (abs (- 12 (m/bond-length document (get-in document [:bonds 3])))) 0.003))
+      (let [polygons (rendered-polygons document 3)]
+        (is (= 1 (count polygons)))
+        (when-let [outline (first polygons)]
+          (is (< (js/Math.sqrt (polygon-error outline native)) 0.55)))))))
+
 (deftest hollow-wedges-match-the-native-ecdysteroid
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/ecdysteroid-hollow-wedges.cdxml" "utf8"))
         native (vec (native-polygons "test/fixtures/native/ecdysteroid-hollow-wedges.svg"

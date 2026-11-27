@@ -320,14 +320,14 @@
 (defn label-clearance [style entity runs pos origin angle margin width]
   (reduce max 0 (keep #(ink-clearance % origin angle margin width) (glyph-ink style entity runs pos))))
 
+(defn stroke-ink-clearance [glyph origin angle margin width]
+  ;; Offset the ink's support planes before intersecting the painted stroke.
+  ;; A script just beside the stroke also needs clearance.
+  (let [{:keys [planes forward]} (projected-ink glyph origin angle)]
+    (strip-exit (mapv #(update % 2 + margin) planes) (+ forward margin) (/ width 2))))
+
 (defn stroke-label-clearance [style entity runs pos origin angle margin width]
-  ;; Offset the ink's support planes by the true margin before intersecting
-  ;; the painted stroke. A script just beside the stroke also needs clearance.
-  (reduce max 0
-          (map (fn [glyph]
-                 (let [{:keys [planes forward]} (projected-ink glyph origin angle)]
-                   (strip-exit (mapv #(update % 2 + margin) planes) (+ forward margin) (/ width 2))))
-               (glyph-ink style entity runs pos))))
+  (reduce max 0 (map #(stroke-ink-clearance % origin angle margin width) (glyph-ink style entity runs pos))))
 
 (defn- placed-run-box [layout anchor [x y] {:keys [box line]}]
   (translate-box box [(+ x (anchor-offset layout anchor line)) y]))

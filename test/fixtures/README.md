@@ -276,6 +276,8 @@ transfer/stereo-controls.cdxml and native/stereo-controls.svg capture the refere
 
 The hollow-wedge controls compare ten stroked perimeters with a ChemDraw 18 SVG and CDXML re-save. They cover terminal, connected, labelled, reversed, shortened and locally styled wedges. The bromopyrrolidine comes from the editor's bond drawer. Its native CDXML re-save comes from reopening the browser CDX in ChemDraw 18.
 
+The compact-isotope-hollow-wedge control comes from the bond inspector on a 12 pt connection to nitrogen-15. Both ChemDraw saves retain its bonded isotope and hollow direction. The native SVG cap sits about 0.49 pt closer to the stereocentre than the Molsketch cap.
+
 New generated artwork follows the supplied reference's style, rather than ChemDraw's bundled settings. transfer/reference-style-lactic-acid.cdxml is the actual production browser's New → Insert export, with SMILES stereochemistry checked through the clipboard. native/reference-style-lactic-acid.svg is ChemDraw's independent render of that compact input, reopened without an import warning. Its reference dimensions, 10pt labels and remaining wedge/clearance differences are visible in the gallery. The 27 reviewed default-style baseline updates leave the imported/native examples unchanged. Optional private tests compare the defaults directly with the source CDX's style, label sizes and median bond length.
 
 transfer/bond-contours-input.cdx retains the exact automatic/manual position flags and dashed-secondary input used for the native bond sheet. native/bond-contours.cdxml and .svg capture ChemDraw's result, including its order-2 to order-1.5 normalization for Display2=Dash. Source-property tests retain untouched automatic flags through local-width edits.
