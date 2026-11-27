@@ -315,6 +315,9 @@
       (or (:cursor state)
           (editor/view-center state)))))
 
+(defn- begin-structure-input! [{:keys [app-state] :as session}]
+  (swap! app-state assoc :structure-input {:value "" :position (insert-position session)}))
+
 (defn receive-import! [{:keys [app-state svg-element]} source request failure]
   (let [token (js-obj)
         request (assoc request :token token :cursor (:cursor @app-state))
@@ -1170,7 +1173,7 @@
             (and command (.-shiftKey event) (= lower "v") (canvas-key? session event))
             (do (when-not (.-repeat event) (paste-and-place! session)) true)
             (and command (= lower "k") (.-shiftKey event)) (do (agent-panel/open! app-state) true)
-            (and command (= lower "k")) (do (swap! app-state assoc :structure-input {:value "" :position (insert-position session)}) true)
+            (and command (= lower "k")) (do (begin-structure-input! session) true)
             (and command (= lower "s")) (do (save! session :native) true)
             (and command (= lower "p")) (do (print! session true) true)
             (and command (= lower "f") (not (or (.-shiftKey event) (.-altKey event))) (seq (:nodes (current session))))
@@ -4186,7 +4189,7 @@
             [menu-action session label #(swap! app-state editor/reuse-template)])])
        (when (or narrow-toolbar? (and (template-use-label state) (compact-template-tool? state)))
          [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}])
-       [menu-action session "Insert structure…" #(swap! app-state assoc :structure-input {:value "" :position (insert-position session)})
+       [menu-action session "Insert structure…" #(begin-structure-input! session)
         {:title "⌘/Ctrl-K" :dialog? true}]
        [:div.toolbox-rule]
        [:h3 "Reactions"]
@@ -5574,24 +5577,31 @@
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
-(defn- editor-footer [{:keys [captured-height short? room direct-controls?]} controls message review]
+(defn- drawing-start-actions [session state]
+  [:div.drawing-start-actions
+   [bond-tool session state "Draw a bond" {:order 1 :display :solid} {:title "Draw a single bond (B)"}]
+   [:button {:type "button" :title "Insert a structure from text (⌘/Ctrl-K)"
+             :on-click #(begin-structure-input! session)} "Insert structure"]])
+
+(defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review]
   ;; Keep the canvas edge in place while controls and live hints change.
   [:footer {:class (when short? "short-editor-footer") :data-captured (when captured-height true)
             :style (cond-> {}
                      captured-height (assoc :height captured-height)
                      short? (assoc "--toolbox-room" (str (max 0 (- room 8)) "px")))}
-   [:div.editor-footer-content
-    (if (and short? (not direct-controls?))
+   [:div.editor-footer-content {:data-drawing-start (when start? true)}
+    (if (and short? (not (or direct-controls? start?)))
       (when controls
         [toolbox-menu [tool-icons/icon :tool-options] "footer-tool-options"
          [:div.toolbox-popover controls]
          {:aria-label "Tool options" :title "Tool options"}])
       controls)
-    [:span {:role "status" :title (when short? message)} message]
+    [:span {:role "status" :title (when (or short? start?) message)} message]
     (if short?
-      [toolbox-menu [tool-icons/icon :status-details] "footer-status-details"
-       [:div.toolbox-popover [:p message] review]
-       {:aria-label "Status details" :title "Show the full status message"}]
+      (when (or (not start?) message)
+        [toolbox-menu [tool-icons/icon :status-details] "footer-status-details"
+         [:div.toolbox-popover [:p message] review]
+         {:aria-label "Status details" :title "Show the full status message"}])
       review)]])
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
@@ -5629,6 +5639,10 @@
                                  (< pane-height (if (< pane-width 300) 305 240))))
         caption-input (when caption-draft (caption-input-layout state caption-draft compact-inline?))
         ring-document (get-in state [:ring-preview :document])
+        start? (and (= :select (:tool state))
+                    (empty? (:nodes document)) (empty? (:objects document))
+                    (not (editor/editing? state))
+                    (not-any? state [:import-drop :agent-edit :item-menu :touch]))
         fill-target (when-not floating? (editor/ring-fill-target state))
         state (assoc state :ring-fill-target fill-target)
         fill-document (let [[face colour] (if-let [sample (:sample ring-fill-edit)]
@@ -5965,9 +5979,7 @@
             [item-menu/panel menu-session menu brush-options brush-previews
              #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
              #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-             #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))
-      (when (and (empty? (:nodes document)) (empty? (:objects document)) (not (editor/import-placement? state)))
-        [:div.empty-hint "Choose Bond or Ring to start drawing. You can also paste SMILES or drop a file."])]
+             #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])
@@ -5993,8 +6005,10 @@
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
      (when (or (not reaction) destination-choice)
        [editor-footer {:captured-height (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
-                       :short? short-pane? :room (second (:size state)) :direct-controls? docked-bridge?}
-        (when-not (or inspector? alignment branch placement destination-choice (:structure-preview state) (:alternative-edit state))
+                       :short? short-pane? :room (second (:size state)) :direct-controls? docked-bridge? :start? start?}
+        (cond
+          start? [drawing-start-actions session state]
+          (not (or inspector? alignment branch placement destination-choice (:structure-preview state) (:alternative-edit state)))
           (if docked-bridge? [bridge-controls session state true] (active-tool-controls session state)))
         (or (when destination-choice (reaction-panel/destination-status destination-choice (:error reaction)))
              (when-let [drop (:import-drop state)] (import-drop-hint drop))
@@ -6076,7 +6090,9 @@
                (if (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
                  "Drag to move selection · Enter edits ring fill"
                  "Drag to move molecule · Enter edits ring fill"))
-             (tool-hint state))
+             (if start?
+               (when (>= pane-width 400) "Paste SMILES or drop a file")
+               (tool-hint state)))
         (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
           [:button.review-aromatic {:type "button"
                                     :on-click (fn [event]

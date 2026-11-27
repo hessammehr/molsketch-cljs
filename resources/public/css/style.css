@@ -233,7 +233,6 @@
 :where(.molsketch-editor) :is(.canvas.arrow-shaft, .canvas.alternative-frame, .canvas.symbol-grip, .canvas.ring-interior) { cursor: grab; }
 :where(.molsketch-editor) :is(.canvas.panning, .canvas.moving-arrow, .canvas.moving-alternative, .canvas.moving-symbol, .canvas.moving-ring-interior) { cursor: grabbing; }
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }
-:where(.molsketch-editor) .empty-hint { position: absolute; pointer-events: none; top: 45%; width: 100%; text-align: center; color: #86918b; font-size: 13px; }
 :where(.molsketch-editor) .inline-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 :where(.molsketch-editor) .inline-entry { position: absolute; display: block; box-sizing: border-box; pointer-events: auto; margin: 0; padding: 3px 5px; border: 1px solid #367d80; border-radius: 3px; background: #fff; color: inherit; }
 :where(.molsketch-editor) .caption-input { white-space: pre; overflow: auto; scrollbar-width: none; outline: none; caret-color: #205f61; font-kerning: normal; }
@@ -392,15 +391,22 @@
   :where(.molsketch-editor) .command-preview > svg { height: 100cqh; margin: 0; }
   :where(.molsketch-editor) .command-preview :is(p, details) { grid-column: 1 / -1; }
 }
-:where(.molsketch-editor) .dialog-shade { position: absolute; inset: 0; z-index: 10; background: #26383b40; display: grid; place-items: center; }
-:where(.molsketch-editor) .structure-dialog { width: min(520px, calc(100% - 32px)); padding: 24px; background: #f5f5f2; border-radius: 8px; box-shadow: 0 8px 40px #0003; }
+:where(.molsketch-editor) .dialog-shade { position: absolute; inset: 0; z-index: 10; background: #26383b40; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+:where(.molsketch-editor) .structure-dialog { display: flex; flex-direction: column; width: min(520px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; padding: clamp(8px, 4cqw, 24px); background: #f5f5f2; border-radius: 8px; box-shadow: 0 8px 40px #0003; }
 :where(.molsketch-editor) .structure-dialog label { display: block; font-size: 17px; font-weight: 600; margin-bottom: 14px; }
 :where(.molsketch-editor) .structure-dialog .link-reaction-steps { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
-:where(.molsketch-editor) .structure-dialog textarea { display: block; width: 100%; min-height: 140px; margin-bottom: 16px; padding: 12px; border: 1px solid #d5ded9; font: 12px/1.5 monospace; resize: vertical; }
-:where(.molsketch-editor) .structure-dialog > div { display: flex; justify-content: flex-end; gap: 8px; }
+:where(.molsketch-editor) .structure-dialog textarea { display: block; width: 100%; height: 140px; min-height: 36px; margin-bottom: 12px; padding: 8px; border: 1px solid #d5ded9; font: 12px/1.5 monospace; resize: vertical; }
+:where(.molsketch-editor) .structure-dialog > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+@container (max-width: 360px) {
+  :where(.molsketch-editor) .structure-dialog > div button { padding: 4px 6px; font-size: 12px; }
+}
 :where(.molsketch-editor) > footer { position: relative; flex: none; background: inherit; }
 :where(.molsketch-editor) .editor-footer-content { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 27px; padding: 4px 9px; font-size: 13px; line-height: 18px; color: #52605c; border-top: 1px solid #dce2de; }
 :where(.molsketch-editor) .editor-footer-content > [role=status] { max-height: 2lh; overflow-y: auto; overscroll-behavior: contain; }
+:where(.molsketch-editor) .drawing-start-actions { display: flex; gap: 5px; }
+:where(.molsketch-editor) .drawing-start-actions button { padding: 0 6px; border-radius: 4px; line-height: 20px; }
+:where(.molsketch-editor) .editor-footer-content[data-drawing-start] { flex-wrap: nowrap; padding-block: 1px; }
+:where(.molsketch-editor) .editor-footer-content[data-drawing-start] > [role=status] { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :where(.molsketch-editor) > footer[data-captured] > .editor-footer-content { position: absolute; inset-inline: 0; bottom: 0; min-height: 100%; align-content: start; background: inherit; pointer-events: none; z-index: 1; }
 :where(.molsketch-editor) .short-editor-footer:has(details[open]) { z-index: 3; }
 :where(.molsketch-editor) .short-editor-footer .editor-footer-content { height: 24px; min-height: 24px; flex-wrap: nowrap; gap: 4px; padding: 0 5px; font-size: 12px; }

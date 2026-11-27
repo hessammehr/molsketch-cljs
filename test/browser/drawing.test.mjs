@@ -140,6 +140,115 @@ async function drawing(t, contextOptions = {}) {
   };
 }
 
+test("start a blank drawing with Bond and save the first reaction", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const footer = page.locator("footer");
+  const start = footer.getByRole("button", { name: "Draw a bond", exact: true });
+  const initial = await canvas.boundingBox();
+  await footer.getByRole("status").getByText("Paste SMILES or drop a file", { exact: true }).waitFor();
+  await screenshot(page, "start-empty-drawing.png");
+  await start.click();
+  await start.waitFor({ state: "detached" });
+  assert.ok(await canvas.evaluate(element => document.activeElement === element));
+  assert.deepEqual(await canvas.boundingBox(), initial);
+  await drag([200, 260], [236, 260]);
+  await countBonds(1);
+  await tool("Ring");
+  await click(218, 260);
+  await countBonds(6);
+  const ring = await lineGeometry(canvas);
+  const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+  const screen = ([x, y]) => [a * x + c * y + e, b * x + d * y + f];
+  const ringCenter = screen([
+    ring.reduce((sum, [x1, , x2]) => sum + x1 + x2, 0) / (2 * ring.length),
+    ring.reduce((sum, [, y1, , y2]) => sum + y1 + y2, 0) / (2 * ring.length),
+  ]);
+  const bondIds = () => canvas.locator("[data-bond]").evaluateAll(elements =>
+    elements.map(element => element.getAttribute("data-bond")));
+  const ringIds = new Set(await bondIds());
+  await tool("Bond");
+  await click(200, 260);
+  await countBonds(7);
+  const branchId = (await bondIds()).find(id => !ringIds.has(id));
+  const [branch] = await lineGeometry(canvas, [branchId]);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...screen(branch.slice(2)));
+  await canvas.locator("text").filter({ hasText: /^OH$|^HO$/ }).waitFor();
+
+  await tool("Ring");
+  const [, canvasTop] = await point([0, 0]);
+  const product = [604, ringCenter[1] - canvasTop];
+  await click(...product);
+  await countBonds(13);
+  await tool("Double bond");
+  await click(product[0] + 27, product[1] - 16);
+  await countBonds(13);
+  await tool("Arrow");
+  await page.mouse.move(...ringCenter);
+  await page.mouse.down();
+  await page.mouse.move(...await point(product), { steps: 8 });
+  await page.getByRole("status").getByText(/Release to link this reaction step/).waitFor();
+  await page.mouse.up();
+  await screenshot(page, "start-first-reaction.png");
+  const save = format => saveChainFixture(page, tools, "first-drawing", format);
+  const chemistry = async () => {
+    const file = await save("smiles");
+    assert.equal(file.buffer.toString().trim(), "OC1CCCCC1>>C1=CCCCC1");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [step] = Array.from(xml.getElementsByTagName("step"));
+    assert.ok(step?.getAttribute("ReactionStepReactants") && step?.getAttribute("ReactionStepProducts"));
+  };
+  await chemistry();
+  for (const copy of [await save("svg"), await save("cdx")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await page.getByRole("status").getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+    await start.waitFor({ state: "detached" });
+    await chemistry();
+  }
+});
+
+test("start by inserting a structure in a short editor pane", async t => {
+  const { page, canvas, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
+  const footer = page.locator("footer");
+  const insert = footer.getByRole("button", { name: "Insert structure", exact: true });
+  const initial = await canvas.boundingBox();
+  assert.equal(initial.height, 93);
+  await screenshot(page, "start-short-editor.png");
+  await insert.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Insert a structure" });
+  const input = dialog.getByRole("textbox");
+  const apply = dialog.getByRole("button", { name: "Insert", exact: true });
+  await input.waitFor();
+  assert.ok(await input.evaluate(element => document.activeElement === element));
+  await input.fill("CCO>>CC=O\nCC=O>>CC(=O)O");
+  const link = dialog.getByRole("checkbox", { name: "Link matching reaction steps" });
+  await link.click();
+  await link.and(dialog.locator(":checked")).waitFor();
+  const preview = dialog.getByRole("button", { name: "Preview placement" });
+  for (const control of [dialog, input, link, apply, preview]) {
+    const bounds = await control.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 280.01);
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 184.01);
+  }
+  await screenshot(page, "start-short-structure-input.png");
+  await input.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await canvas.evaluate(element => document.activeElement === element));
+  assert.deepEqual(await canvas.boundingBox(), initial);
+  await insert.click();
+  await input.fill("CCO");
+  await apply.click();
+  await countBonds(2);
+  await insert.waitFor({ state: "detached" });
+  assert.deepEqual(await canvas.boundingBox(), initial);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await insert.waitFor();
+  assert.deepEqual(await canvas.boundingBox(), initial);
+});
+
 async function coalescedStroke(page, canvas, points) {
   const [start, ...samples] = points;
   await canvas.evaluate(element => {

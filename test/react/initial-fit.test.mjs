@@ -19,8 +19,9 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
         import { createRoot } from 'react-dom/client';
         import { MolsketchEditor } from ${JSON.stringify(entry)};
         window.drawingChanges = 0;
+        const initialDocument = location.pathname === '/blank' ? undefined : ${JSON.stringify(drawing)};
         createRoot(document.querySelector('main')).render(createElement(MolsketchEditor, {
-          initialDocument: ${JSON.stringify(drawing)}, onChange: () => window.drawingChanges++,
+          initialDocument, onChange: () => window.drawingChanges++,
         }));`,
       resolveDir: fileURLToPath(root),
     },
@@ -29,7 +30,8 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
   const html = `<!doctype html><link rel="stylesheet" href="/style.css">
     <main style="width:280px;height:184px"></main><script type="module" src="/editor.js"></script>`;
   const routes = new Map([
-    ["/", ["text/html; charset=utf-8", html]], ["/legacy", ["text/html; charset=windows-1252", html]],
+    ["/", ["text/html; charset=utf-8", html]], ["/blank", ["text/html; charset=utf-8", html]],
+    ["/legacy", ["text/html; charset=windows-1252", html]],
     ["/style.css", ["text/css", css]],
     ["/editor.js", ["application/javascript", bundle.contents]],
   ]);
@@ -82,4 +84,30 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
       assert.equal(await page.evaluate(() => window.drawingChanges), 0);
     });
   }
+  await t.test("start a drawing in the compact host", async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await page.goto(`http://127.0.0.1:${server.address().port}/blank`);
+    const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+    const footer = page.locator("main footer");
+    const start = footer.getByRole("button", { name: "Draw a bond" });
+    await start.waitFor();
+    assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
+    await footer.getByRole("button", { name: "Insert structure", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Insert a structure" });
+    const insideHost = await dialog.evaluate(form => {
+      const box = form.getBoundingClientRect();
+      const host = form.closest("main").getBoundingClientRect();
+      return box.left >= host.left && box.right <= host.right && box.top >= host.top && box.bottom <= host.bottom;
+    });
+    assert.ok(insideHost);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await page.evaluate(() => window.drawingChanges), 0);
+    await start.click();
+    await canvas.click({ position: { x: 75, y: 50 } });
+    await canvas.locator("[data-bond]").waitFor();
+    await page.waitForFunction(() => window.drawingChanges === 1);
+    await start.waitFor({ state: "detached" });
+    assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
+  });
 });
