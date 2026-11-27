@@ -1138,21 +1138,28 @@
         across (v/scale (:normal after) height)]
     (v/displacement center (v/translate (:origin after) (v/translate along across)))))
 
-(defn- fit-carried-reagents [before document arrow rows]
+(defn- condition-fit-frame [document id painted-shaft?]
+  (when-let [frame (arrow-frame document (get-in document [:objects id]))]
+    ;; Exact paint is included in the obstacles. An arrowhead at the far
+    ;; end should not set the clearance along the whole shaft.
+    (cond-> frame painted-shaft? (assoc :extent [0 0]))))
+
+(defn- fit-carried-reagents [before document arrow rows & [painted-shaft?]]
   (let [reagents (keep (fn [row]
                          (when-let [atoms (not-empty (m/selection-nodes before row))]
                            (m/expand-selection before (m/molecular-items before atoms))))
                        rows)
-        old-frame (when (seq reagents) (arrow-frame before (get-in before [:objects arrow])))
-        frame (when old-frame (arrow-frame document (get-in document [:objects arrow])))]
+        old-frame (when (seq reagents) (condition-fit-frame before arrow painted-shaft?))
+        frame (when old-frame (condition-fit-frame document arrow painted-shaft?))]
     (if frame
       (reduce (fn [doc items]
                 (let [atoms (m/selection-nodes doc items)
                       objects (condition-object-ids [items])
+                      excluded (cond-> objects (not painted-shaft?) (conj arrow))
                       layout (fn [drawing frame]
                                (let [box (drawing/bounds drawing atoms objects)]
                                  {:frame frame :side (:side (projected-box frame box)) :box box
-                                  :obstacles (condition-obstacles drawing (conj objects arrow) atoms)}))
+                                  :obstacles (condition-obstacles drawing excluded atoms)}))
                       old (layout before old-frame)
                       proposed (layout doc frame)
                       style (:style doc)
@@ -1275,13 +1282,11 @@
                              (= #{item} (m/expand-selection before #{item})))]
               caption)))
 
-(defn- fit-carried-captions [before document id captions]
-  (let [original (get-in before [:objects id])
-        updated (get-in document [:objects id])
-        old-frame (when (seq captions) (arrow-frame before original))
-        frame (when old-frame (arrow-frame document updated))]
+(defn- fit-carried-captions [before document id captions & [painted-shaft?]]
+  (let [old-frame (when (seq captions) (condition-fit-frame before id painted-shaft?))
+        frame (when old-frame (condition-fit-frame document id painted-shaft?))]
     (if frame
-      (let [excluded (conj captions id)
+      (let [excluded (cond-> captions (not painted-shaft?) (conj id))
             old-boxes (into {} (map (fn [caption] [caption (drawing/bounds before [] [caption])])) captions)
             distance #(:outside (projected-box old-frame (old-boxes %)))]
         ;; Work outwards so an inner caption can make room in the next row without swapping their order.
@@ -2306,11 +2311,6 @@
 (defn follow-edited-participants [before document & [transferred-atoms]]
   (:document (reflow-edited-participants before document transferred-atoms)))
 
-(defn reverse-arrow [document id]
-  (let [reversed (arrows/reverse-direction (get-in document [:objects id]))
-        fitted (mechanism-arrows/refit-appearance document id reversed {:original-ends {:from :to :to :from}})]
-    (assoc-in document [:objects id] fitted)))
-
 (defn update-arrow [document id updated follow?]
   (let [arrow (get-in document [:objects id])
         selection #{[:objects id]}
@@ -2324,19 +2324,31 @@
         (throw (ex-info (str "This arrow would cross " (mechanism-arrows/obstruction-description obstacles))
                         {:feature :reaction-arrow-clearance :arrow id :obstacles obstacles}))))))
 
-(defn- gains-condition-contact? [document id before after]
+(defn- gained-condition-rows [document id before after]
   (when-let [rows (seq (condition-rows document #{id} #{}))]
     (let [previous (drawing/arrow-paint-regions document before)
           proposed (drawing/arrow-paint-regions document after)
           touches? (fn [paint ink] (some #(drawing/ink-contact? % ink) paint))]
-      (some (fn [items]
-              (let [atoms (m/selection-nodes document items)
-                    bonds (keep (fn [[kind id]] (when (= :bonds kind) id)) items)
-                    ink (into (molecule-ink document atoms bonds)
-                              (mapcat #(drawing/object-ink-regions document %))
-                              (condition-object-ids [items]))]
-                (some #(and (touches? proposed %) (not (touches? previous %))) ink)))
-            rows))))
+      (filter (fn [items]
+                (let [atoms (m/selection-nodes document items)
+                      bonds (keep (fn [[kind id]] (when (= :bonds kind) id)) items)
+                      ink (into (molecule-ink document atoms bonds)
+                                (mapcat #(drawing/object-ink-regions document %))
+                                (condition-object-ids [items]))]
+                  (some #(and (touches? proposed %) (not (touches? previous %))) ink)))
+              rows))))
+
+(defn reverse-arrow [document id]
+  (let [before (get-in document [:objects id])
+        reversed (arrows/reverse-direction before)
+        fitted (mechanism-arrows/refit-appearance document id reversed {:original-ends {:from :to :to :from}})
+        updated (assoc-in document [:objects id] fitted)]
+    (if-let [rows (seq (gained-condition-rows document id before fitted))]
+      ;; Reversal swaps the endpoints. Keep the condition's position along
+      ;; the shaft and clear only the newly painted ink.
+      (fit-carried-captions document (fit-carried-reagents document updated id rows true) id
+                           (carried-captions document updated rows) true)
+      updated)))
 
 (defn update-arrow-appearance [document id updated & [{:keys [allow-overlap? clearance-base]}]]
   (let [before (get-in document [:objects id])
@@ -2345,7 +2357,7 @@
     ;; The centreline did not move. Leave placed conditions where they are
     ;; unless the new stroke or head actually reaches their ink.
     (if (and (= (arrows/path before) (arrows/path fitted))
-             (not (gains-condition-contact? document id before fitted)))
+             (not (seq (gained-condition-rows document id before fitted))))
       (assoc-in document [:objects id] fitted)
       (update-arrow document id fitted true))))
 

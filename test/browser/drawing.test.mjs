@@ -36915,12 +36915,15 @@ test("draw, reverse and bend retrosynthesis arrows and reopen the native files",
 
   await pick(3);
   const bend = canvas.locator('[data-arrow-handle=":bend"]');
-  const box = await bend.boundingBox();
+  const box = await svgScreenBox(bend);
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const reshaping = canvas.and(page.locator(".reshaping-arrow"));
   await page.mouse.move(x, y);
   await page.mouse.down();
+  await reshaping.waitFor();
   await page.mouse.move(x, y - 68, { steps: 8 });
   await page.mouse.up();
+  await reshaping.waitFor({ state: "detached" });
   const bent = await geometry();
   assert.deepEqual(bent.slice(0, 3), reversed.slice(0, 3));
   assert.ok(bent[3].points[1][1] < initial[3].points[1][1] - 15);
@@ -44759,6 +44762,88 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     await bend.waitFor();
     assert.equal(await balance.inputValue(), "0.5");
     await click(746, 390);
+  }
+});
+
+test("reverse a linked arrow without covering the condition near its tail", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const source = await readFile(resolve(import.meta.dirname, "../fixtures/transfer/condition-at-pointer.cdxml"), "utf8");
+  const tree = new DOMParser().parseFromString(source, "application/xml");
+  const arrow = tree.getElementById("44");
+  const condition = tree.getElementById("49");
+  const [x, y] = arrow.getAttribute("Tail3D").split(" ").map(Number);
+  arrow.setAttribute("ArrowheadWidth", "1200");
+  arrow.setAttribute("HeadSize", "1250");
+  condition.setAttribute("p", `${x + 11} ${y + 10}`);
+  condition.removeAttribute("BoundingBox");
+  const open = async file => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  };
+  await open({ name: "condition-at-arrow-tail.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(tree)) });
+  await countBonds(22);
+  const rings = await lineGeometry(canvas);
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const title = canvas.locator("text").filter({ hasText: /^H2O$/ });
+  const nextTitle = canvas.locator("text").filter({ hasText: /^Heat$/ });
+  const bounds = locator => locator.evaluate(node => {
+    const { x, y } = node.getBBox();
+    return [x, y];
+  });
+  const coversCondition = () => title.evaluate(text => {
+    const layer = text.closest("[data-canvas-layer]");
+    const head = layer.querySelector('path[fill="none"][stroke-width]').nextElementSibling;
+    const box = text.getBBox();
+    const toHead = head.getScreenCTM().inverse().multiply(text.getScreenCTM());
+    for (let x = box.x; x < box.x + box.width; x += 0.4) {
+      for (let y = box.y; y < box.y + box.height; y += 0.4) {
+        if (head.isPointInFill(new DOMPoint(x, y).matrixTransform(toHead))) return true;
+      }
+    }
+    return false;
+  });
+  const titleBefore = await bounds(title);
+  const nextBefore = await bounds(nextTitle);
+  assert.equal(await coversCondition(), false);
+  const save = format => saveChainFixture(page, tools, "condition-after-reverse", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split("\n");
+  const [first, second] = await identity();
+  const newIdentity = [first.split(">").reverse().join(">"), second];
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await page.getByRole("button", { name: "Reverse arrow", exact: true }).click();
+  await page.waitForFunction(() => {
+    const shaft = document.querySelector('[data-canvas-layer] path[fill="none"][stroke-width]');
+    return shaft.getPointAtLength(0).x > shaft.getPointAtLength(shaft.getTotalLength()).x;
+  });
+  const titleAfter = await bounds(title);
+  near(titleAfter[0], titleBefore[0]);
+  assert.ok(titleAfter[1] > titleBefore[1] + 1, "the condition moves down to clear the reversed head");
+  assert.equal(await coversCondition(), false);
+  assert.deepEqual(await bounds(nextTitle), nextBefore);
+  assert.deepEqual(await lineGeometry(canvas), rings);
+  assert.deepEqual(await identity(), newIdentity);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await bounds(title), titleBefore);
+  assert.deepEqual(await identity(), [first, second]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await bounds(title), titleAfter);
+  await screenshot(page, "condition-after-reverse.png");
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await save(format));
+    await countBonds(22);
+    const [xActual, yActual] = await bounds(title);
+    const [xNext, yNext] = await bounds(nextTitle);
+    near(xActual - xNext, titleAfter[0] - nextBefore[0], 0.03);
+    near(yActual - yNext, titleAfter[1] - nextBefore[1], 0.03);
+    assert.deepEqual(await identity(), newIdentity);
   }
 });
 

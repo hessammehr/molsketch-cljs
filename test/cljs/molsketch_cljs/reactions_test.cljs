@@ -160,6 +160,22 @@
     (is (= styled (get-in updated [:objects 2])))
     (is (= document (assoc-in updated [:objects 2] arrow)))))
 
+(deftest reversing-an-arrow-clears-its-molecular-condition
+  (let [arrow {:kind :arrow :from [60 90] :to [130 90]
+               :style {:head-length 10 :head-center 6 :head-width 14}}
+        document (assoc m/blank :nodes {1 {:elem :O :pos [70 102]}}
+                        :objects {2 arrow}
+                        :schemes {3 [{:id 4 :arrows [2] :below [{:atoms [1]}]}]})
+        overlaps? (fn [doc arrow]
+                    (let [reagent {:box (drawing/bounds doc [1] [])}]
+                      (some #(drawing/ink-contact? reagent %) (drawing/arrow-paint-regions doc arrow))))
+        reversed (geometry/reverse-arrow document 2)]
+    (is (not (overlaps? document arrow)))
+    (is (overlaps? document (arrows/reverse-direction arrow)))
+    (is (not (overlaps? reversed (get-in reversed [:objects 2]))))
+    (is (= (get-in document [:schemes 3 0 :below]) (get-in reversed [:schemes 3 0 :below])))
+    (is (= :O (get-in reversed [:nodes 1 :elem])))))
+
 (deftest a-route-reversal-previews-each-shaft-and-preserves-linked-separators
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/curved-route-separators.cdxml" "utf8"))
         [scheme steps] (first (:schemes source))
