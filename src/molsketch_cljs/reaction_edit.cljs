@@ -126,29 +126,38 @@
           (choose-step to))
       draft)))
 
-(defn reversible-route? [{:keys [steps]}]
-  (or (next steps) (next (:arrows (first steps)))))
-
-(defn reverse-route [{:keys [base scheme steps active reversed-arrows caption-artwork] :as draft}]
-  (let [arrows (into #{} (mapcat :arrows) steps)
-        step-ids (into #{} (keep :id) steps)
-        external-arrows (into #{} (comp (remove (comp step-ids :id)) (mapcat :arrows))
-                              (mapcat val (:schemes base)))]
+(defn- reverse-draft [{:keys [base scheme steps active reversed-arrows caption-artwork] :as draft} route?]
+  (let [targets (if route? steps [(current-step draft)])
+        arrows (into #{} (mapcat :arrows) targets)
+        target-ids (into #{} (keep :id) targets)
+        other-draft-steps (when-not route? (keep-indexed #(when (not= active %1) %2) steps))
+        prior-steps (remove (comp target-ids :id) (mapcat val (:schemes base)))
+        shared? (some arrows (mapcat :arrows (concat other-draft-steps prior-steps)))]
     (cond
-      (empty? arrows) (assoc draft :error "Add a reaction arrow before reversing the route")
-      (some external-arrows arrows) (assoc draft :error "An arrow in this route also belongs to a step outside it")
+      (empty? arrows) (assoc draft :error (if route? "Add a reaction arrow before reversing the route"
+                                                "Add an arrow before reversing this step"))
+      shared? (assoc draft :error (if route? "An arrow in this route also belongs to a step outside it"
+                                           "An arrow in this step also belongs to another step"))
       :else
       (try
         (let [reversed (reduce (fn [ids id] (if (ids id) (disj ids id) (conj ids id))) (or reversed-arrows #{}) arrows)
               preview (when (seq reversed)
-                        (let [other-steps (remove (comp step-ids :id) (mapcat val (dissoc (:schemes base) scheme)))]
-                          (geometry/reverse-arrows (or caption-artwork base) reversed (concat other-steps steps))))]
+                        (let [draft-ids (into #{} (keep :id) steps)
+                              other-steps (remove (comp draft-ids :id) (mapcat val (dissoc (:schemes base) scheme)))]
+                          (geometry/reverse-arrows (or caption-artwork base) reversed (concat other-steps steps))))
+              revised (if route? (mapv reactions/reverse-step (rseq steps))
+                                  (update steps active reactions/reverse-step))]
           (-> draft
-              (assoc :steps (mapv reactions/reverse-step (rseq steps)) :active (- (dec (count steps)) active)
+              (assoc :steps revised :active (if route? (- (dec (count steps)) active) active)
                      :reversed-arrows reversed :direction-preview preview
-                     :suggestion "Route reversed · Apply scheme to keep it")
+                     :suggestion (if route? "Route reversed · Apply scheme to keep it"
+                                            "Step reversed · Apply scheme to keep it"))
               (dissoc :error :map-start :attachment-warning)))
         (catch :default error (assoc draft :error (.-message error)))))))
+
+(defn reverse-route [draft] (reverse-draft draft true))
+
+(defn reverse-current-step [draft] (reverse-draft draft false))
 
 (defn remove-step [{:keys [steps active] :as draft}]
   (if (get steps active)

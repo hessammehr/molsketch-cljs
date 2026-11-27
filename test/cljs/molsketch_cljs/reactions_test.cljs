@@ -232,6 +232,11 @@
                                (m/transform-object (get-in source [:objects arrow]) #(v/translate % [0 6])))
                      (update-in [:schemes scheme 0 :arrows] conj second-shaft))
         opened (editor/begin-reaction (assoc (editor/create document) :selection #{[:objects arrow]}))
+        local (editor/change-reaction opened edit/reverse-current-step)
+        other-shaft (first (:arrows (second steps)))
+        first-shafts [arrow second-shaft]
+        local-artwork (editor/document local)
+        mixed (editor/change-reaction local edit/reverse-route)
         reversed (editor/change-reaction opened edit/reverse-route)
         restored (editor/undo reversed)
         redone (editor/redo restored)
@@ -243,7 +248,21 @@
         foreign-scheme (inc second-shaft)
         claimed (assoc-in document [:schemes foreign-scheme]
                           [(assoc (first original-steps) :id (inc foreign-scheme))])
-        rejected (edit/reverse-route {:base claimed :active 0 :steps original-steps})]
+        rejected (edit/reverse-route {:base claimed :active 0 :steps original-steps})
+        shared-step (update-in original-steps [1 :arrows] conj arrow)
+        rejected-local (edit/reverse-current-step {:base document :scheme scheme :active 0 :steps shared-step})]
+    (is (= (update original-steps 0 reactions/reverse-step) (get-in local [:reaction-edit :steps])))
+    (is (= 0 (get-in local [:reaction-edit :active])))
+    (is (= (:nodes document) (:nodes local-artwork)))
+    (is (= (:bonds document) (:bonds local-artwork)))
+    (is (= (get-in document [:objects other-shaft]) (get-in local-artwork [:objects other-shaft])))
+    (doseq [id first-shafts]
+      (is (= (get-in document [:objects id :to]) (get-in local-artwork [:objects id :from]))))
+    (is (= #{other-shaft} (get-in mixed [:reaction-edit :reversed-arrows])))
+    (is (= (get-in document [:objects arrow]) (get-in (editor/document mixed) [:objects arrow])))
+    (is (= document (editor/document (editor/change-reaction local edit/reverse-current-step))))
+    (is (= "An arrow in this step also belongs to another step" (:error rejected-local)))
+    (is (= shared-step (:steps rejected-local)))
     (is (= reversed-steps (get-in reversed [:reaction-edit :steps])
            (get-in (editor/document committed) [:schemes scheme])))
     (is (= 1 (get-in reversed [:reaction-edit :active])))
@@ -268,6 +287,33 @@
     (is (= document (editor/document (editor/undo committed))))
     (is (= "An arrow in this route also belongs to a step outside it" (:error rejected)))
     (is (= claimed (edit/preview-artwork rejected)))))
+
+(deftest native-regrouping-keeps-an-individually-reversed-step
+  (let [stem "/reversed-single-step"
+        xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % stem ".cdxml") "utf8"))
+        browser (xml "transfer")
+        native (-> (fs/readFileSync (str "test/fixtures/native" stem ".cdx")) cdx/read chemdraw/read)
+        roles (fn [steps]
+                (mapv #(select-keys % [:reactants :products :above :below :pluses
+                                       :atom-map :manual-map :auto-map :follow-participants?]) steps))
+        original (vec (reaction-smiles/steps browser))]
+    (is (= 3 (count original)))
+    (is (= 1 (count (:manual-map (first original)))))
+    (doseq [[reopened tolerance] [[native 0.00004] [(xml "native") 0.008]]]
+      (let [steps (vec (reaction-smiles/steps reopened))]
+        (is (= 1 (count (:schemes reopened))))
+        (is (= (roles original) (roles steps)))
+        (is (= 23 (count (:bonds reopened))))
+        (doseq [[before after] (map vector original steps)
+                [a b] (map vector (:arrows before) (:arrows after))
+                end [:from :to]]
+          (is (< (v/distance (get-in browser [:objects a end]) (get-in reopened [:objects b end]))
+                 tolerance)))
+        (doseq [[id {:keys [pos]}] (:nodes browser)]
+          (is (< (v/distance pos (get-in reopened [:nodes id :pos])) tolerance)))
+        (doseq [[id {:keys [kind text pos]}] (:objects browser) :when (= :text kind)]
+          (is (= text (get-in reopened [:objects id :text])))
+          (is (< (v/distance pos (get-in reopened [:objects id :pos])) tolerance)))))))
 
 (deftest participant-extents-update-when-cip-labels-become-available
   (let [document (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [40 20]}})

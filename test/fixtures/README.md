@@ -84,6 +84,8 @@ The arrows-in-gaps control draws both steps in the clear spaces between three mo
 
 The arrows-in-wide-gaps control places both shafts farther from their participants. The independently re-saved ChemDraw 18 CDX keeps the exact endpoints, shared intermediate and EtOH assignment on the second step.
 
+The reversed-single-step control turns the mapped arrow of a three-step fork. Both ChemDraw 18 re-saves regroup the scheme. On reopening, Molsketch restores the three authored steps and preserves both captions and all 23 bonds.
+
 The direct-curved-reaction control comes from two drags between ring interiors and a move of the final product. Both ChemDraw 18 re-saves retain the visible curves and introduce an extra step record. Molsketch opens the two authored steps with their shared intermediate. The independent ChemDraw SVG records both shafts and their two filled heads.
 
 The clear-linked-bend control comes from bending the first arrow of a two-step route away from a nearby ring. The standalone walkthrough exercises the blocked bend and modifier override before committing the clear curve. The second arrow and all four molecules retain their positions in the independent ChemDraw SVG.

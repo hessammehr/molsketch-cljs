@@ -103,7 +103,8 @@
        [:<>
         (action "Move earlier" #(change! edit/move-step -1) (zero? active))
         (action "Move later" #(change! edit/move-step 1) (= active (dec (count steps))))
-        (when (edit/reversible-route? draft)
+        (action "Reverse step" #(change! edit/reverse-current-step) (empty? (:arrows step)))
+        (when route?
           (action "Reverse route" #(change! edit/reverse-route) false))
         (action "Remove step" #(change! edit/remove-step) false)
         (action "Group fragments (Shift-G)" #(do (change! edit/start-fragment-edit :group) (focus!))

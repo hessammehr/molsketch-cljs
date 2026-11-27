@@ -429,7 +429,7 @@
    "transform" [:items :at :angle :factor :pivot-atom :allow-overlap]
    "resize-artwork" [:id :width :height :allow-overlap]
    "group" [:id :items] "ungroup" [:items] "reaction" [:id :scheme :steps]
-   "infer-reaction" [:id :items] "layout-reaction" [:scheme] "reverse-reaction" [:scheme] "map-reaction" [:scheme :step]
+   "infer-reaction" [:id :items] "layout-reaction" [:scheme] "reverse-reaction" [:scheme :step] "map-reaction" [:scheme :step]
    "extend-reaction" [:id :items :at :arrow :atoms :bonds :side :allow-overlap :snap-angle]
    "insert-intermediate" [:id :arrow :atom]
    "unlink-reaction-participant" [:arrow :atom]
@@ -1107,8 +1107,12 @@
       "layout-reaction" (let [id (reference context :schemes (:scheme command))]
                           (assoc context :document (reaction-layout/arrange-reaction document (get-in document [:schemes id]))))
       "reverse-reaction" (let [scheme (reference context :schemes (:scheme command))
-                               draft (reaction-edit/reverse-route {:base document :scheme scheme
-                                                                   :steps (get-in document [:schemes scheme]) :active 0})
+                               steps (get-in document [:schemes scheme])
+                               step (:step command)
+                               _ (when (some? step)
+                                   (require! (and (int? step) (<= 1 step (count steps))) "Step number is outside this scheme"))
+                               initial {:base document :scheme scheme :steps steps :active (if step (dec step) 0)}
+                               draft (if step (reaction-edit/reverse-current-step initial) (reaction-edit/reverse-route initial))
                                error (or (:error draft) (reaction-edit/validation-error draft))]
                            (require! (nil? error) error)
                            (assoc context :document (reactions/apply-draft (reaction-edit/preview-artwork draft) scheme (:steps draft))))

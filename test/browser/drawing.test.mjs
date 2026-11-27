@@ -48316,6 +48316,8 @@ test("browse reaction actions safely and keep draft shortcuts active", async t =
     `menu bottom ${drawer.y + drawer.height} should fit within canvas bottom ${drawingArea.y + drawingArea.height}`);
   assert.equal((await panel.boundingBox()).height, compact.height);
   await page.keyboard.press("ArrowDown");
+  await focused("Reverse step");
+  await page.keyboard.press("ArrowDown");
   await focused("Reverse route");
   await page.keyboard.press("ArrowDown");
   await focused("Remove step");
@@ -48340,6 +48342,7 @@ test("browse reaction actions safely and keep draft shortcuts active", async t =
   await actions.focus();
   await page.keyboard.press("Enter");
   await focused("Move later");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
@@ -66515,7 +66518,49 @@ test("preview and reverse a mapped fork in one edit with its curved arrow and co
   const save = (format, name = "reversed-reaction-fork") => saveChainFixture(page, tools, name, format);
   const beforeFile = await save("svg", "fork-before-reversal");
   const originalRecords = (await save("smiles", "fork-before-reversal")).buffer.toString().trim().split("\n");
-  const reversedRecords = originalRecords.reverse().map(record => record.split(">").reverse().join(">")).join("\n");
+  const reverseRecord = record => record.split(">").reverse().join(">");
+  const reversedRecords = [...originalRecords].reverse().map(reverseRecord).join("\n");
+  const reversedFirstRecord = [reverseRecord(originalRecords[0]), ...originalRecords.slice(1)].join("\n");
+  const reverseStep = step => ({
+    ...step, reactants: step.products, products: step.reactants,
+    ...Object.fromEntries(["atom-map", "manual-map", "auto-map"].filter(key => key in step)
+      .map(key => [key, step[key].map(pair => [...pair].reverse())])),
+  });
+  const singleSteps = [reverseStep(oldScheme.steps[0]), ...oldScheme.steps.slice(1)];
+  const singleFiles = [];
+  const beforeBinary = (await save("cdx", "fork-before-reversal")).buffer;
+  await open(0);
+  await chooseReactionAction(actions, "Reverse step");
+  await panel.getByRole("status").getByText(/Step reversed/).waitFor();
+  assert.equal(await activeStep.inputValue(), "0");
+  const singlePreview = await rawShafts();
+  assert.notEqual(singlePreview[0], before.shafts[0]);
+  assert.deepEqual(singlePreview.slice(1), before.shafts.slice(1));
+  assert.deepEqual(await lineGeometry(canvas), before.bonds);
+  assert.deepEqual(await labels(), before.captions);
+  const waitForFirstShaft = path => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, path);
+  await chooseReactionAction(actions, "Undo draft edit");
+  await waitForFirstShaft(before.shafts[0]);
+  assert.deepEqual(await rawShafts(), before.shafts);
+  await chooseReactionAction(actions, "Redo draft edit");
+  await waitForFirstShaft(singlePreview[0]);
+  assert.deepEqual(await rawShafts(), singlePreview);
+  await cancel.click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, beforeBinary);
+  await open(0);
+  await chooseReactionAction(actions, "Reverse step");
+  await apply.click();
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual((await snapshot()).schemes[0].steps, singleSteps);
+  assert.equal((await save("smiles")).buffer.toString().trim(), reversedFirstRecord);
+  await screenshot(page, "reversed-reaction-step.png");
+  for (const format of ["svg", "cdx", "cdxml"]) singleFiles.push(await save(format, "reversed-single-step"));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, beforeBinary);
+
   async function reverseDraft() {
     const target = 2 - Number(await activeStep.inputValue());
     await chooseReactionAction(actions, "Reverse route");
@@ -66564,11 +66609,7 @@ test("preview and reverse a mapped fork in one edit with its curved arrow and co
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await rawShafts(), preview);
   await canvas.press("Escape");
-  const expectedSteps = [...oldScheme.steps].reverse().map(step => ({
-    ...step, reactants: step.products, products: step.reactants,
-    ...Object.fromEntries(["atom-map", "manual-map", "auto-map"].filter(key => key in step)
-      .map(key => [key, step[key].map(pair => [...pair].reverse())])),
-  }));
+  const expectedSteps = [...oldScheme.steps].reverse().map(reverseStep);
   const reversed = await snapshot();
   assert.deepEqual(reversed.schemes[0].steps, expectedSteps);
   for (const [i, arrow] of arrows(reversed).entries()) {
@@ -66605,6 +66646,25 @@ test("preview and reverse a mapped fork in one edit with its curved arrow and co
   assert.deepEqual(await rawShafts(), preview);
   assert.deepEqual((await snapshot()).schemes[0].steps, expectedSteps);
   await screenshot(page, "reversed-reaction-fork.png");
+  for (const file of singleFiles) {
+    await openFile(file);
+    assert.deepEqual((await snapshot()).schemes[0].steps, singleSteps);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reversedFirstRecord);
+  }
+  await openFile(beforeFile);
+  const originalForStep = await snapshot();
+  const stepCommands = await openCommands();
+  await stepCommands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: originalForStep.revision,
+    commands: [{ op: "reverse-reaction", scheme: originalForStep.schemes[0].id, step: 1 }],
+  }));
+  await stepCommands.getByRole("button", { name: "Preview commands" }).click();
+  await stepCommands.getByRole("img", { name: "After commands" }).waitFor();
+  await stepCommands.getByRole("button", { name: "Apply commands" }).click();
+  await stepCommands.getByRole("button", { name: "Close drawing commands" }).click();
+  await stepCommands.waitFor({ state: "detached" });
+  assert.deepEqual(await rawShafts(), singlePreview);
+  assert.deepEqual((await snapshot()).schemes[0].steps, singleSteps);
 });
 
 test("draw, arrange, and reopen a mapped three-step cycle", async t => {
