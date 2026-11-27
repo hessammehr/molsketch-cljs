@@ -797,12 +797,14 @@
 (defn mol-data-atoms [document {:keys [atoms bonds]}]
   (into (set atoms) (mapcat #(get-in document [:bonds % :nodes])) bonds))
 
-(defn- mol-data-in? [{:keys [atoms bonds]} node? bond?]
-  (and (or (seq atoms) (seq bonds)) (every? node? atoms) (every? bond? bonds)))
+(defn- mol-data-in? [{:keys [atoms bonds anchor]} node? bond?]
+  (and (or (seq atoms) (seq bonds)) (every? node? atoms) (every? bond? bonds)
+       (or (nil? anchor) (some #{anchor} atoms))))
 
 (defn- remap-mol-data [object atom-id bond-id]
   (cond-> object
     (:mol-data object) (update-in [:mol-data :atoms] #(into #{} (map atom-id) %))
+    (get-in object [:mol-data :anchor]) (update-in [:mol-data :anchor] atom-id)
     (seq (get-in object [:mol-data :bonds])) (update-in [:mol-data :bonds] #(into #{} (map bond-id) %))))
 
 (defn- retain-mol-data [document]
@@ -1030,10 +1032,12 @@
            :else document))
        document)) after (:objects before)))
 
-(defn attached-bracket-items [document atom-ids]
-  (into #{} (keep (fn [[id {:keys [bracket-members]}]]
-                    (when (and (seq bracket-members)
-                               (every? atom-ids (selection-nodes document bracket-members))) [:objects id])))
+(defn attached-object-items [document atom-ids]
+  (into #{} (keep (fn [[id {:keys [bracket-members mol-data]}]]
+                    (when (or (atom-ids (:anchor mol-data))
+                              (and (seq bracket-members)
+                                   (every? atom-ids (selection-nodes document bracket-members))))
+                      [:objects id])))
         (:objects document)))
 
 (defn preserve-multiple-bond-spacing
@@ -1074,7 +1078,7 @@
   ([document selection f preserve-spacing?]
    (let [selection (if (seq selection) selection (all-items document))
          ids (selection-nodes document selection)
-         selection (into (set selection) (attached-bracket-items document ids))
+         selection (into (set selection) (attached-object-items document ids))
          transformed (-> document
                          (update :nodes #(reduce (fn [nodes id] (update nodes id transform-node f)) % ids))
                          (update :objects #(reduce (fn [objects [kind id]]

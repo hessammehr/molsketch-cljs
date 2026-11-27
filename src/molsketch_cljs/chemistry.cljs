@@ -69,12 +69,16 @@
                            [bond [x (- y) (* z length)]]))))
             (abbreviations/external-bonds document id)))))
 
-(defn- display-mol-data [document {:keys [atoms bonds data-field data-lines data-position] :as group}]
-  (let [data (cond-> {:field data-field :atoms (set atoms)} (seq bonds) (assoc :bonds (set bonds)))
+(defn- display-mol-data [document {:keys [atoms bonds data-field data-lines data-position relative?] :as group}]
+  (let [anchor (when relative? (first atoms))
+        data (cond-> {:field data-field :atoms (set atoms)}
+               (seq bonds) (assoc :bonds (set bonds))
+               anchor (assoc :anchor anchor))
         scale (molfile/scale-factor document)
         caption {:kind :text :text (str/join "\n" data-lines) :mol-data data}
-        pos (if-let [[x y] data-position]
-              [(* x scale) (* (- y) scale)]
+        placement (when-not (and anchor (every? zero? data-position)) data-position)
+        pos (if-let [[x y] placement]
+              (v/translate (get-in document [:nodes anchor :pos] [0 0]) [(* x scale) (* (- y) scale)])
               (let [members (into #{} (mapcat (partial m/component document)) (sgroups/member-atoms document group))
                     others (into #{} (keep (fn [[id {:keys [mol-data]}]]
                                              (when (and mol-data (some members (m/mol-data-atoms document mol-data))) id)))
@@ -1219,8 +1223,8 @@
   (let [scale (molfile/scale-factor document)]
     (into []
           (keep (fn [[_ {:keys [mol-data pos] :as caption}]]
-                  (when-let [{:keys [field atoms bonds]} mol-data]
-                    (let [[x y] pos
+                  (when-let [{:keys [field atoms bonds anchor]} mol-data]
+                    (let [[x y] (if anchor (v/displacement (get-in document [:nodes anchor :pos]) pos) pos)
                           lines (str/split (captions/text (captions/runs caption)) #"\n" -1)]
                       (when-not (and (or (seq atoms) (seq bonds)) (every? (:nodes document) atoms)
                                      (every? (:bonds document) bonds))
@@ -1229,6 +1233,7 @@
                         (throw (ex-info "Enter plain text for the MOL data label" {})))
                       (cond-> {:type "DAT" :atoms atoms :data-field field :data-lines lines
                                :data-position [(/ x scale) (/ (- y) scale)]}
+                        anchor (assoc :data-anchor anchor)
                         (seq bonds) (assoc :bonds bonds))))))
           (sort-by key (:objects document)))))
 

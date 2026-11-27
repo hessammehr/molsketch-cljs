@@ -17,7 +17,7 @@
     (when-not (and (seq ids) (every? (:nodes document) ids)
                    (every? #(every? ids (m/neighbours document %)) ids))
       (throw (ex-info "Arrange complete molecules in each reaction role" {})))
-    (into (set (map #(vector :nodes %) ids)) (m/attached-bracket-items document ids))))
+    (into (set (map #(vector :nodes %) ids)) (m/attached-object-items document ids))))
 
 (defn object-items [id] #{[:objects id]})
 
@@ -921,7 +921,7 @@
                    (constantly true))
           arranged (arrange-steps base layout-steps unit companions clear?)
           items (into (into #{} cat (vals companions)) (mapcat reactions/step-items) layout-steps)
-          items (into items (m/attached-bracket-items arranged (m/selection-nodes arranged items)))
+          items (into items (m/attached-object-items arranged (m/selection-nodes arranged items)))
           positioned (with-attachments arranged)
           [moving stationary] (placement-ink positioned document items)
           offset (nearby-clear-offset moving stationary unit)

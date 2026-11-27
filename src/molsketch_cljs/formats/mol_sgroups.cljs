@@ -45,14 +45,18 @@
 (defn- remap-vectors [vectors bond-id]
   (into {} (map (fn [[bond xyz]] [(bond-id bond) xyz])) vectors))
 
-(defn- detached-position [value]
+(defn- detached-display [value]
   (let [fixed (when (>= (count value) 20)
                 (numbers [(str/trim (subs value 0 10)) (str/trim (subs value 10 20))]))
         [pos fields] (if fixed [fixed (tokens (subs value 20))]
                          (let [[x y & rest] (tokens value)] [(when y (numbers [x y])) rest]))
         [mode extent lines anchor & extra] fields]
-    (when (and (= "DA" mode) (= "ALL" extent) (= "1" lines) (contains? #{nil "5"} anchor) (empty? extra))
-      pos)))
+    (when (and pos (= "ALL" extent) (empty? extra)
+               (case mode
+                 "DA" (and (= "1" lines) (contains? #{nil "5"} anchor))
+                 "DR" (and (#{"0" "1"} lines) (contains? #{nil "0" "5"} anchor))
+                 false))
+      (cond-> {:data-position pos} (= "DR" mode) (assoc :relative? true)))))
 
 (defn- v2000-data-entry [groups kind line]
   (when-let [[id] (indices [(str/trim (subs line 6 (min 10 (count line))))])]
@@ -66,8 +70,8 @@
                                  info (str/trim (subs value name-end))]
                              (when (and (seq field) (#{"" "T"} info) (nil? (:data-field group)))
                                (assoc group :data-field field)))
-                     "SDD" (when-let [pos (and (nil? (:data-position group)) (detached-position value))]
-                             (assoc group :data-position pos))
+                     "SDD" (when-let [display (and (nil? (:data-position group)) (detached-display value))]
+                             (merge group display))
                      "SCD" (when (and (:data-field group) (= 69 (count value)))
                              (update group :data-chunk str value))
                      "SED" (when (and (:data-field group) (<= (count value) 69))
@@ -158,9 +162,9 @@
                     "FIELDNAME" (when-not (:data-field group) (assoc group :data-field (v3000-label value)))
                     "FIELDINFO" (when (= "T" (v3000-label value)) group)
                     "FIELDDATA" (update group :data-lines (fnil conj []) (v3000-label value))
-                    "FIELDDISP" (when-let [pos (and (nil? (:data-position group))
-                                                    (detached-position (v3000-label value)))]
-                                  (assoc group :data-position pos))
+                    "FIELDDISP" (when-let [display (and (nil? (:data-position group))
+                                                       (detached-display (v3000-label value)))]
+                                  (merge group display))
                     nil)
                   (= key "BRKXYZ")
                   (when-let [bracket (v3000-bracket list)]
@@ -232,7 +236,7 @@
        (or (not= "DAT" type) (and (not unknown-bonds?) (every? (:bonds document) bonds)))))
 
 (defn- supported-group? [document {:keys [type atoms bonds vectors label brackets connectivity shape head-bonds bond-pairs
-                                          data-field data-lines data-chunk unsupported?] :as group}]
+                                          data-field data-lines data-chunk relative? unsupported?] :as group}]
   (let [ids (set atoms) crossing (when-not (= "DAT" type) (crossing-bonds document ids))]
     (and (not unsupported?) (known-members? document group) (= (count atoms) (count ids))
          (or (nil? bonds) (and (= (count bonds) (count (set bonds)))
@@ -247,6 +251,7 @@
                       (every? crossing (mapcat identity bond-pairs))
                       (= (* 2 (count bond-pairs)) (count (set (mapcat identity bond-pairs)))))
            "DAT" (and (not (str/blank? data-field)) (data-text? data-field)
+                      (or (not relative?) (seq atoms))
                       (some (complement str/blank?) data-lines) (every? data-text? data-lines)
                       (not-any? some? [vectors label brackets connectivity shape head-bonds bond-pairs data-chunk]))
            false))))
@@ -288,17 +293,17 @@
   (or (> (count data-field) 30)
       (some #(or (> (count %) 200) (not= % (str/trimr %))) data-lines)))
 
-(defn- data-display [position]
+(defn- data-display [position anchor]
   (let [fields (mapv v2000-coordinate position)]
     (when-not (every? some? fields)
       (throw (ex-info "The MOL data label is outside the supported display coordinate range" {})))
-    (str (apply str fields) "    DA    ALL  1       5")))
+    (str (apply str fields) (if anchor "    DR" "    DA") "    ALL  1       5")))
 
-(defn- v2000-data-lines [id {:keys [data-field data-position data-lines]}]
+(defn- v2000-data-lines [id {:keys [data-field data-position data-lines data-anchor]}]
   (when data-field
     (let [prefix (str (.padStart (str id) 4 " ") " ")]
       (concat [(str "M  SDT" prefix (.padEnd data-field 30 " ") "T")]
-              (when data-position [(str "M  SDD" prefix (data-display data-position))])
+              (when data-position [(str "M  SDD" prefix (data-display data-position data-anchor))])
               (mapcat (fn [row]
                         (let [parts (mapv #(apply str %) (partition-all 69 row))]
                           (concat (map #(str "M  SCD" prefix %) (butlast parts))
@@ -312,6 +317,12 @@
         (:vectors group) (update :vectors update-vals point)
         (:data-position group) (update :data-position point)
         (:brackets group) (update :brackets #(mapv (fn [bracket] (mapv point bracket)) %))))))
+
+(defn- group-atom-indices [{:keys [atoms data-anchor]} atom-ids]
+  (let [ordered (sort (map atom-ids atoms))]
+    (if-let [anchor (when data-anchor (atom-ids data-anchor))]
+      (cons anchor (remove #{anchor} ordered))
+      ordered)))
 
 (defn v2000-lines [groups atom-ids bond-ids]
   (let [pad #(.padStart (str %1) %2 " ")
@@ -331,8 +342,8 @@
      (for [batch (partition-all 8 indexed)]
        (str "M  STY" (pad (count batch) 3)
             (apply str (for [[id {:keys [type] :or {type "SUP"}}] batch] (str (pad id 4) " " type)))))
-     (mapcat (fn [[id {:keys [atoms bonds label brackets connectivity shape vectors] :as group}]]
-               (concat (list-lines "SAL" id (sort (map atom-ids atoms)))
+     (mapcat (fn [[id {:keys [bonds label brackets connectivity shape vectors] :as group}]]
+               (concat (list-lines "SAL" id (group-atom-indices group atom-ids))
                        (list-lines "SBL" id (sort (map bond-ids bonds)))
                        (when label [(str "M  SMT" (pad id 4) " " label)])
                        (for [[bond [x y]] (sort-by (comp bond-ids key) vectors)]
@@ -362,15 +373,15 @@
             (mapcat continued-lines
                     (map-indexed
                      (fn [i {:keys [type atoms bonds label brackets connectivity shape head-bonds bond-pairs vectors
-                                    data-field data-position data-lines] :or {type "SUP"}}]
+                                    data-field data-position data-lines data-anchor] :or {type "SUP"} :as group}]
                        (str (inc i) " " type " 0"
-                            (when (seq atoms) (str " ATOMS=" (v3000-list (sort (map atom-ids atoms)))))
+                            (when (seq atoms) (str " ATOMS=" (v3000-list (group-atom-indices group atom-ids))))
                             (when (seq bonds) (str (if (= "DAT" type) " CBONDS=" " XBONDS=")
                                                     (v3000-list (sort (map bond-ids bonds)))))
                             (when connectivity (str " CONNECT=" (connection-values connectivity)))
                             (when label (str " LABEL=" (v3000-quoted label)))
                             (when data-field (str " FIELDNAME=" (v3000-quoted data-field)))
-                            (when data-position (str " FIELDDISP=" (v3000-quoted (data-display data-position))))
+                            (when data-position (str " FIELDDISP=" (v3000-quoted (data-display data-position data-anchor))))
                             (apply str (map #(str " FIELDDATA=" (v3000-quoted %)) data-lines))
                             (apply str (for [[bond xyz] (sort-by (comp bond-ids key) vectors)]
                                          (str " CSTATE=" (v3000-list (into [(bond-ids bond)] xyz)))))

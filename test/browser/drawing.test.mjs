@@ -33383,6 +33383,83 @@ test("keep SDF abbreviation attachment vectors after reflecting and reopening a 
   assert.deepEqual(readGroups((await save("mol", true)).buffer), [reflected[0]]);
 });
 
+test("keep atom-relative SDF labels attached through a drag, edit and reopen", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const caption = value => canvas.getByText(value, { exact: true });
+  const relative = caption("carbonyl resonance");
+  const ketone = caption("ketone carbonyl");
+  const revised = caption("confirmed carbonyl");
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+  };
+  const save = (format, name = "relative-labels") => saveChainFixture(page, tools, name, format);
+  const checkGroups = ({ buffer }) => {
+    const records = buffer.toString().replace(/-\nM  V30 /g, "").split(/\$\$\$\$/).filter(block => block.trim());
+    assert.equal(records.length, 2);
+    assert.match(records[0], /^M  SAL\s+1\s+2\s+6\s+4$/m);
+    assert.match(records[0], /^M  SDD\s+1\s+0\.6000\s+2\.0000\s+DR\b/m);
+    assert.match(records[0], /confirmed carbonyl/);
+    assert.match(records[1], /ATOMS=\(2 2 1\)/);
+    assert.match(records[1], /FIELDDISP="\s+1\.7000\s+2\.0000\s+DR\b[^"]*" FIELDDATA="ketone carbonyl"/);
+    assert.match(records[1], /FIELDDATA="assigned by comparison"/);
+  };
+  const waitForPosition = (label, x, y) => page.waitForFunction(({ label, x, y }) => {
+    const item = [...document.querySelectorAll("svg.canvas tspan")].find(element => element.textContent === label);
+    if (!item) return false;
+    const box = item.getBoundingClientRect();
+    return Math.abs(box.left - x) < 1.1 && Math.abs(box.top - y) < 1.1;
+  }, { label, x, y });
+
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/relative-data-labels.sdf"));
+  await countBonds(12);
+  await relative.waitFor();
+  await ketone.waitFor();
+  await caption("assigned by comparison").waitFor();
+  const start = await svgScreenBox(relative);
+  const stationary = await svgScreenBox(ketone);
+  const from = await lineEnd(canvas, 0, 1);
+  const to = await lineEnd(canvas, 0, 2);
+  const aim = from.map((value, i) => (value + to[i]) / 2);
+  await page.mouse.dblclick(...aim);
+  await page.mouse.move(...aim);
+  await page.mouse.down();
+  await page.mouse.move(aim[0] - 60, aim[1] + 22, { steps: 6 });
+  await waitForPosition("carbonyl resonance", start.x - 60, start.y + 22);
+  await screenshot(page, "relative-sdf-label-follows-molecule.png");
+  await page.mouse.up();
+  assert.deepEqual(await svgScreenBox(ketone), stationary);
+  await tool("Text");
+  await clickSvgGlyph(page, relative);
+  const editor = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  await editor.getByRole("textbox", { name: "Caption", exact: true }).fill("confirmed carbonyl");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await revised.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await relative.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await waitForPosition("carbonyl resonance", start.x, start.y);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPosition("carbonyl resonance", start.x - 60, start.y + 22);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await revised.waitFor();
+  const saved = await save("sdf");
+  checkGroups(saved);
+  for (const copy of [await save("svg"), saved]) {
+    await open(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await revised.waitFor();
+    await ketone.waitFor();
+    const format = copy.name.split(".").at(-1);
+    const reopened = await save("sdf", `relative-labels-reopened-from-${format}`);
+    checkGroups(reopened);
+    if (format === "svg") assert.deepEqual(reopened.buffer, saved.buffer);
+  }
+});
+
 test("edit and copy atom data labels from mixed-version SDF records", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

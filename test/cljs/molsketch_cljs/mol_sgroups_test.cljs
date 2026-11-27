@@ -56,6 +56,46 @@
       (is (= {"Assignment" 2 "Assignment provenance and notes" 1}
              (frequencies (map :data-field (:mol-sgroups (chemistry/mol-graph duplicated)))))))))
 
+(deftest relative-data-labels-retain-the-first-listed-atom-as-anchor
+  (let [source (fs/readFileSync "test/fixtures/transfer/relative-data-labels.sdf" "utf8")
+        records (mapv chemistry/display-mol (molfile/sdf-records source))
+        shift #(v/translate % [32 15])
+        position (fn [document id] (get-in document [:objects id :pos]))]
+    (doseq [[document anchor other offset] (map vector records [6 2] [4 1] [[0.6 2] [1.7 2]])]
+      (let [[id caption] (first (sort-by key (:objects document)))
+            data (:mol-data caption)
+            scale (molfile/scale-factor document)
+            [dx dy] offset
+            expected (v/translate (get-in document [:nodes anchor :pos]) [(* dx scale) (* (- dy) scale)])
+            moved (m/transform-selection document #{[:nodes anchor]} shift)
+            unchanged (m/transform-selection document #{[:nodes other]} shift)
+            nudged (m/transform-selection document #{[:objects id]} shift)
+            graph (chemistry/mol-graph nudged)
+            [group] (:mol-sgroups graph)]
+        (is (empty? (:warnings document)))
+        (is (= anchor (:anchor data)))
+        (is (< (v/distance expected (:pos caption)) 1e-9))
+        (is (= (shift expected) (position moved id) (position nudged id)))
+        (is (= expected (position unchanged id)))
+        (is (= data (get-in (-> moved svg/write svg/read) [:objects id :mol-data])))
+        (is (= anchor (:data-anchor group)))
+        (is (< (v/distance [(+ dx (/ 32 scale)) (- dy (/ 15 scale))] (:data-position group)) 1e-9))
+        (doseq [write [molfile/write-v2000 molfile/write-v3000]]
+          (let [raw (-> (assoc graph :mol-sgroups [group]) write molfile/read :mol-source :groups first)]
+            (is (:relative? raw))
+            (is (= [anchor other] (:atoms raw)))))
+        (let [selected (m/copy-document document (m/molecular-items document (set (keys (:nodes document)))))
+              first-molecule (-> m/blank (m/add-atom [300 300]) first)
+              [combined _ ids] (m/append-document first-molecule selected [90 0])
+              new-note (ids [:objects id])
+              new-anchor (ids [:nodes anchor])
+              shifted (m/transform-selection combined #{[:nodes new-anchor]} shift)
+              deleted (m/delete-selection combined #{[:nodes new-anchor]})]
+          (is (= new-anchor (get-in combined [:objects new-note :mol-data :anchor])))
+          (is (= (shift (position combined new-note)) (position shifted new-note)))
+          (is (= (:text caption) (get-in deleted [:objects new-note :text])))
+          (is (nil? (get-in deleted [:objects new-note :mol-data]))))))))
+
 (deftest data-labels-retain-bond-and-atom-memberships-independently
   (let [[ester ketone] (mapv chemistry/display-mol
                              (molfile/sdf-records (fs/readFileSync "test/fixtures/transfer/bond-data-labels.sdf" "utf8")))

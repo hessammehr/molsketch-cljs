@@ -51,7 +51,7 @@
           artwork (map #(set (groups/leaves groups %)) roots)
           alternatives (map #(m/expand-selection document #{(:title %)}) (:alternative-definitions document))
           molecules (for [ids (m/components document)]
-                      (into (m/molecular-items document ids) (m/attached-bracket-items document ids)))
+                      (into (m/molecular-items document ids) (m/attached-object-items document ids)))
           ;; An imported group can contain only part of a connected molecule.
           parts (reduce join-overlapping-units [] (concat artwork alternatives molecules))]
         (.set unit-cache document parts)
@@ -1147,7 +1147,7 @@
 
 (defn placement-center [document selection]
   (let [selection (m/expand-selection document selection)
-        attached (m/attached-bracket-items document (m/selection-nodes document selection))]
+        attached (m/attached-object-items document (m/selection-nodes document selection))]
     (center (bounds document (into selection attached)))))
 
 (defn- transformed-selection [document selection {:keys [at angle factor pivot-atom allow-overlap?] :or {angle 0 factor 1}}]
