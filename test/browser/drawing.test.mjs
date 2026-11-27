@@ -34710,6 +34710,81 @@ test("restore atom and bond data assignments when reopening ChemDraw files", asy
   }
 });
 
+test("recover separate SDF assignments after duplicating captions in ChemDraw", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = (format, name = "duplicated-mol-data") => saveChainFixture(page, tools, name, format);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    const filename = typeof source === "string" ? source.split(sep).at(-1) : source.name;
+    await status.getByText(`Opened ${filename}`).waitFor();
+    await countBonds(24);
+  };
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const commands = page.getByRole("dialog", { name: "Drawing commands" });
+    const doc = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    await commands.waitFor({ state: "detached" });
+    return doc;
+  };
+  const fields = ["carbonyl resonance", "ketone carbonyl", "assigned by comparison"];
+  const verify = doc => {
+    assert.equal(doc.objects.filter(object => object["mol-data"]).length, 6);
+    const pos = id => doc.nodes.find(node => node.id === id).pos;
+    const pointOrder = ([x, y], [a, b]) => x - a || y - b;
+    const members = (kind, ids) => ids.map(id => kind === "atoms"
+      ? pos(id)
+      : doc.bonds.find(bond => bond.id === id).ends.map(pos).sort(pointOrder).flat()).sort(pointOrder);
+    for (const text of fields) {
+      const [left, right] = doc.objects.filter(object => object.text === text).sort((a, b) => a.pos[0] - b.pos[0]);
+      const delta = right.pos.map((value, i) => value - left.pos[i]);
+      assert.deepEqual(delta, [10, 10]);
+      const original = left["mol-data"], copy = right["mol-data"];
+      assert.equal(original.field, copy.field);
+      for (const kind of ["atoms", "bonds"]) {
+        const a = original[kind] ?? [], b = copy[kind] ?? [];
+        assert.equal(a.length, b.length);
+        assert.ok(a.every(id => !b.includes(id)));
+        const displaced = members(kind, b);
+        members(kind, a).forEach((point, index) => point.forEach((value, axis) =>
+          near(displaced[index][axis] - value, delta[axis % 2], 0.002)));
+      }
+      if (original.anchor) near(pos(copy.anchor)[0] - pos(original.anchor)[0], delta[0], 0.002);
+    }
+  };
+  let before;
+  for (const format of ["cdxml", "cdx"]) {
+    await open(resolve(import.meta.dirname, `../fixtures/native/duplicated-mol-data.${format}`));
+    before = await snapshot();
+    verify(before);
+  }
+
+  await tool("Select");
+  const comparison = canvas.getByText("assigned by comparison", { exact: true }).last();
+  const [x, y] = await svgGlyphPoint(comparison);
+  const initialBox = await svgScreenBox(comparison);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 35, y + 52, { steps: 5 });
+  await page.mouse.up();
+  near((await svgScreenBox(comparison)).y - initialBox.y, 52, 1);
+  const assignments = doc => doc.objects.map(object => [object.id, object["mol-data"]]);
+  const moved = await snapshot();
+  assert.deepEqual(assignments(moved), assignments(before));
+  assert.notDeepEqual(moved.objects.map(object => object.pos), before.objects.map(object => object.pos));
+  await screenshot(page, "moved-native-data-caption.png");
+  for (const format of ["cdx", "cdxml", "svg"]) {
+    await open(await save(format, "moved-native-copy"));
+    assert.deepEqual(assignments(await snapshot()), assignments(moved));
+  }
+  const sdf = (await save("sdf")).buffer.toString().replace(/-\nM  V30 /g, "");
+  for (const text of fields) assert.equal(sdf.split(text).length - 1, 2);
+  assert.equal(sdf.split("$$$$").length - 1, 4);
+});
+
 test("edit and copy atom data labels from mixed-version SDF records", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

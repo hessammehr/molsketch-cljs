@@ -63,6 +63,35 @@
     (is (some #(= :incomplete-mol-data (:kind %)) (:warnings partial)))
     (is (not (str/includes? (cdxml/write selection) "/molsketch/mol-data/")))))
 
+(deftest copied-data-captions-need-complete-distinct-translations
+  (let [id (m/next-id ethanol)
+        basis {:field "Assignment" :atoms #{3} :bonds #{5} :anchor 3}
+        document (assoc-in ethanol [:objects id] {:kind :text :pos [18 34] :text "Ethanol" :mol-data basis})
+        tree (chemdraw/write document)
+        page (first (keep-indexed #(when (= 0x8001 (:tag %2)) %1) (:children tree)))
+        members [:children page :children]
+        duplicate (fn [offset shift]
+                    (let [ids (into {} (keep (fn [{:keys [id]}] (when (pos? id) [id (+ offset id)])))
+                                    (source-tree/objects tree))]
+                      (get-in (source-tree/remap-tree tree ids {} {} shift {} {}) members)))
+        copy (duplicate 200 [70 20])
+        copies (chemdraw/read (update-in tree members into (into copy (duplicate 400 [-40 53]))))
+        overlap (chemdraw/read (update-in tree members into (duplicate 200 [0 0])))
+        shift-caption (fn [objects delta]
+                        (mapv #(if (= (+ id 200) (:id %)) (source-tree/translate-tree % delta) %) objects))
+        rounded (chemdraw/read (update-in tree members into (shift-caption copy [0.01 -0.01])))
+        displaced (chemdraw/read (update-in tree members into (shift-caption copy [1 0])))
+        data (fn [doc offset] (get-in doc [:objects (+ id offset) :mol-data]))
+        expected (fn [offset] (assoc basis :atoms #{(+ offset 3)} :bonds #{(+ offset 5)} :anchor (+ offset 3)))]
+    (doseq [offset [0 200 400]]
+      (is (= (expected offset) (data copies offset))))
+    (is (= (expected 200) (data rounded 200)))
+    (doseq [doc [overlap displaced]]
+      (is (= ["Ethanol" "Ethanol"] (mapv :text (vals (:objects doc)))))
+      (is (nil? (data doc 0)))
+      (is (nil? (data doc 200)))
+      (is (some #(= :incomplete-mol-data (:kind %)) (:warnings doc))))))
+
 (deftest scope-native-geometry-and-property-definitions
   (let [input (fs/readFileSync "test/fixtures/transfer/native-geometry-and-name.cdxml" "utf8")
         document (cdxml/read input)
