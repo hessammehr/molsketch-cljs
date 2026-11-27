@@ -15,6 +15,7 @@
             [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
+            [molsketch-cljs.formats.cdx-mol-data :as mol-data]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-source :as source-tree]
@@ -122,6 +123,7 @@
                                                                       (symbols/circle-tag-name? value)
                                                                       (symbols/triplet-tag-name? value)
                                                                       (anchors/tag-name? value)
+                                                                      (mol-data/tag-name? value)
                                                                       (arc/tag-name? value)
                                                                       (arrow-curves/tag-name? value)
                                                                       (artwork-layers/tag-name? value)
@@ -258,6 +260,7 @@
                                                          (symbols/circle-tag-bytes? data)
                                                          (symbols/triplet-tag-bytes? data)
                                                          (anchors/tag-bytes? data)
+                                                         (mol-data/tag-bytes? data)
                                                          (arc/tag-bytes? data)
                                                          (arrow-curves/tag-bytes? data)
                                                          (artwork-layers/tag-bytes? data)

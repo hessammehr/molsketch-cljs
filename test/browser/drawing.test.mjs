@@ -34621,6 +34621,95 @@ test("clean an SDF molecule with its relative data caption and clear nearby artw
   }
 });
 
+test("restore atom and bond data assignments when reopening ChemDraw files", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = (format, name = "data-caption-native-transfer") => saveChainFixture(page, tools, name, format);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+  };
+  const snapshot = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const commands = page.getByRole("dialog", { name: "Drawing commands" });
+    const doc = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+    return doc;
+  };
+  const data = doc => Object.fromEntries(doc.objects.filter(o => o["mol-data"]).map(o => {
+    const { atoms, bonds, ...fields } = o["mol-data"];
+    const ids = values => values.toSorted((a, b) => a - b);
+    return [o.text, { ...fields, atoms: ids(atoms), ...(bonds && { bonds: ids(bonds) }) }];
+  }));
+  const caption = doc => doc.objects.find(o => o.text === "carbonyl resonance");
+  const offset = doc => caption(doc).pos.map((p, i) => p - doc.nodes.find(n => n.id === caption(doc)["mol-data"].anchor).pos[i]);
+  const fixture = await readFile(resolve(import.meta.dirname, "../fixtures/transfer/relative-data-labels.sdf"), "utf8");
+  const source = fixture.replace("ATOMS=(2 2 1) FIELDNAME=Assignment", "ATOMS=(2 2 1) CBONDS=(1 1) FIELDNAME=Assignment")
+    .replace('ATOMS=(1 2) FIELDNAME="Assignment provenance and notes"', 'CBONDS=(1 1) FIELDNAME="Assignment provenance and notes"');
+  assert.notEqual(source, fixture);
+  await open({ name: "mixed-native-data-assignments.sdf", mimeType: "chemical/x-mdl-sdfile", buffer: Buffer.from(source) });
+  await countBonds(12);
+  const before = await snapshot();
+  const expected = data(before);
+  assert.equal(Object.keys(expected).length, 3);
+  assert.ok(expected["carbonyl resonance"].anchor);
+  assert.ok(expected["ketone carbonyl"].anchor && expected["ketone carbonyl"].bonds.length === 1);
+  assert.equal(expected["assigned by comparison"].bonds.length, 1);
+  assert.equal(expected["assigned by comparison"].anchor, undefined);
+
+  const matches = async () => {
+    const doc = await snapshot();
+    assert.deepEqual(data(doc), expected);
+    offset(doc).forEach((p, i) => near(p, offset(before)[i], 0.001));
+    return doc;
+  };
+  const copies = [await save("cdx"), await save("cdxml")];
+  for (const copy of copies) {
+    await open(copy);
+    await countBonds(12);
+    await matches();
+    const sdf = (await save("sdf")).buffer.toString().replace(/-\nM  V30 /g, "");
+    assert.match(sdf, /FIELDDATA="assigned by comparison"|M  SED\s+\d+\s+assigned by comparison/);
+    assert.match(sdf, /CBONDS=\(1 \d+\)|^M  SBL\s+\d+\s+1\s+\d+$/m);
+  }
+
+  const originalCaption = await svgScreenBox(canvas.getByText("carbonyl resonance", { exact: true }));
+  const [start, end] = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  const middle = start.map((p, i) => (p + end[i]) / 2);
+  await page.mouse.dblclick(...middle);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(...middle);
+  await page.mouse.down();
+  await page.mouse.move(middle[0] + 18, middle[1] + 54, { steps: 5 });
+  await page.mouse.up();
+  const moved = await svgScreenBox(canvas.getByText("carbonyl resonance", { exact: true }));
+  near(moved.x - originalCaption.x, 18, 1);
+  near(moved.y - originalCaption.y, 54, 1);
+  await matches();
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await svgScreenBox(canvas.getByText("carbonyl resonance", { exact: true })), originalCaption);
+  await canvas.press("Escape");
+  const removed = expected["assigned by comparison"].bonds[0];
+  const target = await canvas.locator(`[data-bond="${removed}"] line`).first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...target);
+  await canvas.press("Delete");
+  await countBonds(11);
+  const deleted = await save("cdxml", "data-caption-after-bond-deletion");
+  await open(deleted);
+  await countBonds(11);
+  const remaining = await snapshot();
+  assert.deepEqual(data(remaining), { "carbonyl resonance": expected["carbonyl resonance"] });
+  for (const text of ["ketone carbonyl", "assigned by comparison"]) {
+    assert.ok(remaining.objects.some(object => object.text === text), "the detached caption remains visible");
+  }
+});
+
 test("edit and copy atom data labels from mixed-version SDF records", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

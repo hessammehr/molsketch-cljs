@@ -9,6 +9,7 @@
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-mol-data :as mol-data]
             [molsketch-cljs.formats.cdx-source :as source-tree]
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.formats.svg :as svg]
@@ -36,6 +37,31 @@
        "</page></CDXML><!-- after -->\n"))
 
 (defn parsed [source] (xml/element-tree (.-documentElement (xml/parse source))))
+
+(deftest tagged-data-captions-use-the-current-native-member-ids
+  (let [id (m/next-id ethanol)
+        data {:field "C=O / état" :atoms #{3} :bonds #{5} :anchor 3}
+        document (assoc-in ethanol [:objects id] {:kind :text :pos [18 34] :text "Assignment" :mol-data data})
+        tree (chemdraw/write document)
+        remap (into {} (keep (fn [{:keys [id]}] (when (pos? id) [id (+ 200 id)]))) (source-tree/objects tree))
+        moved (source-tree/remap-tree tree remap {} {} [0 0] {} {})
+        restored (chemdraw/read moved)
+        xml (cdxml/write document)
+        modelled (cdxml/read xml)
+        without-tag (fn strip [object]
+                      (update object :children #(if (= 5 (:id object))
+                                                  (filterv (fn [child] (not (mol-data/tag-bytes? (get-in child [:properties 0x8])))) %)
+                                                  (mapv strip %))))
+        partial (chemdraw/read (without-tag tree))
+        selection (m/selected-document modelled #{[:objects id]})]
+    (is (= data (get-in modelled [:objects id :mol-data])))
+    (is (= xml (cdxml/write modelled)))
+    (is (= (assoc data :atoms #{203} :bonds #{205} :anchor 203)
+           (get-in restored [:objects (+ id 200) :mol-data])))
+    (is (= "Assignment" (get-in partial [:objects id :text])))
+    (is (nil? (get-in partial [:objects id :mol-data])))
+    (is (some #(= :incomplete-mol-data (:kind %)) (:warnings partial)))
+    (is (not (str/includes? (cdxml/write selection) "/molsketch/mol-data/")))))
 
 (deftest scope-native-geometry-and-property-definitions
   (let [input (fs/readFileSync "test/fixtures/transfer/native-geometry-and-name.cdxml" "utf8")

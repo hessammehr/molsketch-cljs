@@ -23,6 +23,7 @@
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
+            [molsketch-cljs.formats.cdx-mol-data :as mol-data]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reaction-routes :as routes]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
@@ -957,6 +958,7 @@
             document (alternatives/read-definitions tree document)
             document (double-position/restore tree document)
             document (attach-analysis-captions document tree)
+            document (mol-data/restore tree document)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
                     legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows
@@ -1707,7 +1709,7 @@
     (sdf-data/data-present? document)
     (conj "ChemDraw export omits SDF record titles and fields. Save SDF or editable SVG to retain them.")
     (some :mol-data (vals (:objects document)))
-    (conj "ChemDraw receives MOL data labels as captions. Save MOL, SDF or editable SVG to retain their atom associations.")
+    (conj "ChemDraw receives MOL data labels as captions. Molsketch restores their tagged atom and bond assignments from CDX or CDXML.")
     (some #(= :unsupported-mol (:kind %)) (:warnings document))
     (conj "Some MOL annotations cannot be transferred into ChemDraw. The original file or editable drawing retains them.")
     (some #(seq (get-in % [:abbreviation :mol-display-vectors])) (vals (:nodes document)))
@@ -2371,6 +2373,7 @@
         (labels/write document)
         (decorations/write-marks document previous-symbols #(color-id resources %))
         (anchors/write-tags document baseline)
+        (mol-data/write-tags document)
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn- write-analysis-captions [tree document]
