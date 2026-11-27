@@ -8,6 +8,7 @@
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.math-formula :as formula]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.drawing :as drawing]
@@ -1452,6 +1453,31 @@
     (is (nil? (:molecule-overlap (arrange/alignment offset moving :center fixed))))
     (is (nil? (:molecule-overlap (arrange/alignment (assoc-in base [:bonds 6 :hidden?] true) moving :center fixed))))
     (is (thrown-with-msg? js/Error #"overlap another molecule" (arrange/align-atom label-only 1 :x 2)))))
+
+(deftest aligning-foreground-artwork-checks-stationary-formulas
+  (async done
+    (-> (formula/typeset "E=mc^2" 10)
+        (.then (fn [typeset]
+                 (let [panel (shapes/from-corners :rectangle [0 64] [80 96])
+                       equation (formula/placed typeset [120 80] nil)
+                       caption {:kind :text :text "Reference" :pos [120 140] :text-anchor "middle"}
+                       base (assoc m/blank :objects {1 (assoc panel :filled? true) 2 equation 3 caption})
+                       moving #{[:objects 1]} fixed #{[:objects 3]}
+                       preview (arrange/alignment base moving :center fixed)
+                       proposed (:document preview)
+                       message "The layout would overlap a caption or formula"]
+                   (is (= {:objects #{1 2} :moved-objects #{1} :message message} (:artwork-overlap preview)))
+                   (is (= :artwork-overlap (:feature (ex-data (arrange/layout-error preview)))))
+                   (is (= equation (get-in proposed [:objects 2])))
+                   (is (= proposed (arrange/align base moving :center fixed {:allow-overlap? true})))
+                   (is (nil? (arrange/layout-error (arrange/alignment (assoc-in base [:objects 1] panel)
+                                                                     moving :center fixed))))
+                   (is (nil? (arrange/layout-error (arrange/alignment (assoc-in base [:objects 1 :layer] -1)
+                                                                     moving :center fixed))))
+                   (is (nil? (arrange/layout-error (arrange/alignment (update-in proposed [:objects 3 :pos 0] + 3)
+                                                                     moving :center fixed)))))
+                 (done)))
+        (.catch (fn [error] (is false (ex-message error)) (done))))))
 
 (deftest distribution-allows-touching-edges-and-reports-overlapping-strokes
   (let [base (-> (assoc m/blank :nodes {1 {:pos [10 12]} 2 {:pos [10 28]}

@@ -24188,6 +24188,129 @@ test("space a reaction through a clear frame and preview a painted edge crossing
   }
 });
 
+test("preview spacing that would hide a grouped product caption under a figure", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, point, drag, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  await tool("Text");
+  await canvas.click({ position: { x: 880, y: 421 }, modifiers: ["Alt"] });
+  const placement = page.getByRole("dialog", { name: "Place caption" });
+  await placement.getByRole("textbox", { name: "Caption", exact: true }).fill("Product B");
+  await placement.getByRole("button", { name: "Place", exact: true }).click();
+  await placement.waitFor({ state: "detached" });
+  await tool("Select");
+  await drag([857, 252], [1066, 465]);
+  await canvas.press("ControlOrMeta+g");
+  const group = canvas.locator("[data-group-id]").filter({ hasText: "Product B" });
+  await group.waitFor();
+  assert.equal(await group.locator("[data-bond]").count(), 5);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "spacing-caption-clearance", format);
+  const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
+  const field = dialog.getByRole("spinbutton", { name: "Gap (pt)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const warning = dialog.getByRole("alert").getByText("The layout would overlap a caption or formula", { exact: true });
+  const overlap = canvas.locator("[data-layout-artwork-overlap]");
+  const productCaption = caption("Product B");
+  const captionPosition = () => productCaption.evaluate(element => {
+    const text = element.closest("text");
+    return ["x", "y"].map(attribute => Number(text.getAttribute(attribute)));
+  });
+  const originalPosition = await captionPosition();
+
+  async function begin(gap) {
+    await page.mouse.move(...await midpoint(0));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    await chooseArrangement(tools, "Space horizontally");
+    await field.fill(String(gap));
+    await page.waitForFunction(value => {
+      const guides = [...document.querySelectorAll('[data-spacing-guide="x"] [data-gap-line]')];
+      return guides.length === 2 && guides.every(line => Math.abs(line.x2.baseVal.value - line.x1.baseVal.value - value) < 0.001);
+    }, gap);
+  }
+  async function cancel() {
+    await field.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await captionPosition(), originalPosition);
+  }
+
+  await begin(155);
+  const proposed = await captionPosition();
+  assert.ok(Math.abs(proposed[0] - originalPosition[0]) > 40);
+  const { x, y, width, height } = await svgScreenBox(productCaption);
+  const [sx, , , sy, tx, ty] = await canvasMatrix(canvas);
+  await cancel();
+  const [zx, , , zy, ox, oy] = await canvasMatrix(canvas);
+  const [left, top] = await point([0, 0]);
+  const around = (px, py) => [ox - left + zx * (px - tx) / sx, oy - top + zy * (py - ty) / sy];
+  const corner = around(x - 6, y - 4);
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await drag(corner, around(x + width + 6, y + height + 4));
+  const figure = canvas.locator("[data-shape]");
+  await figure.waitFor();
+  await tool("Select");
+
+  await begin(155);
+  assert.deepEqual(await captionPosition(), proposed);
+  assert.equal(await apply.isEnabled(), true, "the caption fits into the clear opening");
+  await cancel();
+  await page.mouse.click(...await point(corner), { button: "right" });
+  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await figure.and(canvas.locator('[fill]:not([fill="none"])')).waitFor();
+  const before = await save("cdx");
+  const identity = await save("smiles");
+
+  await begin(155);
+  assert.deepEqual(await captionPosition(), proposed);
+  await screenshot(page, "spacing-covered-caption.png");
+  await warning.waitFor();
+  assert.equal(await overlap.count(), 2, "outline the covered caption and the figure");
+  assert.equal(await apply.isDisabled(), true);
+  await field.press("Enter");
+  await warning.waitFor();
+  await cancel();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin(155);
+  await dialog.getByRole("checkbox", { name: "Allow overlap" }).click();
+  assert.equal(await apply.isEnabled(), true);
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await captionPosition(), proposed);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await begin(205);
+  assert.equal(await overlap.count(), 0);
+  assert.equal(await apply.isEnabled(), true);
+  await field.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const clear = await captionPosition();
+  assert.notDeepEqual(clear, originalPosition);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await captionPosition(), clear);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText("Opened " + exported.name, { exact: false }).waitFor();
+    await countBonds(17);
+    await figure.waitFor();
+    await group.waitFor();
+    await caption("Heat").waitFor();
+    await caption("Pd/C").waitFor();
+    (await captionPosition()).forEach((coordinate, i) => near(coordinate, clear[i], 0.01));
+    assert.deepEqual((await save("smiles")).buffer, identity.buffer);
+  }
+});
+
 test("space and align linked arrows with their own conditions", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');

@@ -1623,15 +1623,18 @@
   (when-let [paint (drawing/painted-obstacle (drawing/object-ink-regions document id))]
     {[:objects id] paint}))
 
-(defn- new-artwork-overlaps [before after molecules copied-items]
-  (let [artwork (vec (for [[id object] (:objects after)
-                           :when (and (m/layerable-artwork? object) (not (m/background-artwork? after id)))]
-                       {:id id :moved? (not= object (get-in before [:objects id]))
-                        :copied? (contains? copied-items [:objects id])
-                        :bounds (delay (drawing/bounds after [] [id]))
-                        :before (delay (artwork-paint before id))
-                        :after (delay (artwork-paint after id))}))
-        contacts (for [graphic artwork, molecule molecules
+(defn- placement-artwork [before after copied-items]
+  (vec (for [[id object] (:objects after)
+             :when (and (m/layerable-artwork? object) (not (m/background-artwork? after id)))]
+         {:id id :moved? (not= object (get-in before [:objects id]))
+          :caption? (#{:text :math-formula} (:kind object))
+          :copied? (contains? copied-items [:objects id])
+          :bounds (delay (drawing/bounds after [] [id]))
+          :before (delay (artwork-paint before id))
+          :after (delay (artwork-paint after id))})))
+
+(defn- new-artwork-overlaps [after molecules artwork]
+  (let [contacts (for [graphic artwork, molecule molecules
                        :when (or (:moved? graphic) (:moved? molecule))
                        :when (v/boxes-intersect? @(:bounds graphic) @(:bounds molecule))
                        :when (new-placement-contact? molecule graphic #(drawing/object-above? after (:id graphic) %))]
@@ -1642,26 +1645,46 @@
        :objects (into #{} (map (comp :id second)) contacts)
        :moved-objects (into #{} (comp (map second) (filter :moved?) (map :id)) contacts)})))
 
-(defn- check-placement-clearance [before {:keys [document] :as layout} {:keys [copied-items] :as options}
+(defn- new-caption-overlaps [artwork]
+  (let [contacts (mapcat identity
+                         (for [a artwork :when (:moved? a)
+                               b artwork
+                               :when (and (or (:caption? a) (:caption? b))
+                                          (if (:moved? b) (< (:id a) (:id b)) (not= (:id a) (:id b)))
+                                          (v/boxes-intersect? @(:bounds a) @(:bounds b))
+                                          (new-placement-contact? a b (constantly true)))]
+                           [a b]))]
+    (when (seq contacts)
+      {:objects (into #{} (map :id) contacts)
+       :moved-objects (into #{} (comp (filter :moved?) (map :id)) contacts)})))
+
+(defn- check-placement-clearance [before {:keys [document] :as layout} {:keys [copied-items check-captions?] :as options}
                                  molecule-message artwork-message]
   (let [nodes-moved? (not (identical? (:nodes before) (:nodes document)))
-        molecules (when (or nodes-moved? (not (identical? (:objects before) (:objects document))))
-                    (placement-molecules before document copied-items))
+        objects-changed? (not (identical? (:objects before) (:objects document)))
+        molecules (when (or nodes-moved? objects-changed?) (placement-molecules before document copied-items))
         overlap (when nodes-moved? (new-molecule-overlaps molecules))
-        artwork (when (seq molecules) (new-artwork-overlaps before document molecules copied-items))
+        captions? (and check-captions? objects-changed?)
+        artwork (when (or (seq molecules) captions?) (placement-artwork before document copied-items))
+        molecule-artwork (when (seq molecules) (new-artwork-overlaps document molecules artwork))
+        captions (when captions? (new-caption-overlaps artwork))
+        contacts (when (or molecule-artwork captions)
+                   (assoc (merge-with into molecule-artwork captions)
+                          :message (str/join ". " (cond-> [] molecule-artwork (conj artwork-message)
+                                                       captions (conj "The layout would overlap a caption or formula")))))
         result (cond-> layout
                  overlap (assoc :molecule-overlap (assoc overlap :message molecule-message))
-                 artwork (assoc :artwork-overlap (assoc artwork :message artwork-message)))]
+                 contacts (assoc :artwork-overlap contacts))]
     (if-let [message (when-not (:allow-overlap? options) (layout-overlap-message result))]
       (assoc result :overlap-error
              (ex-info message {:feature (if overlap :molecule-overlap :artwork-overlap)
-                               :molecules (into (:molecules overlap #{}) (:molecules artwork))
-                               :artwork (:objects artwork)}))
+                               :molecules (into (:molecules overlap #{}) (:molecules contacts))
+                               :artwork (:objects contacts)}))
       result)))
 
 (defn- check-layout-clearance [before layout options molecule-message artwork-message]
   (check-placement-clearance before (check-mechanism-clearance before layout options)
-                             options molecule-message artwork-message))
+                             (assoc options :check-captions? true) molecule-message artwork-message))
 
 (defn translation-placement [document motion options]
   (if (and (not (:mechanism-error motion)) (not (identical? (:nodes document) (:nodes (:document motion)))))
