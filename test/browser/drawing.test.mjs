@@ -15993,7 +15993,7 @@ test("wheel navigation stays in the canvas and leaves a bond drag stable", async
   });
   const wheel = async (dx, dy, draggingAt) => {
     await page.evaluate(() => { delete document.body.dataset.wheel; });
-    if (draggingAt) {
+    if (draggingAt && browser.browserType().name() === "chromium") {
       // Playwright's wheel helper omits the held mouse buttons in Chromium.
       const cdp = await page.context().newCDPSession(page);
       const [x, y] = draggingAt;
@@ -16029,7 +16029,7 @@ test("wheel navigation stays in the canvas and leaves a bond drag stable", async
   const zoom = await scale();
   await wheel(42, 0);
   await page.waitForFunction(x => {
-    const line = document.querySelector("[data-bond] line");
+    const line = document.querySelector("svg.canvas [data-bond] line");
     return new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM()).x < x - 40;
   }, zoomed[0]);
   const panned = await lineEnd(canvas, 0, 2);
@@ -16045,6 +16045,8 @@ test("wheel navigation stays in the canvas and leaves a bond drag stable", async
   await page.mouse.move(...start);
   await page.mouse.down();
   await page.mouse.move(...end, { steps: 4 });
+  await page.waitForFunction(x =>
+    document.querySelector("svg.canvas [data-bond] line").x1.baseVal.value > x + 2, original[0][0]);
   const preview = await lineGeometry(canvas);
   assert.notDeepEqual(preview, original);
   await wheel(0, 180, end);
@@ -31444,7 +31446,8 @@ test("resize a ring and change a bond brush during a drag without committing a s
   await countBonds(11);
   const brushStroke = bonds.last();
   await keys.press("w");
-  await brushStroke.locator("polygon").waitFor({ state: "attached" });
+  const brushId = await brushStroke.getAttribute("data-bond");
+  await paintedBondPolygons(canvas, brushId).first().waitFor({ state: "attached" });
   await keys.press("2");
   await brushStroke.locator("line").nth(1).waitFor({ state: "attached" });
   await status.getByText(/Double bond.*Release to place/).waitFor();

@@ -3414,39 +3414,49 @@
   (let [{:keys [document bond check-bonds]} (sprout-candidate base atom properties allow-overlap?)]
     {:bond bond :document (:document (construction-layout base (colour-new-items state base document) check-bonds))}))
 
-(defn- aim-bond [base doc a point view properties free?]
-  (let [origin (get-in doc [:nodes a :pos])
-        pointed (visible-atom-at base point (pointer-radius view) nil)
-        end (snapped-end base origin a point (:order properties 1) free?)
-        join (or (when (not= a pointed) pointed)
-                 (when-not free? (snapped-join-atom base point end view)))]
-    (if-let [existing (when join (construction/edge-id base a join))]
-      {:document base :bond-target {:kind :existing :bond existing}}
-      (let [candidate (if join (add-bond-to doc a join properties)
-                          (construction/extend-bond doc a end properties (not free?)))]
-        (cond-> {:document candidate}
-          join (assoc :connect-to join)
-          (not free?) (assoc :check-bonds (when-let [id (construction/edge-id candidate a (or join (m/next-id doc)))]
-                                         [id])))))))
+(defn- new-bond-aim [{:keys [base start target view bond-properties dragged?]} point free?]
+  (let [atom (when (= :nodes (first target)) (second target))
+        origin (get-in base [:nodes atom :pos] start)
+        near? #(<= (* (v/distance % point) (:zoom view)) 3)
+        click? (near? start)]
+    (cond
+      (and dragged? (or click? (near? origin))) [:origin]
+      click? [:sprout]
+      :else
+      (let [pointed (visible-atom-at base point (pointer-radius view) nil)
+            end (snapped-end base origin atom point (:order bond-properties 1) free?)
+            join (or (when (not= atom pointed) pointed)
+                     (when-not free? (snapped-join-atom base point end view)))]
+        (if join
+          (if-let [existing (when atom (construction/edge-id base atom join))]
+            [:existing existing]
+            [:join join])
+          [:extend end])))))
 
-(defn bond-preview [gesture point modifiers]
-  (let [{:keys [base target start view bond-properties painted-bonds swept? dragged?]} gesture
-        [kind id] target
-        click? (<= (* (v/distance start point) (:zoom view)) 3)]
-    (if (= kind :bonds)
-      {:document (cond
-                   swept? (reduce (fn [document [id contact]]
-                                    (paint-bond document id (pointed-bond-properties base id contact bond-properties swept?)))
-                                  base (sort-by key painted-bonds))
-                   click? (paint-bond base id (pointed-bond-properties base id start bond-properties))
-                   :else base)}
-      (let [[doc a] (if (= kind :nodes) [base id] (m/add-atom base start))
-            origin (get-in doc [:nodes a :pos])
-            at-origin? (<= (* (v/distance origin point) (:zoom view)) 3)]
-        (cond
-          (and dragged? (or click? at-origin?)) {:document base :bond-target {:kind :origin}}
-          click? (sprout-candidate doc a bond-properties (:alt modifiers))
-          :else (aim-bond base doc a point view bond-properties (:alt modifiers)))))))
+(defn- new-bond-preview [{:keys [base start target bond-properties]} [kind end] free?]
+  (case kind
+    :origin {:document base :bond-target {:kind :origin}}
+    :existing {:document base :bond-target {:kind :existing :bond end}}
+    (let [[document atom] (if (= :nodes (first target)) [base (second target)] (m/add-atom base start))]
+      (if (= :sprout kind)
+        (sprout-candidate document atom bond-properties free?)
+        (let [join (when (= :join kind) end)
+              candidate (if join (add-bond-to document atom join bond-properties)
+                            (construction/extend-bond document atom end bond-properties (not free?)))]
+          (cond-> {:document candidate}
+            join (assoc :connect-to join)
+            (not free?) (assoc :check-bonds
+                               (when-let [id (construction/edge-id candidate atom (or join (m/next-id document)))]
+                                 [id]))))))))
+
+(defn- painted-bond-preview [{:keys [base start target bond-properties painted-bonds swept?]} click?]
+  {:document (cond
+               swept? (reduce (fn [document [id contact]]
+                                (paint-bond document id (pointed-bond-properties base id contact bond-properties swept?)))
+                              base (sort-by key painted-bonds))
+               click? (let [id (second target)]
+                        (paint-bond base id (pointed-bond-properties base id start bond-properties)))
+               :else base)})
 
 (defonce ^:private bond-hover-previews (js/WeakMap.))
 
@@ -4194,10 +4204,15 @@
 (defn- preview-bond-drag [state {:keys [painted-bonds base start view dragged? bond-properties bond-preview-key] :as gesture}
                           points modifiers]
   (let [point (peek points)
-        away? (> (* (:zoom view) (v/distance start point)) 3)
-        preview #(preview-construction % (fn [] (bond-preview (:gesture %) point modifiers)))]
+        away? (> (* (v/distance start point) (:zoom view)) 3)]
     (if-not painted-bonds
-      (preview (assoc-in state [:gesture :dragged?] (or dragged? away?)))
+      (let [free? (:alt modifiers)
+            state (assoc-in state [:gesture :dragged?] (or dragged? away?))
+            aim (new-bond-aim (:gesture state) point free?)
+            key [aim bond-properties free? (:drawing-colour state) (raster-ink/revision)]]
+        (if (= bond-preview-key key) state
+          (preview-construction (assoc-in state [:gesture :bond-preview-key] key)
+                                #(new-bond-preview gesture aim free?))))
       (let [segments (brush-segments gesture points (:zoom view))
             painted (reduce (fn [contacts [from to]]
                               (if (= from to) contacts
@@ -4206,7 +4221,8 @@
             sweep? (some? segments)
             key [painted sweep? bond-properties]]
         (if (= bond-preview-key key) state
-          (preview (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)))))))
+          (let [state (update state :gesture assoc :painted-bonds painted :swept? sweep? :bond-preview-key key)]
+            (preview-construction state #(painted-bond-preview (:gesture state) (not away?)))))))))
 
 (defn- preview-element-stroke [state {:keys [base] :as gesture} points]
   (when-let [segments (brush-segments gesture points (get-in state [:view :zoom]))]

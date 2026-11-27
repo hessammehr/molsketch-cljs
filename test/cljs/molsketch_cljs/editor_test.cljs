@@ -816,6 +816,27 @@
     (is (= beyond (get-in (e/document free) [:nodes 4 :pos])))
     (is (= (:history initial) (:history (e/pointer-up resnapped beyond {}))))))
 
+(deftest a-snapped-bond-preview-reuses-only-the-same-proposed-bond
+  (let [bonded (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [-14.4 0]}})
+                   (m/connect 2 1))
+        at [56 -1]
+        colour "#435F8D"]
+    (doseq [base [m/blank bonded]]
+      (let [start (-> (e/create base) (assoc :tool :bond) (e/pointer-down [0 0] {}))
+            preview (e/pointer-move start [50 1] {})
+            steady (e/pointer-move preview at {})
+            angled (e/pointer-move steady [0 56] {})
+            coloured (e/pointer-move (assoc steady :drawing-colour colour) at {})
+            finished (e/pointer-up steady at {})
+            free (e/pointer-up steady at {:alt true})]
+        (is (= (inc (count (:bonds base))) (count (:bonds (e/document preview)))))
+        (is (identical? (e/document preview) (e/document steady)))
+        (is (not= (e/document steady) (e/document angled)))
+        (is (some #(= colour (get-in % [:style :color])) (vals (:bonds (e/document coloured)))))
+        (is (= (e/document steady) (e/document finished)))
+        (is (some #(= at (:pos %)) (vals (:nodes (e/document free)))))
+        (is (= base (e/document (e/undo finished)) (e/document (e/undo free))))))))
+
 (deftest a-chain-drag-onto-an-atom-uses-both-fixed-endpoints
   (let [position [46 17]
         base (-> (assoc m/blank :nodes {1 {:pos [0 0] :elem :O :label "OH" :hydrogen-count 1}
