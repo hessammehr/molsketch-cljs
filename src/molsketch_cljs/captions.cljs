@@ -188,9 +188,15 @@
       (compact (concat before styled after)))))
 
 (defn with-runs [caption edited]
-  (cond-> (assoc caption :text (text edited))
-    (not= edited (runs caption)) (dissoc :wrap-breaks)
-    (or (:runs caption) (some #(seq (dissoc % :text)) edited)) (assoc :runs (vec edited))))
+  (let [value (text edited)
+        changed? (and (or (:analysis-basis caption) (:analysis-refresh caption))
+                      (not= value (str/replace (:text caption "") #"\r\n?" "\n")))]
+    (cond-> (assoc caption :text value)
+      (not= edited (runs caption)) (dissoc :wrap-breaks)
+      changed? (dissoc :analysis-refresh)
+      (and changed? (:analysis-basis caption))
+      (update :analysis-basis #(assoc (dissoc % :rows) :manual? true))
+      (or (:runs caption) (some #(seq (dissoc % :text)) edited)) (assoc :runs (vec edited)))))
 
 (def emphasis {:bold 1 :italic 2 :underline 4})
 (def max-point-size 3276.75)

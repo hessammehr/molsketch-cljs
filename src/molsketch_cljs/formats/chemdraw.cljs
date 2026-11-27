@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.atom-query :as atom-query]
@@ -420,8 +421,18 @@
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
 
-(defn- attach-analysis-captions [document objects]
-  (let [analyses (filter #(and (source/chemical-property? %)
+(def ^:private analysis-prefixes {2 "Chemical Formula: " 3 "Exact Mass: " 4 "Molecular Weight: "})
+
+(defn- attach-analysis-captions [document tree]
+  (let [objects (source/objects tree)
+        prefixes (reduce-kv (fn [prefixes code default]
+                              (let [bytes (prop tree (+ 0xbb3 code))]
+                                (assoc prefixes code
+                                       (if (and (>= (count bytes) 2) (= [0 0] (subvec bytes 0 2)))
+                                         (try (text/decode (subvec bytes 2) 65001)
+                                              (catch :default _ (text/decode (subvec bytes 2) 10000)))
+                                         default)))) {} analysis-prefixes)
+        analyses (filter #(and (source/chemical-property? %)
                                (when-let [active (prop % 0xbb2)]
                                  (or (empty? active) (pos? (cdx/integer active false))))
                                (prop % 0xbb1)) objects)]
@@ -436,13 +447,16 @@
                     nil))]
           (reduce-kv (fn [doc id records]
                        (let [caption (get-in doc [:objects id])
+                             saved (:analysis-basis caption)
                              basis (map #(members (by-id %)) (mapcat #(id-list % 0xb82) records))]
-                         (if (and (= :text (:kind caption)) (nil? (:analysis-basis caption))
-                                  (seq basis) (every? seq basis))
-                           (let [items (into #{} cat basis)]
+                         (if (and (= :text (:kind caption)) (seq basis) (every? seq basis))
+                           (let [items (into #{} cat basis)
+                                 rows (when (and (not (:manual? saved)) (= 1 (count records)))
+                                        (analysis/caption-rows caption (id-list (first records) 0xbb0) prefixes))]
                              (assoc-in doc [:objects id :analysis-basis]
-                                       (cond-> {:atoms (m/selection-nodes doc items)
-                                                :bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)}
+                                       (cond-> (or saved {:atoms (m/selection-nodes doc items)
+                                                         :bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)})
+                                         rows (assoc :rows rows)
                                          (some #(= 3 (number-prop % 0xd06 0)) records) (assoc :page-fixed? true))))
                            doc))) document (group-by #(number-prop % 0xbb1 0) analyses)))))))
 
@@ -943,7 +957,7 @@
             document (label-margins/restore tree document)
             document (alternatives/read-definitions tree document)
             document (double-position/restore tree document)
-            document (attach-analysis-captions document objects)
+            document (attach-analysis-captions document tree)
             free-arrows (reactions/read-free-arrows tree document)
             {:keys [schemes corrected-arrows restored-captions free-captions reoriented-maps? merged-routes?
                     legacy-retro-roles? ignored-reaction-steps kept-free-arrows restored-route-arrows
@@ -2540,9 +2554,8 @@
 
 (defn restore-legacy-analysis [document]
   (if-let [tree (get-in document [:cdx-source :tree])]
-    (let [objects (source/objects tree)]
-      (-> (attach-analysis-captions document objects)
-          (update-in [:cdx-source :baseline] #(when % (attach-analysis-captions % objects)))))
+    (-> (attach-analysis-captions document tree)
+        (update-in [:cdx-source :baseline] #(when % (attach-analysis-captions % tree))))
     document))
 
 (defn restore-legacy-brackets [document]

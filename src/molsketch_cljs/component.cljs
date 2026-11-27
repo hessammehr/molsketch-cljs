@@ -1,6 +1,7 @@
 (ns molsketch-cljs.component
   (:require ["react" :as react]
             [reagent.core :as r]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.core :as core]
             [molsketch-cljs.editor :as editor]
@@ -120,20 +121,44 @@
                                 (core/message! session "Autosave unavailable. Save drawing to keep a copy."))))
                        (when on-change (on-change source)))))))))
 
-(defn watch-stereochemistry! [{:keys [app-state] :as session}]
+(defn watch-chemistry! [{:keys [app-state svg-element] :as session}]
   (let [requested? (volatile! false)
+        failed? (volatile! false)
+        scheduled? (volatile! false)
+        refresh (fn [state]
+                  (if (or (editor/editing? state) (:agent-edit state) (:cut-request state) (:pending-open state)) state
+                    (update-in state [:history :present]
+                               (if (rdkit/loaded) analysis/refresh-pending analysis/fail-pending))))
+        refresh! (fn []
+                   (when (and @svg-element (not @scheduled?) (or @failed? (rdkit/loaded))
+                              (analysis/pending? (get-in @app-state [:history :present])))
+                     (vreset! scheduled? true)
+                     (.then (js/Promise.resolve nil)
+                            (fn [_]
+                              (when @svg-element (swap! app-state refresh))
+                              (vreset! scheduled? false)))))
         load! (fn [document]
-                (when (and (not @requested?) (nil? (rdkit/loaded)) (seq (cip/marked-items document)))
+                (when (and (not @requested?) (nil? (rdkit/loaded))
+                           (or (seq (cip/marked-items document)) (seq (analysis/marked-ids document))))
                   (vreset! requested? true)
                   (-> (rdkit/ready!)
-                      (.then #(swap! app-state assoc :stereo-toolkit-ready? true))
-                      (.catch #(core/message! session (.-message %))))))]
+                      (.then (fn [_]
+                               (when @svg-element
+                                 (swap! app-state assoc :stereo-toolkit-ready? true)
+                                 (refresh!))))
+                      (.catch (fn [error]
+                                (vreset! failed? true)
+                                (when @svg-element
+                                  (core/message! session (.-message error))
+                                  (refresh!)))))))]
     (load! (get-in @app-state [:history :present]))
-    (add-watch app-state :stereo-toolkit
+    (refresh!)
+    (add-watch app-state :chemistry-toolkit
                (fn [_ _ before after]
                  (when-not (identical? (:history before) (:history after))
-                   (load! (get-in after [:history :present])))))
-    #(remove-watch app-state :stereo-toolkit)))
+                   (load! (get-in after [:history :present])))
+                 (when-not (editor/editing? after) (refresh!))))
+    #(remove-watch app-state :chemistry-toolkit)))
 
 (defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
   (let [blur (fn [_]
@@ -229,6 +254,6 @@
        #(remove-watch (:app-state session) :document-change))
      #js [session on-change])
     (react/useEffect #(watch-imports! session) #js [session])
-    (react/useEffect #(watch-stereochemistry! session) #js [session])
+    (react/useEffect #(watch-chemistry! session) #js [session])
     (react/useEffect #(listen-for-edit-dismissal! session) #js [session])
     (r/as-element [core/editor-view session (.-ariaLabel props)])))

@@ -1300,16 +1300,16 @@
   (with-molecule (molfile/write (dissoc graph :mol-source))
                  (partial molecule-tetrahedra (sort (keys (:nodes graph))))))
 
-(defn resolve-relative-isotopes [graph]
+(defn- resolve-isotopes [graph use-molecule resolved]
   (let [relative (filter (fn [[_ node]] (and (:mass-difference node) (nil? (:isotope node)))) (:nodes graph))
         signature #(select-keys % [:elem :mass-difference])
         types (vec (distinct (map (comp signature val) relative)))]
-    (if (empty? types) (js/Promise.resolve graph)
+    (if (empty? types) (resolved graph)
       (let [probe (assoc m/blank :nodes
                          (into {} (map-indexed (fn [i node] [(inc i) (assoc node :pos [0 0])]) types)))]
         ;; V3000 needs absolute isotope numbers. Interpret the legacy fields
         ;; in a small V2000 table even when the combined structure exceeds its limits.
-        (with-molecule (molfile/write-v2000 probe)
+        (use-molecule (molfile/write-v2000 probe)
           (fn [molecule]
             (let [masses (zipmap types (map :isotope (molecule-atoms molecule)))]
               (reduce (fn [result [id node]]
@@ -1318,9 +1318,10 @@
                           (throw (ex-info "Could not interpret a V2000 relative isotope mass" {:atom id}))))
                       graph relative))))))))
 
-(defn molecular-properties
-  "Measure the complete molecules touched by selection, or the full drawing with no selection."
-  [document selection]
+(defn resolve-relative-isotopes [graph]
+  (resolve-isotopes graph with-molecule #(js/Promise.resolve %)))
+
+(defn- properties-graph [document selection]
   (let [seeds (m/selection-nodes document selection)
         components (cond->> (m/components document) (seq selection) (filter #(some seeds %)))
         ids (into #{} cat components)]
@@ -1328,9 +1329,20 @@
     (let [part (m/selected-document document (m/molecular-items document ids))]
       (when (some :bracket-members (vals (:objects part)))
         (throw (ex-info "A structural repeat unit does not specify a single molecular formula" {})))
-      (-> (resolve-relative-isotopes (checked-graph part :properties))
-          (.then (fn [graph]
-                   (with-molecule (molfile/write graph) #(measured-molecule % (count components)))))))))
+      [(checked-graph part :properties) (count components)])))
+
+(defn molecular-properties
+  "Measure the complete molecules touched by selection, or the full drawing with no selection."
+  [document selection]
+  (let [[graph components] (properties-graph document selection)]
+    (-> (resolve-relative-isotopes graph)
+        (.then (fn [graph] (with-molecule (molfile/write graph) #(measured-molecule % components)))))))
+
+(defn measure-properties [toolkit document selection]
+  (let [[graph components] (properties-graph document selection)
+        use-molecule (partial rdkit/use-molecule toolkit)]
+    (use-molecule (molfile/write (resolve-isotopes graph use-molecule identity))
+                  #(measured-molecule % components))))
 
 (defn explicit-legacy-groups [graph records assigned]
   (let [existing (m/stereo-group-keys graph)

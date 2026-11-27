@@ -1,5 +1,6 @@
 (ns molsketch-cljs.transfer
   (:require [clojure.string :as str]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.cdx :as cdx]
@@ -413,14 +414,17 @@
     :else
     (let [clipboard (.-clipboard js/navigator)
           ordered? (some #(m/tetrahedral-order document %) (keys (:nodes document)))
-          prepared (if ordered? (chemistry/prepare-chemdraw-stereo document) document)
-          write (if ordered?
+          deferred? (or ordered? (analysis/pending? document))
+          prepared (if deferred?
+                     (.then (analysis/await-pending document)
+                            #(if ordered? (chemistry/prepare-chemdraw-stereo %) %)) document)
+          write (if deferred?
                   (write-deferred-text clipboard (.then prepared cdxml/write-for-transfer))
                   (.writeText clipboard (cdxml/write-for-transfer document)))]
       (-> (js/Promise.all #js [prepared write])
           (.then (fn [[document]]
-                   (str/join " · " (cons "CDXML copied. Use Paste Special in ChemDraw."
-                                         (cdxml/export-warnings document)))))))))
+                   (str/join " · " (concat ["CDXML copied. Use Paste Special in ChemDraw."]
+                                           (analysis/warnings document) (cdxml/export-warnings document)))))))))
 
 (defn copy-smiles [document]
   (if-let [clipboard (.-clipboard js/navigator)]
@@ -446,18 +450,21 @@
 
     :else
     (let [clipboard (.-clipboard js/navigator)
-          export (drawio/clipboard-drawing document)
+          prepared (analysis/await-pending document)
+          export (if (analysis/pending? document) (.then prepared drawio/clipboard-drawing)
+                    (drawio/clipboard-drawing document))
           write (if (map? export)
                   (.writeText clipboard (:source export))
                   (write-deferred-text clipboard (.then export #(:source %))))]
-      (-> (js/Promise.all #js [export write])
-          (.then (fn [[{:keys [warnings]}]]
+      (-> (js/Promise.all #js [export write prepared])
+          (.then (fn [[{:keys [warnings]} _ document]]
                    (str/join " · " (cons "Diagram copied. Use Edit → Paste in draw.io."
-                                         (concat (drawing/artwork-warnings document) warnings)))))))))
+                                         (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings)))))))))
 
 (defn copy-svg [document]
   (if-let [clipboard (.-clipboard js/navigator)]
-    (let [export (svg/export-drawing document)
+    (let [prepared (analysis/await-pending document)
+          export (.then prepared svg/export-drawing)
           source (.then export #(:source %))
           url (.then source svg/data-url)
           copy-link (fn []
@@ -476,7 +483,8 @@
                           (.catch (fn [_] (copy-link)))))
                     (catch :default _ (copy-link)))
                   (copy-link))]
-      (-> (js/Promise.all #js [write export])
-          (.then (fn [[message {:keys [warnings]}]]
-                   (str/join " · " (cons message (concat (drawing/artwork-warnings document) warnings)))))))
+      (-> (js/Promise.all #js [write export prepared])
+          (.then (fn [[message {:keys [warnings]} document]]
+                   (str/join " · " (cons message (concat (analysis/warnings document)
+                                                         (drawing/artwork-warnings document) warnings)))))))
     (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save SVG."))))

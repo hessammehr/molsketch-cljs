@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.annotations :as annotations]
@@ -591,13 +592,15 @@
     :native (transfer/download (native/write document) "application/edn" "drawing.molsketch")))
 
 (defn- export-message [document format format-warnings circles?]
-  (let [warnings (seq (case format
+  (let [warnings (seq (concat (when (#{:svg :emf :drawio :cdx :cdxml :native} format)
+                                (analysis/warnings document))
+                       (case format
                         (:svg :emf :drawio) (concat (drawing/artwork-warnings document) format-warnings)
                         :cdx (chemdraw/export-warnings document circles?)
                         :cdxml (cdxml/export-warnings document circles?)
                         (:mol :sdf :rxn) (concat format-warnings (drawing/embedded-artwork-omission document))
                         :smiles (concat (reaction-smiles/warnings document) (drawing/embedded-artwork-omission document))
-                        nil))]
+                        nil)))]
     (cond
       warnings (str/join " " warnings)
       (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
@@ -610,7 +613,7 @@
                    (#{:smiles :rxn} format) (exported-reaction session)
                    :else (exported session))
         circles? (:chemdraw-circles? @app-state)]
-    (-> (js/Promise.resolve document)
+    (-> (analysis/await-pending document)
         (.then (fn [document]
                  (if (and chemdraw-stereobonds? (#{:cdx :cdxml} format))
                    (chemistry/prepare-chemdraw-stereo document)
@@ -622,8 +625,11 @@
 
 (defn print! [session & [selection?]]
   (let [document (if selection? (exported session) (current session))]
-    (message! session (str/join " · " (cons "Choose Save as PDF in the print dialog" (drawing/artwork-warnings document))))
-    (-> (printing/print-drawing document)
+    (-> (analysis/await-pending document)
+        (.then (fn [document]
+                 (message! session (str/join " · " (concat ["Choose Save as PDF in the print dialog"]
+                                                           (analysis/warnings document) (drawing/artwork-warnings document))))
+                 (printing/print-drawing document)))
         (.catch #(message! session (str "Could not prepare the print preview: " (.-message %)))))))
 
 (defn finish-caption! [{:keys [app-state svg-element]} apply?]
@@ -6084,6 +6090,10 @@
                "Adjust the transform or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
+             (when-let [note (analysis/status document)]
+               (let [message (:message state)]
+                 (if (and message (str/includes? message note)) message
+                   (str/join " · " (remove nil? [message note])))))
              (:message state)
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

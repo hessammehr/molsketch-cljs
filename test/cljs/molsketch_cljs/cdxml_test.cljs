@@ -3,6 +3,8 @@
             [cljs.reader :as reader]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.analysis :as analysis]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -117,7 +119,9 @@
 (deftest carry-a-native-analysis-caption-only-with-its-complete-basis
   (let [input (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdxml" "utf8")
         document (cdxml/read input)
-        basis {:atoms #{3 4 5} :bonds #{6 7}}
+        basis {:atoms #{3 4 5} :bonds #{6 7} :rows [[:formula "Chemical Formula: "]
+                                                   [:exact-mass "Exact Mass: "]
+                                                   [:average-mass "Molecular Weight: "]]}
         whole (m/molecular-items document (:atoms basis))
         move #(v/translate % [23 67])
         moved (m/transform-selection document whole move)
@@ -138,6 +142,23 @@
     (is (= basis (get-in (-> moved svg/write svg/read) metadata)))
     (is (= (get-in page-fixed position) (get-in (m/transform-selection page-fixed whole move) position)))
     (is (true? (get-in page-fixed (conj metadata :page-fixed?))))))
+
+(deftest analysis-refresh-does-not-guess-the-composition-of-a-partial-basis
+  (let [input (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdxml" "utf8")
+        partial (cdxml/read (str/replace input "BasisObjects=\"2 3 4 5 6 7\"" "BasisObjects=\"3 4 6\""))
+        caption [:objects 8]
+        before (get-in partial caption)
+        edited (analysis/reconcile partial (assoc-in partial [:nodes 3 :elem] :N))
+        manual (assoc-in partial caption (captions/with-runs before [{:text "Saved sample"}]))
+        disconnected (analysis/reconcile partial (m/delete-selection partial #{[:bonds 6]}))]
+    (is (= #{3 4} (get-in before [:analysis-basis :atoms])))
+    (is (= :stale (get-in edited (conj caption :analysis-refresh))))
+    (is (= (:text before) (get-in edited (conj caption :text))))
+    (is (= :stale (get-in disconnected (conj caption :analysis-refresh))))
+    (is (nil? (:analysis-refresh (captions/with-runs (get-in disconnected caption) [{:text "Saved sample"}]))))
+    (is (true? (get-in manual (into caption [:analysis-basis :manual?]))))
+    (is (= "Saved sample" (get-in (analysis/reconcile manual (assoc-in manual [:nodes 3 :elem] :N))
+                                 (conj caption :text))))))
 
 (deftest portable-drawings-reserve-hidden-ids-when-pasting-then-drawing
   (let [host (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"

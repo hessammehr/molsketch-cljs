@@ -38,7 +38,7 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 ## Open, paste and place
 
-Molsketch displays a ChemDraw analysis caption at its saved values. Move or copy the complete analysed structure to carry its caption. Page-fixed captions keep their position when the molecule moves. Drag a caption itself to adjust its placement. CDX and CDXML retain the analysis links for recalculation in ChemDraw. [Chemical property records](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/ChemicalProperty.htm)
+Imported live formula, exact mass and molecular weight captions update after a chemistry edit when their basis still covers the complete molecules. Other analysis fields and partially specified bases retain their saved values. Move or copy the complete analysed structure to carry its caption. Page-fixed captions keep their position when the molecule moves. Drag a caption itself to adjust its placement. Editing the caption text directly preserves your wording in Molsketch. CDX and CDXML retain the native analysis links for recalculation in ChemDraw. [Chemical property records](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/ChemicalProperty.htm)
 
 **Open** accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. Use **Edit → Paste and place…** (⌘/Ctrl-Shift-V), **Shift-drop**, or **Preview placement** in **Insert…** to position artwork before committing with a click or **Enter**. Hold **Shift** over an atom or bond to preview joining a single molecule. Use **[ / ]** to rotate and **Esc** to cancel.
 

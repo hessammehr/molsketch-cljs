@@ -14089,25 +14089,31 @@ test("drop native formula and mass annotations beside an editable reaction", asy
       element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
     }, { bytes: [...source], name, at: await point(at) });
   }
-  function checkRecords(file, copies) {
+  function checkRecords(file, copies, amines = 0) {
     const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
     const records = [...xml.getElementsByTagName("chemicalproperty")];
     assert.equal(records.length, copies);
     const displays = new Set();
     const fragments = new Set();
+    let measuredAmines = 0;
     for (const record of records) {
       assert.equal(record.getAttribute("ChemicalPropertyType"), "2 3 4");
       assert.equal(record.getAttribute("ChemicalPropertyIsActive"), "yes");
       const display = xml.getElementById(record.getAttribute("ChemicalPropertyDisplayID"));
       assert.equal(display.tagName, "t");
-      assert.match(display.textContent, /Chemical Formula: C2H6O\s+Exact Mass: 46\.04\s+Molecular Weight: 46\.07/);
       displays.add(display.getAttribute("id"));
       const [fragment, ...members] = record.getAttribute("BasisObjects").trim().split(/\s+/).map(id => xml.getElementById(id));
       assert.equal(fragment.tagName, "fragment");
       assert.deepEqual(members.map(element => element.tagName), ["n", "n", "n", "b", "b"]);
       assert.ok(members.every(element => element.parentNode === fragment));
+      const amine = members.some(node => node.getAttribute("Element") === "7");
+      if (amine) measuredAmines += 1;
+      assert.match(display.textContent, amine
+        ? /Chemical Formula: C2H7N\s+Exact Mass: 45\.06\s+Molecular Weight: 45\.09/
+        : /Chemical Formula: C2H6O\s+Exact Mass: 46\.04\s+Molecular Weight: 46\.07/);
       fragments.add(fragment.getAttribute("id"));
     }
+    assert.equal(measuredAmines, amines);
     assert.equal(displays.size, copies);
     assert.equal(fragments.size, copies);
     assert.equal(xml.getElementsByTagName("step").length, 2);
@@ -14181,6 +14187,94 @@ test("drop native formula and mass annotations beside an editable reaction", asy
     checkRecords(await save("cdxml", "reopened-live-analysis"), 2);
     assert.deepEqual((await save("smiles")).buffer, identity);
   }
+
+  const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  const record = xml.getElementsByTagName("chemicalproperty")[0];
+  const displayId = record.getAttribute("ChemicalPropertyDisplayID");
+  const baseline = xml.getElementById(displayId).getAttribute("p");
+  const oxygen = record.getAttribute("BasisObjects").split(/\s+/).map(id => xml.getElementById(id))
+    .find(atom => atom.getAttribute("Element") === "8");
+  const [ox, oy] = oxygen.getAttribute("p").split(" ").map(Number);
+  const beforeRefresh = await save("cdx", "before-analysis-refresh");
+  const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+  await page.mouse.move(a * ox + c * oy + e, b * ox + d * oy + f);
+  await canvas.press("n");
+  const amineLabel = canvas.locator("text").filter({ hasText: "Molecular Weight: 45.09" });
+  await amineLabel.waitFor();
+  assert.equal(await labels.count(), 1);
+  const changed = await save("cdxml", "refreshed-live-analysis");
+  checkRecords(changed, 2, 1);
+  const updated = new DOMParser().parseFromString(changed.buffer.toString(), "application/xml");
+  const display = updated.getElementById(displayId);
+  assert.equal(display.getAttribute("p"), baseline);
+  assert.deepEqual([...display.getElementsByTagName("s")].filter(run => Number(run.getAttribute("face")) & 32)
+    .map(run => run.textContent), ["2", "7"]);
+  assert.equal((await save("smiles")).buffer.toString().trim().split(/\r?\n/).at(-1), "CCN.CCO");
+  await screenshot(page, "refreshed-analysis-beside-reaction.png");
+  await canvas.press("ControlOrMeta+z");
+  await labels.nth(1).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, beforeRefresh.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await amineLabel.waitFor();
+  for (const saved of [await save("svg", "refreshed-live-analysis"), await save("cdx", "refreshed-live-analysis"), changed]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await amineLabel.waitFor();
+    await labels.waitFor();
+    checkRecords(await save("cdxml", "reopened-refreshed-analysis"), 2, 1);
+  }
+});
+
+test("refresh native analysis after a cold toolkit load without adding an undo step", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const canReadClipboard = browser.browserType().name() === "chromium";
+  if (canReadClipboard) await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { promise: loading, resolve: releaseToolkit } = Promise.withResolvers();
+  t.after(releaseToolkit);
+  await page.route("**/RDKit_minimal.wasm", async route => {
+    await loading;
+    await route.continue();
+  });
+  const requested = page.waitForRequest("**/RDKit_minimal.wasm");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/ethanol-live-analysis.cdx"));
+  await countBonds(2);
+  await requested;
+  const oxygen = canvas.getByText("OH", { exact: true });
+  const nitrogen = canvas.getByText("NH2", { exact: true });
+  const before = canvas.getByText("Molecular Weight: 46.07", { exact: true });
+  const after = canvas.getByText("Molecular Weight: 45.09", { exact: true });
+  await page.mouse.move(...await svgGlyphPoint(oxygen));
+  await canvas.press("n");
+  await nitrogen.waitFor();
+  await status.getByText(/Updating analysis captions/).waitFor();
+  await before.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await nitrogen.waitFor();
+  if (canReadClipboard) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await chooseDrawingTool(tools, "ChemDraw");
+  }
+  releaseToolkit();
+  await after.waitFor();
+  if (canReadClipboard) {
+    await status.getByText(/CDXML copied/).waitFor();
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    const xml = new DOMParser().parseFromString(text, "application/xml");
+    const record = xml.getElementsByTagName("chemicalproperty")[0];
+    const display = xml.getElementById(record.getAttribute("ChemicalPropertyDisplayID"));
+    assert.match(display.textContent, /Chemical Formula: C2H7N\s+Exact Mass: 45\.06\s+Molecular Weight: 45\.09/);
+  }
+  await canvas.press("ControlOrMeta+z");
+  await oxygen.waitFor();
+  await before.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await nitrogen.waitFor();
+  await after.waitFor();
 });
 
 test("copy native geometry only with its complete basis and preserve it on paste", async t => {

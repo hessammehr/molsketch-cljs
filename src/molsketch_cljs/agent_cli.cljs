@@ -3,6 +3,7 @@
             ["path" :as path]
             [clojure.string :as str]
             [molsketch-cljs.agent :as agent]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.model :as m]
@@ -55,12 +56,14 @@
 
 (defn export-warnings [document filename & [circles?]]
   (let [extension (str/lower-case (path/extname filename))]
-    (cond-> (vec (case extension ".cdx" (chemdraw/export-warnings document circles?) ".cdxml" (cdxml/export-warnings document circles?)
+    (cond-> (vec (concat (when (#{".cdx" ".cdxml" ".molsketch" ".edn" ".svg" ".emf" ".drawio"} extension)
+                            (analysis/warnings document))
+                         (case extension ".cdx" (chemdraw/export-warnings document circles?) ".cdxml" (cdxml/export-warnings document circles?)
                       (".svg" ".emf" ".drawio") (drawing/artwork-warnings document)
                       (".mol" ".sdf" ".rxn") (concat (chemdraw/radical-warnings document)
                                                     (drawing/embedded-artwork-omission document))
                       (".smi" ".smiles") (concat (reaction-smiles/warnings document)
-                                                 (drawing/embedded-artwork-omission document)) []))
+                                                 (drawing/embedded-artwork-omission document)) [])))
       (and (#{".mol" ".sdf"} extension) (some #(not= :bracket (:kind %)) (vals (:objects document))))
       (conj "This chemical format omits captions and arrows; retain the drawing or SVG as well."))))
 
@@ -92,6 +95,7 @@
     (agent/require! (= (count resolved) (count (set resolved))) "Output paths must be distinct")
     (agent/require! (not-any? protected resolved) "An output must not overwrite its input or command plan")
     (-> (if input (read-input input link-steps?) (js/Promise.resolve m/blank))
+        (.then analysis/await-pending)
         (.then (fn [document]
                  (if (seq (cip/marked-items document))
                    (.then (chemistry/ready!) (constantly document))

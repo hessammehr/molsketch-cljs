@@ -2,6 +2,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.atoms :as atoms]
@@ -151,8 +152,9 @@
 (defn- clear-drawing-imports [state]
   (dissoc state :pending-imports :pending-open :last-insert :paste-placement?))
 
-(defn- record-document [{:keys [history drawing-views] :as state} document spacing-message]
-  (let [items (m/all-items document)
+(defn- record-document [{:keys [history drawing-views] :as state} document spacing-message & [replace?]]
+  (let [document (if replace? document (analysis/reconcile (:present history) document))
+        items (m/all-items document)
         updated (h/commit history document)]
     (-> state (assoc :history updated)
         (assoc :reaction-spacing-message spacing-message)
@@ -195,7 +197,7 @@
   ;; Object IDs identify edits within a drawing. A file may reuse the same IDs.
   (let [history (:history state)
         next (-> (assoc state :selection #{} :hover nil)
-                 (record-document document nil)
+                 (record-document document nil true)
                  clear-drawing-imports
                  (dissoc :cursor :template :template-point :template-preview :template-modifiers :touch)
                  (cond-> (= :template (:tool state)) (assoc :tool :select)))

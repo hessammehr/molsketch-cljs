@@ -3,6 +3,7 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
+            [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.atom-mapping :as atom-mapping]
@@ -1330,7 +1331,9 @@
                                               (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))
                        (js/Promise.resolve {:document document :selection selection :ids {}})
                        (map-indexed vector (:commands plan)))))
-      (.then #(update % :document m/retain-warnings))))
+      (.then (fn [{result :document :as context}]
+               (-> (analysis/await-pending (analysis/reconcile document (m/retain-warnings result)))
+                   (.then #(assoc context :document %)))))))
 
 (defn ready? [state]
   (not (editor/editing? state)))
