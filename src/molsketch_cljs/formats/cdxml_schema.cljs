@@ -114,8 +114,15 @@
    [0xb83 "ConstraintType" :enum8 {0 "Undefined" 1 "Distance" 2 "Angle" 3 "ExclusionSphere"}]
    [0xb84 "ConstraintMin" :f64] [0xb85 "ConstraintMax" :f64]
    [0xb86 "IgnoreUnconnectedAtoms" :implied] [0xb87 "DihedralIsChiral" :implied] [0xb88 "PointIsDirected" :implied]
-   [0xbb0 "ChemicalPropertyType" :enum32 {0 "Unspecified" 1 "ChemicalName"}]
-   [0xbb1 "ChemicalPropertyDisplayID" :u32] [0xbb2 "ChemicalPropertyIsActive" :bool]
+   [0xbb0 "ChemicalPropertyType" :chemical-property-types]
+   [0xbb1 "ChemicalPropertyDisplayID" :u32] [0xbb2 "ChemicalPropertyIsActive" :implied]
+   [0xbb4 "ChemPropName" :string] [0xbb5 "ChemPropFormula" :string] [0xbb6 "ChemPropExactMass" :string]
+   [0xbb7 "ChemPropMolWt" :string] [0xbb8 "ChemPropMOverZ" :string] [0xbb9 "ChemPropAnalysis" :string]
+   [0xbba "ChemPropBoilingPt" :string] [0xbbb "ChemPropMeltingPt" :string] [0xbbc "ChemPropCritTemp" :string]
+   [0xbbd "ChemPropCritPres" :string] [0xbbe "ChemPropCritVol" :string] [0xbbf "ChemPropGibbs" :string]
+   [0xbc0 "ChemPropLogP" :string] [0xbc1 "ChemPropMR" :string] [0xbc2 "ChemPropHenry" :string]
+   [0xbc3 "ChemPropEForm" :string] [0xbc4 "ChemProptPSA" :string]
+   [0xbc9 "ChemPropID" :string] [0xbca "ChemPropFragmentLabel" :string]
    [0xc00 "ReactionStepAtomMap" :ids]
    [0xc01 "ReactionStepReactants" :ids] [0xc02 "ReactionStepProducts" :ids] [0xc03 "ReactionStepPlusses" :ids]
    [0xc04 "ReactionStepArrows" :ids] [0xc05 "ReactionStepObjectsAboveArrow" :ids] [0xc06 "ReactionStepObjectsBelowArrow" :ids]
@@ -185,7 +192,7 @@
              (.setFloat64 (js/DataView. buffer) 0 (number value) true)
              (vec (js/Uint8Array. buffer)))
       :bool [(if (boolean-value value) 1 0)]
-      :implied (if (boolean-value value) [] (when (= tag 0x708) [0]))
+      :implied (if (boolean-value value) [] (when (#{0x708 0xbb2} tag) [0]))
       (:coordinate :angle) (coordinate value)
       :spacing (let [scaled (js/Math.round (* 10 (number value)))]
                  ;; Native CDXML sometimes prints the signed field as unsigned.
@@ -195,6 +202,15 @@
       :point3 (vec (mapcat coordinate (tuple value 3 name)))
       :rectangle (vec (mapcat #(encode [nil name :point] (str/join " " %)) (partition 2 (tuple value 4 name))))
       :ids (vec (mapcat #(cdx/bytes (integer % 4 false) 4) (numbers value)))
+      :chemical-property-types
+      (let [types (str/split (str/trim value) #"\s+")]
+        (into [] (mapcat (fn [type]
+                          (let [code (or ({"Unspecified" 0 "ChemicalName" 1} type)
+                                         (when (re-matches #"\d+" type) (number type)))]
+                            (when (nil? code)
+                              (throw (ex-info "Unsupported CDXML property value"
+                                              {:kind :unsupported-cdxml-value :property name :value value})))
+                            (cdx/bytes (integer code 4 false) 4)))) types))
       :counted-ids (let [n (numbers value)] (vec (concat (cdx/bytes (integer (count n) 2 false) 2)
                                                         (mapcat #(cdx/bytes (integer % 4 false) 4) n))))
       :counted16 (let [n (numbers value)] (vec (concat (cdx/bytes (integer (count n) 2 false) 2)
@@ -250,6 +266,7 @@
     :point3 (str/join " " (map #(cdx/read-coordinate (vec %)) (partition 4 data)))
     :rectangle (str/join " " (mapcat #(cdx/read-point (vec %)) (partition 8 data)))
     :ids (str/join " " (integers data 4))
+    :chemical-property-types (str/join " " (integers data 4))
     :counted-ids (str/join " " (integers (subvec data 2) 4))
     :counted16 (str/join " " (rest (integers data 2)))
     :element-list (if-let [{:keys [numbers exclude?]} (cdx/read-element-list data)]

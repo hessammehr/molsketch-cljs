@@ -14003,6 +14003,83 @@ test("open different versions of a route without refitting the saved arrow", asy
   assert.deepEqual(await geometry(), shiftedOnBlank);
 });
 
+test("drop native formula and mass annotations beside an editable reaction", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, point, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "ethanol-analysis-transfer") => saveChainFixture(page, tools, name, format);
+  const labels = canvas.locator("text").filter({ hasText: "Molecular Weight: 46.07" });
+  const original = await lineGeometry(canvas);
+  async function drop(format, at) {
+    const name = `ethanol-live-analysis.${format}`;
+    const source = await readFile(resolve(import.meta.dirname, "../fixtures/native", name));
+    await canvas.evaluate((element, { bytes, name, at: [clientX, clientY] }) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([new Uint8Array(bytes)], name));
+      element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+    }, { bytes: [...source], name, at: await point(at) });
+  }
+  function checkRecords(file, copies) {
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    const records = [...xml.getElementsByTagName("chemicalproperty")];
+    assert.equal(records.length, copies);
+    const displays = new Set();
+    const fragments = new Set();
+    for (const record of records) {
+      assert.equal(record.getAttribute("ChemicalPropertyType"), "2 3 4");
+      assert.equal(record.getAttribute("ChemicalPropertyIsActive"), "yes");
+      const display = xml.getElementById(record.getAttribute("ChemicalPropertyDisplayID"));
+      assert.equal(display.tagName, "t");
+      assert.match(display.textContent, /Chemical Formula: C2H6O\s+Exact Mass: 46\.04\s+Molecular Weight: 46\.07/);
+      displays.add(display.getAttribute("id"));
+      const [fragment, ...members] = record.getAttribute("BasisObjects").trim().split(/\s+/).map(id => xml.getElementById(id));
+      assert.equal(fragment.tagName, "fragment");
+      assert.deepEqual(members.map(element => element.tagName), ["n", "n", "n", "b", "b"]);
+      assert.ok(members.every(element => element.parentNode === fragment));
+      fragments.add(fragment.getAttribute("id"));
+    }
+    assert.equal(displays.size, copies);
+    assert.equal(fragments.size, copies);
+    assert.equal(xml.getElementsByTagName("step").length, 2);
+  }
+
+  await drop("cdx", [362, 520]);
+  await countBonds(19);
+  await labels.first().waitFor();
+  checkRecords(await save("cdxml", "single-live-analysis"), 1);
+  const first = await save("cdx", "single-live-analysis");
+  await drop("cdxml", [782, 520]);
+  await countBonds(21);
+  await labels.nth(1).waitFor();
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  const identity = (await save("smiles")).buffer;
+  assert.equal(identity.toString().trim().split(/\r?\n/).at(-1), "CCO.CCO");
+  const after = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await countBonds(19);
+  assert.deepEqual((await save("cdx")).buffer, first.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await countBonds(21);
+  assert.deepEqual((await save("cdx")).buffer, after.buffer);
+  await screenshot(page, "live-analysis-beside-reaction.png");
+
+  for (const saved of [await save("svg"), after, await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(21);
+    await labels.nth(1).waitFor();
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    checkRecords(await save("cdxml", "reopened-live-analysis"), 2);
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+});
+
 test("copy native geometry only with its complete basis and preserve it on paste", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
@@ -14037,7 +14114,7 @@ test("copy native geometry only with its complete basis and preserve it on paste
       const [left, middle, oxygen] = elements(fragment, "n").map(id);
       const label = elements(xml, "t").find(node => id(node) === property.getAttribute("ChemicalPropertyDisplayID"));
       assert.equal(label.textContent, "Ethanol");
-      assert.equal(property.getAttribute("ChemicalPropertyType"), "ChemicalName");
+      assert.ok(["1", "ChemicalName"].includes(property.getAttribute("ChemicalPropertyType")));
       assert.equal(property.getAttribute("ChemicalPropertyIsActive"), "yes");
       const point = geometries.find(node => bases(node).join(" ") === [middle, oxygen].join(" "));
       const centre = geometries.find(node => bases(node).join(" ") === [left, middle].join(" "));

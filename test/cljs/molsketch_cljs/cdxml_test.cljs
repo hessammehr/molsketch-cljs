@@ -40,8 +40,9 @@
         document (cdxml/read input)
         partial (m/copy-document document #{[:bonds 21] [:objects 30]})
         erased (m/delete-selection document #{[:nodes 12]})
-        tags #{0x8021 0x8022 0x8026}
-        definitions (fn [tree] (into (sorted-map) (keep #(when (tags (:tag %)) [(:id %) %])) (source-tree/objects tree)))
+        definitions (fn [tree] (into (sorted-map)
+                                     (keep #(when (or (#{0x8021 0x8022} (:tag %)) (source-tree/chemical-property? %))
+                                              [(:id %) %])) (source-tree/objects tree)))
         original (definitions (get-in document [:cdx-source :tree]))
         binary #(cdx/read (chemdraw/write-binary %))
         text #(get-in (cdxml/read (cdxml/write-for-transfer %)) [:cdx-source :tree])
@@ -59,6 +60,59 @@
       (is (not-any? #(str/includes? % "basis objects") (warnings document)))
       (doseq [cut [partial erased]]
         (is (some #(str/includes? % "basis objects") (warnings cut)))))))
+
+(deftest native-analysis-retains-its-types-display-and-basis-across-formats
+  (let [cdx-source (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdx")
+        cdxml-source (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdxml" "utf8")
+        binary #(cdx/read (chemdraw/write-binary %))
+        xml-tree #(get-in (cdxml/read (cdxml/write-for-transfer %)) [:cdx-source :tree])
+        definitions (fn [tree] (filter source-tree/chemical-property? (source-tree/objects tree)))
+        wire-numbers #(schema/integers % 4)
+        props (fn [tree] (mapv :properties (definitions tree)))
+        cdxml-root #(get-in % [:cdx-source :tree :properties])
+        native (cdx/read cdx-source)
+        binary-drawing (chemdraw/read native)
+        xml-drawing (cdxml/read cdxml-source)]
+    (is (= [2 3 4] (wire-numbers (get-in (first (definitions native)) [:properties 0xbb0]))))
+    (is (= (props native) (props (xml-tree binary-drawing)) (props (binary xml-drawing))))
+    (doseq [property (concat (range 0xbb4 0xbc5) [0xbc9 0xbca])]
+      (is (= (get-in native [:properties property]) (get (cdxml-root xml-drawing) property)
+             (get-in (xml-tree binary-drawing) [:properties property]))))
+    (let [[combined] (m/append-document binary-drawing xml-drawing [100 40])
+          combined (-> combined svg/write svg/read)]
+      (doseq [tree [(binary combined) (xml-tree combined)]]
+        (let [entries (definitions tree)
+              by-id (into {} (map (juxt :id identity)) (source-tree/objects tree))]
+          (is (= 2 (count entries)))
+          (is (= 2 (count (into #{} (map #(get-in % [:properties 0xbb1])) entries))))
+          (is (= 2 (count (into #{} (map #(get-in % [:properties 0xb82])) entries))))
+          (doseq [{:keys [properties]} entries]
+            (let [display (by-id (cdx/integer (properties 0xbb1) false))
+                  tags (sort (map (comp :tag by-id) (wire-numbers (properties 0xb82))))]
+              (is (= [2 3 4] (wire-numbers (properties 0xbb0))))
+              (is (= 0x8006 (:tag display)))
+              (is (= [0x8003 0x8004 0x8004 0x8004 0x8005 0x8005] tags)))))))
+    (let [partial (m/copy-document binary-drawing #{[:bonds 7] [:objects 8]})]
+      (is (empty? (definitions (binary partial))))
+      (is (empty? (definitions (xml-tree partial))))
+      (is (some #(str/includes? % "basis objects") (cdxml/export-warnings partial))))
+    (is (= "border" (cdxml/tag-name {:tag 0x8020 :properties {}})))
+    (is (= "chemicalproperty" (cdxml/tag-name {:tag 0x8026 :properties {}})))))
+
+(deftest chemdraw-recalculates-only-the-edited-analysis-record
+  (let [document (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/independent-live-analysis-resaved.cdx")))
+        output (cdxml/write-for-transfer document)
+        reloaded (cdxml/read output)
+        tree (get-in reloaded [:cdx-source :tree])
+        records (filter source-tree/chemical-property? (source-tree/objects tree))
+        display (fn [{:keys [properties]}]
+                  (get-in reloaded [:objects (cdx/integer (properties 0xbb1) false) :text]))]
+    (is (= 21 (count (:bonds document)) (count (:bonds reloaded))))
+    (is (= 2 (count (mapcat val (:schemes reloaded)))))
+    (is (= [[2 3 4] [2 3 4]] (mapv #(schema/integers (get-in % [:properties 0xbb0]) 4) records)))
+    (is (= #{"Chemical Formula: C2H7N\nExact Mass: 45.06\nMolecular Weight: 45.09"
+             "Chemical Formula: C2H6O\nExact Mass: 46.04\nMolecular Weight: 46.07"}
+           (set (map display records))))))
 
 (deftest portable-drawings-reserve-hidden-ids-when-pasting-then-drawing
   (let [host (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"

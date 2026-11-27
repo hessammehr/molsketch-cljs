@@ -30,8 +30,16 @@
                                              (partition 4 (if (= tag 0x432) (drop 2 data) data)))))
           (:properties object)))
 
+(def chemical-property-tag 0x8020)
+
+(defn chemical-property? [{:keys [tag properties xml]}]
+  ;; ChemDraw 18 uses the same tag as Border for its analysis records.
+  (or (= tag 0x8026)
+      (and (= tag chemical-property-tag)
+           (or (= "chemicalproperty" (:name xml)) (some properties [0xbb0 0xbb1 0xbb2])))))
+
 (defn- definition-dependencies [{:keys [tag] :as object}]
-  (when (#{0x8021 0x8022 0x8026} tag)
+  (when (or (#{0x8021 0x8022} tag) (chemical-property? object))
     (remove zero? (references (update object :properties select-keys [0xb82 0xbb1])))))
 
 (defn definition-warnings [tree]

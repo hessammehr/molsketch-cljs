@@ -169,7 +169,10 @@
                 (when (seq unknown)
                   (swap! warnings conj {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
                                         :message "Some CDXML properties are retained in the source but are not yet editable."}))
-                {:tag (if (= "arrow" (:name node)) 0x8021 (get schema/object-tags (:name node)))
+                {:tag (case (:name node)
+                        "arrow" 0x8021
+                        "chemicalproperty" source-tree/chemical-property-tag
+                        (get schema/object-tags (:name node)))
                  :id id :properties properties
                  :children (mapv (fn [[i child]] (visit child i (:name node))) known)
                  :xml-index index :xml {:name (:name node) :attrs attrs :children template :properties properties}}))]
@@ -188,8 +191,10 @@
         (seq warnings) (update-in [:cdx-source :baseline :warnings] add-warnings)))))
 
 (defn tag-name [object]
-  (if (and (#{0x8021 0x8027} (:tag object)) (get-in object [:properties 0x207])) "arrow"
-      (get (set/map-invert schema/object-tags) (:tag object))))
+  (cond
+    (source-tree/chemical-property? object) "chemicalproperty"
+    (and (#{0x8021 0x8027} (:tag object)) (get-in object [:properties 0x207])) "arrow"
+    :else (get (set/map-invert schema/object-tags) (:tag object))))
 
 (defn extend-table [name original entries key-fn]
   (let [old (set (keep key-fn (:children original)))

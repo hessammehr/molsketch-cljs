@@ -38,6 +38,8 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 ## Open, paste and place
 
+Molsketch displays a ChemDraw analysis caption at its saved values. To keep its formula, exact mass and molecular weight linked for recalculation in ChemDraw, include the caption and the complete analysed structure when copying or saving a selection as CDX or CDXML. [Chemical property records](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/ChemicalProperty.htm)
+
 **Open** accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. Use **Edit → Paste and place…** (⌘/Ctrl-Shift-V), **Shift-drop**, or **Preview placement** in **Insert…** to position artwork before committing with a click or **Enter**. Hold **Shift** over an atom or bond to preview joining a single molecule. Use **[ / ]** to rotate and **Esc** to cancel.
 
 Paste again without moving the pointer to place a copy in clear space near the previous one. With the pointer outside the canvas, Paste looks for clear space near the centre of the view. Each paste takes one Undo step.
