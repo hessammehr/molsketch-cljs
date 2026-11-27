@@ -3868,7 +3868,32 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
     ![[54, 120], [85, 138], ...backbone]
       .some(([px, py]) => Math.hypot(px - x, py - y) < 0.1));
   assert.equal(tips.length, 1);
-  await join([85, 138], tips[0]);
+  const root = backbone[1];
+  const tip = tips[0];
+  const length = Math.hypot(tip[0] - root[0], tip[1] - root[1]);
+  const [zoom] = await canvasMatrix(canvas);
+  await page.mouse.move(...await screen(root));
+  await page.mouse.wheel(0, 1000 * Math.log(zoom * length / 12));
+  await page.waitForFunction(length => {
+    const width = document.querySelector("[data-canvas-layer]").getScreenCTM().a * length;
+    return width > 11 && width < 13;
+  }, length);
+
+  await page.mouse.move(...await screen([85, 138]));
+  await page.mouse.down();
+  await page.mouse.move(...await screen(tip));
+  const marker = canvas.locator('[data-atom-join="ready"]');
+  await marker.waitFor();
+  const middle = root.map((value, i) => (value + tip[i]) / 2);
+  await page.mouse.move(...await screen(middle));
+  await marker.waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-atom-join]").count(), 0);
+  await status.getByText(/Bond length locked/).waitFor();
+  await page.mouse.up();
+  assert.equal((await inspect()).fragments, 2, "releasing on the branch bond leaves both fragments separate");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await join([85, 138], tip);
   merged = await inspect();
   assert.equal(merged.fragments, 1);
   assert.equal(merged.nodes.length, 6);

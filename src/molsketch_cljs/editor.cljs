@@ -3027,7 +3027,7 @@
 (defn- join-hits [document moving point radius]
   (let [labels (sort (remove (comp moving second) (atom-label-hits document point)))
         glyph (atom-glyph-hit document point labels)
-        centres (map second (sort (atom-centre-hits document point radius false)))]
+        centres (map second (sort (atom-centre-hits document point radius true)))]
     (if glyph (cons glyph (remove #{glyph} centres)) centres)))
 
 (defn preview-join [document selection anchor delta zoom fixed-axis previous terminal & [pointer]]
