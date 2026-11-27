@@ -84,15 +84,19 @@
                (every? (fn [atom] (every? #(every? atoms (:nodes %)) (m/incident-bonds document atom))) atoms))
       selection)))
 
+(defn- measured-basis [document selection]
+  (let [atoms (into #{} cat (chemistry/property-components document selection))
+        items (m/molecular-items document atoms)]
+    {:atoms atoms :bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)}))
+
 (defn add-caption
   "Place measured values at a baseline or in clear space below their molecules."
   [document selection properties {:keys [show pos viewport] :or {show fields}}]
   (when-not (and (seq show) (every? field-codes show) (apply distinct? show))
     (throw (ex-info "Choose at least one distinct formula or mass field" {})))
-  (let [atoms (into #{} cat (chemistry/property-components document selection))
+  (let [{:keys [atoms] :as basis} (measured-basis document selection)
         items (m/molecular-items document atoms)
         _ (when (empty? atoms) (throw (ex-info "Select or draw a molecular structure first" {})))
-        bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)
         prefixes (native-prefixes (get-in document [:cdx-source :tree]))
         rows (mapv #(vector % (prefixes (field-codes %))) (filter (set show) fields))
         row-runs (fn [[field prefix]]
@@ -102,7 +106,7 @@
                              [{:text (display-mass value 2 ".")}]))))
         runs (captions/compact (mapcat identity (interpose [{:text "\n"}] (map row-runs rows))))
         caption {:kind :text :pos [0 0] :text-anchor "middle" :text (captions/text runs) :runs runs
-                 :analysis-basis {:atoms atoms :bonds bonds :rows rows :authored? true}}
+                 :analysis-basis (assoc basis :rows rows :authored? true :whole? true)}
         id (m/next-id document)
         fragment (assoc m/blank :style (:style document) :objects {id caption})
         box (drawing/bounds fragment)
@@ -172,18 +176,29 @@
     (.then (rdkit/ready!) (fn [_] (refresh-pending document)) (fn [_] (fail-pending document)))
     (js/Promise.resolve document)))
 
+(defn- rebind-caption [document original caption]
+  (let [old (:analysis-basis original)
+        current (:analysis-basis caption)
+        seeds (into #{} (comp (filter (:nodes document)) (map #(vector :nodes %))) (:atoms (or current old)))]
+    (if (empty? seeds) (dissoc caption :analysis-basis)
+      (let [members (measured-basis document seeds)]
+        (cond-> (assoc caption :analysis-basis (merge (or current old) members))
+          (not= members (select-keys old [:atoms :bonds])) (assoc-in [:analysis-basis :basis-edited?] true))))))
+
 (defn reconcile [before document]
   (let [toolkit (rdkit/loaded)]
     (reduce (fn [doc id]
               (let [original (get-in before [:objects id])
                     caption (get-in document [:objects id])
-                    basis (:analysis-basis original)]
+                    basis (:analysis-basis original)
+                    current (:analysis-basis caption)]
                 (cond
                   (nil? caption) doc
-                  (nil? (:analysis-basis caption))
-                  (if (= (:text caption) (:text original)) (assoc-in doc [:objects id :analysis-refresh] :stale) doc)
-                  (not (get-in caption [:analysis-basis :rows])) doc
-                  (not= (basis-chemistry before basis) (basis-chemistry document basis))
-                  (assoc-in doc [:objects id] (update-caption document toolkit caption))
+                  (and current (not (:rows current))) doc
+                  (and (nil? current) (not= (:text caption) (:text original))) doc
+                  (or (not= basis current)
+                      (not= (basis-chemistry before basis) (basis-chemistry document basis)))
+                  (let [caption (if (:whole? basis) (rebind-caption document original caption) caption)]
+                    (assoc-in doc [:objects id] (update-caption document toolkit caption)))
                   :else doc)))
             document (marked-ids before))))

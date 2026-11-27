@@ -421,13 +421,15 @@
 (defn id-list [object property]
   (mapv #(cdx/integer (vec %) false) (partition 4 (prop object property))))
 
+(defn- active-analysis? [object]
+  (and (source/chemical-property? object) (prop object 0xbb1)
+       (when-let [active (prop object 0xbb2)]
+         (or (empty? active) (pos? (cdx/integer active false))))))
+
 (defn- attach-analysis-captions [document tree]
   (let [objects (source/objects tree)
         prefixes (analysis/native-prefixes tree)
-        analyses (filter #(and (source/chemical-property? %)
-                               (when-let [active (prop % 0xbb2)]
-                                 (or (empty? active) (pos? (cdx/integer active false))))
-                               (prop % 0xbb1)) objects)]
+        analyses (filter active-analysis? objects)]
     (if-not (seq analyses) document
       (let [by-id (into {} (comp (filter #(and (pos? (:id %)) (#{0x8002 0x8003 0x8004 0x8005} (:tag %))))
                                  (map (juxt :id identity))) objects)]
@@ -440,15 +442,20 @@
           (reduce-kv (fn [doc id records]
                        (let [caption (get-in doc [:objects id])
                              saved (:analysis-basis caption)
-                             basis (map #(members (by-id %)) (mapcat #(id-list % 0xb82) records))]
+                             references (map by-id (mapcat #(id-list % 0xb82) records))
+                             basis (map members references)]
                          (if (and (= :text (:kind caption)) (seq basis) (every? seq basis))
                            (let [items (into #{} cat basis)
+                                 scope (or saved {:atoms (m/selection-nodes doc items)
+                                                  :bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)})
                                  rows (when (and (not (:manual? saved)) (= 1 (count records)))
-                                        (analysis/caption-rows caption (id-list (first records) 0xbb0) prefixes))]
+                                        (analysis/caption-rows caption (id-list (first records) 0xbb0) prefixes))
+                                 whole? (and rows (some #(#{0x8002 0x8003} (:tag %)) references)
+                                             (analysis/complete-selection doc scope))]
                              (assoc-in doc [:objects id :analysis-basis]
-                                       (cond-> (or saved {:atoms (m/selection-nodes doc items)
-                                                         :bonds (into #{} (keep (fn [[kind id]] (when (= :bonds kind) id))) items)})
+                                       (cond-> scope
                                          rows (assoc :rows rows)
+                                         whole? (assoc :whole? true)
                                          (some #(= 3 (number-prop % 0xd06 0)) records) (assoc :page-fixed? true))))
                            doc))) document (group-by #(number-prop % 0xbb1 0) analyses)))))))
 
@@ -2247,6 +2254,27 @@
                  result))
              document (:nodes document)))
 
+(defn- analysis-ids [{:keys [atoms bonds]}]
+  (concat (sort atoms) (sort bonds)))
+
+(defn- encode-ids [ids]
+  (into [] (mapcat #(cdx/bytes % 4)) ids))
+
+(defn- edited-analysis-bases [document]
+  (into {} (keep (fn [[id {:keys [analysis-basis]}]]
+                   (when (and (:basis-edited? analysis-basis) (seq (:rows analysis-basis))
+                              (analysis/complete-selection document analysis-basis))
+                     [id analysis-basis]))) (:objects document)))
+
+(defn- patch-analysis-bases [tree basis-properties]
+  (if (empty? basis-properties) tree
+    (letfn [(visit [object]
+              (let [basis (when (active-analysis? object) (basis-properties (number-prop object 0xbb1 0)))]
+                (cond-> object
+                  basis (assoc-in [:properties 0xb82] basis)
+                  (seq (:children object)) (update :children #(mapv visit %)))))]
+      (visit tree))))
+
 (defn write-edited
   "Patch source objects in place; retain unrelated properties and document objects."
   [document & [projected-arrows binary?]]
@@ -2317,6 +2345,9 @@
         tree (reduce-kv source/replace-reference (write-abbreviations document resources tree) rewired)
         retained-steps (into #{} (map :id) (mapcat val (:schemes (m/retain-schemes document))))
         modelled-steps (into retained-steps (map :id) (mapcat val (:schemes baseline)))
+        ;; Atom and bond dependencies keep a revised record alive while old
+        ;; fragments are removed or split. The final writer adds the new containers.
+        tree (patch-analysis-bases tree (update-vals (edited-analysis-bases document) #(encode-ids (analysis-ids %))))
         tree (source/restrict-tree tree baseline present partial? retained-steps)
         tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
@@ -2343,26 +2374,34 @@
         (fills/write-fills document baseline #(color-id resources (str/lower-case %)) ring-fill-graphics))))
 
 (defn- write-analysis-captions [tree document]
-  (let [captions (filter (fn [[_ {:keys [analysis-basis]}]]
-                           (and (:authored? analysis-basis) (seq (:rows analysis-basis))
-                                (analysis/complete-selection document analysis-basis))) (:objects document))]
+  (let [edited (edited-analysis-bases document)
+        authored (into {} (keep (fn [[display {:keys [analysis-basis]}]]
+                                  (when (and (:authored? analysis-basis) (seq (:rows analysis-basis))
+                                             (analysis/complete-selection document analysis-basis))
+                                    [display analysis-basis]))) (:objects document))
+        captions (merge authored edited)]
     (if (empty? captions) tree
       (let [objects (source/objects tree)
-            existing (into #{} (comp (filter source/chemical-property?) (map #(number-prop % 0xbb1 0))) objects)
+            existing (into #{} (comp (filter active-analysis?) (map #(number-prop % 0xbb1 0))) objects)
             fragments (into {}
                             (mapcat (fn [{:keys [id children]}]
                                       (for [node children :when (= 0x8004 (:tag node))] [(:id node) id])))
                             (filter #(= 0x8003 (:tag %)) objects))
             last-id (volatile! (source/maximum-id tree))
-            ids #(into [] (mapcat (fn [id] (cdx/bytes id 4))) %)
-            created (for [[display {:keys [analysis-basis]}] (sort-by key captions)
+            ready (filter (fn [[_ {:keys [atoms]}]] (every? fragments atoms)) (sort-by key captions))
+            basis-refs (fn [{:keys [atoms] :as basis}]
+                         (encode-ids (concat (sort (set (map fragments atoms))) (analysis-ids basis))))
+            patched (into {} (keep (fn [[display basis]]
+                                     (when (and (edited display) (existing display)) [display (basis-refs basis)]))) ready)
+            tree (patch-analysis-bases tree patched)
+            created (for [[display {:keys [rows] :as basis}] ready
                           :when (not (existing display))
-                          :let [{:keys [atoms bonds rows]} analysis-basis]
-                          :when (every? fragments atoms)]
+                          :let [placement (when (:page-fixed? basis)
+                                            (get-in document [:objects display :pos]))]]
                       {:tag source/chemical-property-tag :id (vswap! last-id inc) :children []
-                       :properties {0xbb0 (ids (map (comp analysis/field-codes first) rows))
-                                    0xbb1 (cdx/bytes display 4) 0xbb2 []
-                                    0xb82 (ids (concat (sort (set (map fragments atoms))) (sort atoms) (sort bonds)))}})]
+                       :properties (cond-> {0xbb0 (encode-ids (map (comp analysis/field-codes first) rows))
+                                            0xbb1 (cdx/bytes display 4) 0xbb2 [] 0xb82 (basis-refs basis)}
+                                      placement (assoc 0xd06 [3] 0xd08 (cdx/point placement)))})]
         (if (empty? created) tree
           (-> tree
               (update :properties #(merge (into {} (map (fn [[code prefix]]

@@ -14394,6 +14394,80 @@ test("place live analysis captions on drawn molecules and reopen them", async t 
   }
 });
 
+test("keep a live caption through branching and pruning a drawn fused ring", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = (format, name = "branched-live-analysis") => saveChainFixture(page, tools, name, format);
+  const text = formula => canvas.locator("text").filter({ hasText: `Chemical Formula: ${formula}` });
+  const edgePoint = index => canvas.locator("[data-bond] line").nth(index).evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const open = async copy => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+  };
+
+  await tool("Ring");
+  await click(420, 285);
+  await countBonds(6);
+  const seam = await edgePoint(0);
+  await tool("5-ring");
+  await page.mouse.click(...seam);
+  await tool("Select");
+  await countBonds(10);
+  await page.mouse.click(...await edgePoint(4), { button: "right" });
+  await page.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
+  await page.getByRole("button", { name: "Add live caption", exact: true }).click();
+  await text("C9H16").waitFor();
+  const baseline = await save("cdx", "fused-ring-live-analysis");
+  const original = await lineGeometry(canvas);
+
+  await tool("Bond");
+  await click(384, 285);
+  await tool("Select");
+  await countBonds(11);
+  await text("C10H18").waitFor();
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, 10), original);
+  await canvas.press("ControlOrMeta+z");
+  await text("C9H16").waitFor();
+  assert.deepEqual((await save("cdx")).buffer, baseline.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await text("C10H18").waitFor();
+  await screenshot(page, "branched-live-analysis.png");
+  await open(await save("cdxml"));
+  await countBonds(11);
+
+  // The exported native record supplies the scope when the branch is pruned.
+  await page.mouse.click(...await lineEnd(canvas, 10, 2));
+  await canvas.press("Delete");
+  await countBonds(10);
+  await text("C9H16").waitFor();
+  const pruned = await save("cdxml", "pruned-live-analysis");
+  const xml = new DOMParser().parseFromString(pruned.buffer.toString(), "application/xml");
+  const records = [...xml.getElementsByTagName("chemicalproperty")];
+  assert.equal(records.length, 1);
+  const ids = new Set([...xml.getElementsByTagName("fragment"), ...xml.getElementsByTagName("n"),
+    ...xml.getElementsByTagName("b")].map(node => node.getAttribute("id")));
+  const basis = records[0].getAttribute("BasisObjects").trim().split(/\s+/);
+  assert.equal(basis.length, 20);
+  assert.ok(basis.every(id => ids.has(id)));
+  assert.equal(records[0].getAttribute("ChemicalPropertyIsActive"), "yes");
+  for (const copy of [await save("svg", "pruned-live-analysis"), await save("cdx", "pruned-live-analysis"), pruned]) {
+    await open(copy);
+    await countBonds(10);
+    await text("C9H16").waitFor();
+  }
+  const native = "branched-live-analysis-resaved.cdxml";
+  await open({ name: native, mimeType: "application/xml",
+    buffer: await readFile(resolve(import.meta.dirname, "../fixtures/native", native)) });
+  await countBonds(11);
+  await text("C9H16O").waitFor();
+  await canvas.getByText(/^(OH|HO)$/).waitFor();
+});
+
 test("copy native geometry only with its complete basis and preserve it on paste", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

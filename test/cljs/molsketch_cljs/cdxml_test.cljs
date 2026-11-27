@@ -119,7 +119,7 @@
 (deftest carry-a-native-analysis-caption-only-with-its-complete-basis
   (let [input (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdxml" "utf8")
         document (cdxml/read input)
-        basis {:atoms #{3 4 5} :bonds #{6 7} :rows [[:formula "Chemical Formula: "]
+        basis {:atoms #{3 4 5} :bonds #{6 7} :whole? true :rows [[:formula "Chemical Formula: "]
                                                    [:exact-mass "Exact Mass: "]
                                                    [:average-mass "Molecular Weight: "]]}
         whole (m/molecular-items document (:atoms basis))
@@ -159,6 +159,40 @@
     (is (true? (get-in manual (into caption [:analysis-basis :manual?]))))
     (is (= "Saved sample" (get-in (analysis/reconcile manual (assoc-in manual [:nodes 3 :elem] :N))
                                  (conj caption :text))))))
+
+(deftest pruning-a-whole-analysis-retains-the-native-record-and-placement
+  (async done
+    (let [input (fs/readFileSync "test/fixtures/native/ethanol-live-analysis.cdxml" "utf8")
+          document (cdxml/read (str/replace input "ChemicalPropertyIsActive=\"yes\""
+                                      "ChemicalPropertyIsActive=\"yes\" PositioningType=\"absolute\" PositioningOffset=\"157.32 182.59\""))
+          caption [:objects 8]
+          before (get-in document caption)]
+      (-> (chemistry/ready!)
+          (.then (fn [_]
+                   (let [[with-neighbour _] (m/add-atom document [40 40] {:elem :F})
+                         edited (analysis/reconcile document (m/delete-selection with-neighbour #{[:nodes 5]}))
+                         analysis (get-in edited caption)
+                         tree (cdx/read (chemdraw/write-binary edited))
+                         records (filterv source-tree/chemical-property? (source-tree/objects tree))
+                         [record] records
+                         split (analysis/reconcile document (m/delete-selection document #{[:bonds 6]}))
+                         split-tree (cdx/read (chemdraw/write-binary split))
+                         split-record (first (filter source-tree/chemical-property? (source-tree/objects split-tree)))
+                         [first-piece second-piece & members] (chemdraw/id-list split-record 0xb82)
+                         fragments (into #{} (keep #(when (= 0x8003 (:tag %)) (:id %))) (source-tree/objects split-tree))]
+                     (is (= 1 (count records)))
+                     (is (= 9 (:id record)))
+                     (is (= [2 3 4 6] (chemdraw/id-list record 0xb82)))
+                     (is (= [3] (get-in record [:properties 0xd06])))
+                     (is (= (cdx/point [157.32 182.59]) (get-in record [:properties 0xd08])))
+                     (is (= "Chemical Formula: C2H6\nExact Mass: 30.05\nMolecular Weight: 30.07" (:text analysis)))
+                     (is (= (:pos before) (:pos analysis)))
+                     (is (not-any? #(str/includes? % "basis objects") (chemdraw/export-warnings edited)))
+                     (is (str/starts-with? (get-in split (conj caption :text)) "Chemical Formula: C2H8O\n"))
+                     (is (= #{first-piece second-piece} fragments))
+                     (is (= [3 4 5 7] members)))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
 
 (deftest portable-drawings-reserve-hidden-ids-when-pasting-then-drawing
   (let [host (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
