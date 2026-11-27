@@ -3055,17 +3055,14 @@
           [target reachable? fit-kind] (some candidate-at (distinct (if pointer [pointer proposed] [proposed])))]
       (when target
         (if (= target (:target previous)) previous
-          (or (when (and fit-kind (or (nil? terminal) (not reachable?) (= :unsaturated fit-kind)))
-                (join-dragged-fragment document anchor target))
+          (or (when fit-kind (join-dragged-fragment document anchor target))
               (when reachable?
                 (try
                   (let [joined (construction/join-atoms document anchor target selection)]
                     (prepare-join document {:target target :document joined
                                             :selection (m/molecular-items joined (m/component joined target))}))
                   (catch :default error
-                    (or (when (and terminal fit-kind (= :incompatible-atoms (:reason (ex-data error))))
-                          (join-dragged-fragment document anchor target))
-                        (join-failure {:target target} error)))))))))))
+                    (join-failure {:target target} error))))))))))
 
 (defn- preview-ring-join [base {:keys [stationary midpoint] :as ring} start delta zoom previous]
   (when (> (* zoom (v/len delta)) 3)

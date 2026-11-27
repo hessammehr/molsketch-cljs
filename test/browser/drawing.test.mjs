@@ -3924,6 +3924,74 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   }
 });
 
+test("fit a nearby carbon fragment onto a manually drawn branch tip", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "nearby-carbon-branch-join", format);
+  const source = [474, 276];
+  const pivot = [510, 276];
+  const root = [546, 240];
+
+  await tool("Bond");
+  await drag(source, pivot);
+  await drag(root, [564, 209]);
+  await drag(root, [564, 271]);
+  await drag([564, 209], [600, 209]);
+  await countBonds(4);
+  await click(...root);
+  await countBonds(5);
+  await canvas.press("v");
+  const original = await lineGeometry(canvas);
+  const destination = await lineEnd(canvas, 4, 2);
+  const [sourceScreen, pivotScreen] = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  near(distance(destination, pivotScreen), distance(sourceScreen, pivotScreen), 0.01);
+  const ready = canvas.locator('[data-atom-join="ready"]');
+  const aim = async () => {
+    await page.mouse.move(...sourceScreen);
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 6 });
+    await ready.waitFor();
+    return lineGeometry(canvas);
+  };
+
+  const preview = await aim();
+  assert.deepEqual(preview.slice(1), original.slice(1));
+  const [x1, , x2] = preview[0];
+  const length = bondLength(original[0]);
+  near(bondLength(preview[0]), length, 0.01);
+  near((x2 - x1) / length, -0.5, 0.002);
+  await screenshot(page, "nearby-carbon-branch-join-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await ready.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.dblclick(...sourceScreen);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  assert.deepEqual(await aim(), preview);
+  await page.mouse.up();
+  await status.getByText("Atoms joined", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await smiles(), "CCC(C)CC");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const copy = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(5);
+    assert.equal(await smiles(), "CCC(C)CC");
+  }
+});
+
 test("join a carbon tip to a bonded nitrogen or oxygen with the expected formal charge", async t => {
   for (const [ring, key, element, identity] of [
     ["Benzene", "n", "N", "C[n+]1ccccc1"],
