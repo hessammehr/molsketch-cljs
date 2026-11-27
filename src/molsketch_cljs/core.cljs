@@ -1724,7 +1724,7 @@
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds overlapping-artwork overlapping-labels enclosed-atoms occupied-face template-edges
-                     chain-edges colliding-atoms mechanism-arrows blocking-arrows] collision-document :document}
+                     chain-edges colliding-atoms mechanism-arrows blocking-arrows double-strokes circle] collision-document :document}
               (or (get-in state [:gesture :chain-collision])
                   (get-in state [:gesture :ring-collision])
                   (get-in state [:gesture :join-preview :ring-collision])
@@ -1738,6 +1738,8 @@
           [:polygon {:points (drawing/points occupied-face) :fill colour :fill-opacity 0.14
                      :data-ring-occupied-side true}])
         (when points [:polygon {:points (drawing/points points) :stroke-dasharray dash :fill colour :fill-opacity 0.07}])
+        (when-let [ink (not-empty (cond-> (vec double-strokes) circle (conj circle)))]
+          [:g {:data-ring-blocked-ink true} (highlighted-bond-primitives [:g {} ink] colour)])
         (for [[i [from to]] (map-indexed vector chain-edges)]
           ^{:key i} (drawing/line from to {:stroke-dasharray dash}))
         (for [[i [from to]] (map-indexed vector template-edges)]

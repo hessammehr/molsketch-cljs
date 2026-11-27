@@ -30884,6 +30884,77 @@ test("preview a free ring against foreground artwork before placing it", async t
   }
 });
 
+test("show the aromatic inner stroke that would touch an inset graphic", async t => {
+  const { page, canvas, tools, tool, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const centre = await point([445, 264]);
+  await tool("Benzene");
+  await page.mouse.move(...centre);
+  const inner = canvas.locator("[data-ring-double-preview]").first();
+  const [x, y] = await inner.evaluate(line => {
+    const m = line.getScreenCTM();
+    const at = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(m);
+    return [at.x, at.y];
+  });
+  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
+  await tool("Rectangle");
+  await page.mouse.move(x - 2.2, y - 2.2);
+  await page.mouse.down();
+  await page.mouse.move(x + 2.2, y + 2.2, { steps: 5 });
+  await page.mouse.up();
+  await status.getByText(/^Rectangle · Drag to draw/).waitFor();
+  const frame = canvas.locator("[data-shape]");
+  const framePath = await frame.getAttribute("d");
+
+  await tool("Ring");
+  await page.mouse.move(...centre);
+  const ghost = canvas.locator("polygon[data-ring-preview]");
+  await ghost.waitFor();
+  const outline = await ghost.getAttribute("points");
+  const blocked = canvas.locator('[data-ring-preview="blocked"]');
+  const obstruction = blocked.locator("[data-ring-artwork]");
+  await page.keyboard.down("Shift");
+  await obstruction.waitFor();
+  await blocked.locator("[data-ring-blocked-ink]").first().waitFor();
+  await status.getByText(/Ring would overlap foreground artwork/).waitFor();
+  await screenshot(page, "aromatic-inner-stroke-blocked.png");
+  await page.mouse.click(...centre);
+  await countBonds(0);
+  await page.keyboard.up("Shift");
+  await ghost.waitFor();
+  assert.equal(await ghost.getAttribute("points"), outline);
+
+  await tool("Benzene");
+  await page.mouse.move(...centre);
+  await obstruction.waitFor();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor({ state: "detached" });
+  await inner.waitFor();
+  await page.mouse.click(...centre);
+  await page.keyboard.up("Alt");
+  await countBonds(6);
+  assert.equal(await frame.getAttribute("d"), framePath);
+  const save = format => saveChainFixture(page, tools, "aromatic-inset-graphic", format);
+  const normal = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), normal);
+  const copies = [];
+  for (const format of ["svg", "cdx", "cdxml"]) copies.push(await save(format));
+  for (const artwork of copies) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(artwork);
+    await status.getByText(`Opened ${artwork.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await frame.waitFor();
+    if (artwork.name.endsWith(".svg")) assert.equal(await frame.getAttribute("d"), framePath);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1");
+  }
+});
+
 test("fuse a ring and a template through the clear interior of an SVG frame", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

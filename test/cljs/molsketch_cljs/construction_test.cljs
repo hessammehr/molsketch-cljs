@@ -354,6 +354,49 @@
     (is (= (:link linked)
            (:link (construction/ring-layout over-link {:attach-to 2 :allow-overlap? true}))))))
 
+(deftest aromatic-placement-checks-the-rendered-ink-inside-the-ring
+  (async done
+    (let [panel (fn [point]
+                  (shapes/from-corners :rectangle (v/translate point [-0.45 -0.45])
+                                       (v/translate point [0.45 0.45])))
+          obstruction (fn [document options]
+                        (try (construction/ring document options)
+                             (catch :default error (:ring-collision (ex-data error)))))
+          [a b] [1 2]
+          host (-> (assoc m/blank :nodes {a {:pos [0 0]} b {:pos [14.4 0]}}) (m/connect a b))
+          seam (construction/edge-id host a b)
+          options {:bond seam :side :left :alternating? true}
+          candidate (construction/ring host options)
+          {strokes :double-strokes} (construction/ring-interior-ink host candidate)
+          [_ {:keys [x1 x2 y1 y2]}] (first strokes)
+          frame (panel [(/ (+ x1 x2) 2) (/ (+ y1 y2) 2)])
+          occupied (assoc-in host [:objects 8] frame)
+          blocked (obstruction occupied options)
+          benzene (:document (construction/ring m/blank {:at [0 0] :alternating? true}))]
+      (is (= #{8} (:overlapping-artwork blocked)))
+      (is (seq (:double-strokes blocked)))
+      (is (= (construction/fused-points host seam 6 :right)
+             (:points (construction/ring occupied (dissoc options :side)))))
+      (is (= (:points candidate)
+             (:points (construction/ring occupied (assoc options :allow-overlap? true)))))
+      (-> (chemistry/aromatic-depiction benzene #{} :circle)
+          (.then (fn [{host :document}]
+                   (let [seam (first (sort (keep (fn [[id bond]] (when (= 2 (:order bond)) id)) (:bonds host))))
+                         options {:bond seam :side (construction/preferred-side host seam 6) :alternating? true}
+                         draft (construction/ring host options)
+                         [_ {:keys [cx cy r]} :as circle] (:circle (construction/ring-interior-ink host draft))
+                         point [(+ cx r) cy]
+                         id (m/next-id host)
+                         occupied (assoc-in host [:objects id] (panel point))
+                         blocked (obstruction occupied options)]
+                     (is (some? circle))
+                     (is (= #{id} (:overlapping-artwork blocked)))
+                     (is (= circle (:circle blocked)))
+                     (is (= (:points draft)
+                            (:points (construction/ring (assoc-in host [:objects id] (panel [cx cy])) options)))))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest new-bonds-see-the-ink-of-unrelated-mechanism-arrows
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/new-bond-beside-mechanism.cdxml" "utf8"))
         [id arrow] (first (:objects document))

@@ -3608,16 +3608,7 @@
                        :preview-bonds (remove (:bonds base) (cond-> bonds attachment (conj attachment)))))
 
               (:alternating? options)
-              (let [{:keys [document bonds atoms]} result
-                    circle (when-not (identical? (:aromatic base) (:aromatic document))
-                             (:shape (circle-style/site document atoms)))]
-                (if circle
-                  (assoc layout :circle circle)
-                  (assoc layout :double-strokes
-                         (vec (for [id bonds
-                                    :when (and (not (get-in base [:bonds id])) (= 2 (get-in document [:bonds id :order])))
-                                    :let [stroke (second (drawing/bond-primitives (drawing/bond document id)))]
-                                    :when stroke] stroke)))))
+              (merge layout (construction/ring-interior-ink base result))
 
               :else layout)))))))
 

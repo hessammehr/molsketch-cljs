@@ -9,6 +9,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.util :as v]))
 
 (def max-chain-bonds 128)
@@ -500,7 +501,7 @@
       (seq replaced) (assoc :replaced-hydrogens replaced)
       (seq charges) (assoc :inferred-charges charges))))
 
-(defn preferred-side [document bond size & [layout-source]]
+(defn preferred-side [document bond size & [layout-source interior-obstruction]]
   (let [ends (m/ends (get-in document [:bonds bond]))
         faces (ring-fills/edge-faces document ends)
         length (get-in document [:style :bond-length])
@@ -512,12 +513,15 @@
                      source (if (and layout-source (not (or matching-face? blocked?))) (layout-source layout) document)
                      edges (new-ring-edges layout)
                      strokes (ring-strokes source edges)
-                     atom-obstacles (ring-atom-obstacles source points edges bond attached)]
+                     atom-obstacles (ring-atom-obstacles source points edges bond attached)
+                     interior (when (and interior-obstruction (not (or matching-face? blocked?)))
+                                (interior-obstruction source layout attached))]
                  [(if matching-face? 1 0) (if blocked? 1 0)
                   (+ (count (crossing-bonds source edges bond))
                      (count (drawing/foreground-artwork-across source strokes))
                      (count (drawing/mechanism-arrows-across source strokes attached))
-                     (count (into (:enclosed-atoms atom-obstacles #{}) (:colliding-atoms atom-obstacles))))
+                     (count (into (:enclosed-atoms atom-obstacles #{}) (:colliding-atoms atom-obstacles)))
+                     (if interior 1 0))
                   (reduce + 0 (for [[p id] (map vector points shared) :when (nil? id)
                                     [other {:keys [pos]}] (:nodes document) :when (not (attached other))]
                                 (/ 1 (+ 0.01 (/ (v/distance-squared p pos) (* length length))))))]))]
@@ -568,6 +572,36 @@
 
 (declare add-ring)
 
+(defn ring-interior-ink [before {:keys [document bonds atoms]}]
+  (if-let [circle (when-not (identical? (:aromatic before) (:aromatic document))
+                    (:shape (circle-style/site document atoms)))]
+    {:circle circle}
+    {:double-strokes
+     (into [] (keep (fn [id]
+                      (when (and (not (get-in before [:bonds id])) (= 2 (get-in document [:bonds id :order])))
+                        (second (drawing/bond-primitives (drawing/bond document id))))))
+           bonds)}))
+
+(defn- ring-interior-obstruction [source {:keys [points] :as layout} attached draft]
+  (let [bounds [{:box (v/points-box points)}]
+        artwork (seq (drawing/foreground-artwork-contact source bounds))
+        labels (not-empty (drawing/atom-label-contact source bounds attached))
+        mechanism (seq (drawing/mechanism-arrow-contact source bounds attached))]
+    (when (or artwork labels mechanism)
+      (let [{:keys [circle double-strokes] :as ink} (ring-interior-ink source (draft layout))
+            paint (if-let [{:keys [cx cy r stroke-width]} (second circle)]
+                    (let [shape (shapes/from-corners :oval [(- cx r) (- cy r)] [(+ cx r) (+ cy r)])]
+                      (drawing/shape-paint-regions source (assoc-in shape [:style :line-width] stroke-width)))
+                    (drawing/bond-shape-regions [:g {} double-strokes]))
+            artwork (when artwork (not-empty (drawing/foreground-artwork-contact source paint)))
+            labels (when labels (not-empty (drawing/atom-label-contact source paint attached labels)))
+            mechanism (when mechanism (not-empty (drawing/mechanism-arrow-contact source paint attached)))]
+        (when (or artwork labels mechanism)
+          (cond-> ink
+            artwork (assoc :overlapping-artwork artwork)
+            labels (assoc :colliding-atoms labels)
+            mechanism (assoc :mechanism-arrows mechanism)))))))
+
 (defn ring-layout [document {:keys [at atom bond attach-to size angle side reverse-side? allow-crossings? allow-overlap?]
                              :or {size 6} :as options} & [preview]]
   (when-not (ring-size? size)
@@ -579,13 +613,18 @@
   (when (and bond (not (get-in document [:bonds bond]))) (throw (ex-info "The ring's shared bond is missing" {})))
   (when (and side (not (#{:left :right} side))) (throw (ex-info "Ring side must be left or right" {})))
   (let [layout-chemistry #(ring-chemistry document (ring-attachments options %))
+        draft (when (or preview (:alternating? options))
+                (memoize #(add-ring document options (merge % (layout-chemistry %)))))
         layout-source (if preview
                         (memoize (fn [layout]
-                                   (let [draft (:document (add-ring document options (merge layout (layout-chemistry layout))))]
-                                     (existing-artwork document draft (preview draft)))))
+                                   (let [candidate (:document (draft layout))]
+                                     (existing-artwork document candidate (preview candidate)))))
                         (constantly document))
+        interior-obstruction (when (and (:alternating? options) (not allow-overlap?))
+                               #(ring-interior-obstruction %1 %2 %3 draft))
         side (when bond
-               (or side (let [preferred (preferred-side document bond size (when preview layout-source))]
+               (or side (let [preferred (preferred-side document bond size (when preview layout-source)
+                                                        interior-obstruction)]
                           (if reverse-side? ({:left :right :right :left} preferred) preferred))))
         anchor-atom (or atom attach-to)
         length (get-in document [:style :bond-length])
@@ -622,7 +661,9 @@
                                                         {:overlapping-artwork crossed})
                                                       ;; Free rings can surround guests. Their edges still need clear ink.
                                                       (not-empty (ring-atom-obstacles source (when attached? (:points candidate))
-                                                                                      edges bond attachment-ids)))))]
+                                                                                      edges bond attachment-ids))
+                                                      (when interior-obstruction
+                                                        (interior-obstruction source candidate attachment-ids)))))]
                             (assoc blocked :document source))))
           blocked (obstruction layout)
           adjusted (when (and blocked automatic?)
