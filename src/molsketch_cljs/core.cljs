@@ -247,18 +247,18 @@
                       (not (identical? history (:history state))) (str "Drawing changed while opening " filename)
                       (or (editor/editing? state) (some state [:agent-edit :cut-request]))
                       (str "Finish the current edit, then open " filename " again")
-                      error (str "Could not open drawing: " (.-message error)))]
+                      error (str "Could not open " filename " · " (.-message error)))]
         (if failure
-          (reset! app-state (assoc state :message failure))
+          (reset! app-state (editor/report-open state failure))
           (do (reset! app-state
-                      (assoc (editor/replace-document (measure-viewport state @svg-element) document)
-                             :message (editor/import-message (str "Opened " filename) document)))
+                      (editor/report-open (editor/replace-document (measure-viewport state @svg-element) document)
+                                          (editor/import-message (str "Opened " filename) document)))
               (fit! session)))))))
 
 (defn load-file! [{:keys [app-state svg-element] :as session} file]
   (let [filename (.-name file)
         request {:history (:history @app-state) :filename filename}]
-    (swap! app-state assoc :pending-open request :message (str "Opening " filename "…"))
+    (swap! app-state assoc :pending-open request :message nil)
     (some-> @svg-element .focus)
     (.then (transfer/read-file file)
            #(finish-file-open! session request % nil)
@@ -1177,7 +1177,7 @@
                                    (:nudge state) editor/cancel-nudge
                                    (:molecular-properties state) #(dissoc % :molecular-properties)
                                    (:pending-open state)
-                                   #(-> % (dissoc :pending-open) (assoc :message "Open cancelled"))
+                                   #(-> % (dissoc :pending-open) (editor/report-open "Open cancelled"))
                                    (:paste-placement? state)
                                    #(assoc (dissoc % :paste-placement?) :message "Paste placement cancelled")
                                    (= :template (:tool state)) editor/disarm-template
@@ -5660,6 +5660,13 @@
          {:aria-label "Status details" :title "Show the full status message"}])
       review)]])
 
+(defn- message-with-analysis [document message]
+  (if-let [note (analysis/status document)]
+    (if (and message (str/includes? message note))
+      message
+      (str/join " · " (remove nil? [message note])))
+    message))
+
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
   (let [state @app-state
         structure-preview (:structure-preview state)
@@ -6126,6 +6133,7 @@
                (if (= :chain (get-in state [:gesture :mode]))
                  "Release to join · Shift flips · Alt allows overlap · Esc cancels"
                  "Release to connect to this atom"))
+             (when-let [message (editor/open-message state)] (message-with-analysis document message))
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state)) (:error (editor/bridge-preview state)))
              (editor/import-status state)
@@ -6138,11 +6146,7 @@
                "Adjust the transform or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
-             (when-let [note (analysis/status document)]
-               (let [message (:message state)]
-                 (if (and message (str/includes? message note)) message
-                   (str/join " · " (remove nil? [message note])))))
-             (:message state)
+             (message-with-analysis document (:message state))
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)
                  "Typesetting formula…"

@@ -14338,6 +14338,66 @@ test("switching drawings through history discards delayed imports from the previ
   await screenshot(page, "route-after-import-switch.png");
 });
 
+test("file-open feedback survives drawing tool previews", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "open-with-active-bond", format);
+  const open = async ({ name, buffer, mimeType = "application/octet-stream" }) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType, buffer });
+  };
+  const move = async (x, y) => {
+    await page.mouse.move(...await point([x, y]));
+    await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  await tool("Benzene");
+  await click(280, 260);
+  await countBonds(6);
+  await tool("Double bond");
+
+  const { pending, finish } = await pauseFileReads(page);
+  const original = await readFile(new URL("../fixtures/transfer/linked-fused-ring-route.cdxml", import.meta.url));
+  const name = "paused-two-step.cdxml";
+  await open({ name, buffer: original, mimeType: "application/xml" });
+  await pending(name);
+  await status.getByText(`Opening ${name}…`, { exact: true }).waitFor();
+  await move(980, 375);
+  assert.equal(await status.textContent(), `Opening ${name}…`);
+  await finish(name);
+  await countBonds(22);
+  await canvas.getByText("Step A", { exact: true }).waitFor();
+  const condition = canvas.getByText("Step B", { exact: true });
+  await condition.waitFor();
+  await move(1005, 595);
+  assert.match(await status.textContent(), /^Opened paused-two-step\.cdxml/);
+
+  const svg = await save("svg");
+  await open(svg);
+  await status.getByText(`Opened ${svg.name}`, { exact: false }).waitFor();
+  await move(1060, 580);
+  assert.match(await status.textContent(), /^Opened open-with-active-bond\.svg/);
+  await click(1060, 580);
+  await countBonds(23);
+  assert.doesNotMatch(await status.textContent(), /^Opened /);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(22);
+  await condition.waitFor();
+
+  const route = await lineGeometry(canvas);
+  await tool("Ring fill");
+  await open({ name: "broken.cdxml", buffer: Buffer.from("<CDXML><page>") });
+  const failure = status.getByText(/^Could not open broken\.cdxml/);
+  await failure.waitFor();
+  await move(965, 340);
+  await failure.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), route);
+  await screenshot(page, "file-open-feedback-with-active-tool.png");
+
+  await tool("Select");
+  await failure.waitFor({ state: "detached" });
+});
+
 test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -14390,7 +14450,9 @@ test("a delayed Open cannot replace newer artwork or a newer file", async t => {
   await open("paused-before-escape.cdxml", 5);
   await canvas.press("Escape");
   await status.getByText("Open cancelled", { exact: true }).waitFor();
+  await page.mouse.move(...await point([980, 475]));
   await finish("paused-before-escape.cdxml");
+  assert.equal(await status.textContent(), "Open cancelled");
   assert.equal(await canvas.locator("[data-bond]").count(), 6);
 
   await open("paused-before-drop.cdxml", 5);

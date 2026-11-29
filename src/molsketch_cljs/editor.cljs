@@ -152,11 +152,25 @@
 (defn- clear-drawing-imports [state]
   (dissoc state :pending-imports :pending-open :last-insert :paste-placement?))
 
+(defn report-open [state text]
+  (assoc state :message {:open-result text}))
+
+(defn open-message [state]
+  (if-let [filename (get-in state [:pending-open :filename])]
+    (str "Opening " filename "…")
+    (get-in state [:message :open-result])))
+
+(defn- dismiss-open-result [state]
+  (cond-> state (get-in state [:message :open-result]) (dissoc :message)))
+
+(defn- clear-hover-message [state]
+  (cond-> state (nil? (get-in state [:message :open-result])) (dissoc :message)))
+
 (defn- record-document [{:keys [history drawing-views] :as state} document spacing-message & [replace?]]
   (let [document (if replace? document (analysis/reconcile (:present history) document))
         items (m/all-items document)
         updated (h/commit history document)]
-    (-> state (assoc :history updated)
+    (-> state dismiss-open-result (assoc :history updated)
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
@@ -228,6 +242,7 @@
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
                   :paste-placement? :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?)
+    (get-in state [:message :open-result]) dismiss-open-result
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
@@ -2998,31 +3013,32 @@
       (update state :gesture dissoc :map-preview :map-target))))
 
 (defn pointer-down [state point modifiers]
-  (cond
-    (:pan modifiers) (begin-gesture state point modifiers)
-    (:number-edit state) (pick-atom-number (track-pointer state point modifiers) point)
-    (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
-    (:transform-edit state) (cancel (track-pointer state point modifiers))
-    (:alignment state)
-    (let [state (preview-alignment (track-pointer state point modifiers) point)]
-      (if-let [target (get-in state [:alignment :target])]
-        (if (#{:axis :selection} target) (cancel state) (place-alignment state))
-        (cancel state)))
-    (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
-    (:reaction-extension state) (place-extension (preview-extension state point modifiers))
-    (:reaction-edit state) (pick-reaction state point modifiers)
-    (= :plus (:tool state)) (place-plus state point modifiers)
-    (= :bracket-annotation (:tool state)) (place-bracket-annotation state point)
-    (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
-    (= :erase (:tool state)) (begin-erase state point modifiers)
-    (= :element (:tool state)) (begin-element state point modifiers)
-    (= :text (:tool state)) (begin-text-at state point modifiers)
-    (= :math (:tool state)) (begin-math-at state point)
-    :else (if-let [symbol (pointed-symbol state point)]
-            (begin-symbol-move state point modifiers symbol)
-            (if (= :annotation (:tool state))
-              (place-annotation (assoc state :message nil) point modifiers)
-              (begin-gesture state point modifiers)))))
+  (let [state (dismiss-open-result state)]
+    (cond
+      (:pan modifiers) (begin-gesture state point modifiers)
+      (:number-edit state) (pick-atom-number (track-pointer state point modifiers) point)
+      (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
+      (:transform-edit state) (cancel (track-pointer state point modifiers))
+      (:alignment state)
+      (let [state (preview-alignment (track-pointer state point modifiers) point)]
+        (if-let [target (get-in state [:alignment :target])]
+          (if (#{:axis :selection} target) (cancel state) (place-alignment state))
+          (cancel state)))
+      (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
+      (:reaction-extension state) (place-extension (preview-extension state point modifiers))
+      (:reaction-edit state) (pick-reaction state point modifiers)
+      (= :plus (:tool state)) (place-plus state point modifiers)
+      (= :bracket-annotation (:tool state)) (place-bracket-annotation state point)
+      (= :ring-fill (:tool state)) (begin-ring-fill state point modifiers)
+      (= :erase (:tool state)) (begin-erase state point modifiers)
+      (= :element (:tool state)) (begin-element state point modifiers)
+      (= :text (:tool state)) (begin-text-at state point modifiers)
+      (= :math (:tool state)) (begin-math-at state point)
+      :else (if-let [symbol (pointed-symbol state point)]
+              (begin-symbol-move state point modifiers symbol)
+              (if (= :annotation (:tool state))
+                (place-annotation (assoc state :message nil) point modifiers)
+                (begin-gesture state point modifiers))))))
 
 (defn movement [start end modifiers]
   (let [[dx dy :as delta] (v/displacement start end)]
@@ -4370,7 +4386,7 @@
         :else (case (:tool state)
           :template (hover-template state point modifiers)
           :bridge (preview-bridge state point modifiers)
-          :ring-fill (assoc state :cursor point :hover nil :message nil)
+          :ring-fill (assoc (clear-hover-message state) :cursor point :hover nil)
           :element (let [[kind :as item] (target state point)]
                      (assoc state :cursor point :hover (when (= :nodes kind) item)))
           :erase (let [target (erase-target (document state) point (:view state))]
@@ -4395,13 +4411,13 @@
                       paused (:bond-preview-paused state)
                       history? (= ::history paused)]
                   (cond-> (assoc state :cursor point :hover hover)
-                    (not history?) (assoc :message nil)
+                    (not history?) clear-hover-message
                     (and (not history?) (not= hover paused)) (dissoc :bond-preview-paused)))
-          :text (assoc state :cursor point :hover (target state point true) :message nil)
+          :text (assoc (clear-hover-message state) :cursor point :hover (target state point true))
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
-                  (not (:ring-preview-paused? state)) (dissoc :message))
+                  (not (:ring-preview-paused? state)) clear-hover-message)
           :arrow (cond-> (assoc (dissoc state :blocked-arrow-message)
                                 :hover (target state point) :cursor point)
                    (= crowded-curve (:message state)) (dissoc :message))
