@@ -4784,7 +4784,12 @@
 (defn follow-molecules [session state]
   (when-let [{:keys [following?]} (editor/selected-following-step state)]
     [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step
-     {:compact "Follow" :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
+     {:icon :follow-molecules :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
+
+(defn- reaction-steps-control [session disabled?]
+  [:button {:type "button" :title "Reaction steps (R)" :aria-label "Reaction steps…" :aria-keyshortcuts "R"
+            :on-click #(begin-reaction! session true) :disabled disabled?}
+   (adaptive-label "Reaction steps…" (tool-icons/icon :reaction-steps))])
 
 (defn- connect-participant-control [session {:keys [selection] :as state}]
   (when-let [[kind id] (when (= 1 (count selection)) (first selection))]
@@ -4904,7 +4909,7 @@
         (when (or arrow? extend?)
           [:div.tool-controls.reaction-controls
            (when (and arrow? (editor/reversible-arrow state))
-             [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
+             [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
            [fishhook-controls session state]
            [equilibrium-balance session state]
            [follow-molecules session state]
@@ -4917,9 +4922,7 @@
              [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
               {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
            (when arrow?
-             [:button {:type "button" :title "Reaction steps (R)" :aria-label "Reaction steps…"
-                       :on-click #(begin-reaction! session true)}
-              (adaptive-label "Reaction steps…" "Steps")])
+             [reaction-steps-control session false])
            (when extend?
              [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])]))))
     :ring
@@ -4932,12 +4935,11 @@
      (when-not (editor/curved-arrow-tool? state)
        [:<>
         [toolbar-button session "Plus sign" nil (= :plus (:tool state))
-         #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)]
-        [:button {:type "button" :title "R" :on-click #(begin-reaction! session true)
-                  :disabled (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))}
-         "Reaction steps…"]])
+         #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
+         {:icon :formal-plus}]
+        [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))]])
      (when (editor/reversible-arrow state)
-       [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:compact "Reverse"}])
+       [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
      [fishhook-controls session state]
      [equilibrium-balance session state]
      [follow-molecules session state]

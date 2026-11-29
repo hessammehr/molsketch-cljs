@@ -19654,8 +19654,13 @@ test("open, draw and map a reaction in a 280 by 184 editor pane", async t => {
   assert.ok((await box()).height >= 86, "leave room to map atoms");
   const roles = scheme.getByRole("group", { name: "Assign reaction roles" });
   assert.equal(await roles.getByRole("button").count(), 7);
+  const fitStep = scheme.getByRole("button", { name: "Fit step", exact: true });
+  const fitControl = await fitStep.elementHandle();
   await roles.getByRole("button", { name: "Atom maps", exact: true }).click();
-  await scheme.getByRole("button", { name: "Fit step", exact: true }).click();
+  await fitStep.click();
+  await scheme.getByRole("button", { name: "Suggest atom maps", exact: true }).waitFor();
+  assert.equal(await fitControl.evaluate(node => node.isConnected && node.getAttribute("aria-label")), "Fit step");
+  assert.equal(await page.getByRole("dialog", { name: "Add reaction condition", exact: true }).count(), 0);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const terminal = bond => canvas.locator("[data-bond]").nth(bond).locator("line").first().evaluate(line => {
     const p = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
@@ -19873,9 +19878,15 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await tool("Arrow");
   const arrowOptions = page.getByRole("group", { name: "Arrow drawing options" });
   await arrowOptions.getByRole("button", { name: "Follow molecules", exact: true }).waitFor();
-  const arrowRows = await arrowOptions.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
-  assert.equal(arrowRows.length, 4);
+  const arrowButtons = arrowOptions.getByRole("button");
+  assert.equal(await arrowButtons.count(), 4);
+  const arrowRows = await arrowButtons.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
   assert.equal(new Set(arrowRows).size, 1);
+  for (const button of await arrowButtons.all()) {
+    assert.ok(await button.getAttribute("title"));
+    assert.equal(await button.locator("svg:visible").count(), 1);
+    assert.equal((await button.innerText()).trim(), "");
+  }
   await tool("Select");
   await page.mouse.move(...await point([20, 80]));
   await canvas.press("f");

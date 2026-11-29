@@ -264,20 +264,25 @@
        (when step
          [:<>
           (if (= role :atom-map)
+            ^{:key "suggest-maps"}
             [tool-button :suggest-maps "Suggest atom maps" "Suggest atom maps (M)"
              (act #(change! edit/suggest-maps)) {:disabled (not (edit/mappable? step)) :aria-keyshortcuts "M"}]
             (when (some edit/roles-incomplete? steps)
+              ^{:key "suggest-roles"}
               [tool-button :suggest-roles "Suggest roles" "Suggest roles (G)"
                (fn [_]
                  (change! edit/suggest-roles {:include-open-steps? true})
                  (focus!))
                {:aria-keyshortcuts "G"}]))
+          ^{:key "bond-changes"}
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
            (act #(review! :step))
            (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]
           (when caption-target
+            ^{:key "add-condition"}
             [tool-button :text "Add condition…" (str "Add condition " (name (:side caption-target)) " the arrow (T)")
              #(caption!) {:aria-keyshortcuts "T"}])
+          ^{:key "fit-step"}
           [tool-button :fit-step "Fit step" "Fit the active reaction step (Shift+F)"
            (act #(fit! :step)) {:aria-keyshortcuts "Shift+F"}]])
        (when (seq steps)
