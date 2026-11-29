@@ -12662,7 +12662,8 @@ test("drag a caption's wrap handle on a drawn two-step reaction", async t => {
   const arrowGeometry = pathPoints(arrow).flat();
   const rows = caption.locator("tspan");
   await tool("Select");
-  await caption.click();
+  const paintedText = await svgScreenBox(caption);
+  await page.mouse.click(paintedText.x + paintedText.width / 2, paintedText.y + paintedText.height / 2);
   const grip = canvas.locator('[data-transform-handle="wrap"]');
   await grip.waitFor();
   const initial = await grip.boundingBox();
@@ -48706,6 +48707,99 @@ test("select and drag a thin arrow beside an isolated label at page fit", async 
     assert.equal(await shaft.count(), 1);
     await water.waitFor();
     (await pose()).forEach((value, index) => near(value, expectedPose[index], 0.02));
+  }
+});
+
+test("pick a mechanism arrow through the spaces in a caption", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, countBonds } = session;
+  const { shafts, caption: condition } = await drawCaptionedRoute(session);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("20");
+  await drag([402, 200], [550, 200]);
+  const shaft = shafts.nth(2);
+  await shaft.waitFor({ state: "attached" });
+  const midpoint = () => shaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const [x, y] = await midpoint();
+  const box = await canvas.boundingBox();
+
+  await tool("Text");
+  await click(x - box.x - 178, y - box.y + 8);
+  const placement = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const text = "Base" + " ".repeat(30) + "Solvent";
+  await placement.getByRole("textbox", { name: "Caption", exact: true }).fill(text);
+  await placement.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.getByText(/^Base\s+Solvent$/);
+  await caption.waitFor();
+  const ink = await svgScreenBox(caption);
+  assert.ok(x > ink.x + 90 && x < ink.x + ink.width - 90);
+  assert.ok(y > ink.y && y < ink.y + ink.height);
+  await tool("Select");
+
+  // Word spaces still belong to the caption when there is no competing ink.
+  await page.mouse.move(ink.x + 75, y);
+  await canvas.press("Enter");
+  const captionEdit = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  await captionEdit.waitFor();
+  const field = captionEdit.getByRole("textbox", { name: "Caption", exact: true });
+  assert.equal(await field.textContent(), text);
+  await field.press("Escape");
+  await captionEdit.waitFor({ state: "detached" });
+
+  const arrowEdit = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const editArrowAt = async ([x, y]) => {
+    await page.mouse.move(x, y);
+    await canvas.press("Enter");
+    await arrowEdit.waitFor();
+    await arrowEdit.getByRole("button", { name: "Cancel", exact: true }).click();
+    await arrowEdit.waitFor({ state: "detached" });
+  };
+  await editArrowAt([x, y]);
+  const original = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const captionMarkup = await caption.evaluate(node => node.closest("text").outerHTML);
+  const bonds = await lineGeometry(canvas);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 12, y - 24, { steps: 5 });
+  await canvas.and(page.locator(".moving-arrow")).waitFor();
+  assert.equal(await caption.evaluate(node => node.closest("text").outerHTML), captionMarkup);
+  await page.mouse.up();
+  await canvas.and(page.locator(".moving-arrow")).waitFor({ state: "detached" });
+  const moved = await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const [zoom] = await canvasMatrix(canvas);
+  const before = pathPoints(original[2]);
+  const after = pathPoints(moved[2]);
+  assert.deepEqual(moved.slice(0, 2), original.slice(0, 2));
+  assert.equal(after.length, before.length);
+  after.forEach(([x, y], i) => {
+    near(x - before[i][0], 12 / zoom, 0.05);
+    near(y - before[i][1], -24 / zoom, 0.05);
+  });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), original[2]);
+  await screenshot(page, "mechanism-arrow-in-caption-gap.png");
+
+  const save = format => saveChainFixture(page, tools, "mechanism-arrow-in-caption-gap", format);
+  const native = {
+    name: "mechanism-arrow-in-caption-gap-ChemDraw.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/mechanism-arrow-in-caption-gap.cdx", import.meta.url)),
+  };
+  for (const file of [await save("svg"), await save("cdx"), await save("cdxml"), native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await condition("Pd/C").waitFor();
+    await condition("Heat").waitFor();
+    assert.equal(await caption.textContent(), text);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+    await editArrowAt(await midpoint());
   }
 });
 

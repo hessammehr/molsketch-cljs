@@ -910,6 +910,21 @@
       (is (= #{[:objects 2]} (selection/lasso document (mapv rotate trace))))
       (is ((selection/sweep-visibility text-only gap gap) [:bonds 3] [0 1])))))
 
+(deftest styled-caption-spaces-leave-underlying-ink-pickable
+  (let [origin [20 30]
+        caption {:kind :text :pos origin
+                 :runs [{:text "N" :face 1 :size 12} {:text "            "} {:text "H" :face 2}]}]
+    (doseq [angle [0 23 -48]
+            :let [rotate #(v/transform-with-origin (fn [point] (v/rotate-degrees point (- angle))) % origin)
+                  arrow {:kind :arrow :head :none :from (rotate [10 25]) :to (rotate [75 25])}
+                  document (assoc m/blank :objects {1 arrow 2 (assoc caption :rotation angle)})
+                  gap (rotate [42 25])
+                  letter (rotate [24 25])]]
+      (is (= [0 1] (selection/object-ink-hit document gap 0.01)))
+      (is (= [0 2] (selection/object-ink-hit document letter 0.01)))
+      (is (= [:objects 2] (editor/hit (update document :objects dissoc 1) gap 0.01)))
+      (is (nil? (selection/selected-object-ink-at document gap #{[:objects 2]}))))))
+
 (deftest region-selection-follows-svg-paint-and-transparent-holes
   (let [[artwork] (svg-artwork/from-source
                    (str "<svg xmlns='http://www.w3.org/2000/svg' width='100pt' height='100pt' viewBox='0 0 100 100'>"

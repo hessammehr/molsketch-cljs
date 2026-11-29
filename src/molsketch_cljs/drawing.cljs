@@ -494,6 +494,13 @@
 (defn caption-line-corners [document caption]
   (typography/caption-line-corners (style document caption) caption (captions/runs caption) (:pos caption)))
 
+(defn caption-ink-corners [document {:keys [pos rotation] :as caption}]
+  (let [rotate (partial typography/caption-point pos (or rotation 0))]
+    (mapv (fn [{origin :pos :keys [box scale]}]
+            (mapv #(rotate (v/translate origin (v/scale % scale)))
+                  (v/box-corners (apply into box))))
+          (typography/glyph-ink (style document caption) caption (captions/runs caption) pos))))
+
 (defn atom-label [document id]
   (when (seq (atom-runs document id))
     (let [{:keys [runs pos anchor style]} (label-layout document id)]

@@ -289,6 +289,8 @@
                                                                          (drawing/caption-line-corners document object))))
                                          nil)]
                                [id {:paths paths :ink ink
+                                    :caption-ink (when (= :text kind)
+                                                   (delay (painted-ink (map outline (drawing/caption-ink-corners document object)))))
                                     :label-boxes (mapv (fn [[a b]] (into a b)) labels)}])))]
         (.set object-picking-cache document paths)
         paths)))
@@ -350,14 +352,19 @@
 (defn object-hit [document point radius & [include?]]
   (nearest-object document point radius include? object-distance))
 
-(defn- object-ink-distance [document point limit [_ {:keys [kind] :as object} :as entry]]
+(defn- object-ink-distance [document point limit [id {:keys [kind] :as object} :as entry]]
   (let [distance (object-distance document point limit entry)]
-    (if (and (#{:svg-artwork :math-formula} kind)
-             (or (< distance limit) (svg-artwork/overflow-visible? object)))
+    (cond
+      (and (= :text kind) distance (< distance limit))
+      (painted-distance (get-in (object-picking document) [id :caption-ink]) point limit)
+
+      (and (#{:svg-artwork :math-formula} kind)
+           (or (< distance limit) (svg-artwork/overflow-visible? object)))
       (if-let [coverage (drawing/painted-artwork-outline object)]
         (when (:box coverage) (outline-distance coverage point limit))
         distance)
-      distance)))
+
+      :else distance)))
 
 (defn object-ink-hit [document point radius & [include?]]
   (nearest-object document point radius include? object-ink-distance))

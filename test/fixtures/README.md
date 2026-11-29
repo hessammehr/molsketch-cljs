@@ -358,4 +358,6 @@ The cleaned bridged alcohol starts as a pointer-drawn ring with an oxygen bridge
 
 The bridge clearance fixture is a ChemDraw 18 CDX re-save of a two-step drawing constructed in the browser. The bridge passes through the original condition position. The edited artwork has a shorter outgoing arrow and places the long condition above the new ring. Molsketch restores the condition links on reopening the native re-save.
 
+The caption-gap fixture is a ChemDraw 18 CDX re-save of a browser drawing with a separate curve above two linked steps. ChemDraw and Molsketch both pick the curve through the gap. The saved file retains the spaces, three arrows, and two linked steps.
+
 Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.
