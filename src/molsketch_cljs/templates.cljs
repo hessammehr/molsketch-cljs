@@ -713,7 +713,7 @@
   (when-let [node (get-in document [:nodes id])]
     (let [{:keys [elem charge radical isotope hydrogen-count]
            :or {elem :C charge 0 radical 0}} node
-          drawn-stereo? (some #(= id (m/wedged-atom %)) (vals (:bonds document)))]
+          drawn-stereo? (some #(= id (m/wedged-atom %)) (m/incident-bonds document id))]
       (when (and (atoms/simple-label? node) (nil? (:abbreviation node)) (not drawn-stereo?)
                  (not-any? #(contains? node %) [:mol-parity :tetrahedral-order :stereo-group :atom-map]))
         [elem (or charge 0) (or radical 0) isotope hydrogen-count (:valence node) (:mass-difference node)]))))
@@ -748,12 +748,18 @@
         interior (into [] (keep (fn [[id {:keys [pos]}]] (when-not (some #{id} ends) (transform pos)))) (:nodes fragment))
         side (if (= 1 (count sides)) (first sides)
                  (or (construction/side-toward document target (v/box-center (v/points-box interior))) :left))
-        occupied (dissoc (:nodes document) a b)
+        occupied (vec (dissoc (:nodes document) a b))
         length (v/len-squared along)
-        distances (for [p interior [id {:keys [pos]}] occupied] [id (/ (v/distance-squared p pos) length)])
-        contacts (into #{} (keep (fn [[id distance]] (when (< distance 0.01) id))) distances)]
-    {:transform transform :side side :reversed? reversed? :crowding (reduce + (map #(/ 1 (+ 0.01 (second %))) distances))
-     :contacts contacts :sides sides :interior interior :edge edge
+        contacts (volatile! #{})
+        crowding (reduce (fn [sum point]
+                           (reduce (fn [sum [id {:keys [pos]}]]
+                                     (let [distance (/ (v/distance-squared point pos) length)]
+                                       (when (< distance 0.01) (vswap! contacts conj id))
+                                       (+ sum (/ 1 (+ 0.01 distance)))))
+                                   sum occupied))
+                         0 interior)]
+    {:transform transform :side side :reversed? reversed? :crowding crowding
+     :contacts @contacts :sides sides :interior interior :edge edge
      :to-local #(v/translate origin (unrotate (v/displacement at %)))
      :shared {[:nodes (first ends)] a [:nodes (second ends)] b [:bonds edge] target}}))
 
