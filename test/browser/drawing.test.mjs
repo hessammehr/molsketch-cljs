@@ -64988,7 +64988,7 @@ test("keep an exact reaction transform visible as it leaves the original view", 
   await page.locator(".molsketch-editor[data-compact-inline-edit]").waitFor();
   await page.waitForFunction(() => {
     const svg = document.querySelector("svg.canvas");
-    return svg?.clientWidth <= 320 && svg?.getBoundingClientRect().top > 35;
+    return svg?.clientWidth <= 320 && svg.clientHeight >= 130 && svg.getBoundingClientRect().top > 35;
   });
   const ink = await visible();
   const controls = await dialog.boundingBox();
