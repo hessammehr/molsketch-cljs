@@ -262,10 +262,16 @@
       (or (empty? runs)
           (some #(not-every? (:attrs %) ["font" "size" "face" "color"]) runs)))))
 
+(defn- page-positioned? [properties]
+  (= 3 (cdx/integer (get properties 0xd06 [0]) false)))
+
 (defn translate-tree [tree offset]
-  (-> tree
-      (update :properties #(into {} (map (fn [[tag data]] [tag (translate tag data offset)]) %)))
-      (update :children #(mapv (fn [child] (translate-tree child offset)) %))))
+  ;; Moving a tagged atom leaves any page-positioned label at its saved site.
+  (if (and (= 0x8011 (:tag tree)) (page-positioned? (:properties tree)))
+    tree
+    (-> tree
+        (update :properties #(into {} (map (fn [[tag data]] [tag (translate tag data offset)]) %)))
+        (update :children #(mapv (fn [child] (translate-tree child offset)) %)))))
 
 (defn remap-tree
   "Remap source IDs/resources and every supported absolute position. Opaque data
@@ -299,6 +305,9 @@
                                            (remap-text data fonts colors)
                                            (= tag 0x447) (cdx/bytes (get stereo-groups [(cdx/integer (get-in object [:properties 0x446] [0]) false)
                                                                                        (cdx/integer data false)] (cdx/integer data false)) 2)
+                                           ;; Inserting a source displaces its page positions as a whole.
+                                           (and (= tag 0xd08) (= 8 (count data)) (page-positioned? local))
+                                           (translate 0x200 data offset)
                                            :else (translate tag data offset))))
                                 {} (merge inherited local))]
                 (cond-> (assoc object :id id :properties properties :children (mapv visit (:children object)))

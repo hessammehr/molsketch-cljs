@@ -22,7 +22,7 @@
                              (str/join ";" (for [[property setting] (sort-by (comp name key) value)]
                                              (str (name property) ":" setting))) value)]
                  (str " " (case k :xml-space "xml:space" :xlink-href "xlink:href" (name k))
-                      "=\"" (escape-text value) "\"")))))
+                      "=\"" (str/escape (escape-text value) {\tab "&#9;" \newline "&#10;" \return "&#13;"}) "\"")))))
 
 (defn hiccup [node]
   (cond

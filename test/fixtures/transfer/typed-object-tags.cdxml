@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BondLength="14.3984375" LabelFont="3" LabelSize="10" CaptionFont="3" CaptionSize="10">
+  <fonttable><font id="3" name="Helvetica" charset="iso-8859-1"/></fonttable>
+  <page id="20" BoundingBox="0 0 612 792">
+    <fragment id="10">
+      <n id="1" p="51.5 70.1"/>
+      <n id="2" p="64 62.9"/>
+      <n id="3" p="76.5 70.1" Element="8">
+        <t><s font="3" size="10" face="96">OH</s></t>
+        <objecttag Name="sample" TagType="String" Value="Survey μ3 &amp; Å&#10;validated" Persistent="yes" Tracking="yes" PositioningType="absolute" PositioningOffset="85 90">
+          <t p="85 90" Visible="yes"><s font="3" size="10" face="0">Page note</s></t>
+        </objecttag>
+        <objecttag Name="runs" TagType="Long" Value="-17" Persistent="yes" Tracking="no" PositioningType="offset" PositioningOffset="3 8">
+          <t p="79.5 78.1" Visible="yes"><s font="3" size="10" face="0">Relative note</s></t>
+        </objecttag>
+        <objecttag Name="response" TagType="Double" Value="0.71875" Persistent="yes"/>
+      </n>
+      <b id="4" B="1" E="2"/><b id="5" B="2" E="3"/>
+    </fragment>
+  </page>
+</CDXML>

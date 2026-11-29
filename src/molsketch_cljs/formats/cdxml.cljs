@@ -150,8 +150,11 @@
                                                                              :items (case (:name node) "n" #{[:nodes id]} "b" #{[:bonds id]} nil)
                                                                              :message "An unsupported CDXML property value is retained in the source."})) props)
                                              (throw error)))) props)) {} attrs)
+                    tag-value (when (and (= "objecttag" (:name node)) (contains? attrs "Value"))
+                                (schema/encode-tag-value properties (attrs "Value")))
                     represented (represented-properties node)
                     properties (cond-> properties
+                                 (some? tag-value) (assoc 0xd05 tag-value)
                                  (seq represented) (assoc 0xe represented)
                                  (and (= "curve" (:name node)) (contains? attrs "CurveSpacing")
                                       (= [1] (schema/encode (get schema/by-name "Closed") (get attrs "Closed" "no"))))
@@ -162,7 +165,8 @@
                     known (filter (fn [[_ child]] (contains? schema/object-tags (:name child))) (map-indexed vector (:children node)))
                     indexes (set (map first known))
                     template (mapv (fn [i child] (if (indexes i) {:object i} child)) (range) (:children node))
-                    unknown (remove #(or (= % "id") (contains? schema/by-name %) (style-attributes %)) (keys attrs))]
+                    unknown (remove #(or (= % "id") (contains? schema/by-name %) (style-attributes %)
+                                         (and (= % "Value") (some? tag-value))) (keys attrs))]
                 (doseq [child (:children node)
                         :when (and (:name child) (not (contains? schema/object-tags (:name child)))
                                    (not (#{"fonttable" "colortable" "s" "represent"} (:name child))))]
@@ -237,13 +241,16 @@
                   (concat (filter #(or (:comment %) (:processing-instruction %)) (:children original)) [(:text run)]))))
      runs)))
 
+(defn- source-charset [tree]
+  (let [fonts (chemdraw/font-table tree)] (:charset (get fonts (first (sort (keys fonts)))))))
+
 (defn tree-element [tree object]
   (let [source (:xml object) properties (:properties object)
         changed (if source (set (filter #(not= (get properties %) (get-in source [:properties %]))
                                         (concat (keys properties) (keys (:properties source))))) (set (keys properties)))
         original-attrs (cond-> (or (:attrs source) (when (pos? (:id object)) {"id" (str (:id object))}))
                          (and (= 0x8008 (:tag object)) (changed 0xa38)) (dissoc "Closed" "CurveSpacing"))
-        charset (:charset (get (chemdraw/font-table tree) (first (sort (keys (chemdraw/font-table tree))))))
+        charset (source-charset tree)
         attrs (reduce (fn [attrs tag]
                         (if-let [[_ name :as entry] (if (and (= tag 0xa38) (= 0x8008 (:tag object))
                                                           (= 2 (count (get properties tag))))
@@ -279,6 +286,10 @@
                                                 :else (schema/decode entry data charset)))
                             (dissoc attrs name)) attrs))
                       original-attrs changed)
+        attrs (if (and (= 0x8011 (:tag object)) (or (changed 0xd00) (changed 0xd05)))
+                (if-some [value (schema/decode-tag-value properties charset)]
+                  (assoc attrs "Value" value) (dissoc attrs "Value"))
+                attrs)
         attrs (cond-> attrs (pos? (:id object)) (assoc "id" (str (:id object))))
         attrs (reduce (fn [attrs [tag prefix]]
                         (if (and (changed tag) (get properties tag)) (merge attrs (style-attrs prefix (get properties tag))) attrs))
@@ -351,10 +362,13 @@
   (let [converted (transfer-captions document)
         tree (transfer-tree document converted circles?)
         objects (tree-seq #(seq (:children %)) :children tree)
+        charset (source-charset tree)
         unknown-objects (filter #(nil? (or (tag-name %) (get-in % [:xml :name]))) objects)
         unknown (for [object objects
                       [tag _] (:properties object)
-                      :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag)))] tag)]
+                      :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag))
+                                 (not (and (= 0xd05 tag) (= 0x8011 (:tag object))
+                                           (some? (schema/decode-tag-value (:properties object) charset)))))] tag)]
     (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)

@@ -611,6 +611,57 @@
       (is (no-dangling-references? moved-tree))
       (is (= [355 137] (:pos (first (filter #(= "Ph" (:label %)) (vals (:nodes moved-back))))))))))
 
+(deftest composition-preserves-typed-object-tags-and-their-placement
+  (let [source-text (fs/readFileSync "test/fixtures/transfer/typed-object-tags.cdxml" "utf8")
+        document (cdxml/read source-text)
+        raw-tree #(cdx/read (chemdraw/write-binary %))
+        reopen #(chemdraw/read (raw-tree %))
+        offset [71 96]
+        tag-records (fn [tree parent]
+                      (->> (tagged tree 0x8004)
+                           (filter #(= parent (:id %)))
+                           first :children
+                           (filter #(= 0x8011 (:tag %)))
+                           (map (juxt #(text/decode (subvec (chemdraw/prop % 0x8) 2) 65001) identity))
+                           (into {})))
+        check-tags (fn [tree parent expected relative]
+                     (let [{:strs [sample runs response]} (tag-records tree parent)]
+                       (is (= "Survey μ3 & Å\nvalidated" (text/decode (chemdraw/prop sample 0xd05) 65001)))
+                       (is (= [1] (chemdraw/prop sample 0xd03)))
+                       (is (= -17 (cdx/integer (chemdraw/prop runs 0xd05) true)))
+                       (is (= [0] (chemdraw/prop runs 0xd03)))
+                       (is (= 0.71875 (cdx/read-double (chemdraw/prop response 0xd05))))
+                       (is (= expected (cdx/read-point (chemdraw/prop sample 0xd08))
+                              (cdx/read-point (chemdraw/prop (first (:children sample)) 0x200))))
+                       (is (= [3 8] (cdx/read-point (chemdraw/prop runs 0xd08))))
+                       (is (< (v/distance relative (cdx/read-point (chemdraw/prop (first (:children runs)) 0x200))) 0.00002))))]
+    (is (empty? (chemdraw/export-warnings document)))
+    (check-tags (raw-tree document) 3 [85 90] [79.5 78.1])
+    (let [binary (reopen document)
+          xml (cdxml/write binary)
+          roundtrip (cdxml/read xml)]
+      (is (str/includes? xml "Value=\"Survey μ3 &amp; Å&#10;validated\""))
+      (is (empty? (cdxml/export-warnings binary)))
+      (check-tags (raw-tree roundtrip) 3 [85 90] [79.5 78.1])
+      (doseq [incoming [document binary]]
+        (let [[combined copied ids] (m/append-document document incoming offset)
+              copied-atom (ids [:nodes 3])
+              translated [7 -4]
+              adjusted (m/transform-selection combined copied #(v/translate % translated))
+              tree (raw-tree combined)]
+          (check-tags tree 3 [85 90] [79.5 78.1])
+          (check-tags tree copied-atom [156 186] [150.5 174.1])
+          (check-tags (raw-tree adjusted) copied-atom [156 186] [157.5 170.1])
+          (check-tags (raw-tree (cdxml/read (cdxml/write combined))) copied-atom [156 186] [150.5 174.1]))))
+    (let [unknown-xml (str/replace-first source-text "TagType=\"String\"" "TagType=\"Unknown\"")
+          unknown (cdxml/read unknown-xml)
+          sample-path (into (get-in document [:nodes 3 :cdx-path]) [:children 1 :properties 0xd05])
+          invalid (-> (raw-tree document) (assoc-in sample-path [1 2]) cdx/write cdx/read chemdraw/read)]
+      (is (= unknown-xml (cdxml/write unknown)))
+      (is (some #(str/includes? % "CDXML-only properties") (chemdraw/export-warnings unknown)))
+      (is (= [1 2] (get-in (raw-tree invalid) sample-path)))
+      (is (some #(str/includes? % "1 unmapped binary properties") (cdxml/export-warnings invalid))))))
+
 (deftest composition-preserves-native-palette-indices-and-channel-precision
   (let [host-color [12345 23456 34567]
         incoming-color [12349 23460 34568]

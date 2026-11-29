@@ -127,7 +127,8 @@
    [0xc01 "ReactionStepReactants" :ids] [0xc02 "ReactionStepProducts" :ids] [0xc03 "ReactionStepPlusses" :ids]
    [0xc04 "ReactionStepArrows" :ids] [0xc05 "ReactionStepObjectsAboveArrow" :ids] [0xc06 "ReactionStepObjectsBelowArrow" :ids]
    [0xc07 "ReactionStepAtomMapManual" :ids] [0xc08 "ReactionStepAtomMapAuto" :ids]
-   [0xd00 "TagType" :enum {0 "Unknown" 1 "Double" 2 "Long" 3 "String"}] [0xd04 "Persistent" :bool]
+   [0xd00 "TagType" :enum {0 "Unknown" 1 "Double" 2 "Long" 3 "String"}]
+   [0xd03 "Tracking" :bool] [0xd04 "Persistent" :bool]
    [0xd06 "PositioningType" :enum8 {0 "auto" 1 "angle" 2 "offset" 3 "absolute"}]
    [0xd07 "PositioningAngle" :angle] [0xd08 "PositioningOffset" :point]
    [0x1100 "Integral" :bool]])
@@ -281,3 +282,26 @@
     :line-height (let [n (cdx/integer data false)] (get {0 "variable" 1 "auto"} n (str (/ n 20))))
     :hex (apply str (map #(.padStart (.toString % 16) 2 "0") data))
     :string (text/decode (subvec data 2) charset)))
+
+(defn encode-tag-value [properties value]
+  (try
+    (case (cdx/integer (get properties 0xd00 [0]) false)
+      1 (encode [0xd05 "Value" :f64] value)
+      2 (encode [0xd05 "Value" :i32] value)
+      3 (text/utf8 value)
+      nil)
+    (catch :default _ nil)))
+
+(defn decode-tag-value [properties charset]
+  (when-some [data (get properties 0xd05)]
+    (try
+      (case (cdx/integer (get properties 0xd00 [0]) false)
+        1 (when (= 8 (count data))
+            (let [value (cdx/read-double data)]
+              (when (js/Number.isFinite value) (str value))))
+        2 (when (= 4 (count data)) (str (cdx/integer data true)))
+        3 (let [value (try (text/decode data 65001)
+                           (catch :default _ (text/decode data (or charset 1252))))]
+            (when-not (re-find #"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]" value) value))
+        nil)
+      (catch :default _ nil))))

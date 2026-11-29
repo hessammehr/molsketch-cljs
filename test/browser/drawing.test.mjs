@@ -35760,6 +35760,82 @@ async function saveChainFixture(page, tools, name, format, selection = false) {
   return { name: filename, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
 }
 
+test("retain typed ChemDraw tags when dropping and reusing a molecule", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const label = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^(OH|HO)$/ });
+  const save = format => saveChainFixture(page, tools, "reused-typed-tags", format);
+  const xml = await readFile(resolve(import.meta.dirname, "../fixtures/transfer/typed-object-tags.cdxml"), "utf8");
+  const dataTransfer = await page.evaluateHandle(xml => {
+    const data = new DataTransfer();
+    data.items.add(new File([xml], "typed-object-tags.cdxml", { type: "chemical/x-cdxml" }));
+    return data;
+  }, xml);
+  await tool("Benzene");
+  await click(230, 350);
+  await countBonds(6);
+  await tool("Select");
+  const [clientX, clientY] = await point([630, 350]);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  await countBonds(8);
+  await page.mouse.dblclick(...await svgGlyphPoint(label));
+  await canvas.press("ControlOrMeta+d");
+  await countBonds(10);
+  const positions = element => element.getAttribute("p").split(/\s+/).map(Number);
+  const checkTags = async () => {
+    const saved = await save("cdxml");
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const tagged = [...xml.getElementsByTagName("objecttag")].filter(tag => tag.getAttribute("Name") === "sample");
+    assert.equal(tagged.length, 2);
+    return tagged.map(sample => {
+      const parent = sample.parentElement;
+      const tags = Object.fromEntries([...parent.getElementsByTagName("objecttag")]
+        .map(tag => [tag.getAttribute("Name"), tag]));
+      assert.equal(sample.getAttribute("Value"), "Survey μ3 & Å\nvalidated");
+      assert.equal(sample.getAttribute("Tracking"), "yes");
+      assert.equal(sample.getAttribute("Persistent"), "yes");
+      assert.equal(tags.runs.getAttribute("Value"), "-17");
+      assert.equal(tags.runs.getAttribute("Tracking"), "no");
+      assert.equal(tags.runs.getAttribute("PositioningOffset"), "3 8");
+      assert.equal(tags.response.getAttribute("Value"), "0.71875");
+      const absolute = sample.getAttribute("PositioningOffset").split(/\s+/).map(Number);
+      assert.deepEqual(positions(sample.getElementsByTagName("t")[0]), absolute);
+      const [x, y] = positions(parent);
+      const [rx, ry] = positions(tags.runs.getElementsByTagName("t")[0]);
+      near(rx - x, 3, 0.007);
+      near(ry - y, 8, 0.007);
+      return { atom: [x, y], absolute };
+    });
+  };
+  const original = await checkTags();
+  assert.notDeepEqual(original[0].absolute, original[1].absolute);
+  original.forEach(({ atom: [x, y], absolute: [ax, ay] }) => {
+    near(ax - x, 8.5, 0.007);
+    near(ay - y, 19.9, 0.007);
+  });
+  const [x, y] = await svgGlyphPoint(label.last());
+  await page.mouse.dblclick(x, y);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 128, y + 80, { steps: 6 });
+  await page.mouse.up();
+  await click(1065, 620);
+  const moved = await checkTags();
+  assert.deepEqual(moved.map(record => record.absolute), original.map(record => record.absolute));
+  assert.equal(moved.filter((record, index) => record.atom.some((coord, axis) =>
+    Math.abs(coord - original[index].atom[axis]) > 0.1)).length, 1);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CCO.CCO.c1ccccc1");
+  for (const format of ["svg", "cdx"]) {
+    const copy = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    assert.deepEqual(await checkTags(), moved);
+  }
+});
+
 test("check oxygen valence beside an unspecified R group without resolving it", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const footer = page.locator("footer");
