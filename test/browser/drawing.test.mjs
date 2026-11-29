@@ -29777,7 +29777,11 @@ test("draw a substituted ring as a chair from its context menu", async t => {
   }
   await page.setViewportSize({ width: 320, height: 540 });
   await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
-  const viewBeforeReview = await canvasMatrix(canvas);
+  const previewView = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return canvasMatrix(canvas);
+  };
+  const viewBeforeReview = await previewView();
   const ringPoint = await fill.evaluate(polygon => {
     const vertices = Array.from(polygon.points);
     const centre = axis => vertices.reduce((sum, vertex) => sum + vertex[axis], 0) / vertices.length;
@@ -29794,16 +29798,16 @@ test("draw a substituted ring as a chair from its context menu", async t => {
     return ink.left >= viewport.left + 7 && ink.right <= viewport.right - 7 &&
       ink.top >= viewport.top + 7 && ink.bottom <= viewport.bottom - 7;
   });
-  const framed = await canvasMatrix(canvas);
+  const framed = await previewView();
   assert.ok(await checkVisible(), "The wider chair and both labels fit in the preview");
   await screenshot(page, "draw-as-chair-compact.png");
   await flip.click();
   await flip.and(preview.locator('button[aria-pressed="true"]')).waitFor();
   assert.ok(await checkVisible(), "The alternate chair fits at the same scale");
-  assert.deepEqual(await canvasMatrix(canvas), framed);
+  assert.deepEqual(await previewView(), framed);
   await canvas.press("Escape");
   await preview.waitFor({ state: "detached" });
-  assert.deepEqual(await canvasMatrix(canvas), viewBeforeReview);
+  assert.deepEqual(await previewView(), viewBeforeReview);
 });
 
 test("render continuous solid and hashed stereobond junctions at different scales", async t => {
