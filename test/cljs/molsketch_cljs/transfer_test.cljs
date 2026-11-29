@@ -67,7 +67,9 @@
   (async done
     (let [source (fs/readFileSync "test/fixtures/native/drawio-visible-reaction.svg" "utf8")
           diagram (fs/readFileSync "test/fixtures/native/drawio-reaction-layout.drawio" "utf8")
-          mixed (str/replace source "</svg>" "<rect width='10' height='10' fill='red'/></svg>")]
+          mixed (-> source
+                    (str/replace #"href=\"#mx-image-[^\"]+\"" "href=\"#missing\"")
+                    (str/replace "</svg>" "<rect width='10' height='10' fill='red'/></svg>"))]
       (-> (js/Promise.all #js [(drawio/read-drawing diagram)
                               (transfer/read-text source "from-drawio.svg")
                               (transfer/read-text (svg/data-url source))

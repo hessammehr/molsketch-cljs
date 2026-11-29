@@ -1,11 +1,14 @@
 (ns molsketch-cljs.formats.drawio
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.formats.emf-svg :as geometry]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.svg-artwork :as artwork]
             [molsketch-cljs.util :as v]))
 
 (defn- encoded-model? [text]
@@ -150,7 +153,8 @@
                            (fn [item]
                              (cond-> item (= :text (:kind item))
                                (update :rotation #(v/signed-angle (+ (or % 0) angle))))))))]
-    {:document placed :source-centre centre :centre (:centre frame) :editable? editable?
+    {:document placed :source-centre centre :centre (:centre frame) :editable? editable? :angle angle
+     :render-size (mapv #(* %1 (abs %2)) size [sx sy])
      :proportional? (and editable? stretched?)
      :unmirrored? (and editable? (not turn?) (some true? flips))
      :missing-size? (not usable?)}))
@@ -197,7 +201,7 @@
        :skipped skipped :proportional? (some :proportional? images)
        :unmirrored? (some :unmirrored? images) :missing-size? (some :missing-size? images)
        :missing-positions? missing-positions?
-       :image-ids (into #{} (map :id) images) :editable? (some :editable? images)
+       :images images :image-ids (into #{} (map :id) images) :editable? (some :editable? images)
        :positioned? (every? :centre images)})))
 
 (defn- read-pages [source read-model]
@@ -233,46 +237,166 @@
 (defn- svg-href [node]
   (or (attribute node "href") (attribute node "xlink:href")))
 
-(defn- rendered-cells [element]
+(defn- rendered-parts [element]
   (let [symbols (into {} (for [symbol (array-seq (.getElementsByTagName element "symbol"))
                                :let [[image & others] (filter #(= 1 (.-nodeType %)) (array-seq (.-childNodes symbol)))]
                                :when (and (= "image" (some-> image .-localName)) (empty? others))]
                            [(str "#" (attribute symbol "id")) (svg-href image)]))]
-    (letfn [(painted [node parent-id]
+    (letfn [(painted [node parent-id matrix]
               (when (= 1 (.-nodeType node))
                 (let [id (or (attribute node "data-cell-id") parent-id)
-                      tag (.-localName node)]
+                      tag (.-localName node)
+                      matrix (geometry/multiply matrix (geometry/transform (attribute node "transform")))]
                   (cond
                     (#{"defs" "metadata" "style" "title" "desc" "view"} tag) nil
-                    (#{"svg" "g" "a"} tag) (mapcat #(painted % id) (array-seq (.-childNodes node)))
-                    :else [[id (case tag "image" (svg-href node) "use" (symbols (svg-href node)) nil)]]))))]
-      (let [paint (painted element nil)
-            ids (map first paint)]
-        (when (and (seq paint) (every? some? ids) (apply distinct? ids)
-                   (every? #(some-> (second %) svg/data-url?) paint))
-          (into {} paint))))))
+                    (#{"svg" "g" "a"} tag) (mapcat #(painted % id matrix) (array-seq (.-childNodes node)))
+                    ;; Desktop places its non-SVG text compatibility banner outside the cell tree.
+                    (and (= "switch" tag) (nil? id) (identical? element (.-parentNode node))) nil
+                    :else [{:id id :node node :matrix matrix
+                            :source (case tag "image" (svg-href node) "use" (symbols (svg-href node)) nil)}]))))]
+      (vec (painted element nil geometry/identity-matrix)))))
 
-(defn- recover-exported-page [diagram visible]
-  (when (seq visible)
-    (let [ids (set (keys visible))]
-      (-> (js/Promise.resolve diagram)
-          (.then #(read-pages % (fn [model] (read-page model visible))))
-          (.then (fn [results]
-                   ;; Embedded diagrams can contain hidden layers or other pages.
-                   (let [matches (filter #(= ids (:image-ids %)) results)
-                         {:keys [editable? positioned? skipped]} (first matches)]
-                     (when (and editable? positioned? (zero? skipped) (nil? (next matches)))
-                       (finish-import matches)))))
-          (.catch (constantly nil))))))
+(defn- rendered-frame [{:keys [node matrix]}]
+  (let [[x y w h] (mapv #(coordinate node %) ["x" "y" "width" "height"])]
+    (when (and (every? js/Number.isFinite [x y w h]) (pos? w) (pos? h))
+      (let [origin (geometry/project matrix [x y])
+            across (v/displacement origin (geometry/project matrix [(+ x w) y]))
+            down (v/displacement origin (geometry/project matrix [x (+ y h)]))]
+        {:centre (geometry/project matrix [(+ x (/ w 2)) (+ y (/ h 2))])
+         :size (mapv v/len [across down])
+         :axes (mapv #(v/normalize % 1) [across down])}))))
+
+(defn- artwork-coordinates [images image-parts]
+  (let [{origin :centre anchor :source-centre :as first-image} (first images)
+        {display-centre :centre [display-width] :size} (rendered-frame (image-parts (:id first-image)))
+        factor (when (pos? (or display-width 0)) (/ (first (:render-size first-image)) display-width))]
+    (when (and factor (js/Number.isFinite factor) (pos? factor))
+      (let [project #(v/translate anchor (v/scale (v/displacement display-centre %) factor))
+            aligned? (fn [{:keys [id centre render-size angle]}]
+                       (when-let [shown (rendered-frame (image-parts id))]
+                         (and (every? #(< % 0.002)
+                                      (map v/distance (:axes shown)
+                                           (map #(v/rotate-degrees % (- angle)) [[1 0] [0 1]])))
+                              (< (v/distance render-size (v/scale (:size shown) factor)) 0.1)
+                              (< (v/distance (v/translate anchor (v/displacement origin centre))
+                                             (project (:centre shown))) 0.1))))]
+        (when (every? aligned? images) project)))))
+
+(defn- static-switch [node]
+  (if (= "switch" (:name node))
+    (let [fallback (first (filter #(contains? #{"image" "text" "g"} (:name %)) (:children node)))]
+      (cond-> node fallback (assoc :name "g" :children [fallback])))
+    node))
+
+(defn- artwork-tree [element parts imported-symbols]
+  (let [keep-paint (set (map :node parts))]
+    (letfn [(prune [node]
+              (let [tag (.-localName node)]
+                (cond
+                  (keep-paint node) (walk/postwalk static-switch (xml/element-tree node))
+                  (= "style" tag) (xml/element-tree node)
+                  (= "defs" tag) (update (xml/element-tree node) :children
+                                         #(filterv (fn [child] (not (imported-symbols (get-in child [:attrs "id"])))) %))
+                  (#{"svg" "g" "a"} tag)
+                  (when-let [children (seq (keep prune (array-seq (.-childNodes node))))]
+                    (cond-> (assoc (xml/element-tree (.cloneNode node false)) :children (vec children))
+                      (= "a" tag) (-> (assoc :name "g") (update :attrs dissoc "href" "xlink:href" "target"))))
+                  :else nil)))]
+      (update (prune element) :attrs
+              (fn [attrs]
+                (-> (dissoc attrs "content")
+                    (update "style"
+                            (fn [inline]
+                              (when inline
+                                (->> (str/split inline #";")
+                                     (remove #(re-matches #"(?i)\s*(?:color-scheme\s*:.*|background(?:-color)?\s*:\s*transparent)\s*" %))
+                                     (str/join ";")
+                                     str/trim not-empty))))))))))
+
+(defn- clipped-viewport [tree x y [left top right bottom]]
+  {:name "svg"
+   :attrs (assoc (select-keys (:attrs tree) ["xmlns" "xmlns:xlink"])
+            "viewBox" (str/join " " [left top (- right left) (- bottom top)])
+            "width" (- right left) "height" (- bottom top))
+   ;; Preserve the original viewport in which percentage geometry resolves.
+   :children [(update tree :attrs assoc "x" x "y" y)]})
+
+(defn- import-artwork [document element parts symbols project rear?]
+  (if (seq parts)
+    (let [tree (artwork-tree element parts symbols)
+          [x y w h] (mapv js/Number (str/split (str/trim (get-in tree [:attrs "viewBox"] "")) #"[,\s]+"))
+          id (m/next-id document)]
+      (when-not (and (every? js/Number.isFinite [x y w h]) (pos? w) (pos? h))
+        (throw (ex-info "The exported diagram has no usable SVG viewport." {})))
+      (let [tree (update tree :attrs assoc "width" w "height" h)
+            [object omitted?] (try (artwork/from-source (xml/write-tree tree))
+                                   (catch :default error
+                                     (if (= :empty-svg (:feature (ex-data error))) [nil true] (throw error))))
+            ;; A cropped viewport keeps a connector's frame close to its ink.
+            [left top right bottom] (some-> (artwork/painted-outline object) :box)
+            box (when (and left (< left right) (< top bottom))
+                  (mapv (fn [value origin padding] (+ origin (/ (+ value padding) 0.75)))
+                        [left top right bottom] [x y x y] [-0.5 -0.5 0.5 0.5]))
+            [left top right bottom] (or box [x y (+ x w) (+ y h)])
+            cropped (if box (first (artwork/from-source (xml/write-tree (clipped-viewport tree x y box))))
+                        object)
+            place #(project (v/translate [left top] (v/scale % (/ 1 0.75))))
+            object (when cropped (cond-> (m/transform-object cropped place) rear? (assoc :layer -1)))]
+        (cond-> document
+          object (assoc-in [:objects id] object)
+          omitted? (update :warnings (fnil conj []) {:kind :svg-import :items (if object #{[:objects id]} #{})
+                                                     :message "Some draw.io artwork could not be imported."}))))
+    document))
+
+(defn- recover-with-artwork [{:keys [images] :as result} element parts image-parts]
+  (when-let [project (artwork-coordinates images image-parts)]
+    (let [recovered (set (map (comp :node val) image-parts))
+          symbols (into #{} (keep (fn [node]
+                                    (when (= "use" (.-localName node))
+                                      (some-> (svg-href node) (subs 1))))) recovered)
+          image? (comp recovered :node)
+          [rear after] (split-with (complement image?) parts)
+          front (remove image? after)
+          interleaved? (some image? (drop-while image? after))
+          original (:document result)
+          document (-> original
+                       (import-artwork element rear symbols project true)
+                       (import-artwork element front symbols project false))
+          result (assoc result :document document)
+          imported (finish-import [result])]
+      (m/with-import-notice imported
+        (str (m/import-notice imported)
+             (when (> (count (:objects document)) (count (:objects original))) " · Preserved draw.io artwork")
+             (when interleaved? " · Placed artwork between cells in front"))))))
+
+(defn- recover-exported-page [diagram element]
+  (let [parts (rendered-parts element)
+        images (filter (fn [{:keys [id source]}] (and id source (svg/data-url? source))) parts)
+        image-parts (into {} (map (juxt :id identity)) images)
+        visible (update-vals image-parts :source)]
+    (when (and (seq visible) (= (count visible) (count images)))
+      (let [ids (set (keys visible))]
+        (-> (read-pages diagram (fn [model] (read-page model visible)))
+            (.then (fn [results]
+                     ;; Embedded diagrams can contain hidden layers or other pages.
+                     (let [matches (filter #(= ids (:image-ids %)) results)
+                           {:keys [editable? positioned? skipped proportional? unmirrored?] :as result} (first matches)]
+                       (when (and editable? positioned? (nil? (next matches)))
+                         (if (= (count parts) (count ids))
+                           (when (zero? skipped) (finish-import matches))
+                           (when-not (or proportional? unmirrored?)
+                             (recover-with-artwork result element parts image-parts))))))))))))
 
 (defn read-exported-svg
-  "Recover a drawn page when its SVG preview consists of identifiable image cells."
+  "Recover identifiable drawing cells and surrounding artwork from an exported SVG page."
   [source]
   (when (and (str/includes? source "data-cell-id") (re-find #"\scontent\s*=" source))
     (let [element (root source)
           diagram (attribute element "content")]
       (when (and (= "svg" (.-localName element)) diagram (source? diagram))
-        (-> (or (recover-exported-page diagram (rendered-cells element)) (js/Promise.resolve nil))
+        (-> (js/Promise.resolve nil)
+            (.then #(recover-exported-page diagram element))
+            (.catch (constantly nil))
             (.then #(or % (m/with-import-notice (svg/read source)
                             "Open the .drawio file to recover editable cells from this SVG"))))))))
 

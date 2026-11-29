@@ -28,7 +28,7 @@
 
 (defn translation [x y] [1 0 0 1 x y])
 
-(defn- transform [source]
+(defn transform [source]
   (if (and source (not= "none" source))
     (let [points (volatile! [])
           basis (.transform (svgpath "M0 0L1 0L0 1") source)]

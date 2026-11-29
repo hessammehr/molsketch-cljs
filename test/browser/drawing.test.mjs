@@ -2512,6 +2512,63 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
   assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
 });
 
+test("recover editable chemistry between rear and front artwork in a draw.io SVG", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const panel = canvas.locator("[data-svg-artwork] rect[rx='32.4']");
+  const connector = canvas.locator('[data-svg-artwork] path[d^="M 320 118 Q"]');
+  const save = format => saveChainFixture(page, tools, "drawio-mixed-reaction", format);
+  async function open(source) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(34);
+    await panel.waitFor();
+    await connector.waitFor();
+  }
+  const measure = () => canvas.evaluate(svg => {
+    const layer = svg.querySelector("[data-canvas-layer]");
+    const panel = layer.querySelector("rect[rx='32.4']");
+    const connector = layer.querySelector('path[d^="M 320 118 Q"]');
+    const bond = layer.querySelector("[data-bond]");
+    const origin = new DOMPoint(panel.x.baseVal.value, panel.y.baseVal.value)
+      .matrixTransform(layer.getScreenCTM().inverse().multiply(panel.getScreenCTM()));
+    const start = connector.getPointAtLength(0)
+      .matrixTransform(layer.getScreenCTM().inverse().multiply(connector.getScreenCTM()));
+    return {
+      offset: [start.x - origin.x, start.y - origin.y],
+      panelBehind: Boolean(panel.compareDocumentPosition(bond) & Node.DOCUMENT_POSITION_FOLLOWING),
+      connectorAhead: Boolean(bond.compareDocumentPosition(connector) & Node.DOCUMENT_POSITION_FOLLOWING),
+    };
+  });
+  await open(resolve(import.meta.dirname, "../fixtures/native/drawio-mixed-reaction.svg"));
+  await status.getByText("Preserved draw.io artwork", { exact: false }).waitFor();
+  const initial = await measure();
+  near(initial.offset[0], (320 - 0.5) * 0.75, 0.025);
+  near(initial.offset[1], (118 - 0.5) * 0.75, 0.025);
+  assert.ok(initial.panelBehind && initial.connectorAhead);
+  await canvas.locator("[data-svg-artwork] image").first().waitFor();
+  const reaction = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+
+  await tool("Select");
+  await page.mouse.move(...await lineEnd(canvas, 8, 1));
+  await canvas.press("1");
+  await countBonds(35);
+  const edited = await measure();
+  assert.ok(edited.panelBehind && edited.connectorAhead);
+  edited.offset.forEach((value, index) => near(value, initial.offset[index], 0.001));
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(34);
+  const exported = await save("svg");
+  await open(exported);
+  const reopened = await measure();
+  assert.ok(reopened.panelBehind && reopened.connectorAhead);
+  reopened.offset.forEach((value, index) => near(value, initial.offset[index], 0.001));
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  await screenshot(page, "drawio-mixed-reaction.png");
+});
+
 test("arrange the enlarged draw.io route at its imported scale", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const status = page.getByRole("status");
