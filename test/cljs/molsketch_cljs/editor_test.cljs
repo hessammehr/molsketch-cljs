@@ -783,6 +783,19 @@
       (is (= (:chemical-symbols (get-in marked [:nodes 1])) (:chemical-symbols (get-in erased [:nodes 1]))))
       (is (= {2 panel} (:objects erased))))))
 
+(deftest a-curved-arrow-can-start-on-a-lone-pair-next-to-a-shaft
+  (let [marked (assoc-in m/blank [:nodes 1]
+                         {:pos [0 0] :elem :O :chemical-symbols [{:symbol :lone-pair :pair-id 1 :offset [16 0]}]})
+        {[x y :as pair] :pos} (first (drawing/atom-symbols marked 1))
+        arrow {:kind :arrow :from [(- x 12) (+ y 2)] :to [(+ x 12) (+ y 2)]}
+        doc (assoc-in marked [:objects 2] arrow)
+        curve (e/arm-arrow (e/create doc) :normal :circular)
+        shaft [(+ x 4) (+ y 2)]]
+    (is (= [:nodes 1] (e/target curve pair)))
+    (is (= :arrow (get-in (e/pointer-down curve pair {}) [:gesture :mode])))
+    (is (= [:objects 2] (e/target curve shaft)))
+    (is (= :move (get-in (e/pointer-down curve shaft {}) [:gesture :mode])))))
+
 (deftest parallel-orientation-picks-visible-bond-ink
   (let [panel (assoc (shapes/from-corners :rectangle [23 -6] [25 6]) :filled? true)
         base (-> (assoc m/blank :nodes {1 {:pos [-45 0]} 2 {:pos [-28 2]}

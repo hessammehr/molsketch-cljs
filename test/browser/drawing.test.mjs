@@ -41466,6 +41466,125 @@ test("keep two lone pairs independently editable in a mechanism", async t => {
   assert.equal(smiles.buffer.toString().trim(), "C=O.C[NH-]");
 });
 
+test("draw from a second lone pair beside a selected arrow handle at page fit", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const donor = [376, 268], top = [570, 210], bottom = [570, 370];
+  const layer = canvas.locator("[data-canvas-layer]");
+  const bonds = () => lineGeometry(canvas);
+  const pairs = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const contact = canvas.locator('[data-curve-contact="true"]');
+  const ready = canvas.locator('[data-curve-start="lone-pair"]');
+  const grip = canvas.locator('[data-arrow-handle=":from"]');
+  const active = canvas.locator("[data-active-arrow-handle]");
+  const center = node => node.evaluate(element => {
+    const {x, y, width, height} = element.getBBox();
+    const p = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(element.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const aim = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+  };
+  const markElement = async (at, key) => {
+    await page.mouse.move(...await point(at));
+    await canvas.press(key);
+  };
+
+  await tool("Bond");
+  await drag([340, 268], donor);
+  await markElement(donor, "n");
+  await canvas.press("-");
+  await tool("Double bond");
+  for (const [from, to] of [[top, [570, 174]], [bottom, [570, 406]]]) {
+    await drag(from, to);
+    await markElement(to, "o");
+  }
+  await countBonds(3);
+  await canvas.getByText("O", { exact: true }).nth(1).waitFor();
+  const originalBonds = await bonds();
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(donor, [376, 224]);
+  await drag(donor, [376, 312]);
+  await pairs.nth(1).waitFor();
+  await arrowStyle(tools, "Curved arrow");
+  await aim(await center(pairs.first()), await point(top));
+  await contact.nth(1).waitFor();
+  await page.mouse.up();
+  await contact.first().waitFor({ state: "detached" });
+  const firstPath = await shafts.first().getAttribute("d");
+  const destination = await layer.evaluate((g, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(g.getScreenCTM().inverse());
+    return [p.x, p.y];
+  }, await point(bottom));
+  const exposedDot = pairs.nth(1).locator("circle").last();
+  await page.mouse.move(...await center(exposedDot));
+  await page.mouse.wheel(0, 1750);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.45);
+  const tail = await center(grip);
+  const source = await center(exposedDot);
+  const gap = Math.hypot(tail[0] - source[0], tail[1] - source[1]);
+  assert.ok(gap > 4.8 && gap < 6.65, `Dot must be outside the visible handle and inside its grab area: ${gap}px`);
+  await page.mouse.move(...tail);
+  await active.and(grip).waitFor();
+  await page.mouse.move(...source);
+  await active.waitFor({ state: "detached" });
+  await ready.waitFor();
+  await screenshot(page, "lone-pair-beside-arrow-handle.png");
+  const target = await layer.evaluate((g, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(g.getScreenCTM());
+    return [p.x, p.y];
+  }, destination);
+  await aim(source, target);
+  await contact.nth(1).waitFor();
+  await shafts.nth(1).waitFor();
+  await page.mouse.up();
+  await contact.first().waitFor({ state: "detached" });
+  assert.equal(await shafts.first().getAttribute("d"), firstPath);
+  assert.deepEqual(await bonds(), originalBonds);
+  const secondPath = await shafts.nth(1).getAttribute("d");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  assert.equal(await shafts.first().getAttribute("d"), firstPath);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await shafts.nth(1).waitFor();
+  assert.equal(await shafts.nth(1).getAttribute("d"), secondPath);
+  await page.mouse.move(...await point([980, 650]));
+  await canvas.press("f");
+  await tool("Select");
+  await screenshot(page, "two-arrows-from-separate-lone-pairs.png");
+
+  async function checkAttachments() {
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    await canvas.press("ControlOrMeta+Shift+k");
+    const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    const arrows = snapshot.objects.filter(object => object.kind === "arrow");
+    assert.equal(arrows.length, 2);
+    const [first, second] = arrows.map(arrow => arrow.anchors);
+    assert.deepEqual(first.from.item, second.from.item);
+    assert.equal(first.from.item[0], "nodes");
+    assert.ok(first.from["pair-id"] && second.from["pair-id"] && first.from["pair-id"] !== second.from["pair-id"]);
+    assert.equal(first.to.item[0], "nodes");
+    assert.equal(second.to.item[0], "nodes");
+    assert.notDeepEqual(first.to.item, second.to.item);
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+    await panel.waitFor({ state: "detached" });
+  }
+  await checkAttachments();
+  const save = format => saveChainFixture(page, tools, "two-arrows-from-separate-lone-pairs", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await checkAttachments();
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C=O.C=O.C[NH-]");
+});
+
 test("drag a lone pair around an atom and continue with a command plan", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
@@ -44322,7 +44441,8 @@ test("attach a mechanism arrow to an exposed dot when artwork covers the lone-pa
   }).sort((a, b) => a.x - b.x));
   const [left, right] = dots;
   const centre = [(left.x + right.x) / 2, (left.y + right.y) / 2];
-  const exposed = [right.x, right.y];
+  const exposed = [Math.round(right.x), Math.round(right.y)];
+  assert.ok(Math.hypot(exposed[0] - right.x, exposed[1] - right.y) < right.r);
   const gap = (right.x - left.x - 2 * right.r) / right.zoom;
   assert.ok(gap > 0.3);
   await tool("Select");
@@ -44343,13 +44463,13 @@ test("attach a mechanism arrow to an exposed dot when artwork covers the lone-pa
   await ready.waitFor({ state: "detached" });
   await page.mouse.move(...exposed);
   await ready.waitFor({ state: "attached" });
-  near((await markerPoint(ready.locator("circle")))[0], right.x, 0.15);
+  near((await markerPoint(ready.locator("circle")))[0], exposed[0], 0.15);
   const begin = async () => {
     await page.mouse.move(...exposed);
     await page.mouse.down();
     await page.mouse.move(...await point(acceptor), { steps: 6 });
     await contact.nth(1).waitFor({ state: "attached" });
-    near((await markerPoint(contact.first()))[0], right.x, 0.15);
+    near((await markerPoint(contact.first()))[0], exposed[0], 0.15);
     await shaft.waitFor();
   };
   const before = await lineGeometry(canvas);

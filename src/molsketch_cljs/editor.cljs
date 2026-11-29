@@ -1170,6 +1170,13 @@
 (defn curved-arrow-tool? [state]
   (and (= :arrow (:tool state)) (some? (:curve-shape state))))
 
+(defn- mechanism-arrow-tool? [state]
+  (and (curved-arrow-tool? state) (#{:normal :fishhook :both} (:arrow-style state :normal))))
+
+(defn- curve-mark-item [state document point zoom]
+  (when (mechanism-arrow-tool? state)
+    (get-in (mechanism-arrows/mark-at document point zoom (= :fishhook (:arrow-style state))) [:anchor :item])))
+
 (defn reversible-arrow [state]
   (when (and (seq (:selection state)) (not (editing? state)))
     (when-let [id (selected-arrow state)]
@@ -1539,13 +1546,18 @@
                            (concat (drawing/atom-number-layouts doc)
                                    (drawing/atom-query-layouts doc)))))]
      (or (when label (or (covering-object doc point label) label))
-         (let [[kind id :as item] (or (when (curved-arrow-tool? state) (curve-target doc point (:zoom view)))
-                                    (hit doc point radius (when painted-artwork-only? (complement selection/painted-artwork-outline))))]
-           (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
-                 (arrow-near-atom doc point id (:zoom view)))
-               (when (and (= :nodes kind) picking?)
-                 (:item (bond-near-atom doc point id (:zoom view) selection-grab-pixels)))
-               item))
+         (let [zoom (:zoom view)
+               [kind id :as item] (or (when (curved-arrow-tool? state) (curve-target doc point zoom))
+                                     (hit doc point radius (when painted-artwork-only? (complement selection/painted-artwork-outline))))
+               target (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
+                            (arrow-near-atom doc point id zoom))
+                          (when (and (= :nodes kind) picking?)
+                            (:item (bond-near-atom doc point id zoom selection-grab-pixels)))
+                          item)]
+           (or (when (and (mechanism-arrow-tool? state) (arrow-item? doc target)
+                          (not= [0 (second target)] (selection/object-ink-hit doc point 1e-8)))
+                 (curve-mark-item state doc point zoom))
+               target))
          (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
 (defn- bracket-hit [state point]
@@ -2312,7 +2324,8 @@
           ;; Let the exposed shaft and nearby artwork take the pointer
           ;; outside the visible circles. Keep the extra reach in clear space.
           padded (when (and (not painted) (seq candidates)
-                            (not (hit doc point (/ 0.75 zoom) (complement selection/painted-artwork-outline))))
+                            (not (or (hit doc point (/ 0.75 zoom) (complement selection/painted-artwork-outline))
+                                     (curve-mark-item state doc point zoom))))
                    (first candidates))]
       (when-let [[distance handle] (or painted padded)]
         (let [{:keys [dots pos dot-radius]}
@@ -3693,8 +3706,7 @@
       (reaction-geometry/participant document ring))))
 
 (defn- snap-curve-ends? [state {:keys [shift align]}]
-  (and (curved-arrow-tool? state) (#{:normal :fishhook :both} (:arrow-style state :normal))
-       (not (or shift align))))
+  (and (mechanism-arrow-tool? state) (not (or shift align))))
 
 (defn curve-start-contact [state]
   (when (and (nil? (:gesture state)) (snap-curve-ends? state (:pointer-modifiers state)))
