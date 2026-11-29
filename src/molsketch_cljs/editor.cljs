@@ -3220,7 +3220,10 @@
                     (separator-drop base plus-drag delta (v/translate start delta)))
         motion (or drop separator (when (:document join) join) guided
                    (arrange/translation working moving (or (:delta pivot) delta) translation-options))
-        placement (when (and (not (or drop separator join terminal)) (> (* zoom (v/len delta)) 3))
+        hidden-bond-error (:hidden-bond-error motion)
+        covered-labels (:nodes (ex-data hidden-bond-error))
+        placement (when (and (not (or drop separator join terminal hidden-bond-error))
+                             (> (* zoom (v/len delta)) 3))
                     (let [options (cond-> translation-options copy (assoc :copied-items (:selection copy)))
                           layout (arrange/translation-placement working motion options)]
                       (when-let [contacts (not-empty (select-keys layout [:molecule-overlap :artwork-overlap :overlap-error]))]
@@ -3231,11 +3234,14 @@
         mechanism-issue (or (:mechanism-error join) (:mechanism-error motion))
         mechanism-error (some-> mechanism-issue .-message)
         arrow-obstacles (:obstacles (ex-data mechanism-issue))
-        obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error))
+        obstacles (when (and terminal (not (or (:align modifiers) (:target join) mechanism-error hidden-bond-error))
                              (not= [0 0] (:delta pivot)))
                     (let [clearance @(:clearance terminal)]
                       (clearance (:document motion))))
-        clearance-error (or mechanism-error (:error separator) (branch-clearance-note "Bond" obstacles))]
+        clearance-error (or mechanism-error (:error separator)
+                            (when hidden-bond-error (str (.-message hidden-bond-error) " · ⌘/Ctrl allows overlap"))
+                            (branch-clearance-note "Bond" obstacles))
+        obstacles (cond-> obstacles (seq covered-labels) (update :nodes (fnil into #{}) covered-labels))]
     (update state :gesture assoc :branch-preview nil :on-pivot? false :guides (:guides guided) :spacing (:spacing guided)
             :join-preview join :placement placement
             :condition-drop (when drop (dissoc drop :document))

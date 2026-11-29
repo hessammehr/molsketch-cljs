@@ -26,6 +26,21 @@
 
 (defn close? [a b] (< (abs (- a b)) 1e-6))
 
+(deftest translations-keep-visible-attachment-bonds-clear-of-labels
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [14.4 0] :elem :N}}
+                        :bonds {3 {:nodes #{1 2} :order 1}})
+        atom #{[:nodes 2]}
+        shorten [-10 0]
+        blocked (arrange/translation document atom shorten)
+        forced (arrange/translate-placement document atom shorten {:allow-overlap? true})]
+    (is (= #{1 2} (:nodes (ex-data (arrange/layout-error blocked)))))
+    (is (thrown-with-msg? js/Error #"Atom labels would cover the bond"
+                          (arrange/translate-placement document atom shorten {})))
+    (is (= #{1 2} (drawing/newly-covered-bond-labels document forced (vals (:bonds document)))))
+    (is (= document (arrange/translate-placement forced atom [10 0] {})))
+    (is (nil? (arrange/layout-error (arrange/translation document #{[:bonds 3]} shorten))))))
+
 (deftest changing-other-artwork-checks-a-stationary-mechanism-arrow
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml" "utf8"))
         [arrow-id arrow] (first (:objects document))

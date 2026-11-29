@@ -20558,6 +20558,82 @@ test("a widened hollow wedge clears the isotope ink and retains its stereochemis
   }
 });
 
+test("keep a bond visible while freely moving a labelled atom", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const oxygen = [340, 330], nitrogen = [376, 330];
+  const crowded = await point([351, 330]);
+  const safe = await point([371, 330]);
+  const status = page.getByRole("status");
+  const obstruction = status.getByText(/Atom labels would cover the bond/);
+  const highlights = canvas.locator("[data-atom-pivot-label]");
+  const lines = canvas.locator("[data-bond] line");
+  const save = (format, name) => saveChainFixture(page, tools, name, format);
+  await tool("Bond");
+  await drag(oxygen, nitrogen);
+  await tool("Oxygen (O)");
+  await click(...oxygen);
+  await tool("Nitrogen (N)");
+  await click(...nitrogen);
+  await tool("Select");
+  await countBonds(1);
+  await lines.first().waitFor({ state: "attached" });
+  const before = await lineGeometry(canvas);
+  const baseline = await save("cdxml", "before-labelled-bond-shortening");
+  const start = await point(nitrogen);
+  async function begin(altFirst) {
+    await page.mouse.move(...start);
+    if (altFirst) await page.keyboard.down("Alt");
+    await page.mouse.down();
+    if (!altFirst) await page.keyboard.down("Alt");
+    await page.mouse.move(...crowded, { steps: 6 });
+    await obstruction.waitFor();
+    await highlights.nth(1).waitFor({ state: "attached" });
+    assert.deepEqual(await lineGeometry(canvas), before);
+  }
+  async function finish() {
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await highlights.first().waitFor({ state: "detached" });
+  }
+
+  await begin(true);
+  await screenshot(page, "hidden-bond-blocked.png");
+  await finish();
+  assert.deepEqual((await save("cdxml", "blocked-labelled-bond-shortening")).buffer, baseline.buffer);
+
+  await begin(false);
+  await page.keyboard.down("Control");
+  await highlights.first().waitFor({ state: "detached" });
+  await lines.first().waitFor({ state: "detached" });
+  await page.keyboard.up("Control");
+  await obstruction.waitFor();
+  await lines.first().waitFor({ state: "attached" });
+  await page.mouse.move(...safe, { steps: 4 });
+  await highlights.first().waitFor({ state: "detached" });
+  const shortening = await lineGeometry(canvas);
+  assert.ok(bondLength(shortening[0]) > 1 && bondLength(shortening[0]) < bondLength(before[0]));
+  await finish();
+  assert.deepEqual(await lineGeometry(canvas), shortening);
+  const waitForEndpoint = x => canvas.locator(`[data-bond] line[x2="${x}"]`).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await waitForEndpoint(before[0][2]);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForEndpoint(shortening[0][2]);
+  assert.deepEqual(await lineGeometry(canvas), shortening);
+
+  const samples = [];
+  for (const format of ["svg", "cdx", "cdxml"]) samples.push(await save(format, "shortened-labelled-bond"));
+  for (const file of samples) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    const [stroke] = await lineGeometry(canvas);
+    stroke.forEach((coordinate, index) => near(coordinate, shortening[0][index], 0.00004));
+    assert.equal((await save("smiles", "shortened-labelled-bond")).buffer.toString().trim(), "NO");
+  }
+});
+
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
   const { page, canvas, tool, drag, point, countBonds } = await drawing(t);
   for (const [key, y, count] of [["2", 220, 2], ["3", 390, 3]]) {
@@ -20567,6 +20643,7 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
     await canvas.press(key);
     await drag([310, y], [346, y]);
     const bond = canvas.locator("[data-bond]").last();
+    await bond.locator("line").nth(count - 1).waitFor({ state: "attached" });
     const strokes = () => bond.locator("line").evaluateAll(lines => lines.map(line =>
       [line.x1.baseVal.value, line.x2.baseVal.value, line.y1.baseVal.value]));
     const before = await strokes();
@@ -20579,9 +20656,12 @@ test("stretching double and triple bonds keeps the stroke spacing fixed", async 
     await page.mouse.move(...await point([432, y]), { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up("Alt");
+    await page.waitForFunction(([id, minimumLength]) => {
+      const line = document.querySelector(`svg.canvas [data-bond="${id}"] line`);
+      return line && line.x2.baseVal.value - line.x1.baseVal.value > minimumLength;
+    }, [await bond.getAttribute("data-bond"), 2 * (before[0][1] - before[0][0])]);
     const after = await strokes();
     assert.equal(after.length, count);
-    assert.ok(after[0][1] - after[0][0] > 2 * (before[0][1] - before[0][0]));
     after.forEach((line, i) => near(line[2], before[i][2]));
   }
   await countBonds(2);

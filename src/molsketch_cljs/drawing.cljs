@@ -796,6 +796,18 @@
       (:solid :dash) (:line-width style)
       nil)))
 
+(defn newly-covered-bond-labels [before after bonds]
+  (let [visible? (fn [document bond]
+                   (let [[a b] (m/ends bond)
+                         width (bond-clearance-width bond (style document bond))]
+                     (some? (visible-bond-axis document a b width (get-in bond [:style :margin])))))]
+    (into #{} (mapcat (fn [bond]
+                      (when-not (:hidden? bond)
+                        (let [labels (filterv #(seq (atom-runs after %)) (m/ends bond))]
+                          (when (and (seq labels) (not (visible? after bond)) (visible? before bond))
+                            labels)))))
+          bonds)))
+
 (defn stroke-display [bond index]
   (let [display (:display bond :solid) order (bond-draw-order bond)]
     (cond (and (= 3 order) (= :bold display)) :solid

@@ -199,23 +199,36 @@
 (defn selection-bounds [document selection]
   (bounds document (when (seq selection) (framed-items document selection))))
 
+(defn- translated-bond-labels [before after atoms]
+  (let [boundary (into #{} cat (for [id atoms
+                                     neighbour (m/neighbours before id)
+                                     :when (not (atoms neighbour))]
+                                 [id neighbour]))
+        bonds (distinct (mapcat #(m/incident-bonds before %) boundary))]
+    (drawing/newly-covered-bond-labels before after bonds)))
+
 (defn translation [document selection offset & [{:keys [snap-reaction-angle? allow-overlap?]}]]
   (let [items (transform-items document selection)]
     (try
-      (let [translated (m/transform-selection document items #(v/translate % offset))
-            moved (abbreviations/follow-linker-attachments document translated (m/selection-nodes document items))
+      (let [atoms (m/selection-nodes document items)
+            translated (m/transform-selection document items #(v/translate % offset))
+            moved (abbreviations/follow-linker-attachments document translated atoms)
             fitted (mechanism-arrows/refit-translated-anchors document moved)
-            result (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?)]
+            result (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?)
+            covered (when (and (not allow-overlap?) (not= [0 0] offset))
+                      (translated-bond-labels document (:document result) atoms))]
         (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document (:document result)))
-        result)
+        (cond-> result
+          (seq covered) (assoc :hidden-bond-error
+                               (ex-info "Atom labels would cover the bond" {:feature :hidden-bond-labels :nodes covered}))))
       (catch :default error
         (if (= :mechanism-clearance (:feature (ex-data error)))
           {:document document :mechanism-error error}
           (throw error))))))
 
 (defn translate [document selection offset & [options]]
-  (let [{:keys [document mechanism-error]} (translation document selection offset options)]
-    (if mechanism-error (throw mechanism-error) document)))
+  (let [{:keys [document mechanism-error hidden-bond-error]} (translation document selection offset options)]
+    (if-let [error (or mechanism-error hidden-bond-error)] (throw error) document)))
 
 (defn- realized-spacing [document base {:keys [axis moving parts]} tolerance]
   (let [boxes (mapv #(arrangement-bounds document (:items % moving) base) parts)
@@ -233,7 +246,7 @@
         spaced (when-let [{:keys [axis shift]} match]
                  (let [offset (assoc aligned axis (+ (nth delta axis) shift))
                        motion (translation document selection offset options)]
-                   (when-not (:mechanism-error motion)
+                   (when-not (or (:mechanism-error motion) (:hidden-bond-error motion))
                      (when-let [spacing (realized-spacing (:document motion) document match tolerance)]
                        (assoc motion :spacing spacing
                               :guides (:guides (alignment-snap geometry offset (remove #{axis} axes) 1e-8)))))))]
@@ -1515,7 +1528,7 @@
         (throw error)))))
 
 (defn layout-error [layout]
-  (or (:overlap-error layout) (:mechanism-error layout)))
+  (or (:overlap-error layout) (:mechanism-error layout) (:hidden-bond-error layout)))
 
 (defn layout-overlap-message [layout]
   (when-let [messages (seq (keep #(get-in layout [% :message]) [:molecule-overlap :artwork-overlap]))]
@@ -1720,7 +1733,8 @@
                              (assoc options :check-captions? true) molecule-message artwork-message))
 
 (defn translation-placement [document motion options]
-  (if (and (not (:mechanism-error motion)) (not (identical? (:nodes document) (:nodes (:document motion)))))
+  (if (and (not (or (:mechanism-error motion) (:hidden-bond-error motion)))
+           (not (identical? (:nodes document) (:nodes (:document motion)))))
     (let [subject (if (:copied-items options) "The copy" "The move")]
       (check-placement-clearance document motion options
                                  (str subject " would overlap another molecule")
