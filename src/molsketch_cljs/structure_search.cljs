@@ -52,6 +52,21 @@
         (get-in data [:molecules 0 :extensions (query-extension data) :atomQueries 0]))
       (finally (.delete predicate)))))
 
+(defn- flatten-atom-lists [predicate]
+  ;; RDKit can write a long CTfile element list as nested binary disjunctions
+  ;; that its JSON reader rejects. Flatten only equivalent disjunctions.
+  (walk/postwalk (fn [part]
+                   (if (= "AtomOr" (:descr part))
+                     (update part :children
+                             (fn [children]
+                               (into []
+                                     (mapcat #(if (and (= "AtomOr" (:descr %)) (not (:negated %)))
+                                                (:children %)
+                                                [%]))
+                                     children)))
+                     part))
+                 predicate))
+
 (defn- search-charges [graph query]
   (let [charges (formal-charges query)]
     (if graph
@@ -108,7 +123,8 @@
                                                      (update :val + drawn-hydrogens))
                                                  :else part))
                                              predicate)))))
-                             data atoms)]
+                             (update-in data path #(mapv flatten-atom-lists %))
+                             atoms)]
             (rdkit/use-molecule toolkit (js/JSON.stringify (clj->js data)) f))
           (f query))))))
 

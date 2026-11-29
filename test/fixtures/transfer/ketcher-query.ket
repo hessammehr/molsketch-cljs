@@ -1,0 +1,81 @@
+{
+  "root": {
+    "nodes": [
+      {
+        "$ref": "mol0"
+      }
+    ]
+  },
+  "mol0": {
+    "type": "molecule",
+    "atoms": [
+      {
+        "type": "atom-list",
+        "elements": [
+          "N",
+          "O"
+        ],
+        "location": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "label": "C",
+        "location": [
+          1.5,
+          0.0,
+          0.0
+        ],
+        "ringBondCount": -1,
+        "substitutionCount": 2
+      },
+      {
+        "type": "atom-list",
+        "notList": true,
+        "elements": [
+          "F",
+          "Cl"
+        ],
+        "location": [
+          2.0,
+          1.4140000343322754,
+          0.0
+        ]
+      },
+      {
+        "label": "A",
+        "location": [
+          2.5299999713897705,
+          2.8299999237060547,
+          0.0
+        ]
+      }
+    ],
+    "bonds": [
+      {
+        "type": 5,
+        "topology": 2,
+        "atoms": [
+          0,
+          1
+        ]
+      },
+      {
+        "type": 8,
+        "atoms": [
+          1,
+          2
+        ]
+      },
+      {
+        "type": 7,
+        "atoms": [
+          2,
+          3
+        ]
+      }
+    ]
+  }
+}

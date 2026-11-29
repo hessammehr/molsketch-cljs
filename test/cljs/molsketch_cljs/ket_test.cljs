@@ -1,6 +1,10 @@
 (ns molsketch-cljs.ket-test
   (:require [cljs.test :refer [deftest is]]
+            [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdxml :as cdxml]
+            [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.ket :as ket]
+            [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.model :as m]
@@ -63,7 +67,57 @@
     (is (< (+ lower-bottom 1) next-top))
     (is (= document (svg/read (svg/write document))))))
 
+(deftest ket-queries-survive-compatible-editable-formats
+  (let [document (ket/read (fs/readFileSync "test/fixtures/transfer/ketcher-query.ket" "utf8"))
+        atom-queries (fn [document]
+                       (mapv (fn [[_ node]]
+                               (cond-> (select-keys node [:element-list :ring-bond-count :substitution-count])
+                                 (:element-list node) (update :element-list dissoc :nickname?)))
+                             (sort-by key (:nodes document))))
+        bond-queries #(mapv (fn [[_ bond]] (select-keys bond [:query-order :topology]))
+                            (sort-by key (:bonds %)))]
+    (is (= [{:element-list {:elements [:N :O] :exclude? false}}
+            {:ring-bond-count :none :substitution-count {:exact 2}}
+            {:element-list {:elements [:F :Cl] :exclude? true}}
+            {:element-list {:elements [] :generic-names ["A"] :exclude? false}}]
+           (atom-queries document)))
+    (is (= [{:query-order :single-or-double :topology :chain}
+            {:query-order :any}
+            {:query-order :double-or-aromatic}]
+           (bond-queries document)))
+    (doseq [reopened [(-> document svg/write svg/read)
+                      (-> document chemdraw/write-binary cdx/read chemdraw/read)
+                      (-> document cdxml/write cdxml/read)
+                      (-> document molfile/write-v3000 molfile/read)]]
+      (is (= (atom-queries document) (atom-queries reopened)))
+      (is (= (bond-queries document) (bond-queries reopened))))))
+
+(deftest ket-distinguishes-hydrogen-queries-from-written-isotopes
+  (let [molecule {:type "molecule"
+                  :atoms [{:label "N" :location [0 0 0] :hCount 2 :unsaturatedAtom true}
+                          {:label "D" :location [1 0 0] :isotope 0}
+                          {:label "C" :location [0 1 0] :hCount 1 :ringBondCount -2 :substitutionCount -2}]
+                  :bonds [{:type 1 :atoms [0 1]} {:type 6 :atoms [0 2] :topology 1}]}
+        document (ket/read (source [] molecule))
+        reopened (-> document molfile/write-v3000 molfile/read)]
+    (doseq [drawing [document reopened]]
+      (is (= [1 0] (mapv #(get-in drawing [:nodes % :hydrogen-query]) [1 3])))
+      (is (= :unsaturated (get-in drawing [:nodes 1 :unsaturation])))
+      (is (= [:H 2] ((juxt :elem :isotope) (get-in drawing [:nodes 2]))))
+      (is (= :as-drawn (get-in drawing [:nodes 3 :ring-bond-count])))
+      (is (= {:as-drawn true} (get-in drawing [:nodes 3 :substitution-count])))
+      (is (= {:query-order :single-or-aromatic :topology :ring}
+             (select-keys (get-in drawing [:bonds 5]) [:query-order :topology]))))
+    (is (thrown-with-msg? js/Error #"only support H0" (cdxml/write document)))
+    (is (thrown-with-msg? js/Error #"Exact implicit hydrogen queries"
+          (ket/read (source [] (assoc-in molecule [:atoms 0 :implicitHCount] 2)))))))
+
 (deftest ket-rejects-unrepresented-data
   (is (thrown-with-msg? js/Error #"Unsupported drawing object" (ket/read (source [{:type "image"}] molecule))))
   (is (thrown-with-msg? js/Error #"Unsupported atom fields" (ket/read (source [] (assoc-in molecule [:atoms 0 :alias] "R")))))
+  (is (thrown-with-msg? js/Error #"Unsupported exact ring-bond count 4"
+        (ket/read (source [] (assoc-in molecule [:atoms 0 :ringBondCount] 4)))))
+  (is (thrown-with-msg? js/Error #"Invalid or unsupported element list"
+        (ket/read (source [] (assoc-in molecule [:atoms 0]
+                                     {:type "atom-list" :elements ["Q" "N"] :location [0 0 0]})))))
   (is (thrown-with-msg? js/Error #"Invalid bond endpoints" (ket/read (source [] (assoc-in molecule [:bonds 0 :atoms] [0 3]))))))

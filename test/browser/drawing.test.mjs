@@ -72277,6 +72277,59 @@ test("recover an untouched annotation step while keeping a separate native schem
   }
 });
 
+test("open a Ketcher query, search with it and reopen its editable exports", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const fixture = await readFile(new URL("../fixtures/transfer/ketcher-query.ket", import.meta.url));
+  const open = async file => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+  };
+  const verify = async () => {
+    await canvas.getByText("[N,O]", { exact: true }).waitFor();
+    await canvas.getByText("NOT [F,Cl]", { exact: true }).waitFor();
+    const marks = canvas.locator("[data-bond-query-order]");
+    assert.deepEqual((await marks.allTextContents()).sort(), ["Any", "D/A", "S/D Chn"]);
+    await canvas.getByText("r0", { exact: false }).waitFor();
+  };
+  await open({ name: "ketcher-query.ket", mimeType: "application/json", buffer: fixture });
+  await verify();
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) {
+    files.push(await saveChainFixture(page, tools, "ketcher-element-query", format));
+  }
+  for (const file of files) {
+    await open(file);
+    await verify();
+  }
+  const [clientX, clientY] = await point([980, 485]);
+  await canvas.evaluate((element, { clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["OCC=O.O=CC=O.OCCC.CCCC"], "query-targets.smi", { type: "text/plain" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, clientX, clientY, bubbles: true, cancelable: true }));
+  }, { clientX, clientY });
+  await countBonds(15);
+  const first = await canvas.locator("[data-bond]").first().locator("line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.dblclick(...first);
+  await canvas.press("ControlOrMeta+f");
+  const search = page.getByRole("search", { name: "Find structure" });
+  await search.getByText("1 of 2 matches", { exact: true }).waitFor().catch(async error => {
+    await screenshot(page, "ketcher-query-search-failure.png");
+    throw new Error(await search.innerText(), { cause: error });
+  });
+  await screenshot(page, "ketcher-query-match.png");
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(3);
+  await verify();
+});
+
 test("open and drop a Ketcher scheme with clear editable reaction captions", async t => {
   const { page, tools, canvas, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/transfer/ketcher-conditions.ket", import.meta.url), "utf8");

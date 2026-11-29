@@ -1,6 +1,7 @@
 (ns molsketch-cljs.formats.ket
   (:require [clojure.set :as set]
             [clojure.string :as str]
+            [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -27,36 +28,88 @@
 (def atom-fields {:charge :charge :isotope :isotope :radical :radical :mapping :atom-map
                   :explicitValence :valence :implicitHCount :hydrogen-count :stereoParity :mol-parity})
 
-(defn atom-record [scale {:keys [label location] :as record}]
-  (check-fields record (into #{:label :location :selected} (keys atom-fields)) "atom")
-  (let [element (some-> label keyword)]
-    (require! (atoms/element-set element) "Unsupported atom label or query")
+(def ^:private atom-query-fields #{:ringBondCount :substitutionCount :unsaturatedAtom :hCount})
+
+(defn- atom-kind [{:keys [label type elements notList isotope] :as record}]
+  (if (= type "atom-list")
+    (let [query (when (and (vector? elements) (every? string? elements)
+                           (not (contains? record :label))
+                           (or (not (contains? record :notList)) (boolean? notList)))
+                  (atoms/element-list (map keyword elements) notList))]
+      (require! query "Invalid or unsupported element list")
+      {:elem :* :element-list query})
+    (let [element (when (string? label) (keyword label))
+          hydrogen-isotope ({"D" 2 "T" 3} label)]
+      (require! (not-any? #(contains? record %) [:type :elements :notList]) "Unsupported atom type")
+      (cond
+        (atoms/element-set element) {:elem element}
+        hydrogen-isotope (do (require! (or (nil? isotope) (#{0 hydrogen-isotope} isotope))
+                                       "Conflicting isotope on hydrogen")
+                             {:elem :H :isotope hydrogen-isotope})
+        (some #{label} atoms/ctfile-generic-atoms)
+        {:elem :* :label label :element-list (assoc (atoms/element-list [] [label] false) :nickname? true)}
+        :else (throw (ex-info "KET: Unsupported atom label or query" {:label label}))))))
+
+(defn- query-attributes [{:keys [ringBondCount substitutionCount unsaturatedAtom hCount]
+                         :or {ringBondCount 0 substitutionCount 0 unsaturatedAtom false hCount 0}}]
+  ;; KET counts 4 and higher are exact, unlike ChemDraw's four-or-more mode.
+  (let [ring (when (#{-2 -1 2 3} ringBondCount) (atom-query/mdl-count ringBondCount))
+        substitution (cond
+                       (= -2 substitutionCount) {:as-drawn true}
+                       (= -1 substitutionCount) {:exact 0}
+                       (and (js/Number.isInteger substitutionCount) (<= 1 substitutionCount 255))
+                       {:exact substitutionCount})]
+    (require! (or (= 0 ringBondCount) ring) (str "Unsupported exact ring-bond count " ringBondCount))
+    (require! (or (= 0 substitutionCount) substitution) "Invalid substitution count")
+    (require! (boolean? unsaturatedAtom) "Invalid unsaturation flag")
+    (require! (and (js/Number.isInteger hCount) (<= -1 hCount 5)) "Unsupported hydrogen count query")
+    (cond-> {}
+      ring (assoc :ring-bond-count ring)
+      substitution (assoc :substitution-count substitution)
+      unsaturatedAtom (assoc :unsaturation :unsaturated)
+      (pos? hCount) (assoc :hydrogen-query (dec hCount)))))
+
+(defn atom-record [scale {:keys [location] :as record}]
+  (check-fields record (into #{:label :location :selected :type :elements :notList}
+                             (concat (keys atom-fields) atom-query-fields)) "atom")
+  (let [kind (atom-kind record)]
     (reduce-kv (fn [atom source target]
                  (if (contains? record source)
                    (let [value (get record source)]
                      (require! (js/Number.isInteger value) "Invalid atom property")
-                     (if (and (= -1 value) (#{:explicitValence :implicitHCount} source))
-                       atom (assoc atom target value)))
+                     (cond
+                       (and (= -1 value) (#{:explicitValence :implicitHCount} source)) atom
+                       (and (= source :isotope) (:isotope kind)) atom
+                       :else (assoc atom target value)))
                    atom))
-               {:elem element :pos (point scale location)} atom-fields)))
+               (merge kind {:pos (point scale location)} (query-attributes record)) atom-fields)))
+
+(def ^:private bond-topologies {1 :ring 2 :chain})
 
 (defn add-molecule [scale document {:keys [atoms bonds sgroups] :as molecule}]
   (check-fields molecule #{:type :atoms :bonds :sgroups :stereoFlagPosition :selected} "molecule")
   (require! (and (vector? atoms) (or (nil? bonds) (vector? bonds))) "Invalid molecule graph")
   (require! (empty? sgroups) "Structural groups require a separate conversion")
   (let [offset (m/next-id document)
+        atoms (mapv #(atom-record scale %) atoms)
         ids (mapv #(+ offset %) (range (count atoms)))
-        document (update document :nodes into (map vector ids (map #(atom-record scale %) atoms)))]
-    (reduce (fn [document {:keys [type atoms stereo] :or {stereo 0} :as bond}]
-              (check-fields bond #{:type :atoms :stereo :selected} "bond")
+        query? (or (some (some-fn :element-list :ring-bond-count :substitution-count :unsaturation :hydrogen-query) atoms)
+                   (some #(or (#{5 6 7 8} (:type %)) (bond-topologies (:topology %))) bonds))
+        document (update document :nodes into (map vector ids atoms))]
+    (require! (not (and query? (some :hydrogen-count atoms))) "Exact implicit hydrogen queries are not supported")
+    (reduce (fn [document {:keys [type atoms stereo topology] :or {stereo 0 topology 0} :as bond}]
+              (check-fields bond #{:type :atoms :stereo :topology :selected} "bond")
               (require! (and (= 2 (count atoms)) (every? #(and (int? %) (<= 0 %) (< % (count ids))) atoms)
                              (apply not= atoms)) "Invalid bond endpoints")
-              (require! (and (#{1 2 3 4} type)
+              (require! (and (#{1 2 3 4 5 6 7 8} type)
                              (or (= 0 stereo) (and (= type 1) (#{1 4 6} stereo))
                                  (and (= type 2) (= stereo 3)))) "Unsupported bond order or stereo")
+              (require! (or (zero? topology) (bond-topologies topology)) "Unsupported bond topology")
               (let [[a b] (map ids atoms)]
                 (require! (not ((m/neighbours document a) b)) "Duplicate bond")
-                (assoc-in document [:bonds (m/next-id document)] (molfile/bond a b type stereo))))
+                (assoc-in document [:bonds (m/next-id document)]
+                          (cond-> (molfile/bond a b type stereo)
+                            (bond-topologies topology) (assoc :topology (bond-topologies topology))))))
             document bonds)))
 
 (def text-faces {"BOLD" 1 "ITALIC" 2 "UNDERLINE" 4 "SUPERSCRIPT" 64 "SUBSCRIPT" 32})
