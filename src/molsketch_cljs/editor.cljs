@@ -2204,8 +2204,8 @@
                    :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
       (if (and (identical? base (:base previous)) (= options (:options previous))
                (= (:drawing-colour state) (:drawing-colour previous))) previous
-        (assoc (try (update (bridges/bridge base options) :document
-                            #(-> (colour-new-items state base %) (ring-fills/reconcile base)))
+        (assoc (try (let [result (bridges/bridge base options)]
+                      (merge result (prepare-edit base (colour-new-items state base (:document result)))))
                     (catch :default error
                       (if-let [collision (:bridge-collision (ex-data error))]
                         {:error (str (.-message error) " · Hold Alt to allow overlap") :bridge-collision collision}
@@ -2276,12 +2276,13 @@
         (let [id (bridge-atom (hit document point (/ 10 (get-in state [:view :zoom]))))]
           (first (keep-indexed #(when (= %2 id) %1) atoms)))))))
 
-(defn commit-bridge [state {:keys [document atoms link?]}]
-  (let [state (commit state document)
+(defn commit-bridge [state {:keys [document atoms link? spacing removed-maps?]}]
+  (let [state (record-document state document spacing)
         document (get-in state [:history :present])
         items (m/molecular-items document (m/component document (first atoms)))]
     (assoc state :selection (m/expand-selection document items) :hover nil
-           :message (if link? "Structures linked" "Bridge added"))))
+           :message (str (if link? "Structures linked" "Bridge added")
+                         (when removed-maps? " · Removed incompatible atom maps")))))
 
 (defn place-bridge [state]
   (let [{:keys [document error] :as result} (get-in state [:bridge :result])]

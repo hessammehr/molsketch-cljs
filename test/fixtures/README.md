@@ -210,6 +210,8 @@ The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- 
 
 The mixed bridge control joins benzene and cyclohexane through O–CH₂–NH using the standalone preview. ChemDraw 18 re-saved both editable files. The browser walkthrough reopens them and verifies the bridge sequence and molecular identity.
 
+The bridged reaction control attaches a spare ring to the shared intermediate in a two-step route. ChemDraw 18 re-saved both formats. Molsketch reopens the two steps, their conditions, and both attachments on the separate curved arrow.
+
 The two-sheet control extends the mixed bridge document by drawing benzene below its first sheet. Both ChemDraw 18 re-saves retain the original print settings, two printable sheets and all 22 bonds. The browser walkthrough checks the page grid and chemistry after reopening.
 
 The upper-left extension draws the second structure above and left of the imported sheet. Both native re-saves retain the displayed structures and all 22 bonds on the expanded 2 × 2 grid. The browser walkthrough also verifies the original canvas geometry through editable SVG.

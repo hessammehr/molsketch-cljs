@@ -55500,6 +55500,115 @@ async function drawCaptionedRoute({ page, canvas, tool, click, drag, countBonds 
   return { shafts, midpoint, caption };
 }
 
+test("preview the reaction layout when bridging onto a shared intermediate", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = session;
+  const { shafts, caption } = await drawCaptionedRoute(session);
+  await addRouteMechanism(session);
+  await tool("Benzene");
+  await click(674, 354);
+  await countBonds(23);
+  const originalBonds = await lineGeometry(canvas);
+  const routeInk = async () => ({
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    captions: await Promise.all(["Pd/C", "Heat"].map(text =>
+      caption(text).evaluate(node => node.closest("text").outerHTML))),
+  });
+  const originalRoute = await routeInk();
+
+  await tool("Build bridge");
+  const options = page.getByRole("group", { name: "Bridge options" });
+  await options.getByLabel("New atoms").selectOption("2");
+  await options.getByLabel("Bridge atom position").selectOption("1");
+  await options.getByLabel("Bridge element").selectOption("O");
+  const preview = canvas.locator("[data-bridge-preview]");
+  const from = await point([596, 300]);
+  const to = await point([638, 354]);
+  const begin = async () => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    await preview.waitFor();
+    await countBonds(26);
+  };
+  await begin();
+  const fitted = await routeInk();
+  const joinedBonds = await lineGeometry(canvas);
+  assert.deepEqual(joinedBonds.slice(0, originalBonds.length), originalBonds);
+  assert.equal(fitted.shafts[0], originalRoute.shafts[0]);
+  assert.equal(fitted.shafts[2], originalRoute.shafts[2]);
+  await screenshot(page, "bridged-reaction-preview.png");
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  const committed = await routeInk();
+  assert.notEqual(committed.shafts[1], originalRoute.shafts[1], "the outgoing arrow makes room for the enlarged intermediate");
+  assert.notEqual(committed.captions[1], originalRoute.captions[1], "the condition follows the refitted shaft");
+  assert.deepEqual(committed, fitted, "releasing keeps the route shown in the bridge preview");
+  assert.deepEqual(await lineGeometry(canvas), joinedBonds);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(23);
+  assert.deepEqual(await routeInk(), originalRoute);
+
+  await begin();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(23);
+  assert.deepEqual(await lineGeometry(canvas), originalBonds);
+  assert.deepEqual(await routeInk(), originalRoute);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(26);
+  assert.deepEqual(await routeInk(), fitted);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(23);
+  await tool("Build bridge");
+  await page.mouse.click(...from);
+  await page.mouse.click(...to);
+  await preview.waitFor();
+  await countBonds(26);
+  assert.deepEqual(await routeInk(), fitted);
+  await canvas.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await routeInk(), fitted);
+
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "bridged-reaction", format);
+  const identity = (await save("smiles")).buffer.toString().trim().split(/\r?\n/);
+  assert.equal(identity.length, 2);
+  assert.equal(identity[0].split(">>")[1], identity[1].split(">>")[0]);
+  assert.match(identity[0].split(">>")[1], /O/);
+  const checkRoles = payload => {
+    const xml = new DOMParser().parseFromString(payload.buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    const captions = new Map([...xml.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent.trim()]));
+    assert.equal(steps.length, 2);
+    assert.deepEqual(steps.map(step => captions.get(step.getAttribute("ReactionStepObjectsAboveArrow"))), ["Pd/C", "Heat"]);
+    assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  };
+  const native = await Promise.all(["cdx", "cdxml"].map(async format => ({
+    name: `bridged-reaction-ChemDraw.${format}`, mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/native/bridged-reaction.${format}`, import.meta.url)),
+  })));
+  for (const payload of [await save("svg"), await save("cdx"), await save("cdxml"), ...native]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(26);
+    await caption("Pd/C").waitFor();
+    await caption("Heat").waitFor();
+    assert.equal(await shafts.count(), originalRoute.shafts.length);
+    assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), identity);
+    checkRoles(await save("cdxml"));
+    await canvas.press("ControlOrMeta+Shift+k");
+    const commands = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    const anchored = snapshot.objects.filter(object => object.kind === "arrow" && object.anchors);
+    assert.equal(anchored.length, 1);
+    assert.deepEqual(Object.keys(anchored[0].anchors).sort(), ["from", "to"]);
+    await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  }
+});
+
 test("pivot the terminal bond just drawn with Chain on a reaction intermediate", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, drag, countBonds } = session;
