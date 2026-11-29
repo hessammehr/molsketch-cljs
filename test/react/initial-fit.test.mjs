@@ -6,12 +6,13 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium, webkit } from "playwright";
 
-test("fit a saved drawing when the React editor mounts in a short pane", async t => {
+test("use the packaged React editor in a host application", async t => {
   const root = new URL("../../", import.meta.url);
   const entry = fileURLToPath(new URL("target/react/index.js", root));
-  const [drawing, css] = await Promise.all([
+  const [drawing, css, toolkit] = await Promise.all([
     readFile(new URL("test/fixtures/transfer/aromatic-roundtrip.molsketch", root), "utf8"),
     readFile(new URL("target/react/style.css", root)),
+    readFile(new URL("target/react/RDKit_minimal.wasm", root)),
   ]);
   const { outputFiles: [bundle] } = await build({
     stdin: {
@@ -19,9 +20,11 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
         import { createRoot } from 'react-dom/client';
         import { MolsketchEditor } from ${JSON.stringify(entry)};
         window.drawingChanges = 0;
-        const initialDocument = location.pathname === '/blank' ? undefined : ${JSON.stringify(drawing)};
+        const initialDocument = ['/', '/legacy'].includes(location.pathname) ? ${JSON.stringify(drawing)} : undefined;
+        let draft = initialDocument;
+        document.getElementById('save')?.addEventListener('click', () => { window.savedDrawing = draft; });
         createRoot(document.querySelector('main')).render(createElement(MolsketchEditor, {
-          initialDocument, onChange: () => window.drawingChanges++,
+          initialDocument, onChange: drawing => { draft = drawing; window.drawingChanges++; },
         }));`,
       resolveDir: fileURLToPath(root),
     },
@@ -29,7 +32,11 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
   });
   const html = `<!doctype html><link rel="stylesheet" href="/style.css">
     <main style="width:280px;height:184px"></main><script type="module" src="/editor.js"></script>`;
+  const cleanupHost = `<!doctype html><link rel="stylesheet" href="/style.css">
+    <button id="save">Save to entry</button><main style="width:960px;height:540px"></main>
+    <script type="module" src="/editor.js"></script>`;
   const routes = new Map([
+    ["/cleanup", ["text/html; charset=utf-8", cleanupHost]], ["/RDKit_minimal.wasm", ["application/wasm", toolkit]],
     ["/", ["text/html; charset=utf-8", html]], ["/blank", ["text/html; charset=utf-8", html]],
     ["/legacy", ["text/html; charset=windows-1252", html]],
     ["/style.css", ["text/css", css]],
@@ -112,5 +119,72 @@ test("fit a saved drawing when the React editor mounts in a short pane", async t
     await page.waitForFunction(() => window.drawingChanges === 1);
     await start.waitFor({ state: "detached" });
     assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
+  });
+  await t.test("save the visible geometry cleanup from the host button", async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await page.goto(`http://127.0.0.1:${server.address().port}/cleanup`);
+    const tools = page.getByRole("navigation", { name: "Drawing tools" });
+    const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+    const save = page.getByRole("button", { name: "Save to entry", exact: true });
+    const currentSave = () => page.evaluate(() => window.savedDrawing);
+    const changes = () => page.evaluate(() => window.drawingChanges);
+    const geometry = () => canvas.locator("[data-bond] line, [data-canvas-layer] path[fill='none']").evaluateAll(strokes =>
+      strokes.map(stroke => ["x1", "y1", "x2", "y2", "d"].map(key => stroke.getAttribute(key))));
+    const panel = page.getByRole("region", { name: "Geometry cleanup preview" });
+    const before = panel.getByRole("button", { name: "Before", exact: true });
+    const after = panel.getByRole("button", { name: "After", exact: true });
+    async function preview() {
+      await tools.getByLabel("Tools", { exact: true }).click();
+      await tools.getByRole("button", { name: "Preview geometry cleanup…", exact: true }).click();
+      await panel.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+      await after.focus();
+    }
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(fileURLToPath(new URL("test/fixtures/transfer/distorted-ketone.cdxml", root)));
+    await page.getByRole("status").getByText("Opened distorted-ketone.cdxml", { exact: false }).waitFor();
+    await save.click();
+    const original = await currentSave();
+    const distorted = await geometry();
+    const edits = await changes();
+    assert.ok(original && distorted.length > 4);
+
+    await preview();
+    const cleaned = await geometry();
+    assert.notDeepEqual(cleaned, distorted);
+    await before.click();
+    await save.click();
+    await panel.waitFor({ state: "detached" });
+    assert.equal(await currentSave(), original);
+    assert.equal(await changes(), edits);
+
+    async function clickHostSave() {
+      await after.evaluate(button => button.blur());
+      assert.equal(await after.getAttribute("aria-pressed"), "true");
+      await save.click();
+    }
+    let savedCleanup;
+    for (const saveFromHost of [clickHostSave, () => save.press("Enter")]) {
+      await preview();
+      const beforeSave = await changes();
+      await saveFromHost();
+      await panel.waitFor({ state: "detached" });
+      assert.deepEqual(await geometry(), cleaned);
+      const source = await currentSave();
+      assert.notEqual(source, original);
+      if (savedCleanup) assert.equal(source, savedCleanup);
+      savedCleanup = source;
+      assert.equal(await changes(), beforeSave + 1);
+      await canvas.press("ControlOrMeta+z");
+      await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+      assert.deepEqual(await geometry(), distorted);
+    }
+
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({
+      name: "cleaned-entry.molsketch", mimeType: "application/octet-stream", buffer: Buffer.from(savedCleanup),
+    });
+    await page.getByRole("status").getByText("Opened cleaned-entry.molsketch", { exact: false }).waitFor();
+    assert.deepEqual(await geometry(), cleaned);
   });
 });

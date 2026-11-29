@@ -209,29 +209,34 @@
   (let [dismiss (fn [event]
                   (when-let [canvas (when (or (= 0 (.-button event)) (= "contextmenu" (.-type event)))
                                       @svg-element)]
-                    (let [state @app-state]
-                      (when-let [key (editor/item-edit-key state)]
-                        (let [target (.-target event)
-                              form (when (instance? js/Element target)
-                                     (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
-                              root (.closest canvas ".molsketch-editor")
-                              preview-canvas? (and (= key :structure-preview)
-                                                   (editor/geometry-preview? (:structure-preview state))
-                                                   (instance? js/Node target) (.contains canvas target))]
-                          (cond
-                            (or preview-canvas? (and form root (.contains root form))) nil
-                            (and (= key :math-edit) (clicked-formula-preview? state canvas event))
-                            ;; The preview and source field belong to the same edit.
-                            (.preventDefault event)
-                            :else
-                            (do
-                              ;; Let the browser finish composing before applying the caption draft.
-                              (when (= key :text-edit) (some-> @caption-element .blur))
-                              (swap! app-state editor/dismiss-item-edit key)
-                              (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
-                                         (identical? target (.-parentElement canvas)))
-                                (.preventDefault event)
-                                (.focus canvas #js {:preventScroll true})))))))))]
+                    (let [state @app-state
+                          target (.-target event)
+                          root (.closest canvas ".molsketch-editor")]
+                      (if (and (get-in state [:structure-preview :apply-after-on-dismiss?])
+                               (= "pointerdown" (.-type event))
+                               root (instance? js/Node target) (not (.contains root target)))
+                        ;; A host Save handler reads the committed document on click.
+                        (swap! app-state editor/dismiss-structure-preview)
+                        (when-let [key (editor/item-edit-key state)]
+                          (let [form (when (instance? js/Element target)
+                                       (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
+                                preview-canvas? (and (= key :structure-preview)
+                                                     (editor/geometry-preview? (:structure-preview state))
+                                                     (instance? js/Node target) (.contains canvas target))]
+                            (cond
+                              (or preview-canvas? (and form root (.contains root form))) nil
+                              (and (= key :math-edit) (clicked-formula-preview? state canvas event))
+                              ;; The preview and source field belong to the same edit.
+                              (.preventDefault event)
+                              :else
+                              (do
+                                ;; Let the browser finish composing before applying the caption draft.
+                                (when (= key :text-edit) (some-> @caption-element .blur))
+                                (swap! app-state editor/dismiss-item-edit key)
+                                (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
+                                           (identical? target (.-parentElement canvas)))
+                                  (.preventDefault event)
+                                  (.focus canvas #js {:preventScroll true}))))))))))]
     (doseq [type ["pointerdown" "contextmenu"]]
       (.addEventListener js/document type dismiss true))
     (fn []

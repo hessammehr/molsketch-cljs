@@ -50957,6 +50957,23 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   await click(1090, 450);
   await screenshot(page, "cleanup-mechanism.png");
 
+  await canvas.press("Control+z");
+  await check(original);
+  const comparisonFiles = [];
+  for (const view of ["Before", "After"]) {
+    await open();
+    const shown = panel.getByRole("button", { name: view, exact: true });
+    await shown.click();
+    const expected = view === "After" ? cleaned : original;
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      shown.press("ControlOrMeta+s"),
+    ]);
+    await panel.waitFor({ state: "detached" });
+    await check(expected);
+    comparisonFiles.push({ expected, name: `cleanup-${view}.molsketch`, buffer: await readFile(await download.path()) });
+  }
+
   const name = "cleanup-mechanism.cdxml";
   const buffer = await save(name);
   const length = await shaft.evaluate(path => path.getTotalLength());
@@ -50969,6 +50986,14 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   await label.waitFor();
   await shaft.waitFor();
   near(await shaft.evaluate(path => path.getTotalLength()), length, 0.25);
+  for (const { expected, name, buffer } of comparisonFiles) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+    const reopened = await measure();
+    assert.deepEqual(reopened.bonds, expected.bonds);
+    assert.equal(reopened.path, expected.path);
+  }
 });
 
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {

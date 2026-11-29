@@ -1087,8 +1087,9 @@
              (not (or (.-altKey event) (.-shiftKey event)))
              (= "s" (str/lower-case (.-key event))))
     (let [state @app-state
-          item (editor/item-edit-key state)
-          apply-edit (editor/item-edit-appliers item)]
+          comparison? (get-in state [:structure-preview :apply-after-on-dismiss?])
+          item (if comparison? :structure-preview (editor/item-edit-key state))
+          apply-edit (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item))]
       (when (or apply-edit (:reaction-edit state))
         (.preventDefault event)
         (.stopPropagation event)
@@ -1329,13 +1330,16 @@
     (swap! app-state editor/finish-nudge))
   (when (= " " (.-key event)) (swap! app-state editor/release-space)))
 
-(defn leave-editor! [app-state]
+(defn leave-editor! [app-state focus-moved?]
   (swap! app-state (fn [state]
-                     (cond-> (dissoc (touch/clear state) :item-menu :structure-preview :branch-edit)
-                       (:nudge state) editor/finish-nudge
-                       (:gesture state) editor/cancel
-                       (get-in state [:reaction-edit :destination-choice]) (editor/finish-reaction-destination nil)
-                       (:space state) (dissoc :space :space-panned?)))))
+                     (let [state (if (get-in state [:structure-preview :apply-after-on-dismiss?])
+                                   (cond-> state focus-moved? editor/dismiss-structure-preview)
+                                   (dissoc state :structure-preview))]
+                       (cond-> (dissoc (touch/clear state) :item-menu :branch-edit)
+                         (:nudge state) editor/finish-nudge
+                         (:gesture state) editor/cancel
+                         (get-in state [:reaction-edit :destination-choice]) (editor/finish-reaction-destination nil)
+                         (:space state) (dissoc :space :space-panned?))))))
 
 (defn- scale-grip-class [{:keys [id operation opposite point]}]
   (if (= operation :resize-shape)
@@ -5733,7 +5737,7 @@
                            :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                                                       (.contains (.-currentTarget %) (.-relatedTarget %)))
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
-                                       (leave-editor! app-state))
+                                       (leave-editor! app-state (some? (.-relatedTarget %))))
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
