@@ -49,26 +49,31 @@
                      (cdx/bytes (* 65535 value) 2))))]
     (vec (concat (cdx/bytes (count colors) 2) (mapcat #(mapcat identity %) colors)))))
 
+(def style-attributes #{"LabelFont" "LabelFace" "LabelSize" "CaptionFont" "CaptionFace" "CaptionSize"})
+
+(defn- text-defaults [attrs prefix]
+  {"font" (get attrs (str prefix "Font") (get attrs "LabelFont" "3"))
+   "face" (get attrs (str prefix "Face") (if (= prefix "Label") "96" "0"))
+   "size" (get attrs (str prefix "Size") "10")
+   "color" (get attrs "color" "0")})
+
+(defn- text-style [{:strs [font face size color]}]
+  {:font-id (schema/integer font 2 false)
+   :face (schema/integer face 2 false)
+   :size (/ (schema/integer (js/Math.round (* 20 (schema/number size))) 2 false) 20)
+   :color-id (schema/integer color 2 false)})
+
 (defn style-data [attrs prefix]
-  (let [font (schema/integer (get attrs (str prefix "Font") (get attrs "LabelFont" "3")) 2 false)
-        face (schema/integer (get attrs (str prefix "Face") (if (= prefix "Label") "96" "0")) 2 false)
-        size (schema/number (get attrs (str prefix "Size") "10"))]
-    (vec (mapcat #(cdx/bytes % 2) [font face (schema/integer (js/Math.round (* 20 size)) 2 false)
-                                  (schema/integer (get attrs "color" "0") 2 false)]))))
+  (let [{:keys [font-id face size color-id]} (text-style (text-defaults attrs prefix))]
+    (into [] (mapcat #(cdx/bytes % 2)) [font-id face (js/Math.round (* 20 size)) color-id])))
 
 (defn text-data [node defaults label?]
   (let [prefix (if label? "Label" "Caption")
+        defaults (text-defaults defaults prefix)
         runs (children node "s")
         runs (if (seq runs) runs [(element "s" {} [(contents node)])])]
     (text/write-runs
-     (mapv (fn [run]
-             (let [attrs (:attrs run)]
-               {:text (contents run) :font-id (schema/integer (get attrs "font" (get defaults (str prefix "Font") "3")) 2 false)
-                :face (schema/integer (get attrs "face" (get defaults (str prefix "Face") (if label? "96" "0"))) 2 false)
-                :size (/ (schema/integer (js/Math.round (* 20 (schema/number (get attrs "size" (get defaults (str prefix "Size") "10"))))) 2 false) 20)
-                :color-id (schema/integer (get attrs "color" (get defaults "color" "0")) 2 false)})) runs))))
-
-(def style-attributes #{"LabelFont" "LabelFace" "LabelSize" "CaptionFont" "CaptionFace" "CaptionSize"})
+     (mapv (fn [run] (assoc (text-style (merge defaults (:attrs run))) :text (contents run))) runs))))
 
 (def special-attributes
   {"s" #{"font" "face" "size" "color"} "fonttable" #{} "font" #{"id" "name" "charset"}
@@ -102,9 +107,11 @@
      :message "Some CDXML text or table metadata is retained in the source but is not editable."}))
 
 (defn project [root original]
-  (let [warnings (atom (vec (special-losses root))) defaults (:attrs root) ids (atom #{})]
-    (letfn [(visit [node index parent]
-              (let [attrs (:attrs node) id (schema/integer (get attrs "id" "0") 4 false)
+  (let [warnings (atom (vec (special-losses root))) ids (atom #{})]
+    (letfn [(visit [node index parent inherited-text]
+              (let [attrs (:attrs node)
+                    defaults (merge inherited-text (select-keys attrs (conj style-attributes "color")))
+                    id (schema/integer (get attrs "id" "0") 4 false)
                     _ (when (and (#{"n" "b"} (:name node)) (zero? id))
                         (throw (ex-info "CDXML atoms and bonds need positive identifiers" {:element (:name node)})))
                     ;; ChemDraw can reuse atom IDs for tags local to a graphic.
@@ -180,9 +187,9 @@
                         "chemicalproperty" source-tree/chemical-property-tag
                         (get schema/object-tags (:name node)))
                  :id id :properties properties
-                 :children (mapv (fn [[i child]] (visit child i (:name node))) known)
+                 :children (mapv (fn [[i child]] (visit child i (:name node) defaults)) known)
                  :xml-index index :xml {:name (:name node) :attrs attrs :children template :properties properties}}))]
-      (let [tree (assoc (visit root nil nil) :xml-original original)]
+      (let [tree (assoc (visit root nil nil {}) :xml-original original)]
         {:tree tree :warnings @warnings}))))
 
 (defn read [source]

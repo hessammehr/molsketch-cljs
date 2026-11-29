@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML LabelFont="3" LabelSize="10" LabelFace="96" CaptionFont="3" CaptionSize="10" BondLength="14.4">
+  <colortable>
+    <color r="1" g="1" b="1"/>
+    <color r="0" g="0" b="0"/>
+    <color r="0.12941176" g="0.46666667" b="0.24705882"/>
+    <color r="0.89803922" g="0.26666667" b="0.21960784"/>
+  </colortable>
+  <fonttable>
+    <font id="3" name="Arial" charset="iso-8859-1"/>
+    <font id="9" name="Courier New" charset="iso-8859-1"/>
+  </fonttable>
+  <page id="80" BoundingBox="0 0 250 200">
+    <fragment id="20">
+      <n id="1" p="20 34"/>
+      <n id="2" Element="8" p="34.4 34" LabelFont="9" LabelSize="13" color="4">
+        <t p="34.4 36"><s>OH</s></t>
+      </n>
+      <b id="3" B="1" E="2"/>
+    </fragment>
+    <t id="4" p="25 70" CaptionFont="9" CaptionSize="16" CaptionFace="1" color="4"><s>Local caption</s></t>
+    <t id="5" p="25 106" CaptionFont="9" CaptionSize="16" CaptionFace="1" color="4"><s color="5" size="12" face="2">Explicit</s><s> local</s></t>
+    <t id="6" p="25 142"><s>Root caption</s></t>
+  </page>
+</CDXML>

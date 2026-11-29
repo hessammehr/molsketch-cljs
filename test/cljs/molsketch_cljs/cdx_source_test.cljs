@@ -757,6 +757,32 @@
           (is (every? #(= ["Arial" 12 "#21773f"] ((juxt :font :size :color) %)) runs))
           (is (< (v/distance label-pos pos) 0.00002)))))))
 
+(deftest text-runs-keep-local-inherited-style-when-composed
+  (let [xml (fs/readFileSync "test/fixtures/transfer/inherited-caption-styles.cdxml" "utf8")
+        incoming (cdxml/read xml)
+        receiving (cdxml/read "<CDXML CaptionFont='9' CaptionSize='20'>
+                                  <fonttable><font id='9' name='Helvetica'/></fonttable>
+                                  <colortable><color r='1' g='1' b='1'/><color r='0' g='0' b='0'/>
+                                              <color r='0' g='0' b='1'/></colortable>
+                                  <page id='80'><t id='4' p='20 30'><s>Receiving caption</s></t></page>
+                                </CDXML>")
+        [combined _ ids] (m/append-document receiving incoming [100 55])
+        binary #(-> % chemdraw/write-binary cdx/read chemdraw/read)
+        appearance #(mapv (juxt :text :font :size :face :color) %)
+        check (fn [document atom labels]
+                (is (= [["OH" "Courier New" 13 0 "#21773f"]]
+                       (appearance (get-in document [:nodes atom :label-runs]))))
+                (is (= [[["Local caption" "Courier New" 16 1 "#21773f"]]
+                        [["Explicit" "Courier New" 12 2 "#e54438"] [" local" "Courier New" 16 1 "#21773f"]]
+                        [["Root caption" "Arial" 10 0 "#000000"]]]
+                       (mapv #(appearance (get-in document [:objects % :runs])) labels))))]
+    (is (= xml (cdxml/write incoming)))
+    (check incoming 2 [4 5 6])
+    (check (binary incoming) 2 [4 5 6])
+    (doseq [reopened [(-> combined cdxml/write cdxml/read) (binary combined) (-> combined native/write native/read)]]
+      (check reopened (ids [:nodes 2]) (mapv #(ids [:objects %]) [4 5 6]))
+      (is (= [["Receiving caption" "Helvetica" 20 0 "#000000"]] (appearance (get-in reopened [:objects 4 :runs])))))))
+
 (deftest deletion-and-new-atoms-do-not-leave-references
   (let [document (cdxml/read complex-source)
         selected (m/selected-document document #{[:nodes 1] [:nodes 2]})

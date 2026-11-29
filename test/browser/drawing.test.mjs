@@ -3187,6 +3187,56 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
   await screenshot(page, "composed-palette-reopened.png");
 });
 
+test("preserve local ChemDraw caption and atom typography when dropping a second drawing", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const host = `<CDXML CaptionFont="9" CaptionSize="20">
+    <fonttable><font id="9" name="Helvetica"/></fonttable>
+    <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0" g="0" b="1"/></colortable>
+    <page id="80"><t id="4" p="20 30"><s>Receiving caption</s></t></page>
+  </CDXML>`;
+  async function open(file) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  }
+  const typography = text => canvas.locator("text").filter({ hasText: text }).locator("tspan").evaluateAll(runs =>
+    runs.map(run => [run.textContent, run.getAttribute("font-family").split(",")[0].replaceAll('"', ""),
+      Number(run.getAttribute("font-size")), run.getAttribute("font-weight"), run.getAttribute("font-style"),
+      run.getAttribute("fill")]));
+  const incoming = await readFile(new URL("../fixtures/transfer/inherited-caption-styles.cdxml", import.meta.url), "utf8");
+  await open({ name: "receiving-style.cdxml", mimeType: "application/xml", buffer: Buffer.from(host) });
+  const [clientX, clientY] = await point([1080, 675]);
+  await canvas.evaluate((element, { incoming, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([incoming], "inherited-caption-styles.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { incoming, clientX, clientY });
+  const verify = async () => {
+    await countBonds(1);
+    await canvas.getByText("Local caption", { exact: true }).waitFor();
+    assert.deepEqual(await typography("Receiving caption"), [["Receiving caption", "Helvetica", 20, "normal", "normal", "#000000"]]);
+    assert.deepEqual(await typography("Local caption"), [["Local caption", "Courier New", 16, "bold", "normal", "#21773f"]]);
+    assert.deepEqual(await typography("Explicit local"), [
+      ["Explicit", "Courier New", 12, "normal", "italic", "#e54438"],
+      [" local", "Courier New", 16, "bold", "normal", "#21773f"],
+    ]);
+    assert.deepEqual(await typography("Root caption"), [["Root caption", "Arial", 10, "normal", "normal", "#000000"]]);
+    assert.deepEqual(await typography("OH"), [["OH", "Courier New", 13, "normal", "normal", "#21773f"]]);
+  };
+  await verify();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(0);
+  await canvas.getByText("Local caption", { exact: true }).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await verify();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await saveChainFixture(page, tools, "inherited-caption-styles", format));
+    await verify();
+  }
+  await screenshot(page, "inherited-caption-styles.png");
+});
+
 test("paste ChemDraw artwork with an implicit palette into a custom palette", async t => {
   const { page, canvas, tools, point, countBonds } = await drawing(t);
   const host = `<CDXML BondLength="24">
@@ -3217,8 +3267,24 @@ test("paste ChemDraw artwork with an implicit palette into a custom palette", as
 
   await open(xmlFile("receiving-colours.cdxml", host));
   await countBonds(1);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.evaluate(text => navigator.clipboard.writeText(text), incoming);
+  if (browser.browserType().name() === "webkit") {
+    await page.evaluate(text => {
+      const button = document.createElement("button");
+      button.textContent = "Copy incoming CDXML";
+      button.style.cssText = "position:fixed;bottom:0;right:0;z-index:9999";
+      button.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(text);
+        button.remove();
+      }, { once: true });
+      document.body.append(button);
+    }, incoming);
+    const copy = page.getByRole("button", { name: "Copy incoming CDXML" });
+    await copy.click();
+    await copy.waitFor({ state: "detached" });
+  } else {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(text => navigator.clipboard.writeText(text), incoming);
+  }
   await page.mouse.move(...await point([1160, 390]));
   await canvas.press("ControlOrMeta+v");
   async function verifyArtwork() {
