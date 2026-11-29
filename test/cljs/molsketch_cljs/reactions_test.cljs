@@ -3162,7 +3162,7 @@
       (is (= (count expected) (count observed)))
       (is (every? #(< % tolerance) (map v/distance (map #(v/translate % offset) expected) observed))))))
 
-(deftest interlocking-loops-can-still-be-edited-manually
+(deftest cycles-sharing-one-intermediate-have-separated-shafts
   (let [steps [{:id 17 :arrows [10] :reactants [[1 2]] :products [[4 5]]}
                {:id 18 :arrows [11] :reactants [[4 5]] :products [[1 2]]}
                {:id 20 :arrows [19] :reactants [[1 2]] :products [[6]]}
@@ -3172,11 +3172,62 @@
                                              21 {:kind :arrow :from [193 64] :to [50 105]}})
                      (assoc-in [:schemes 16] steps))
         draft (edit/start original #{[:objects 10]})
-        preview (edit/change draft edit/toggle-layout)]
+        preview (edit/change draft edit/toggle-layout)
+        drawing (:layout-preview preview)
+        x #(first (get-in drawing [:nodes % :pos]))]
     (is (= original (:base preview)))
-    (is (nil? (:layout-preview preview)))
-    (is (re-find #"has interlocking loops" (:layout-error preview)))
-    (is (nil? (:layout-error (edit/change preview edit/toggle-layout))))))
+    (is (nil? (:layout-error preview)) (:layout-error preview))
+    (when drawing
+      (is (= (:schemes original) (:schemes drawing)))
+      (is (= (:bonds original) (:bonds drawing)))
+      (is (or (< (x 4) (x 1) (x 6)) (< (x 6) (x 1) (x 4))))
+      (is (zero? (shaft-crossings drawing steps)))
+      (is (layout/route-clear? drawing (assoc (layout/route-geometry original steps 14.4 nil) :cycle true) 14.4)))
+    (is (nil? (:layout-preview (edit/change preview edit/toggle-layout))))))
+
+(deftest cycles-sharing-a-path-can-place-incoming-and-outgoing-branches
+  (let [centres {1 [90 125] 2 [290 110] 3 [180 120] 4 [170 215] 5 [210 20]
+                 6 [-55 180] 7 [430 170]}
+        nodes (update-vals centres #(hash-map :pos % :elem :N))
+        links [[1 3] [3 2] [2 4] [4 1] [2 5] [5 1] [6 1] [2 7]]
+        arrows (into {40 {:kind :text :text "Reagent" :pos [233 72]}}
+                     (map-indexed (fn [i [a b]] [(+ 10 i) {:kind :arrow :from (centres a) :to (centres b)}])) links)
+        steps (mapv (fn [i [a b]] (cond-> {:id (+ 21 i) :arrows [(+ 10 i)] :reactants [[a]] :products [[b]]}
+                                    (= i 1) (assoc :above [{:object 40}] :manual-map [[3 2]])))
+                    (range) links)
+        original (assoc m/blank :nodes nodes :objects arrows :schemes {20 steps})
+        drawing (layout/arrange-reaction original steps)
+        layout (layout/route-geometry original steps 14.4 nil)
+        approach (fn [id atom]
+                   (let [{:keys [from to]} (get-in drawing [:objects id])
+                         centre (arrange/center (arrange/bounds drawing #{[:nodes atom]}))]
+                     (abs (crossings/cross (v/normalize (v/displacement from to) 1)
+                                           (v/displacement from centre)))))]
+    (is (= (:schemes original) (:schemes drawing)))
+    (is (= (m/all-items original) (m/all-items drawing)))
+    (is (zero? (shaft-crossings drawing steps)))
+    (is (layout/route-clear? drawing (assoc layout :cycle true) 14.4))
+    (is (< (approach 16 1) 1e-8))
+    (is (< (approach 17 2) 1e-8))))
+
+(deftest native-saves-of-shared-cycles-restore-the-side-of-an-unmoved-caption
+  (let [stem "test/fixtures/native/arranged-shared-reaction-cycles"
+        xml (fs/readFileSync (str stem ".cdxml") "utf8")
+        binary (chemdraw/read (cdx/read (fs/readFileSync (str stem ".cdx"))))
+        text-id (fn [document] (some (fn [[id item]] (when (= "Buffer exchange" (:text item)) id)) (:objects document)))
+        steps #(first (vals (:schemes %)))
+        moved (cdxml/read (str/replace xml #"(<t\s+id=\"70\"\s+p=\")82\.48"
+                                       (fn [[_ prefix]] (str prefix "90.48"))))]
+    (doseq [doc [binary (cdxml/read xml)]
+            :let [route (steps doc) caption (text-id doc)]]
+      (is (= 6 (count route)))
+      (is (= 28 (count (:nodes doc)) (count (:bonds doc))))
+      (is (= (:products (first route)) (:reactants (second route))
+             (:reactants (nth route 3)) (:products (last route))))
+      (is (= [{:object caption}] (:above (nth route 2))))
+      (is (empty? (:below (nth route 2)))))
+    (is (= [{:object (text-id moved)}] (:below (nth (steps moved) 2))))
+    (is (empty? (:above (nth (steps moved) 2))))))
 
 (deftest a-vertical-cycle-shaft-keeps-its-condition-upright-beside-it
   (let [points [[180 60] [110 100] [110 180] [180 220] [250 180] [250 100]]

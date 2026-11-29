@@ -67003,6 +67003,91 @@ test("arrange an open reaction branch and finish it after reopening", async t =>
   assert.ok(completedSteps.every(step => step.getAttribute("ReactionStepProducts")));
 });
 
+test("arrange two reaction cycles that share an intermediate", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const sites = [[583, 411], [260, 142], [190, 644], [970, 203], [1025, 594]];
+  for (const [index, name] of ["Ring", "Benzene", "5-ring", "Ring", "5-ring"].entries()) {
+    await tool(name);
+    await click(...sites[index]);
+  }
+  await countBonds(28);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...await lineEnd(canvas, 2, 1));
+  await tool("Arrow");
+  for (const [from, to] of [[1, 0], [0, 2], [2, 1], [0, 3], [3, 4], [4, 0]]) {
+    await drag(sites[from], sites[to]);
+  }
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  await shafts.nth(5).waitFor({ state: "attached" });
+  const midpoint = index => shafts.nth(index).evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await tool("Text");
+  await page.mouse.click(...await midpoint(2));
+  const entry = page.getByRole("dialog", { name: "Add reaction condition" });
+  await entry.getByRole("textbox", { name: "Reaction condition" }).fill("Buffer exchange");
+  await entry.getByRole("button", { name: "Place", exact: true }).click();
+  const caption = canvas.locator("text").filter({ hasText: /^Buffer exchange$/ });
+  await caption.waitFor();
+
+  const save = (format, name = "arranged-shared-reaction-cycles") => saveChainFixture(page, tools, name, format);
+  const geometry = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    condition: await caption.evaluate(text => [text.getAttribute("x"), text.getAttribute("y")]),
+  });
+  const original = await geometry();
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity.split("\n").length, 6);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdxml", "shared-reaction-cycles-before-layout");
+
+  await tool("Select");
+  await page.mouse.click(...await midpoint(0));
+  await page.getByRole("button", { name: "Arrange reaction", exact: true }).click();
+  const preview = page.getByRole("region", { name: "Arrange reaction preview" });
+  await preview.getByRole("button", { name: "Apply layout", exact: true }).waitFor();
+  const arranged = await geometry();
+  assert.notDeepEqual(arranged.bonds, original.bonds);
+  assert.notDeepEqual(arranged.condition, original.condition);
+  assert.equal(arranged.shafts.length, 6);
+  const centres = await canvas.locator("[data-bond]").evaluateAll(bonds => {
+    const breaks = [0, 6, 12, 17, 23, 28];
+    return breaks.slice(1).map((end, i) => {
+      const boxes = bonds.slice(breaks[i], end).map(bond => bond.getBoundingClientRect());
+      return (Math.min(...boxes.map(box => box.left)) + Math.max(...boxes.map(box => box.right))) / 2;
+    });
+  });
+  const [shared, leftA, leftB, rightA, rightB] = centres;
+  assert.ok(Math.max(leftA, leftB) < shared && shared < Math.min(rightA, rightB));
+  await screenshot(page, "shared-reaction-cycles-preview.png");
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), original);
+
+  await canvas.press("Shift+l");
+  await preview.getByRole("button", { name: "Apply layout", exact: true }).click();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), arranged);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), arranged);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(28);
+    await caption.waitFor();
+    assert.equal(await shafts.count(), 6);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("arrange crossed parallel branches into a readable fork and join", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const sites = [[145, 335], [405, 185], [405, 485], [715, 485], [715, 185], [1040, 335]];

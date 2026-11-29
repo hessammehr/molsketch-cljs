@@ -1,0 +1,943 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
+<CDXML
+ CreationProgram="ChemDraw 18.0.0.231"
+ Name="shared-loops-reopened.cdxml"
+ BoundingBox="46.89 73.96 328.52 205.84"
+ WindowPosition="0 0"
+ WindowSize="0 0"
+ FractionalWidths="yes"
+ InterpretChemically="yes"
+ ShowAtomQuery="yes"
+ ShowAtomStereo="no"
+ ShowAtomEnhancedStereo="yes"
+ ShowAtomNumber="no"
+ ShowResidueID="no"
+ ShowBondQuery="yes"
+ ShowBondRxn="yes"
+ ShowBondStereo="no"
+ ShowTerminalCarbonLabels="no"
+ ShowNonTerminalCarbonLabels="no"
+ HideImplicitHydrogens="no"
+ LabelFont="21"
+ LabelSize="10"
+ LabelFace="96"
+ CaptionFont="21"
+ CaptionSize="10"
+ HashSpacing="1.93"
+ MarginWidth="1.60"
+ LineWidth="0.91"
+ BoldWidth="2"
+ BondLength="14.40"
+ BondSpacing="18"
+ ChainAngle="120"
+ LabelJustification="Auto"
+ CaptionJustification="Left"
+ AminoAcidTermini="HOH"
+ ShowSequenceTermini="yes"
+ ShowSequenceBonds="yes"
+ ShowSequenceUnlinkedBranches="no"
+ ResidueWrapCount="40"
+ ResidueBlockCount="10"
+ ResidueZigZag="yes"
+ NumberResidueBlocks="no"
+ PrintMargins="36 36 36 36"
+ MacPrintInfo="000300000048004800000000030F022FFFEEFFEE033802410367057B03DF000200000048004800000000030F022F000100000064000000010001010100000001270F000100010000000000000000000000000002001901900000000000400000000000000000000100000000000000000000000000000000"
+ ChemPropName=""
+ ChemPropFormula="Chemical Formula: "
+ ChemPropExactMass="Exact Mass: "
+ ChemPropMolWt="Molecular Weight: "
+ ChemPropMOverZ="m/z: "
+ ChemPropAnalysis="Elemental Analysis: "
+ ChemPropBoilingPt="Boiling Point: "
+ ChemPropMeltingPt="Melting Point: "
+ ChemPropCritTemp="Critical Temp: "
+ ChemPropCritPres="Critical Pres: "
+ ChemPropCritVol="Critical Vol: "
+ ChemPropGibbs="Gibbs Energy: "
+ ChemPropLogP="Log P: "
+ ChemPropMR="MR: "
+ ChemPropHenry="Henry&apos;s Law: "
+ ChemPropEForm="Heat of Form: "
+ ChemProptPSA="tPSA: "
+ ChemPropID=""
+ ChemPropFragmentLabel=""
+ color="0"
+ bgcolor="1"
+ RxnAutonumberStart="1"
+ RxnAutonumberConditions="no"
+ RxnAutonumberStyle="Roman"
+ RxnAutonumberFormat="(#)"
+><colortable>
+<color r="1" g="1" b="1"/>
+<color r="0" g="0" b="0"/>
+</colortable><fonttable>
+<font id="21" charset="x-mac-roman" name="Helvetica"/>
+</fonttable><page
+ id="78"
+ BoundingBox="0 0 523 770"
+ HeaderPosition="36"
+ FooterPosition="36"
+ PrintTrimMarks="yes"
+ HeightPages="1"
+ WidthPages="1"
+><fragment
+ id="72"
+ BoundingBox="206.85 125.08 236.69 154.36"
+ Z="1"
+><n
+ id="1"
+ p="207.37 138"
+ Z="2"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,1,[207374,138001],[2,6]]"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-participant/69/p/0"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/59/p/0"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-participant/61/r/0"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-participant/65/r/0"
+/></n><n
+ id="2"
+ p="214.57 150.47"
+ Z="3"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,2,[214573,150471],[1,3]]"
+/></n><n
+ id="3"
+ p="228.97 150.47"
+ Z="4"
+ Element="8"
+ NumHydrogens="0"
+ NeedsClean="yes"
+><t
+ p="225.08 154.15"
+ BoundingBox="225.47 146.79 232.47 154.36"
+ LabelJustification="Left"
+ LabelAlignment="Left"
+><s font="21" size="10" color="0" face="96">O</s></t><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,3,[228971,150471],[2,4]]"
+/></n><n
+ id="4"
+ p="236.17 138"
+ Z="5"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,4,[236171,138001],[3,5]]"
+/></n><n
+ id="5"
+ p="228.97 125.53"
+ Z="6"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,5,[228971,125532],[4,6]]"
+/></n><n
+ id="6"
+ p="214.57 125.53"
+ Z="7"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,6,[214573,125532],[1,5]]"
+/></n><b
+ id="7"
+ Z="8"
+ B="1"
+ E="2"
+/><b
+ id="8"
+ Z="9"
+ B="2"
+ E="3"
+/><b
+ id="9"
+ Z="10"
+ B="3"
+ E="4"
+/><b
+ id="10"
+ Z="11"
+ B="4"
+ E="5"
+/><b
+ id="11"
+ Z="12"
+ B="5"
+ E="6"
+/><b
+ id="12"
+ Z="13"
+ B="6"
+ E="1"
+/></fragment><fragment
+ id="73"
+ BoundingBox="115.03 179.99 144.87 205.84"
+ Z="14"
+><n
+ id="13"
+ p="115.55 192.91"
+ Z="15"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-participant/63/p/0"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-participant/59/r/0"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,13,[115549,192915],[14,18]]"
+/></n><n
+ id="14"
+ p="122.75 205.38"
+ Z="16"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,14,[122748,205384],[13,15]]"
+/></n><n
+ id="15"
+ p="137.15 205.38"
+ Z="17"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,15,[137147,205384],[14,16]]"
+/></n><n
+ id="16"
+ p="144.35 192.91"
+ Z="18"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,16,[144346,192915],[15,17]]"
+/></n><n
+ id="17"
+ p="137.15 180.45"
+ Z="19"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,17,[137147,180445],[16,18]]"
+/></n><n
+ id="18"
+ p="122.75 180.45"
+ Z="20"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,18,[122748,180445],[13,17]]"
+/></n><b
+ id="19"
+ Z="21"
+ B="13"
+ E="14"
+ Order="2"
+ BondCircularOrdering="24 0 0 20"
+/><b
+ id="20"
+ Z="22"
+ B="14"
+ E="15"
+/><b
+ id="21"
+ Z="23"
+ B="15"
+ E="16"
+ Order="2"
+ BondCircularOrdering="20 0 0 22"
+/><b
+ id="22"
+ Z="24"
+ B="16"
+ E="17"
+/><b
+ id="23"
+ Z="25"
+ B="17"
+ E="18"
+ Order="2"
+ BondCircularOrdering="22 0 0 24"
+/><b
+ id="24"
+ Z="26"
+ B="18"
+ E="13"
+/></fragment><fragment
+ id="74"
+ BoundingBox="118.31 74.70 141.48 99.07"
+ Z="27"
+><n
+ id="25"
+ p="118.87 86.88"
+ Z="28"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-participant/61/p/0"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,25,[118869,86885],[26,29]]"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/63/r/0"
+/></n><n
+ id="26"
+ p="127.33 98.53"
+ Z="29"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,26,[127332,98533],[25,27]]"
+/></n><n
+ id="27"
+ p="141.03 94.08"
+ Z="30"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,27,[141026,94084],[26,28]]"
+/></n><n
+ id="28"
+ p="141.03 79.69"
+ Z="31"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,28,[141026,79685],[27,29]]"
+/></n><n
+ id="29"
+ p="127.33 75.24"
+ Z="32"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,29,[127332,75236],[25,28]]"
+/></n><b
+ id="30"
+ Z="33"
+ B="25"
+ E="26"
+/><b
+ id="31"
+ Z="34"
+ B="26"
+ E="27"
+/><b
+ id="32"
+ Z="35"
+ B="27"
+ E="28"
+/><b
+ id="33"
+ Z="36"
+ B="28"
+ E="29"
+/><b
+ id="34"
+ Z="37"
+ B="29"
+ E="25"
+/></fragment><fragment
+ id="75"
+ BoundingBox="298.67 73.96 328.52 99.81"
+ Z="38"
+><n
+ id="35"
+ p="299.20 86.88"
+ Z="39"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-participant/67/r/0"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,35,[299198,86885],[36,40]]"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/65/p/0"
+/></n><n
+ id="36"
+ p="306.40 99.35"
+ Z="40"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,36,[306398,99354],[35,37]]"
+/></n><n
+ id="37"
+ p="320.80 99.35"
+ Z="41"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,37,[320796,99354],[36,38]]"
+/></n><n
+ id="38"
+ p="328 86.88"
+ Z="42"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,38,[327995,86885],[37,39]]"
+/></n><n
+ id="39"
+ p="320.80 74.42"
+ Z="43"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,39,[320796,74415],[38,40]]"
+/></n><n
+ id="40"
+ p="306.40 74.42"
+ Z="44"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,40,[306398,74415],[35,39]]"
+/></n><b
+ id="41"
+ Z="45"
+ B="35"
+ E="36"
+/><b
+ id="42"
+ Z="46"
+ B="36"
+ E="37"
+/><b
+ id="43"
+ Z="47"
+ B="37"
+ E="38"
+/><b
+ id="44"
+ Z="48"
+ B="38"
+ E="39"
+/><b
+ id="45"
+ Z="49"
+ B="39"
+ E="40"
+/><b
+ id="46"
+ Z="50"
+ B="40"
+ E="35"
+/></fragment><fragment
+ id="76"
+ BoundingBox="301.96 180.73 325.13 205.10"
+ Z="51"
+><n
+ id="47"
+ p="302.52 192.91"
+ Z="52"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-participant/67/p/0"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-participant/69/r/0"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,47,[302518,192915],[48,51]]"
+/></n><n
+ id="48"
+ p="310.98 204.56"
+ Z="53"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,48,[310982,204563],[47,49]]"
+/></n><n
+ id="49"
+ p="324.68 200.11"
+ Z="54"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,49,[324675,200114],[48,50]]"
+/></n><n
+ id="50"
+ p="324.68 185.72"
+ Z="55"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,50,[324675,185715],[49,51]]"
+/></n><n
+ id="51"
+ p="310.98 181.27"
+ Z="56"
+><objecttag
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,51,[310982,181266],[47,50]]"
+/></n><b
+ id="52"
+ Z="57"
+ B="47"
+ E="48"
+/><b
+ id="53"
+ Z="58"
+ B="48"
+ E="49"
+/><b
+ id="54"
+ Z="59"
+ B="49"
+ E="50"
+/><b
+ id="55"
+ Z="60"
+ B="50"
+ E="51"
+/><b
+ id="56"
+ Z="61"
+ B="51"
+ E="47"
+/></fragment><t
+ id="70"
+ p="82.48 142.02"
+ BoundingBox="46.89 134.75 118.37 144.23"
+ Z="62"
+ InterpretChemically="no"
+ CaptionJustification="Center"
+ CaptionLineHeight="variable"
+ Justification="Center"
+><s font="21" size="10" color="0">Buffer exchange</s><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-condition/63/u/0/8248/14202"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,70,[82478,142021],[]]"
+/></t><graphic
+ id="57"
+ SupersededBy="79"
+ BoundingBox="194.15 155.85 156.74 177.44"
+ Z="63"
+ GraphicType="Line"
+ ArrowType="FullHead"
+ HeadSize="1000"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/0"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/59/a/1/1/15674/17744/19415/15585"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,0,[[[13,14,15,16,17,18]],[[1,2,3,4,5,6]],[57],[],[],[],[],[],[]]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,57,[156745,177443,194153,155846],[]]"
+/></graphic><graphic
+ id="60"
+ SupersededBy="80"
+ BoundingBox="153.90 100.71 194.15 123.95"
+ Z="64"
+ GraphicType="Line"
+ ArrowType="FullHead"
+ HeadSize="1000"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/1"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/61/a/1/1/19415/12395/15390/10071"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,60,[194153,123954,153899,100713],[]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,1,[[[1,2,3,4,5,6]],[[25,26,27,28,29]],[60],[],[],[],[],[],[]]]"
+/></graphic><graphic
+ id="62"
+ SupersededBy="81"
+ BoundingBox="129.95 168.21 129.95 110.77"
+ Z="65"
+ GraphicType="Line"
+ ArrowType="FullHead"
+ HeadSize="1000"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/2"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/63/a/1/1/12995/11077/12995/16821"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-condition/63/a/12995/11077/12995/16821"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,62,[129947,110772,129947,168207],[]]"
+/><objecttag
+ id="6"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,2,[[[25,26,27,28,29]],[[13,14,15,16,17,18]],[62],[],[70],[],[],[],[]]]"
+/></graphic><graphic
+ id="64"
+ SupersededBy="82"
+ BoundingBox="286.80 102.36 249.39 123.95"
+ Z="66"
+ GraphicType="Line"
+ ArrowType="FullHead"
+ HeadSize="1000"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/3"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/65/a/1/1/24939/12395/28680/10236"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,64,[249391,123954,286800,102356],[]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,3,[[[1,2,3,4,5,6]],[[35,36,37,38,39,40]],[64],[],[],[],[],[],[]]]"
+/></graphic><graphic
+ id="66"
+ SupersededBy="83"
+ BoundingBox="313.60 169.03 313.60 111.59"
+ Z="67"
+ GraphicType="Line"
+ ArrowType="FullHead"
+ HeadSize="1000"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/4"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/67/a/1/1/31360/11159/31360/16903"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,66,[313597,111593,313597,169027],[]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,4,[[[35,36,37,38,39,40]],[[47,48,49,50,51]],[66],[],[],[],[],[],[]]]"
+/></graphic><graphic
+ id="68"
+ SupersededBy="84"
+ BoundingBox="249.39 155.85 289.65 179.09"
+ Z="68"
+ GraphicType="Line"
+ ArrowType="FullHead"
+ HeadSize="1000"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,5,[[[47,48,49,50,51]],[[1,2,3,4,5,6]],[68],[],[],[],[],[],[]]]"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/5"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-participant/69/a/1/1/28965/17909/24939/15585"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,68,[289645,179086,249391,155846],[]]"
+/></graphic><scheme
+ id="85"
+><step
+ id="86"
+ ReactionStepReactants="75"
+ ReactionStepProducts="76"
+ ReactionStepArrows="66"
+/><step
+ id="87"
+ ReactionStepReactants="76"
+ ReactionStepProducts="72"
+ ReactionStepArrows="68"
+/><step
+ id="88"
+ ReactionStepReactants="72"
+ ReactionStepProducts="75"
+ ReactionStepArrows="64"
+/><step
+ id="89"
+ ReactionStepReactants="72"
+ ReactionStepProducts="74"
+ ReactionStepArrows="60"
+/><step
+ id="90"
+ ReactionStepReactants="74"
+ ReactionStepProducts="73"
+ ReactionStepArrows="62"
+ ReactionStepObjectsBelowArrow="70"
+/><step
+ id="91"
+ ReactionStepReactants="73"
+ ReactionStepProducts="72"
+ ReactionStepArrows="57"
+/></scheme><arrow
+ id="79"
+ BoundingBox="156.52 155.45 194.38 177.84"
+ Z="63"
+ FillType="None"
+ ArrowheadHead="Full"
+ ArrowheadType="Solid"
+ HeadSize="563"
+ ArrowheadCenterSize="493"
+ ArrowheadWidth="284"
+ Head3D="194.15 155.85 0"
+ Tail3D="156.74 177.44 0"
+ Center3D="272.53 244.57 0"
+ MajorAxisEnd3D="315.72 244.57 0"
+ MinorAxisEnd3D="272.53 287.76 0"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/0"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/59/a/1/1/15674/17744/19415/15585"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,0,[[[13,14,15,16,17,18]],[[1,2,3,4,5,6]],[57],[],[],[],[],[],[]]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,57,[156745,177443,194153,155846],[]]"
+/></arrow><arrow
+ id="80"
+ BoundingBox="153.67 100.32 194.38 124.35"
+ Z="64"
+ FillType="None"
+ ArrowheadHead="Full"
+ ArrowheadType="Solid"
+ HeadSize="563"
+ ArrowheadCenterSize="493"
+ ArrowheadWidth="284"
+ Head3D="153.90 100.71 0"
+ Tail3D="194.15 123.95 0"
+ Center3D="250.98 162.69 0"
+ MajorAxisEnd3D="297.46 162.69 0"
+ MinorAxisEnd3D="250.98 209.17 0"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/1"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/61/a/1/1/19415/12395/15390/10071"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,60,[194153,123954,153899,100713],[]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,1,[[[1,2,3,4,5,6]],[[25,26,27,28,29]],[60],[],[],[],[],[],[]]]"
+/></arrow><arrow
+ id="81"
+ BoundingBox="126.37 110.77 132.53 168.21"
+ Z="65"
+ FillType="None"
+ ArrowheadHead="Full"
+ ArrowheadType="Solid"
+ HeadSize="563"
+ ArrowheadCenterSize="493"
+ ArrowheadWidth="284"
+ Head3D="129.95 168.21 0"
+ Tail3D="129.95 110.77 0"
+ Center3D="194.92 223.59 0"
+ MajorAxisEnd3D="252.36 223.59 0"
+ MinorAxisEnd3D="194.92 281.03 0"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/2"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/63/a/1/1/12995/11077/12995/16821"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-condition/63/a/12995/11077/12995/16821"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,62,[129947,110772,129947,168207],[]]"
+/><objecttag
+ id="6"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,2,[[[25,26,27,28,29]],[[13,14,15,16,17,18]],[62],[],[70],[],[],[],[]]]"
+/></arrow><arrow
+ id="82"
+ BoundingBox="249.16 101.96 287.03 124.35"
+ Z="66"
+ FillType="None"
+ ArrowheadHead="Full"
+ ArrowheadType="Solid"
+ HeadSize="563"
+ ArrowheadCenterSize="493"
+ ArrowheadWidth="284"
+ Head3D="286.80 102.36 0"
+ Tail3D="249.39 123.95 0"
+ Center3D="411.50 164.33 0"
+ MajorAxisEnd3D="454.69 164.33 0"
+ MinorAxisEnd3D="411.50 207.53 0"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/3"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/65/a/1/1/24939/12395/28680/10236"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,64,[249391,123954,286800,102356],[]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,3,[[[1,2,3,4,5,6]],[[35,36,37,38,39,40]],[64],[],[],[],[],[],[]]]"
+/></arrow><arrow
+ id="83"
+ BoundingBox="310.02 111.59 316.18 169.03"
+ Z="67"
+ FillType="None"
+ ArrowheadHead="Full"
+ ArrowheadType="Solid"
+ HeadSize="563"
+ ArrowheadCenterSize="493"
+ ArrowheadWidth="284"
+ Head3D="313.60 169.03 0"
+ Tail3D="313.60 111.59 0"
+ Center3D="470.40 224.82 0"
+ MajorAxisEnd3D="527.83 224.82 0"
+ MinorAxisEnd3D="470.40 282.26 0"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/4"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-participant/67/a/1/1/31360/11159/31360/16903"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,66,[313597,111593,313597,169027],[]]"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,4,[[[35,36,37,38,39,40]],[[47,48,49,50,51]],[66],[],[],[],[],[],[]]]"
+/></arrow><arrow
+ id="84"
+ BoundingBox="249.16 155.45 289.87 179.48"
+ Z="68"
+ FillType="None"
+ ArrowheadHead="Full"
+ ArrowheadType="Solid"
+ HeadSize="563"
+ ArrowheadCenterSize="493"
+ ArrowheadWidth="284"
+ Head3D="249.39 155.85 0"
+ Tail3D="289.65 179.09 0"
+ Center3D="394.21 245.39 0"
+ MajorAxisEnd3D="440.69 245.39 0"
+ MinorAxisEnd3D="394.21 291.87 0"
+><objecttag
+ id="1"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[1,6,58,5,[[[47,48,49,50,51]],[[1,2,3,4,5,6]],[68],[],[],[],[],[],[]]]"
+/><objecttag
+ id="2"
+ TagType="String"
+ Name="/molsketch/reaction-step-order/58/5"
+/><objecttag
+ id="3"
+ TagType="String"
+ Name="/molsketch/reaction-follow-participants"
+/><objecttag
+ id="4"
+ TagType="String"
+ Name="/molsketch/reaction-participant/69/a/1/1/28965/17909/24939/15585"
+/><objecttag
+ id="5"
+ TagType="String"
+ Name="/molsketch/reaction-route/1/[0,68,[289645,179086,249391,155846],[]]"
+/></arrow></page></CDXML>
