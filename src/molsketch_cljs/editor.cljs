@@ -195,7 +195,7 @@
 
 (defn commit [state document & [reaction-base]]
   (let [{:keys [document spacing removed-maps?]} (prepare-edit (get-in state [:history :present]) document reaction-base)
-        edit (or (:gesture state) (:atom-edit state) (:bond-edit state) (:branch-edit state) (:structure-preview state))
+        edit (or (:gesture state) (:nudge state) (:atom-edit state) (:bond-edit state) (:branch-edit state) (:structure-preview state))
         spacing (or spacing (:reaction-spacing-message edit))]
     (cond-> (record-document state document spacing)
       removed-maps? (assoc :message "Incompatible atom maps removed"))))
@@ -544,9 +544,11 @@
 (defn finish-nudge [state]
   (let [{:keys [preview mark obstruction]} (:nudge state)]
     (if preview
-      (cond-> (assoc (commit state preview) :message (or obstruction (cond (:bracket mark) "Bracket annotation moved"
-                                                                          mark "Atom symbol moved"
-                                                                          :else "Selection moved")))
+      (cond-> (assoc (commit state preview preview)
+                     :message (or obstruction
+                                  (cond (:bracket mark) "Bracket annotation moved"
+                                        mark "Atom symbol moved"
+                                        :else "Selection moved")))
         mark (assoc :symbol-selection mark))
       (dissoc state :nudge))))
 
@@ -573,7 +575,10 @@
             (if-let [error (arrange/layout-error layout)]
               (block-nudge state key error layout)
               (cond-> state preview
-                (assoc :nudge {:key key :offset offset :preview preview :mark mark}
+                (assoc :nudge {:key key :offset offset :preview preview :mark mark
+                               :reaction-spacing-message (reaction-spacing-message layout)
+                               :reaction-arrow-obstacles (:arrow-artwork layout)
+                               :blocked-arrows (:blocked-arrows layout)}
                        :message (cond (:bracket mark) "Moving bracket annotation · Esc cancels"
                                       mark "Moving atom symbol · Esc cancels"
                                       :else "Moving selection · Esc cancels")))))
@@ -3284,6 +3289,7 @@
             :condition-drop (when drop (dissoc drop :document))
             :plus-drop (:link separator) :plus-obstacles (or (:obstacles separator) (:separator-artwork motion))
             :reaction-arrow-obstacles (:arrow-artwork motion)
+            :blocked-arrows (:blocked-arrows motion)
             :selection-preview (when-not clearance-error (or (:selection join) (:selection copy) (:molecule whole)))
             :reaction-spacing-message spacing :clearance-error clearance-error :atom-pivot-obstacles obstacles
             :curve-obstacles arrow-obstacles
@@ -3341,6 +3347,7 @@
         clearance-note (branch-clearance-note "Branch" obstacles)]
     (update state :gesture assoc :on-pivot? (nil? angle) :placement nil
             :guides nil :spacing nil :join-preview nil :selection-preview nil :plus-obstacles nil
+            :blocked-arrows nil :reaction-arrow-obstacles nil
             :preview preview :clearance-error clearance-note
             :branch-preview (or motion {:side branch-side :angle 0 :preview base})
             :reaction-spacing-message reaction-spacing-message

@@ -18669,12 +18669,41 @@ test("avoid a new crossing when dragging opposite ends of two reactions together
   await status.getByText(/A linked arrow stays in place to avoid a crossing/).waitFor();
   await blocker.locator("polygon").first().waitFor({ state: "attached" });
   assert.deepEqual(await paths(), original, "The moving shaft cannot cross a stationary arrow");
+  assert.equal(await arrows.first().getAttribute("stroke"), "#A86B00");
+  assert.equal(await arrows.nth(1).getAttribute("stroke"), "#000000");
   assert.notDeepEqual(await lineGeometry(canvas), before);
   await screenshot(page, "stationary-reaction-arrow-blocks-following.png");
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await blocker.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);
+
+  const stopped = status.getByText(/A linked arrow stays in place to avoid a crossing/);
+  await click(...movedProduct);
+  await page.keyboard.down("Shift");
+  for (let i = 0; i < 15; i++) await page.keyboard.down("ArrowDown");
+  await stopped.waitFor();
+  await blocker.waitFor();
+  assert.equal(await blocker.locator("polygon").first().evaluate(polygon => getComputedStyle(polygon).fill), "none");
+  const nudged = await lineGeometry(canvas);
+  assert.notDeepEqual(nudged, before);
+  assert.deepEqual(await paths(), original);
+  assert.deepEqual(await captions(), originalCaptions);
+  assert.equal(await arrows.first().getAttribute("stroke"), "#A86B00");
+  assert.equal(await arrows.nth(1).getAttribute("stroke"), "#000000");
+  await screenshot(page, "nudge-paused-reaction-arrow.png");
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("Shift");
+  await blocker.waitFor({ state: "detached" });
+  await stopped.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), nudged);
+  assert.deepEqual(await paths(), original);
+  assert.equal(await arrows.first().getAttribute("stroke"), "#000000");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual((await save("cdx")).buffer, initial);
+
   await selectEnds();
   await move(325);
   await status.getByText(/Reaction arrows snap to 15°/).waitFor();
@@ -18702,6 +18731,8 @@ test("avoid a new crossing when dragging opposite ends of two reactions together
   const routedCaptions = await captions();
   assert.equal(routed[0], original[0], "The upper arrow keeps its old pose when the proposed arrow paths would cross");
   assert.notEqual(routed[1], original[1], "The lower arrow can still follow its reactant");
+  assert.equal(await arrows.first().getAttribute("stroke"), "#A86B00");
+  assert.equal(await arrows.nth(1).getAttribute("stroke"), "#000000");
   near(angle(routed[1]), -30, 0.02);
   assert.notDeepEqual(moved, before);
   assert.deepEqual(routedCaptions[0], originalCaptions[0]);
@@ -18890,11 +18921,11 @@ test("refit both reaction arrows past a condition carried by the shared intermed
   const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
   await field.fill("Pd/C, H2, EtOH");
   await field.press("Enter");
-  const condition = canvas.getByText("Pd/C, H2, EtOH", { exact: true });
+  const condition = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^Pd\/C, H2, EtOH$/ });
   await condition.waitFor();
   await tool("Select");
   const original = await paths();
-  const originalCaption = await condition.boundingBox();
+  const originalCaption = await svgScreenBox(condition);
   const originalBonds = await lineGeometry(canvas);
   const before = (await save("cdx", "shared-intermediate-condition-before")).buffer;
   const move = async () => {
@@ -18912,7 +18943,7 @@ test("refit both reaction arrows past a condition carried by the shared intermed
   const updated = await paths();
   assert.ok(updated.every((d, index) => d !== original[index]), "Both shafts follow in the same preview");
   assert.equal(await canvas.locator("[data-reaction-arrow-artwork]").count(), 0);
-  const movedCaption = await condition.boundingBox();
+  const movedCaption = await svgScreenBox(condition);
   assert.ok(movedCaption.x < originalCaption.x - 40);
   const moved = await lineGeometry(canvas);
   assert.deepEqual(moved.slice(0, 9), originalBonds.slice(0, 9));
@@ -18932,11 +18963,11 @@ test("refit both reaction arrows past a condition carried by the shared intermed
   await move();
   await endMove();
   assert.deepEqual(await paths(), updated);
-  assert.deepEqual(await condition.boundingBox(), movedCaption);
+  assert.deepEqual(await svgScreenBox(condition), movedCaption);
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await paths(), original);
-  assert.deepEqual(await condition.boundingBox(), originalCaption);
+  assert.deepEqual(await svgScreenBox(condition), originalCaption);
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await paths(), updated);
@@ -68254,7 +68285,7 @@ test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
   const compact = await ends();
   near(compact[0][1], compact[1][1], 0.01);
   assert.ok(compact[0][0] - (await point([216, 280]))[0] > 4);
-  assert.ok((await label.boundingBox()).x - compact[1][0] > 4);
+  assert.ok((await svgScreenBox(label)).x - compact[1][0] > 4);
   assert.ok(compact[1][0] - compact[0][0] < 36);
   assert.ok(await shaft.evaluate(path => path.getTotalLength()) > 3);
 
@@ -68296,8 +68327,8 @@ test("fit a linked arrow as a molecule grows into a narrow gap", async t => {
   const loaded = await ends();
   const loadedScale = await zoom();
   near((loaded[1][0] - loaded[0][0]) / loadedScale, (compact[1][0] - compact[0][0]) / originalScale, 0.02);
-  assert.ok((await label.boundingBox()).x - loaded[1][0] > 4);
-  await label.click();
+  assert.ok((await svgScreenBox(label)).x - loaded[1][0] > 4);
+  await page.mouse.click(...await svgGlyphPoint(label));
   await canvas.press("Delete");
   await countBonds(12);
   const expanded = await ends();

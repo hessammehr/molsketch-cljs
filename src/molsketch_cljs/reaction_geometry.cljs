@@ -2009,15 +2009,16 @@
         placed (reduce (fn [doc {:keys [id motion]}]
                          (fit-carried-captions before doc id (carried-captions before doc (:rows motion))))
                        local motions)]
-    (reduce (fn [result {:keys [arrow artwork angle-snap? crossing?]}]
+    (reduce-kv (fn [result id {:keys [arrow artwork angle-snap? crossing?]}]
               (cond-> result
                 angle-snap? (assoc :angle-snap? true)
                 (or crossing? (and (nil? arrow) (some #(= :arrow (get-in document [:objects % :kind])) artwork)))
                 (assoc :arrow-crossing? true)
-                (nil? arrow) (assoc :blocked? true)
+                (nil? arrow) (-> (assoc :blocked? true)
+                                 (update :blocked-arrows (fnil conj #{}) id))
                 (seq artwork) (-> (assoc :covered-arrow? true)
                                   (update :arrow-artwork (fnil into #{}) artwork))))
-            {:document placed} (vals fits))))
+            {:document placed} fits)))
 
 (declare refit-stationary-arrow)
 

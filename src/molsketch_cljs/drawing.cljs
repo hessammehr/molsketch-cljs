@@ -1993,7 +1993,7 @@
     (m/paint-position layers bands item)))
 
 (defn- painted-shapes [document base prefix layers bands fills
-                       & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail? highlight-arrow]}]]
+                       & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail? arrow-highlights]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds bands-by-end junction-ink junction-owners junction-pieces]} (bond-layout document base)
         {joined :joined painted-bonds :bonds} (if preview-bond
@@ -2047,8 +2047,8 @@
                                  {:key (str "atom-query" id)})])
                 (for [[id obj] (sort-by key (:objects document))
                       :when (not= id omit-caption)
-                      :let [shape (if (= id highlight-arrow)
-                                    (let [[_ paths] (arrows/render obj (assoc (style document obj) :color "#367d80"))]
+                      :let [shape (if-let [colour (get arrow-highlights id)]
+                                    (let [[_ paths] (arrows/render obj (assoc (style document obj) :color colour))]
                                       [:g {:data-highlight-arrow id} paths])
                                     (object document id prefix))]
                       :when shape]

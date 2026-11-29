@@ -1555,14 +1555,14 @@
 (defn- bond-obstruction-overlay [document bonds attr]
   (for [id bonds] ^{:key id} [:g {attr id} (bond-highlight document id "#A86B00" true)]))
 
-(defn- obstruction-overlay [document {:keys [nodes objects mechanism-arrows]} label-attr artwork-attr zoom]
+(defn- obstruction-overlay [document {:keys [nodes objects mechanism-arrows outline-arrows?]} label-attr artwork-attr zoom]
   [:g {:pointer-events "none"}
    (atom-label-obstruction-overlay document nodes label-attr zoom)
    (for [id mechanism-arrows] ^{:key id} (mechanism-obstruction document id))
    (for [id objects :let [object (get-in document [:objects id])]]
      ^{:key id} [:g {artwork-attr id :stroke "#A86B00" :stroke-width (/ 1.4 zoom)}
                  (if (= :arrow (:kind object))
-                   [:g {:fill "#A86B00" :stroke-linejoin "round"}
+                   [:g {:fill (if outline-arrows? "none" "#A86B00") :stroke-linejoin "round"}
                     (for [[index contour] (map-indexed vector (mapcat :contours (drawing/arrow-paint-regions document object)))]
                       ^{:key index} [:polygon {:points (drawing/points contour)}])]
                    (text-highlight (picking/object-box document id) zoom id "#A86B00"))])])
@@ -5907,6 +5907,13 @@
                      :curve-start curve-start :arrow-placement arrow-placement
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
+        motion (or (:gesture state) (:nudge state))
+        target-arrow (or (get-in (or (:gesture state) (:template-preview state)) [:condition-drop :arrow])
+                         (get-in state [:caption-condition :arrow])
+                         (get-in state [:plus-preview :link :arrow])
+                         (get-in state [:gesture :plus-drop :arrow]))
+        arrow-highlights (cond-> (zipmap (:blocked-arrows motion) (repeat "#A86B00"))
+                           target-arrow (assoc target-arrow "#367d80"))
         caption-draft (:text-edit state)
         document (editor/document state)
         colour-document (previewed-colour-document state document)
@@ -6076,11 +6083,7 @@
                                       :omit-label (when (:preview condensation) (:id condensation))
                                       :omit-caption (when (:existing? caption-draft) (:id caption-draft))
                                       :preview-bond (:bond existing-bond-preview)
-                                      :highlight-arrow (or (get-in (or (:gesture state) (:template-preview state))
-                                                                   [:condition-drop :arrow])
-                                                           (get-in state [:caption-condition :arrow])
-                                                           (get-in state [:plus-preview :link :arrow])
-                                                           (get-in state [:gesture :plus-drop :arrow]))}]
+                                      :arrow-highlights arrow-highlights}]
           (when-let [id (get-in state [:transform-edit :pivot-atom])]
             (let [[x y] (get-in document [:nodes id :pos])]
               [:circle {:cx x :cy y :r (/ 5 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)
@@ -6217,8 +6220,9 @@
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
-                   (when-let [obstacles (get-in state [:gesture :reaction-arrow-obstacles])]
-                     (obstruction-overlay document {:objects obstacles} nil :data-reaction-arrow-artwork zoom))
+                   (when-let [obstacles (:reaction-arrow-obstacles motion)]
+                     (obstruction-overlay document {:objects obstacles :outline-arrows? true}
+                                          nil :data-reaction-arrow-artwork zoom))
                    (when-let [pivot (get-in state [:gesture :branch-preview])]
                      [branch-overlay document pivot zoom])
                    (when-let [obstacles (get-in state [:gesture :atom-pivot-obstacles])]
@@ -6366,7 +6370,8 @@
                  "Panning at canvas edge"))
              (editor/join-status state) (editor/transform-status state)
              (get-in state [:gesture :drag-hint])
-             (:reaction-spacing-message (or (:gesture state) (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
+             (get-in state [:nudge :obstruction])
+             (:reaction-spacing-message (or motion (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
              (when-let [{:keys [preview summary pending-label layout-scheme]} (:structure-preview state)]
                (cond ring-fill-edit "Choose a fill · Enter applies · Esc cancels"
                      circle-edit "Enter applies · Esc cancels"
