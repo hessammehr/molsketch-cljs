@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is async]]
             [clojure.set :as set]
             [clojure.string :as str]
+            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.chemistry :as chemistry]
@@ -22,6 +23,37 @@
             ["fs" :as fs]))
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
+
+(deftest smiles-errors-reference-drawing-atoms
+  (async done
+    (let [invalid (-> (assoc m/blank :nodes {12 {:pos [-14.4 0] :elem :C}
+                                             21 {:pos [0 0] :elem :C}
+                                             47 {:pos [14.4 0] :elem :F}})
+                      (m/connect 12 21)
+                      (m/connect 21 47 {:order 2}))
+          [labelled root] (abbreviations/condense invalid #{[:nodes 21] [:nodes 47]} "Test" 21)
+          ring-ids [10 20 30 40 50]
+          ring (reduce (fn [doc [a b]] (m/connect doc a b {:order 1.5}))
+                       (assoc m/blank :nodes
+                              (zipmap ring-ids (map #(hash-map :pos (v/rotate-degrees [12 0] %) :elem :C)
+                                                   (range 0 360 72))))
+                       (partition 2 1 (conj ring-ids (first ring-ids))))
+          cases [[(chemistry/export-smiles invalid) :invalid-valence [47] #"F has valence 2"]
+                 [(chemistry/export-smiles (assoc-in invalid [:nodes 12 :atom-map] 4096))
+                  :invalid-valence [47] #"F has valence 2"]
+                 [(chemistry/export-indexed-smiles labelled {12 :participant root :participant})
+                  :invalid-valence [root] #"inside a condensed label has valence 2"]
+                 [(chemistry/export-smiles ring) :invalid-aromaticity ring-ids #"aromatic bond orders"]]]
+      (-> (js/Promise.all
+           (into-array
+            (for [[result kind atoms message] cases]
+              (.then result
+                     #(is false (str "Unexpected SMILES output " %))
+                     (fn [error]
+                       (is (= {:kind kind :atoms atoms} (ex-data error)))
+                       (is (re-find message (.-message error))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
 
 (defn- assert-chair-geometry [before after {:keys [bonds branches]} axial wavy]
   (let [length (fn [drawing bond]

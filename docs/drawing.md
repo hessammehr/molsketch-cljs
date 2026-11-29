@@ -269,4 +269,6 @@ Open **Number atoms** from the chemical symbols drawer and click atoms in order.
 
 A completed drawing gesture is one undo step. Edits autosave in browser storage. **File → Save → Editable drawing** creates a portable .molsketch file. Opening a drawing is undoable.
 
+If copying or saving SMILES reports a valence or aromaticity problem, click **Locate chemical issue** beside the status message to select and zoom to the affected atoms. For an atom inside a condensed fragment, Molsketch selects its label.
+
 **⌘/Ctrl-S** applies a caption, atom, bond, arrow, or reaction scheme edit and saves the editable drawing. With LaTeX, it waits for the preview. Drafts that need correction stay open.

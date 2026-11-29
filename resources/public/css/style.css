@@ -408,7 +408,7 @@
   :where(.molsketch-editor) .structure-dialog > div button { padding: 4px 6px; font-size: 12px; }
 }
 :where(.molsketch-editor) > footer { position: relative; flex: none; background: inherit; }
-:where(.molsketch-editor) .editor-footer-content { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 27px; padding: 4px 9px; font-size: 13px; line-height: 18px; color: #52605c; border-top: 1px solid #dce2de; }
+:where(.molsketch-editor) .editor-footer-content { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 27px; padding: 4px 9px; padding-inline-end: var(--footer-actions-padding, 9px); font-size: 13px; line-height: 18px; color: #52605c; border-top: 1px solid #dce2de; }
 :where(.molsketch-editor) .editor-footer-content > [role=status] { max-height: 2lh; overflow-y: auto; overscroll-behavior: contain; }
 :where(.molsketch-editor) .drawing-start-actions { display: flex; gap: 5px; }
 :where(.molsketch-editor) .drawing-start-actions button { padding: 0 6px; border-radius: 4px; line-height: 20px; }
@@ -416,15 +416,16 @@
 :where(.molsketch-editor) .editor-footer-content[data-drawing-start] > [role=status] { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :where(.molsketch-editor) > footer[data-captured] > .editor-footer-content { position: absolute; inset-inline: 0; bottom: 0; min-height: 100%; align-content: start; background: inherit; pointer-events: none; z-index: 1; }
 :where(.molsketch-editor) .short-editor-footer:has(details[open]) { z-index: 3; }
-:where(.molsketch-editor) .short-editor-footer .editor-footer-content { height: 24px; min-height: 24px; flex-wrap: nowrap; gap: 4px; padding: 0 5px; font-size: 12px; }
+:where(.molsketch-editor) .short-editor-footer .editor-footer-content { height: 24px; min-height: 24px; flex-wrap: nowrap; gap: 4px; padding: 0 5px; padding-inline-end: var(--footer-actions-padding, 5px); font-size: 12px; }
 :where(.molsketch-editor) .short-editor-footer [role=status] { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :where(.molsketch-editor) .short-editor-footer .toolbox-menu { position: static; }
 :where(.molsketch-editor) .short-editor-footer summary { justify-content: center; width: 26px; min-height: 23px; padding: 0 2px; }
 :where(.molsketch-editor) .short-editor-footer summary::after { content: none; }
 :where(.molsketch-editor) .short-editor-footer .toolbox-popover { top: auto; bottom: calc(100% + 4px); inset-inline: 4px; width: auto; }
 :where(.molsketch-editor) .short-editor-footer .toolbox-popover p { margin: 2px 0; overflow-wrap: anywhere; }
-:where(.molsketch-editor) footer[data-fit-control] .editor-footer-content { padding-inline-end: 36px; }
-:where(.molsketch-editor) .editor-fit-drawing { position: absolute; inset-inline-end: 5px; inset-block-end: 0; display: grid; place-items: center; width: 28px; height: 24px; padding: 2px; border-color: transparent; background: transparent; color: #52605c; }
+:where(.molsketch-editor) .editor-footer-actions { position: absolute; inset-inline-end: 5px; inset-block-end: 0; display: flex; }
+:where(.molsketch-editor) .editor-footer-actions > button { display: grid; place-items: center; width: 28px; height: 24px; padding: 2px; border-color: transparent; background: transparent; color: #52605c; }
+:where(.molsketch-editor) .editor-footer-actions .editor-locate-chemistry { color: #8a5a14; }
 :where(.molsketch-editor) .review-aromatic { font: inherit; color: #254e4b; padding: 1px 7px; border: 1px solid #bccac2; border-radius: 4px; background: #f0f4f1; cursor: pointer; }
 :where(.molsketch-editor) .review-aromatic:hover { background: #e1eae5; }
 

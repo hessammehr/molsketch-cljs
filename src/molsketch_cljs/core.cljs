@@ -272,13 +272,28 @@
            #(finish-file-open! session request % nil)
            #(finish-file-open! session request nil %))))
 
-(defn copy! [session format selection?]
+(defn- transfer-failed! [{:keys [app-state]} base prefix error]
+  (let [{:keys [kind atoms]} (ex-data error)
+        text (str prefix (.-message error))
+        sites (when (#{:invalid-valence :invalid-aromaticity} kind)
+                (into #{} (keep #(when (get-in base [:nodes %]) [:nodes %])) atoms))]
+    (swap! app-state
+           (fn [state]
+             (if (identical? base (editor/document state))
+               (if (and (seq sites) (identical? base (get-in state [:history :present])))
+                 (assoc state :chemistry-issue {:message text :items sites} :message nil)
+                 (assoc state :message text))
+               state)))))
+
+(defn copy! [{:keys [app-state] :as session} format selection?]
   (let [[copy action] (case format
                         :svg [transfer/copy-svg "copy"]
                         :cdxml [transfer/copy-chemdraw "copy for ChemDraw"]
                         :drawio [transfer/copy-drawio "copy for draw.io"]
                         :smiles [transfer/copy-smiles "copy SMILES"])
-        failed! #(message! session (str "Could not " action ": " (.-message %)))]
+        base (current session)
+        failed! #(transfer-failed! session base (str "Could not " action ": ") %)]
+    (swap! app-state dissoc :chemistry-issue)
     (try
       (let [document (cond
                        (not selection?) (current session)
@@ -643,11 +658,13 @@
       :else "Drawing exported")))
 
 (defn save! [{:keys [app-state] :as session} format & [selection? chemdraw-stereobonds?]]
-  (let [document (cond
-                   (not selection?) (current session)
+  (let [base (current session)
+        document (cond
+                   (not selection?) base
                    (#{:smiles :rxn} format) (exported-reaction session)
                    :else (exported session))
         circles? (:chemdraw-circles? @app-state)]
+    (swap! app-state dissoc :chemistry-issue)
     (-> (analysis/await-pending document)
         (.then (fn [document]
                  (if (and chemdraw-stereobonds? (#{:cdx :cdxml} format))
@@ -656,7 +673,7 @@
         (.then (fn [document]
                  (-> (js/Promise.resolve (download-drawing! document format circles?))
                      (.then #(message! session (export-message document format % circles?))))))
-        (.catch #(message! session (str "Export failed: " (.-message %)))))))
+        (.catch #(transfer-failed! session base "Export failed: " %)))))
 
 (defn print! [session & [selection?]]
   (let [document (if selection? (exported session) (current session))]
@@ -5685,12 +5702,28 @@
                                :on-click #(do (fit! session) (some-> @svg-element .focus))}
    (tool-icons/icon :fit-drawing)])
 
-(defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review fit-control]
+(defn- locate-chemistry-issue! [{:keys [app-state svg-element] :as session}]
+  (let [state @app-state
+        document (editor/document state)
+        items (get-in state [:chemistry-issue :items])]
+    (when (and (seq items) (not (editor/editing? state)))
+      (let [atoms (into (set (map second items)) (mapcat #(m/neighbours document (second %))) items)
+            context (m/molecular-items document atoms)]
+        (swap! app-state assoc :tool :select :selection items :hover nil)
+        (fit-items! session @app-state context)
+        (some-> @svg-element .focus)))))
+
+(defn- locate-chemistry-control [session]
+  [:button.editor-locate-chemistry {:type "button" :aria-label "Locate chemical issue" :title "Locate chemical issue"
+                                   :on-click #(locate-chemistry-issue! session)}
+   (tool-icons/icon :search)])
+
+(defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review actions]
   ;; Keep the canvas edge in place while controls and live hints change.
   [:footer {:class (when short? "short-editor-footer") :data-captured (when captured-height true)
-            :data-fit-control (when fit-control true)
             :style (cond-> {}
                      captured-height (assoc :height captured-height)
+                     (seq actions) (assoc "--footer-actions-padding" (str (+ 8 (* 28 (count actions))) "px"))
                      short? (assoc "--toolbox-room" (str (max 0 (- room 8)) "px")))}
    [:div.editor-footer-content {:data-drawing-start (when start? true)}
     (if (and short? (not (or direct-controls? start?)))
@@ -5706,7 +5739,7 @@
          [:div.toolbox-popover [:p message] review]
          {:aria-label "Status details" :title "Show the full status message"}])
       review)]
-   fit-control])
+   (when (seq actions) (into [:div.editor-footer-actions] actions))])
 
 (defn- message-with-analysis [document message]
   (if-let [note (analysis/status document)]
@@ -6198,6 +6231,7 @@
                "Adjust the transform or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
+             (get-in state [:chemistry-issue :message])
              (message-with-analysis document (:message state))
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)
@@ -6218,4 +6252,6 @@
            "Review aromatic bonds…"])
         (when (and (or (seq (:nodes document)) (seq (:objects document)))
                    (not (or (editor/editing? state) (:touch state))))
-          [fit-drawing-control session])])]))
+          (cond-> []
+            (:chemistry-issue state) (conj [locate-chemistry-control session])
+            true (conj [fit-drawing-control session])))])]))

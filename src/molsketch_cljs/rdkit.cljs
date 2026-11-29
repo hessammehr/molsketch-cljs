@@ -34,8 +34,17 @@
 
 (defn use-molecule [^js toolkit input f]
   (let [^js molecule (.get_mol toolkit input "{\"removeHs\":false}")]
-    (when-not molecule (throw (ex-info "The chemical structure could not be parsed" {})))
+    (when-not molecule (throw (ex-info "The chemical structure could not be parsed" {:kind :rdkit-parse})))
     (try (f molecule) (finally (.delete molecule)))))
+
+(defn parse-error-log [^js toolkit input]
+  (when-let [^js log (when (.-set_log_capture toolkit) (.set_log_capture toolkit "rdApp.error"))]
+    ;; The capture is scoped to one synchronous call, including its cleanup.
+    (try
+      (if-let [^js molecule (.get_mol toolkit input "{\"removeHs\":false}")]
+        (do (.delete molecule) nil)
+        (.get_buffer log))
+      (finally (.delete log)))))
 
 (defn with-molecule [input f]
   (.then (ready!) #(use-molecule % input f)))

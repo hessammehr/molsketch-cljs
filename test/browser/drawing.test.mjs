@@ -35760,6 +35760,75 @@ async function saveChainFixture(page, tools, name, format, selection = false) {
   return { name: filename, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
 }
 
+test("locate and repair the atom that prevents a reaction SMILES export", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const footer = page.locator("footer");
+  const status = footer.getByRole("status");
+  const locate = footer.getByRole("button", { name: "Locate chemical issue", exact: true });
+  const file = tools.getByLabel("File", { exact: true });
+  const fluorine = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^F$/ });
+  const save = format => saveChainFixture(page, tools, "located-valence-reaction", format);
+  const error = /F has valence 2\. Check its bonds, charge and hydrogen count\./;
+
+  await tool("Bond");
+  await drag([236, 307], [272, 307]);
+  await tool("Double bond");
+  await drag([814, 307], [850, 307]);
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point([850, 307]));
+  await canvas.press("f");
+  await fluorine.waitFor();
+  await tool("Arrow");
+  await drag([254, 307], [832, 307]);
+  await tool("Select");
+  await click(990, 480);
+  const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("step").length, 1);
+  const geometry = await lineGeometry(canvas);
+  const badPosition = await svgGlyphPoint(fluorine);
+
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await file.click();
+  await tool("Save SMILES");
+  await status.getByText(error).waitFor();
+  assert.equal(downloads, 0);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await locate.click();
+  await canvas.locator("[data-text-highlight]").waitFor();
+  assert.equal(await canvas.locator("[data-text-highlight]").count(), 1);
+  assert.notDeepEqual(await svgGlyphPoint(fluorine), badPosition);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await screenshot(page, "reaction-smiles-issue-located.png");
+
+  await page.evaluate(() => {
+    navigator.clipboard.write = items => {
+      items[0].getType("text/plain").catch(() => {});
+      return Promise.reject(new DOMException("Clipboard write blocked", "NotAllowedError"));
+    };
+  });
+  await click(990, 480);
+  await page.mouse.dblclick(...await svgGlyphPoint(fluorine));
+  await file.click();
+  await tool("SMILES");
+  await status.getByText(/Could not copy SMILES: F has valence 2/).waitFor();
+  await locate.click();
+  await page.mouse.move(...await svgGlyphPoint(fluorine));
+  await canvas.press("o");
+  await fluorine.waitFor({ state: "detached" });
+  await locate.waitFor({ state: "detached" });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC>>C=O");
+
+  await canvas.press("ControlOrMeta+z");
+  await fluorine.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await locate.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fluorine.waitFor({ state: "detached" });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC>>C=O");
+});
+
 test("join a chain only at a deliberately targeted or closely snapped atom", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const target = canvas.locator("[data-connect-to]");

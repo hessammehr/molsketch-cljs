@@ -289,8 +289,14 @@
     ;; RDKit uses a temporary dummy atom for each declared R attachment.
     (molfile/validate (reduce #(assoc-in %1 [:nodes %2 :elem] :*) document symbols))))
 
+(defn- expand-chemical-site [graph id]
+  (let [[expanded members] (abbreviations/expand-with-members graph id)]
+    [(vary-meta expanded update ::display-atom (fnil into {}) (map #(vector % id) members)) members]))
+
 (defn checked-graph [document mode]
-  (check-expanded-graph (abbreviations/expand-all document) mode))
+  (let [expanded (reduce (fn [graph id] (first (expand-chemical-site graph id)))
+                         document (abbreviations/expandable-ids document (m/all-items document)))]
+    (check-expanded-graph expanded mode)))
 
 (defn require-chemical-graph [document]
   (checked-graph document :chemical))
@@ -356,8 +362,39 @@
         (when-not (= (stereobonds/toolkit-order order) (get-in atoms [index :stereo]))
           (throw (ex-info "Could not verify this stereocentre with the current bond directions" {:atom id})))))))
 
+(defn- located-parse-error [toolkit graph]
+  ;; The original CTfile may use a different atom order. Diagnose using a new
+  ;; connection table, whose zero-based indexes follow the sorted drawing IDs.
+  (when-let [log (rdkit/parse-error-log toolkit (molfile/write (dissoc graph :mol-source)))]
+    (let [ids (vec (sort (keys (:nodes graph))))
+          owner (::display-atom (meta graph))
+          at-index #(get ids (js/parseInt % 10))]
+      (or (when-let [[_ index element valence]
+                     (re-find #"Explicit valence for atom #\s*(\d+)\s+([A-Za-z]+),\s*(\d+),\s*is greater than permitted" log)]
+            (when-let [id (at-index index)]
+              (ex-info (str element (if (get owner id) " inside a condensed label has valence " " has valence ") valence
+                            ". Check its bonds, charge and hydrogen count.")
+                       {:kind :invalid-valence :atoms [(get owner id id)]})))
+          (when-let [[_ indices]
+                     (or (re-find #"Unkekulized atoms:\s*([0-9 ]+)" log)
+                         (re-find #"non-ring atom (\d+) marked aromatic" log))]
+            (when-let [atoms (seq (keep at-index (re-seq #"\d+" indices)))]
+              (ex-info "Could not assign aromatic bond orders. Check the aromatic bonds and charges."
+                       {:kind :invalid-aromaticity :atoms (vec (distinct (map #(get owner % %) atoms)))})))))))
+
+(defn- use-graph-molecule [toolkit graph f]
+  (try
+    (rdkit/use-molecule toolkit (molfile/write graph) f)
+    (catch :default error
+      (throw (or (when (= :rdkit-parse (:kind (ex-data error)))
+                   (try (located-parse-error toolkit graph) (catch :default _ nil)))
+                 error)))))
+
+(defn- with-graph-molecule [graph f]
+  (.then (ready!) #(use-graph-molecule % graph f)))
+
 (defn- with-chemical-graph [graph f]
-  (with-molecule (molfile/write graph)
+  (with-graph-molecule graph
     (fn [molecule]
       (check-ordered-stereo graph molecule)
       (f molecule))))
@@ -647,7 +684,7 @@
                         #(enhanced-smiles-of % nil) smiles-of)))
 
 (defn validate-molecule [document]
-  (with-molecule (molfile/write (require-chemical-graph document))
+  (with-graph-molecule (require-chemical-graph document)
     (fn [^js molecule] {:smiles (.get_smiles molecule) :atoms (.get_num_atoms molecule) :bonds (.get_num_bonds molecule)})))
 
 (def ^:private subscript (zipmap "0123456789" "₀₁₂₃₄₅₆₇₈₉"))
@@ -1320,8 +1357,8 @@
 
 (defn assigned-tetrahedra [graph]
   ;; Force connection-table order to match the sorted drawing IDs.
-  (with-molecule (molfile/write (dissoc graph :mol-source))
-                 (partial molecule-tetrahedra (sort (keys (:nodes graph))))))
+  (with-graph-molecule (dissoc graph :mol-source)
+    (partial molecule-tetrahedra (sort (keys (:nodes graph))))))
 
 (defn- resolve-isotopes [graph use-molecule resolved]
   (let [relative (filter (fn [[_ node]] (and (:mass-difference node) (nil? (:isotope node)))) (:nodes graph))
@@ -1363,13 +1400,13 @@
   [document selection]
   (let [[graph components] (properties-graph document selection)]
     (-> (resolve-relative-isotopes graph)
-        (.then (fn [graph] (with-molecule (molfile/write graph) #(measured-molecule % components)))))))
+        (.then (fn [graph] (with-graph-molecule graph #(measured-molecule % components)))))))
 
 (defn measure-properties [toolkit document selection]
   (let [[graph components] (properties-graph document selection)
         use-molecule (partial rdkit/use-molecule toolkit)]
-    (use-molecule (molfile/write (resolve-isotopes graph use-molecule identity))
-                  #(measured-molecule % components))))
+    (use-graph-molecule toolkit (resolve-isotopes graph use-molecule identity)
+                        #(measured-molecule % components))))
 
 (defn explicit-legacy-groups [graph records assigned]
   (let [existing (m/stereo-group-keys graph)
@@ -1435,7 +1472,7 @@
 
 (defn- expand-reaction-fragments [document owners]
   (reduce (fn [[graph owners] id]
-            (let [[expanded atoms] (abbreviations/expand-with-members graph id)]
+            (let [[expanded atoms] (expand-chemical-site graph id)]
               [expanded (into owners (map #(vector % (owners id))) atoms)]))
           [document owners]
           (abbreviations/expandable-ids document (m/all-items document))))

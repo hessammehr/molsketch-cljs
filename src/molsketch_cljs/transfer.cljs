@@ -432,9 +432,12 @@
 (defn copy-smiles [document]
   (if-let [clipboard (.-clipboard js/navigator)]
     (let [text (reaction-smiles/write document)
-          write (write-deferred-text clipboard text)]
-      (-> (js/Promise.all #js [text write])
-          (.then (fn [[text]]
+          ;; Some browsers reject a deferred clipboard write before the
+          ;; chemical conversion has finished. Report its error first.
+          write-result (.then (write-deferred-text clipboard text) (constantly nil) identity)]
+      (-> (js/Promise.all #js [text write-result])
+          (.then (fn [[text clipboard-error]]
+                   (when clipboard-error (throw clipboard-error))
                    (str (cond (and (seq (:schemes document)) (str/includes? text " |")) "Reaction CXSMILES copied"
                               (seq (:schemes document)) "Reaction SMILES copied"
                               (str/includes? text " |") "CXSMILES copied"
