@@ -1405,21 +1405,20 @@
 (defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
   (and area-dragged? (some? selection-preview)))
 
-(defn- keep-visible-box-selection [finished {:keys [gesture pointer-modifiers]} rendered]
-  (let [shown (:gesture rendered)]
-    ;; A move and release can arrive together, leaving an empty box in state
-    ;; before the browser can show it.
-    (if (and (= :box (:mode gesture)) (previewed-area-drag? gesture) (previewed-area-drag? shown)
-             (empty? (:selection finished)) (empty? (:selection-preview gesture))
-             (seq (:selection-preview shown)) (identical? (:start gesture) (:start shown))
-             (= (select-keys pointer-modifiers [:alt :shift])
-                (select-keys (:pointer-modifiers rendered) [:alt :shift])))
-      (assoc finished :selection (:selection-preview shown))
-      finished)))
+(defn- use-visible-box-selection [{:keys [gesture] :as state} shown]
+  ;; Native move, modifier and release events can arrive between renders.
+  ;; Allow a pending move to complete an expanding box. Keep the drawn
+  ;; selection when a pending move would drop items still highlighted.
+  (let [visible (:selection-preview shown)]
+    (cond-> state
+      (and (= :box (:mode gesture)) (previewed-area-drag? gesture)
+           (identical? (:start gesture) (:start shown)) (not-every? (:selection-preview gesture) visible))
+      (assoc-in [:gesture :selection-preview] visible))))
 
 (defn- finish-area-drag [state rendered]
-  (-> (editor/finish-area-selection state)
-      (keep-visible-box-selection state rendered)
+  (-> state
+      (use-visible-box-selection rendered)
+      editor/finish-area-selection
       (remember-area-drag true)))
 
 (defn interrupt-gesture [state rendered]
@@ -5380,9 +5379,11 @@
                           (when owner? (track-edge-pan! session canvas id)))
                   :up (when owner?
                         (swap! app-state
-                               #(cond-> (keep-visible-box-selection (editor/pointer-up % position mods) % @rendered-area)
-                                  (= 0 (.-button event))
-                                  (remember-area-drag (area-drag? gesture client))))))))))))))
+                               #(if (and (= :box (:mode gesture)) (previewed-area-drag? gesture))
+                                  (-> % (finish-area-drag @rendered-area) (editor/track-pointer position mods))
+                                  (cond-> (editor/pointer-up % position mods)
+                                    (= 0 (.-button event))
+                                    (remember-area-drag (area-drag? gesture client)))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
@@ -6075,7 +6076,7 @@
          [:g {:data-canvas-layer true
               ;; Keep the committed preview available to native window events.
               :ref (when (previewed-area-drag? (:gesture state))
-                     #(vreset! rendered-area (when % (select-keys state [:gesture :pointer-modifiers]))))
+                     #(vreset! rendered-area (when % (select-keys (:gesture state) [:start :selection-preview]))))
               :data-condensation-preview (when (:preview condensation) true)
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)

@@ -24563,7 +24563,7 @@ test("keep the box preview when the mouse releases and only capture loss reaches
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
-test("keep visible box highlights when an empty move and release arrive in the same frame", async t => {
+test("commit the highlighted box when the final events arrive before the next render", async t => {
   const { page, canvas, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
   await click(275, 215);
@@ -24572,6 +24572,7 @@ test("keep visible box highlights when an empty move and release arrive in the s
   await tool("Select");
   const start = await point([196, 141]);
   const end = await point([522, 276]);
+  const partial = await point([340, 276]);
   const frame = canvas.locator("[data-transform-frame]");
   const preview = canvas.locator("[data-atom-highlight]");
   const before = await lineGeometry(canvas);
@@ -24579,31 +24580,40 @@ test("keep visible box highlights when an empty move and release arrive in the s
   await canvas.evaluate(svg => {
     svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
   });
-  const startBox = async () => {
+  const startBox = async (shown = end, highlightCount = 12) => {
     await canvas.press("Escape");
     await page.mouse.move(...start);
     await page.mouse.down();
-    await page.mouse.move(...end);
-    await preview.nth(11).waitFor({ state: "attached" });
+    await page.mouse.move(...shown);
+    await preview.nth(highlightCount - 1).waitFor({ state: "attached" });
   };
   await startBox();
   await page.mouse.up();
   await frame.waitFor();
   const expected = await frame.boundingBox();
 
-  for (const phase of ["pointerup", "pointercancel", "window blur"]) {
-    await startBox();
-    await canvas.evaluate((svg, { phase, start: [clientX, clientY] }) => {
-      const event = { bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse" };
-      svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
-      if (svg.querySelectorAll("[data-atom-highlight]").length !== 12)
-        throw new Error("The empty box was rendered before release");
+  for (const { phase, move, shown, highlightCount = 12, alt = false } of [
+    { phase: "pointerup", alt: true },
+    { phase: "pointerup", move: start },
+    { phase: "pointerup", move: partial },
+    { phase: "pointerup", shown: partial, highlightCount: 6, move: end },
+    { phase: "pointercancel", move: start },
+    { phase: "window blur", move: start },
+  ]) {
+    await startBox(shown, highlightCount);
+    await canvas.evaluate((svg, { phase, move, end: [clientX, clientY], highlightCount, alt }) => {
+      const event = { bubbles: true, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse" };
+      if (move) svg.dispatchEvent(new PointerEvent("pointermove", {
+        ...event, clientX: move[0], clientY: move[1], button: -1, buttons: 1,
+      }));
+      if (svg.querySelectorAll("[data-atom-highlight]").length !== highlightCount)
+        throw new Error("The box preview changed before release");
       if (phase === "window blur") window.dispatchEvent(new FocusEvent("blur"));
-      else svg.dispatchEvent(new PointerEvent(phase, { ...event, button: 0, buttons: 0 }));
-    }, { phase, start });
+      else svg.dispatchEvent(new PointerEvent(phase, { ...event, clientX, clientY, altKey: alt, button: 0, buttons: 0 }));
+    }, { phase, move, end, highlightCount, alt });
     await page.mouse.up();
     await frame.waitFor();
-    assert.deepEqual(await frame.boundingBox(), expected, phase);
+    assert.deepEqual(await frame.boundingBox(), expected, JSON.stringify({ phase, move, alt }));
   }
 
   await startBox();
