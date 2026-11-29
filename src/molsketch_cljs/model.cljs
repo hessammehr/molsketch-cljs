@@ -561,6 +561,36 @@
                    (when (and (layerable-artwork? object) (js/Number.isSafeInteger (:layer object)))
                      [id (:layer object)]))) (:objects document)))
 
+(defn paint-bands
+  "Assign imported paint bands to drawable items, including new bonds and atoms in banded molecules."
+  [document]
+  (let [explicit (fn [items kind]
+                   (into {} (keep (fn [[id {:keys [paint-band]}]]
+                                    (when (js/Number.isSafeInteger paint-band) [[kind id] paint-band]))) items))
+        nodes (explicit (:nodes document) :nodes)
+        objects (explicit (:objects document) :objects)]
+    (if (seq nodes)
+      (let [atom-bands (reduce (fn [layers atoms]
+                                 ;; A newly drawn branch stays in its molecule's paint band.
+                                 (if-let [bands (seq (keep #(nodes [:nodes %]) atoms))]
+                                   (let [band (apply max bands)]
+                                     (reduce #(assoc %1 [:nodes %2] band) layers atoms))
+                                   layers)) {} (components document))]
+        (into (merge atom-bands objects)
+              (keep (fn [[id {:keys [nodes]}]]
+                      (when-let [band (some #(atom-bands [:nodes %]) nodes)] [[:bonds id] band])))
+              (:bonds document)))
+      objects)))
+
+(defn paint-position [layers bands [kind id :as item]]
+  (let [band (bands item)
+        layer (if (= :objects kind) (get layers id 0) 0)]
+    ;; Manual front and back layers surround the imported bands and ordinary drawing ink.
+    (cond
+      (some? band) [0 band layer]
+      (zero? layer) [0 js/Infinity 0]
+      :else [(compare layer 0) 0 layer])))
+
 (defn background-artwork? [document id]
   (let [item [:objects id]
         groups (:groups document)

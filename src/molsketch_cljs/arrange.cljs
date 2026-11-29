@@ -178,11 +178,13 @@
           layers (m/artwork-layers document)
           front? (= :front direction)
           edge ((if front? take-last take) (count picked) order)
-          at-edge? (and (= picked edge) (every? #((if front? pos? neg?) (get layers % 0)) picked))
+          at-edge? (and (= picked edge)
+                        (every? #(and (nil? (get-in document [:objects % :paint-band]))
+                                      ((if front? pos? neg?) (get layers % 0))) picked))
           start (if front? (inc (reduce max 0 (vals layers)))
                     (- (reduce min 0 (vals layers)) (count picked)))]
       (if at-edge? document
-        (reduce (fn [doc [id layer]] (assoc-in doc [:objects id :layer] layer))
+        (reduce (fn [doc [id layer]] (update-in doc [:objects id] #(assoc (dissoc % :paint-band) :layer layer)))
                 document (map vector picked (iterate inc start)))))))
 
 (defn- transform-items [document selection & [stationary]]

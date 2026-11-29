@@ -1582,10 +1582,14 @@
   [(or (:z-order bond) id) id])
 
 (defn- bond-intersections [document shapes]
-  (crossings/intersections
-   (for [[id shape] shapes
-         :let [bond (get-in document [:bonds id])]]
-     {:id id :axis (-> shape meta ::axis) :nodes (:nodes bond) :depth (bond-depth id bond)})))
+  (let [strokes (for [[id shape] shapes
+                      :let [bond (get-in document [:bonds id])]]
+                  {:id id :axis (-> shape meta ::axis) :nodes (:nodes bond) :depth (bond-depth id bond)})
+        bands (m/paint-bands document)]
+    (if (seq bands)
+      ;; Independent layers overlap as artwork. Gaps belong to crossings within a layer.
+      (into {} (mapcat crossings/intersections) (vals (group-by #(bands [:bonds (:id %)]) strokes)))
+      (crossings/intersections strokes))))
 
 (defn- crossing-bands [document shapes gaps]
   (let [axis #(-> (shapes %) meta ::axis)]
@@ -1951,7 +1955,11 @@
 (defn atom-number-layouts [document] (:number (atom-note-layouts document)))
 (defn atom-query-layouts [document] (:query (atom-note-layouts document)))
 
-(defn- painted-shapes [document base prefix layers fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
+(defn- paint-position [layers bands [kind id :as item]]
+  (if (= :ring-fills kind) [0 (or id js/Infinity) 0]
+    (m/paint-position layers bands item)))
+
+(defn- painted-shapes [document base prefix layers bands fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds bands-by-end junction-ink junction-owners junction-pieces]} (bond-layout document base)
         {joined :joined painted-bonds :bonds} (if preview-bond
@@ -2007,10 +2015,13 @@
                       :when (not= id omit-caption)
                       :let [shape (object document id prefix)] :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id) ::layer (get layers id 0)})]))
-        shapes (if index-items?
-                 (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)
         shapes (if ordered? (sort-by #(z-order document (first %)) shapes) shapes)
-        shapes (if (seq layers) (sort-by (comp shape-layer second) shapes) shapes)]
+        loose-fills (for [[item shapes] fills :when (= :ring-fills (first item)) shape shapes] [item shape])
+        shapes (concat loose-fills shapes)
+        shapes (if (or (seq layers) (seq bands))
+                 (sort-by #(paint-position layers bands (first %)) shapes) shapes)
+        shapes (if index-items?
+                 (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)]
     (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes fills) (map second shapes))))
 
 (defonce ^:private paint-order-cache (js/WeakMap.))
@@ -2025,29 +2036,29 @@
           (when-let [group (groups/common-parent parents (map #(vector :nodes %) face))]
             (when (some with-backdrops (cons group (groups/parent-chain parents group))) group)))))))
 
-(defn- painted-items [document layers fill-owner]
+(defn- painted-items [document layers bands fill-owner]
   ;; A group takes the depth of its first visible member and paints its children together.
   (letfn [(items [shape]
             (if-let [item (::item (meta shape))]
               [item]
               (when (get-in shape [1 :data-group-id])
                 (mapcat items (nth shape 2)))))
-          (fill-marker [owner]
-            (with-meta [:g] {::item [:ring-fills owner]}))]
+          (fill-marker [item]
+            (let [target (if (= :groups (first item)) [:ring-fills item] item)]
+              [item [(with-meta [:g] {::item target})]]))]
     ;; Index where a fill would be painted even when the face has no colour yet.
-    (let [group-fills (if fill-owner
-                        (into {} (map (fn [id] (let [owner [:groups id]] [owner [(fill-marker owner)]])))
-                              (keys (:groups document)))
-                        {})
-          shapes (painted-shapes document nil nil layers group-fills {:index-items? true})]
-      (vec (mapcat items (with-ring-fills shapes [(fill-marker nil)]))))))
+    (let [fill-items (concat (map #(vector :ring-fills %) (conj (set (vals bands)) nil))
+                             (when fill-owner (map #(vector :groups %) (keys (:groups document)))))
+          fills (into {} (map fill-marker) fill-items)]
+      (vec (mapcat items (painted-shapes document nil nil layers bands fills {:index-items? true}))))))
 
 (defn- paint-order [document]
   (or (.get paint-order-cache document)
       (let [layers (m/artwork-layers document)
+            bands (m/paint-bands document)
             fill-owner (ring-fill-owner document layers)
-            items (when (or (seq (:groups document)) (uses-z-order? document))
-                    (painted-items document layers fill-owner))
+            items (when (or (seq bands) (seq (:groups document)) (uses-z-order? document))
+                    (painted-items document layers bands fill-owner))
             depths (when items (zipmap items (range)))
             junctions (when depths
                         (reduce-kv (fn [rank id {:keys [nodes]}]
@@ -2057,44 +2068,47 @@
             ids (if items
                   (keep (fn [[kind id]] (when (= kind :objects) id)) items)
                   (sort-by #(vector (get layers % 0) %) (keys (:objects document))))
-            order {:objects (vec ids) :depths depths :junctions junctions :layers layers :fill-owner fill-owner}]
+            order {:objects (vec ids) :depths depths :junctions junctions :layers layers :bands bands :fill-owner fill-owner}]
         (.set paint-order-cache document order)
         order)))
 
 (defn object-paint-order [document]
   (:objects (paint-order document)))
 
+(defn- fill-position [bands owner face]
+  (or (when owner (owner face)) [:ring-fills (bands [:nodes (first face)])]))
+
 (defn ring-fill-item [document face]
-  (let [owner (:fill-owner (paint-order document))]
-    [:ring-fills (when owner (owner face))]))
+  (let [{:keys [bands fill-owner]} (paint-order document)
+        item (fill-position bands fill-owner face)]
+    (if (= :groups (first item)) [:ring-fills item] item)))
 
 (defn object-above? [document id [kind other :as item]]
-  (let [{:keys [depths junctions layers]} (paint-order document)]
+  (let [{:keys [depths junctions layers bands]} (paint-order document)]
     (if depths
-      (> (get depths [:objects id] -1)
-         (get depths item (if (= kind :nodes) (get junctions other -1) -1)))
+      (let [depth (get depths item (when (= kind :nodes) (junctions other)))]
+        (if (and (nil? depth) (seq bands))
+          (pos? (compare (paint-position layers bands [:objects id]) (paint-position layers bands item)))
+          (> (get depths [:objects id] -1) (or depth -1))))
       (let [layer (get layers id 0)]
         (if (= kind :objects)
           (pos? (compare [layer id] [(get layers other 0) other]))
           (not (neg? layer)))))))
 
-(defn- ring-fill-shapes [document layers]
+(defn- ring-fill-shapes [document layers bands]
   (let [owner (ring-fill-owner document layers)]
     (reduce (fn [by-group {:keys [face colour] polygon :points}]
-              (update by-group (when owner (owner face)) (fnil conj [])
+              (update by-group (fill-position bands owner face) (fnil conj [])
                       (with-meta [:polygon {:points (points polygon) :fill colour :data-ring-fill true}]
                         {:key (str "fill" face)})))
             {} (ring-fills/layers document))))
 
 (defn structure [document & [base prefix options]]
   (let [layers (m/artwork-layers document)
-        fills (ring-fill-shapes document layers)
-        shapes (painted-shapes document base prefix layers fills options)
-        loose-fills (seq (fills nil))
-        background? (some neg? (vals layers))]
+        bands (m/paint-bands document)
+        fills (ring-fill-shapes document layers bands)]
     [:g {:shape-rendering "geometricPrecision"}
-     (if background? (concat (take-while background-shape? shapes) loose-fills) loose-fills)
-     (if background? (drop-while background-shape? shapes) shapes)
+     (painted-shapes document base prefix layers bands fills options)
      (for [{:keys [query-bonds]} (:alternative-definitions document)
            [id order] (sort-by key query-bonds)]
        ^{:key id} [:g (query-rank-marks document id order)])

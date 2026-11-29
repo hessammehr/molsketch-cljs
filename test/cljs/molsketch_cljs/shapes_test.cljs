@@ -58,7 +58,7 @@
                  (assoc-in [:bonds 6 :z-order] 1))
         frame (shapes/from-corners :rectangle [-4 -4] [18 15])
         order (fn [document]
-                (into [] (keep #(get-in % [1 :data-bond])) (nth (drawing/structure document) 3)))]
+                (into [] (keep #(get-in % [1 :data-bond])) (nth (drawing/structure document) 2)))]
     (is (= [5 6] (order base) (order (assoc-in base [:objects 7] frame))))
     (is (= [6 5] (order (assoc-in base [:objects 7] (assoc frame :z-order 0)))))))
 

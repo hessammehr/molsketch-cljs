@@ -103,7 +103,7 @@
     (is (= {9 -1} (m/artwork-layers outer) (m/artwork-layers moved) (m/artwork-layers readback)))
     (is (= (:groups outer) (:groups readback)))
     (is (= [48 32] (get-in readback [:nodes 1 :pos])))
-    (let [figure (first (nth (drawing/structure readback) 3))
+    (let [figure (first (nth (drawing/structure readback) 2))
           [back chemical] (nth figure 2)
           [fill & ink] (nth chemical 2)]
       (is (= outer-id (get-in figure [1 :data-group-id])))

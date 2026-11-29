@@ -2569,6 +2569,70 @@ test("recover editable chemistry between rear and front artwork in a draw.io SVG
   await screenshot(page, "drawio-mixed-reaction.png");
 });
 
+test("preserve and edit overlapping draw.io cells in SVG paint order", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const panel = canvas.locator("[data-svg-artwork] rect[width='176'][height='294']");
+  const fill = canvas.locator("[data-ring-fill]");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "drawio-layered-reaction", format);
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(34);
+    await panel.waitFor();
+  };
+  const overlap = () => panel.evaluate(rect => {
+    const svg = rect.closest("svg.canvas");
+    const box = rect.getBoundingClientRect();
+    const strokes = [...svg.querySelectorAll("[data-bond] line")].map(line => ({
+      bond: line.closest("[data-bond]"),
+      middle: line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM()),
+    }));
+    const covered = strokes.filter(({ middle: { x, y } }) =>
+      x > box.left + 2 && x < box.right - 2 && y > box.top + 2 && y < box.bottom - 2);
+    const under = covered.find(({ middle }) => middle.y < box.top + box.height / 4);
+    const above = covered.find(({ middle }) => middle.y > box.top + box.height / 2);
+    if (!under || !above) return null;
+    const precedes = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const ringFill = svg.querySelector("[data-ring-fill]");
+    return {
+      under: [under.middle.x, under.middle.y], above: [above.middle.x, above.middle.y],
+      upperBond: above.bond.getAttribute("data-bond"),
+      firstBehind: precedes(under.bond, rect), secondAhead: precedes(rect, above.bond),
+      fillBetween: ringFill && precedes(rect, ringFill) && precedes(ringFill, above.bond),
+      centre: [box.left + box.width * 0.88, box.top + box.height * 0.70],
+    };
+  });
+  await open(resolve(import.meta.dirname, "../fixtures/native/drawio-layered-reaction.svg"));
+  const initial = await overlap();
+  assert.ok(initial?.firstBehind && initial?.secondAhead, "the panel covers only the earlier cell");
+
+  await tool("Select");
+  await page.mouse.move(...initial.above);
+  await canvas.locator(`[data-bond-highlight="${initial.upperBond}"]`).waitFor();
+  await page.mouse.click(...initial.under, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Drawing object options" });
+  await menu.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await menu.waitFor({ state: "detached" });
+  assert.equal((await overlap()).firstBehind, false);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.ok((await overlap()).firstBehind);
+
+  await fillColour(tools, "#E7EEE1");
+  await page.mouse.click(...initial.centre);
+  await fill.waitFor();
+  assert.ok((await overlap()).fillBetween, "the later ring fill stays above the panel and below its bonds");
+
+  const reaction = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  await open(await save("svg"));
+  const reopened = await overlap();
+  assert.ok(reopened.firstBehind && reopened.secondAhead && reopened.fillBetween);
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  await screenshot(page, "drawio-layered-reaction.png");
+});
+
 test("arrange the enlarged draw.io route at its imported scale", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const status = page.getByRole("status");

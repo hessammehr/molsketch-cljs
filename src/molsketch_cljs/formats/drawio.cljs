@@ -321,7 +321,7 @@
    ;; Preserve the original viewport in which percentage geometry resolves.
    :children [(update tree :attrs assoc "x" x "y" y)]})
 
-(defn- import-artwork [document element parts symbols project rear?]
+(defn- import-artwork [document element parts symbols project band]
   (if (seq parts)
     (let [tree (artwork-tree element parts symbols)
           [x y w h] (mapv js/Number (str/split (str/trim (get-in tree [:attrs "viewBox"] "")) #"[,\s]+"))
@@ -341,33 +341,48 @@
             cropped (if box (first (artwork/from-source (xml/write-tree (clipped-viewport tree x y box))))
                         object)
             place #(project (v/translate [left top] (v/scale % (/ 1 0.75))))
-            object (when cropped (cond-> (m/transform-object cropped place) rear? (assoc :layer -1)))]
+            object (when cropped (assoc (m/transform-object cropped place)
+                                        (if band :paint-band :layer) (or band -1)))]
         (cond-> document
           object (assoc-in [:objects id] object)
           omitted? (update :warnings (fnil conj []) {:kind :svg-import :items (if object #{[:objects id]} #{})
                                                      :message "Some draw.io artwork could not be imported."}))))
     document))
 
+(defn- place-cell-bands [document first-band]
+  (let [bands (m/paint-bands document)
+        layers (m/artwork-layers document)
+        positions (into {} (map (juxt identity #(subvec (m/paint-position layers bands %) 0 2)))
+                        (remove #(= :bonds (first %)) (m/all-items document)))
+        ordered (sort (set (vals positions)))
+        numbers (zipmap ordered (iterate inc first-band))]
+    [(reduce-kv (fn [result item position] (assoc-in result (conj item :paint-band) (numbers position)))
+                document positions)
+     (+ first-band (count ordered))]))
+
 (defn- recover-with-artwork [{:keys [images] :as result} element parts image-parts]
   (when-let [project (artwork-coordinates images image-parts)]
-    (let [recovered (set (map (comp :node val) image-parts))
+    (let [recovered (into {} (map (fn [[id {:keys [node]}]] [node id])) image-parts)
           symbols (into #{} (keep (fn [node]
                                     (when (= "use" (.-localName node))
-                                      (some-> (svg-href node) (subs 1))))) recovered)
-          image? (comp recovered :node)
-          [rear after] (split-with (complement image?) parts)
-          front (remove image? after)
-          interleaved? (some image? (drop-while image? after))
-          original (:document result)
-          document (-> original
-                       (import-artwork element rear symbols project true)
-                       (import-artwork element front symbols project false))
+                                      (some-> (svg-href node) (subs 1))))) (keys recovered))
+          image-id (comp recovered :node)
+          cell-documents (into {} (map (juxt :id :document)) images)
+          {:keys [cells artwork]}
+          (reduce (fn [{:keys [band] :as order} run]
+                    (if-let [id (image-id (first run))]
+                      (let [[cell next-band] (place-cell-bands (cell-documents id) band)]
+                        (-> order (assoc :band next-band) (assoc-in [:cells id] cell)))
+                      (-> order (update :artwork conj [run (when (pos? band) band)]) (update :band inc))))
+                  {:band 0 :cells {} :artwork []} (partition-by image-id parts))
+          original (place-on-page (map #(assoc % :document (cells (:id %))) images))
+          document (reduce (fn [canvas [run band]] (import-artwork canvas element run symbols project band))
+                           original artwork)
           result (assoc result :document document)
           imported (finish-import [result])]
       (m/with-import-notice imported
         (str (m/import-notice imported)
-             (when (> (count (:objects document)) (count (:objects original))) " · Preserved draw.io artwork")
-             (when interleaved? " · Placed artwork between cells in front"))))))
+             (when (> (count (:objects document)) (count (:objects original))) " · Preserved draw.io artwork"))))))
 
 (defn- recover-exported-page [diagram element]
   (let [parts (rendered-parts element)

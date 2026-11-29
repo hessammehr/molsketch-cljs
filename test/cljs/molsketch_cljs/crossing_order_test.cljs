@@ -28,6 +28,15 @@
            [103 [120 48] [120 94] {:display :bold}]
            [104 [178 70] [198 70] {:display :dash}]]))
 
+(deftest overlapping-paint-bands-do-not-cut-gaps-in-each-other
+  (let [document (-> crossing-stack
+                     (assoc-in [:nodes 1 :paint-band] 0)
+                     (assoc-in [:nodes 3 :paint-band] 0)
+                     (assoc-in [:nodes 5 :paint-band] 1))]
+    (is (= #{[102 101]} (layers document)))
+    (is (= 1 (get (m/paint-bands document) [:bonds 103])))
+    (is (= (layers document) (layers (-> document svg/write svg/read))))))
+
 (deftest move-one-crossing-without-editing-any-chemistry-or-other-crossings
   (let [original crossing-stack
         start (editor/create original)
