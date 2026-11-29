@@ -3728,8 +3728,9 @@
                          :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers)}
                   drop-target (assoc :drop-target drop-target))
         angle (when (and moved? (not drop-target))
-                (let [origin (if (= kind :nodes) (get-in base [:nodes id :pos]) start)
-                      angle (v/angle (v/displacement origin point))]
+                ;; Written labels can extend well beyond the atom centre. Aim with
+                ;; the movement of the grip while the geometry stays anchored.
+                (let [angle (v/angle (v/displacement start point))]
                   (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30))))))]
     (case kind
       :bonds (assoc options :bond id :side

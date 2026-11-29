@@ -1855,7 +1855,10 @@
         (item-highlight document ring-drop-target zoom false)]
        (= :bonds kind)
        [:g {:data-ring-fusion-target id :aria-hidden true}
-        (bond-highlight document id (if (or error (:error hover-preview)) "#A86B00" "#367d80"))]))
+        (bond-highlight document id (if (or error (:error hover-preview)) "#A86B00" "#367d80"))]
+       (= :nodes kind)
+       [:g {:data-ring-atom-target id :aria-hidden true}
+        (item-highlight document [:nodes id] zoom false)]))
    (when-let [{:keys [points link new-edges double-strokes preview-bonds attachment circle]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]

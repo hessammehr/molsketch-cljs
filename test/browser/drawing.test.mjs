@@ -9808,9 +9808,36 @@ test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   }
 
   await tool("5-ring");
-  const glyph = await amine.getByText("2", { exact: true }).boundingBox();
-  const target = [glyph.x + glyph.width / 2, glyph.y + glyph.height / 2];
+  const target = await svgGlyphPoint(amine, true);
+  const atomCenter = await canvas.evaluate((svg, [x, y]) => {
+    const matrix = svg.querySelector("[data-canvas-layer]").getScreenCTM().inverse();
+    const point = new DOMPoint(x, y).matrixTransform(matrix);
+    return [point.x, point.y];
+  }, await point([372, 230]));
   await page.mouse.move(...target);
+  const anchor = canvas.locator("[data-ring-atom-target]");
+  await anchor.waitFor({ state: "attached" });
+  const atom = await anchor.getAttribute("data-ring-atom-target");
+  await page.mouse.down();
+  await page.mouse.move(target[0], target[1] - 42, { steps: 6 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await countBonds(12);
+  const dragged = await lineGeometry(canvas);
+  assert.equal(await anchor.getAttribute("data-ring-atom-target"), atom);
+  const [a, b, c, d] = dragged.at(-3);
+  near((a + c) / 2, atomCenter[0], 0.02);
+  assert.ok((b + d) / 2 < atomCenter[1] - 18);
+  await screenshot(page, "ring-drag-from-written-hydrogen.png");
+  await page.mouse.up();
+  await page.getByRole("status").getByText("Ring added", { exact: true }).waitFor();
+  await anchor.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), dragged);
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx", "amine-drag-placement");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(7);
+  await amine.waitFor();
+  await page.mouse.move(...target);
+
   await page.getByRole("status").getByText("Replaces 2 hydrogens", { exact: false }).waitFor();
   const ring = canvas.locator("[data-ring-preview]");
   const previewBonds = ring.locator("[data-bond-highlight]");
@@ -9819,11 +9846,13 @@ test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   assert.equal(await canvas.locator("[data-ring-link-preview]").count(), 0);
   const nitrogen = canvas.locator("text").filter({ hasText: /^N$/ });
   await nitrogen.waitFor();
+  const preview = await lineGeometry(canvas);
   await screenshot(page, "ring-on-explicit-amine-preview.png");
   await page.mouse.click(...target);
   await previewBonds.first().waitFor({ state: "detached" });
   await countBonds(12);
   await nitrogen.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
   assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), geometry.slice(0, 6));
   await canvas.press("Control+z");
   await countBonds(7);
