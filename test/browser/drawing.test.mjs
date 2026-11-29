@@ -34130,6 +34130,91 @@ test("sprout a bond clear of a printed atom label from the pointer or keyboard",
   }
 });
 
+test("aim a bond from a written hydrogen and still join a pointed atom", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const junctions = [[376, 300], [376, 336]];
+  const label = text => canvas.locator("[data-canvas-layer] text").filter({ hasText: new RegExp("^" + text + "$") });
+  const connection = canvas.locator("[data-connect-to]");
+  const save = format => saveChainFixture(page, tools, "bond-from-written-hydrogen", format);
+  const positions = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("n")].filter(atom => ["7", "8"].includes(atom.getAttribute("Element")))
+      .map(atom => [atom.getAttribute("Element"), atom.getAttribute("p")]).sort();
+  };
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+
+  await tool("Bond");
+  for (const [x, y] of junctions) await drag([x - 36, y], [x, y]);
+  await countBonds(2);
+  for (const [index, text] of ["NH₂", "OH"].entries()) {
+    await page.mouse.move(...await point(junctions[index]));
+    await canvas.press("t");
+    const field = page.getByRole("textbox", { name: "Atom or label" });
+    await field.fill(text);
+    await field.press("Enter");
+    await field.waitFor({ state: "detached" });
+  }
+  const fixed = await positions();
+  assert.equal(fixed.length, 2);
+  const [x, y] = fixed[0][1].split(/\s+/).map(Number);
+  const original = await lineGeometry(canvas);
+  const from = await svgGlyphPoint(label("NH2"), true);
+  const to = await svgGlyphPoint(label("OH"), true);
+  const afterPreview = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const tip = async () => {
+    const [x1, y1, x2, y2] = (await lineGeometry(canvas)).at(-1);
+    return y1 < y2 ? [x1, y1] : [x2, y2];
+  };
+
+  await tool("Bond");
+  await page.mouse.move(...from);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(from[0], from[1] - 47, { steps: 5 });
+  await countBonds(3);
+  await afterPreview();
+  const [freeX, freeY] = await tip();
+  near(freeX, x, 0.015);
+  near(y - freeY, 47 / 2.5, 0.04);
+  await page.keyboard.up("Alt");
+  await afterPreview();
+  const [snapX, snapY] = await tip();
+  near(snapX, x, 0.015);
+  near(y - snapY, 14.4, 0.015);
+  await screenshot(page, "bond-from-written-hydrogen-preview.png");
+  await page.mouse.up();
+  assert.deepEqual(await tip(), [snapX, snapY]);
+  assert.deepEqual((await identity()).split(".").sort(), ["CNC", "CO"]);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(from[0], from[1] + 14, { steps: 4 });
+  await connection.waitFor();
+  await page.keyboard.down("Alt");
+  await connection.waitFor({ state: "detached" });
+  await page.mouse.move(...to, { steps: 6 });
+  await connection.waitFor();
+  await countBonds(3);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await positions(), fixed);
+  assert.equal(await identity(), "CNOC");
+
+  const open = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await open.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    assert.deepEqual(await positions(), fixed);
+    assert.equal(await identity(), "CNOC");
+  }
+});
+
 test("block click and keyboard sprouts when both exits are covered", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Ring");
@@ -34396,6 +34481,14 @@ test("drag a new bond clear of unrelated atom labels and foreground artwork", as
   await page.mouse.move(...aroundLabel, { steps: 3 });
   await blocked.waitFor({ state: "detached" });
   await countBonds(7);
+  // An intermediate move can already show seven bonds at a different angle.
+  await page.waitForFunction(() => {
+    const line = Array.from(document.querySelectorAll("svg.canvas [data-bond]")).at(-1)?.querySelector("line");
+    if (!line) return false;
+    const dx = line.x2.baseVal.value - line.x1.baseVal.value;
+    const dy = line.y2.baseVal.value - line.y1.baseVal.value;
+    return Math.abs(dy / dx - Math.sqrt(3)) < 0.01;
+  });
   const [from, to] = await Promise.all([lineEnd(canvas, -1, 1), lineEnd(canvas, -1, 2)]);
   const panelCentre = from.map((value, i) => (value + to[i]) / 2);
   await page.keyboard.press("Escape");

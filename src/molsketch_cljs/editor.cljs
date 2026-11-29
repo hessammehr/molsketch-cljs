@@ -2550,6 +2550,9 @@
         atom (when (= mode :move) (atom-drag doc moving target))
         join-anchor (when (= mode :move) (movable-join-anchor doc selection target))
         label-grab? (boolean (when join-anchor (atom-glyph-hit doc point [[0 join-anchor]])))
+        bond-atom (when (and (= mode :bond) (= :nodes (first target))) (second target))
+        bond-grip-offset (when (and bond-atom (some #(= bond-atom (second %)) (atom-label-hits doc point)))
+                           (v/displacement point (get-in doc [:nodes bond-atom :pos])))
         bond-only? (and (= :bonds (first target)) (= #{target} moving))
         single-object (when (and (= mode :move) (= :objects (first target)) (= #{target} moving)) (second target))
         plus-drag (when single-object (separator-drag doc single-object))
@@ -2612,6 +2615,7 @@
                                                               :alignment (delay (arrange/alignment-geometry drawing items))})))
                                   (= mode :bridge) (assoc :bridge-start (or (get-in state [:bridge :start]) (bridge-atom target)))
                                   (= mode :bond) (assoc :bond-properties (:bond-properties state {:order 1 :display :solid}))
+                                  bond-grip-offset (assoc :bond-grip-offset bond-grip-offset)
                                   (and (= mode :bond) (= :bonds (first target))) (assoc :painted-bonds {(second target) point})
                                   reaction-drag? (assoc :reaction-source reaction-source)
                                   (or reaction-drag? link-existing?)
@@ -3558,7 +3562,7 @@
   (let [{:keys [document bond check-bonds]} (sprout-candidate base atom properties allow-overlap?)]
     {:bond bond :document (:document (construction-layout base (colour-new-items state base document) check-bonds))}))
 
-(defn- new-bond-aim [{:keys [base start target view bond-properties dragged?]} point free?]
+(defn- new-bond-aim [{:keys [base start target view bond-properties bond-grip-offset dragged?]} point free?]
   (let [atom (when (= :nodes (first target)) (second target))
         origin (get-in base [:nodes atom :pos] start)
         near? #(<= (* (v/distance % point) (:zoom view)) 3)
@@ -3568,7 +3572,10 @@
       click? [:sprout]
       :else
       (let [pointed (visible-atom-at base point (pointer-radius view) nil)
-            end (snapped-end base origin atom point (:order bond-properties 1) free?)
+            ;; Draw from the atom centre along the label drag. A direct join
+            ;; still uses the pointer and lands precisely on its target atom.
+            aim (if bond-grip-offset (v/translate point bond-grip-offset) point)
+            end (snapped-end base origin atom aim (:order bond-properties 1) free?)
             join (or (when (not= atom pointed) pointed)
                      (when-not free? (snapped-join-atom base point end view)))]
         (if join
