@@ -83,8 +83,8 @@ async function chooseDrawingTool(tools, name, action = "click") {
         await button(custom ? "Fixed count and elements" : "Carbon chain")[action]();
       }
     } else {
-      await openFileSubmenu(tools, "Tools", action);
-      await button(custom ? "Chain with fixed count and elements" : "Chain")[action]();
+      await tools.getByLabel("Bond options", { exact: true })[action]();
+      await button(custom ? "Fixed count and elements" : "Carbon chain")[action]();
     }
     return;
   }
@@ -19592,7 +19592,8 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
 
   await tools.getByRole("button", { name: "Bond", exact: true }).press("ArrowDown");
   const bondOptions = tools.locator(".bond-picker");
-  await bondOptions.getByText("Shift+H", { exact: true }).waitFor();
+  const reverseHash = bondOptions.getByRole("button", { name: "Reverse hashed wedge", exact: true });
+  assert.equal(await reverseHash.getAttribute("title"), "Reverse hashed wedge (Shift+H)");
   await page.keyboard.press("Escape");
   await bondOptions.waitFor({ state: "hidden" });
   await canvas.press("?");
@@ -31128,7 +31129,30 @@ test("pick both bridgeheads and adjust an oxygen bridge in a 280 by 184 pane", a
   const start = canvas.locator('[data-bridgehead="start"]');
   const preview = canvas.locator("[data-bridge-preview]");
   const options = page.getByRole("group", { name: "Bridge options", exact: true });
-  await openBridge();
+  const bondsDrawer = tools.getByRole("group", { name: "Bond and chain styles", exact: true });
+  await tools.getByLabel("Bond options", { exact: true }).press("ArrowDown");
+  const choices = bondsDrawer.getByRole("button");
+  assert.equal(await choices.count(), 12);
+  assert.deepEqual(await bondsDrawer.evaluate(drawer => {
+    const bounds = drawer.getBoundingClientRect();
+    const buttons = [...drawer.querySelectorAll("button")];
+    return {
+      scroll: drawer.scrollHeight - drawer.clientHeight,
+      targets: buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.width >= 32 && box.height >= 32 && box.bottom < bounds.bottom && !button.innerText;
+      }),
+    };
+  }), { scroll: 0, targets: true });
+  await screenshot(page, "compact-bond-and-chain-options.png");
+  const single = bondsDrawer.getByRole("button", { name: "Single", exact: true });
+  const bridge = bondsDrawer.getByRole("button", { name: "Fixed count and elements", exact: true });
+  assert.equal(await single.evaluate(button => document.activeElement === button), true);
+  await single.press("End");
+  assert.equal(await bridge.evaluate(button => document.activeElement === button), true);
+  await bridge.press("Enter");
+  await bondsDrawer.waitFor({ state: "hidden" });
+  assert.equal(await canvas.evaluate(element => document.activeElement === element), true);
   const [first, second] = await vertices();
   assert.ok(second[1] - first[1] >= 32, "Fit should keep the product large enough to edit");
   assert.ok(await canvas.evaluate((element, [x, y]) => element.contains(document.elementFromPoint(x, y)), first),

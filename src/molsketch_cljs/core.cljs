@@ -3982,22 +3982,6 @@
       {:aria-label "Ring options" :title "Ring options (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
-(defn bond-drawer [{:keys [app-state] :as session} state]
-  (let [chosen (:bond-picker-properties state {:order 1 :display :solid})
-        [label _ shortcut] (first (filter #(= chosen (second %)) brush-options))]
-    [:div.toolbox-split {:role "group" :aria-label "Bond tool"}
-     [bond-tool session state (brush-previews label) chosen
-      {:options? true :description "Bond" :title (str label " bond" (when shortcut (str " (" shortcut ")")))}]
-     [toolbox-menu nil "tool-variants"
-      [:div.toolbox-popover.bond-picker
-       (for [[label properties shortcut] brush-options]
-         ^{:key label}
-         [menu-action session [:span.brush-type (brush-previews label) label]
-          #(swap! app-state assoc :tool :bond :bond-properties properties :bond-picker-properties properties :message nil)
-          {:shortcut shortcut :pressed (= properties chosen)}])]
-      {:aria-label "Bond options" :title "Bond options (↓)"
-       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
-
 (def arrow-presets
   [["Straight arrow" :normal nil nil "A"]
    ["Equilibrium arrows" :equilibrium nil nil "Shift+A"]
@@ -4046,7 +4030,35 @@
     :on-key-down (partial icon-drawer-keys! columns)}
    content])
 
-(defn chain-tool [{:keys [app-state] :as session} state]
+(defn- chain-choices [{:keys [app-state] :as session} mode]
+  [:<>
+   [menu-action session [tool-icons/icon :chain] #(swap! app-state editor/arm-chain)
+    {:aria-label "Carbon chain" :title "Carbon chain (J)" :pressed (= :chain mode)}]
+   [menu-action session [tool-icons/icon :bridge] #(swap! app-state editor/arm-bridge)
+    {:aria-label "Fixed count and elements" :title "Bridge or chain with fixed count and elements (Shift+B)"
+     :pressed (= :bridge mode)}]])
+
+(defn bond-drawer [{:keys [app-state] :as session} state compact?]
+  (let [chosen (:bond-picker-properties state {:order 1 :display :solid})
+        [label _ shortcut] (first (filter #(= chosen (second %)) brush-options))]
+    [:div.toolbox-split {:role "group" :aria-label "Bond tool"}
+     [bond-tool session state (brush-previews label) chosen
+      {:options? true :description "Bond" :title (str label " bond" (when shortcut (str " (" shortcut ")")))}]
+     [toolbox-menu nil "tool-variants"
+      [icon-drawer (if compact? "Bond and chain styles" "Bond styles") "bond-picker"
+       [:<>
+        (for [[label properties shortcut] brush-options]
+          ^{:key label}
+          [menu-action session (brush-previews label)
+           #(swap! app-state assoc :tool :bond :bond-properties properties :bond-picker-properties properties :message nil)
+           {:aria-label label :title (if shortcut (str label " (" shortcut ")") label)
+            :pressed (= properties chosen)}])
+        (when compact? [chain-choices session (:tool state)])]
+       (if compact? 6 5)]
+      {:aria-label "Bond options" :title (if compact? "Bond and chain options (↓)" "Bond options (↓)")
+       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
+
+(defn chain-tool [session state]
   (let [custom? (= :bridge (:chain-mode state))]
     [:div.toolbox-split {:role "group" :aria-label "Chain tool"}
      [toolbar-button session [tool-icons/icon (if custom? :bridge :chain)] nil (#{:chain :bridge} (:tool state))
@@ -4054,13 +4066,7 @@
       {:description "Chain" :options? true
        :title (if custom? "Fixed count and elements (Shift+B)" "Carbon chain (J)")}]
      [toolbox-menu nil "tool-variants"
-      [icon-drawer "Chain modes" "chain-picker"
-       [:<>
-        [menu-action session [tool-icons/icon :chain] #(swap! app-state editor/arm-chain)
-         {:aria-label "Carbon chain" :title "Carbon chain (J)" :pressed (not custom?)}]
-        [menu-action session [tool-icons/icon :bridge] #(swap! app-state editor/arm-bridge)
-         {:aria-label "Fixed count and elements" :title "Fixed count and elements (Shift+B)" :pressed custom?}]]
-       2]
+      [icon-drawer "Chain modes" "chain-picker" [chain-choices session (:chain-mode state :chain)] 2]
       {:aria-label "Chain options" :title "Chain options (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
@@ -4379,7 +4385,7 @@
      [toolbar-button session [tool-icons/icon :eraser] nil (= :erase (:tool state)) editor/arm-eraser
       {:description "Eraser"}]]
     [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
-     [bond-drawer session state]
+     [bond-drawer session state narrow-toolbar?]
      [bond-tool session state [tool-icons/icon :double] {:order 2 :display :solid}
       {:description "Double bond" :title "Double bond (2)"}]
      [bond-tool session state [tool-icons/icon :wedge] {:order 1 :display :wedge}

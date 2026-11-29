@@ -71,6 +71,13 @@ test("use the packaged React editor in a host application", async t => {
       const cleanup = tools.getByRole("button", { name: "Clean geometry", exact: true });
       await cleanup.locator("svg.tool-icon").waitFor();
       assert.equal(await cleanup.isEnabled(), true);
+      await tools.getByRole("button", { name: "Bond", exact: true }).press("ArrowDown");
+      const bondOptions = tools.getByRole("group", { name: "Bond and chain styles" });
+      const bridge = bondOptions.getByRole("button", { name: "Fixed count and elements", exact: true });
+      await bridge.waitFor();
+      assert.equal(await bondOptions.evaluate(picker => picker.clientHeight === picker.scrollHeight), true);
+      await bridge.press("Escape");
+      await bondOptions.waitFor({ state: "hidden" });
       const fitted = await layer.getAttribute("transform");
       const drawingWidth = await layer.evaluate(element => element.getBoundingClientRect().width);
       assert.ok(drawingWidth > 70, "The first fit should make the structures large enough to inspect");

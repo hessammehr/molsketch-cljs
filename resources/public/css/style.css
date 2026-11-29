@@ -74,13 +74,12 @@
   :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu[open] > summary::after { transform: rotate(45deg); }
   :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu-actions { position: absolute; top: 0; left: calc(100% - 1px); width: 172px; max-height: min(68dvh, 530px, var(--toolbox-room, 530px)); margin: 0; overflow-y: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
 }
-:where(.molsketch-editor) .bond-picker { width: 249px; }
-:where(.molsketch-editor) .bond-picker button { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-:where(.molsketch-editor) .brush-type { display: flex; align-items: center; gap: 8px; }
 :where(.molsketch-editor) .brush-preview { width: 24px; height: 14px; flex: 0 0 auto; }
 :where(.molsketch-editor) .toolbox-split > button .brush-preview { width: 20px; }
 :where(.molsketch-editor) .icon-drawer { left: auto; right: 0; width: 146px; gap: 3px; }
 :where(.molsketch-editor) .icon-drawer button { display: grid; place-items: center; min-height: 38px; padding: 3px; }
+:where(.molsketch-editor) .bond-picker { left: 0; right: auto; width: 240px; padding: 4px; }
+:where(.molsketch-editor) .icon-drawer.bond-picker button { min-height: 32px; }
 :where(.molsketch-editor) .icon-drawer.arrow-picker { width: 174px; }
 :where(.molsketch-editor) .arrow-preview { display: block; width: 44px; height: 25px; flex: 0 0 auto; }
 :where(.molsketch-editor) .toolbox-split > button .arrow-preview { width: 32px; height: 19px; }
@@ -149,6 +148,7 @@
   :where(.molsketch-editor) .toolbox-menu .colour-popover { width: min(224px, calc(100% - 8px)); right: auto; }
   :where(.molsketch-editor) .toolbox-menu .icon-drawer { left: 50%; right: auto; width: 146px; translate: -50% 0; }
   :where(.molsketch-editor) .toolbox-menu .icon-drawer.arrow-picker { width: 174px; }
+  :where(.molsketch-editor) .toolbox-menu .icon-drawer.bond-picker { width: min(240px, calc(100% - 8px)); }
   :where(.molsketch-editor) .shortcuts-results { grid-template-columns: 1fr; }
 }
 @container (max-width: 400px) {
