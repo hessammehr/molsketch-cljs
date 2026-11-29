@@ -1992,7 +1992,8 @@
   (if (= :ring-fills kind) [0 (or id js/Infinity) 0]
     (m/paint-position layers bands item)))
 
-(defn- painted-shapes [document base prefix layers bands fills & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail?]}]]
+(defn- painted-shapes [document base prefix layers bands fills
+                       & [{:keys [index-items? editing-label omit-label omit-caption preview-bond thumbnail? highlight-arrow]}]]
   (let [annotations (stereo-label-layouts document)
         {:keys [aromatic atoms bonds bands-by-end junction-ink junction-owners junction-pieces]} (bond-layout document base)
         {joined :joined painted-bonds :bonds} (if preview-bond
@@ -2044,9 +2045,13 @@
                                              (:hydrogen-query node) (assoc :data-atom-hydrogen-query id))]]
                   [[:nodes id] (with-meta (update (typography/text style {} runs pos) 1 merge attrs)
                                  {:key (str "atom-query" id)})])
-                (for [id (sort (keys (:objects document)))
+                (for [[id obj] (sort-by key (:objects document))
                       :when (not= id omit-caption)
-                      :let [shape (object document id prefix)] :when shape]
+                      :let [shape (if (= id highlight-arrow)
+                                    (let [[_ paths] (arrows/render obj (assoc (style document obj) :color "#367d80"))]
+                                      [:g {:data-highlight-arrow id} paths])
+                                    (object document id prefix))]
+                      :when shape]
                   [[:objects id] (with-meta shape {:key (str "o" id) ::layer (get layers id 0)})]))
         shapes (if ordered? (sort-by #(z-order document (first %)) shapes) shapes)
         loose-fills (for [[item shapes] fills :when (= :ring-fills (first item)) shape shapes] [item shape])

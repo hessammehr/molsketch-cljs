@@ -63530,14 +63530,19 @@ test("place a reaction condition on the side pointed to with Text", async t => {
   assert.equal(midpoints.length, 2);
   const position = (step, offset) => [midpoints[step][0], midpoints[step][1] + offset];
   const marker = canvas.locator("[data-condition-placement]");
+  const highlighted = canvas.locator("[data-highlight-arrow]");
   const condition = page.getByRole("dialog", { name: "Add reaction condition" });
   const entry = condition.getByRole("textbox", { name: "Reaction condition" });
   await tool("Text");
   await page.mouse.move(...position(0, 20));
   await marker.waitFor({ state: "attached" });
   assert.equal(await marker.getAttribute("data-condition-placement"), "below");
+  await highlighted.waitFor();
+  assert.equal(await shafts.nth(0).getAttribute("stroke"), "#367d80");
+  assert.notEqual(await shafts.nth(1).getAttribute("stroke"), "#367d80");
   await page.keyboard.down("Alt");
   await marker.waitFor({ state: "detached" });
+  await highlighted.waitFor({ state: "detached" });
   await page.keyboard.up("Alt");
   await marker.waitFor({ state: "attached" });
   await screenshot(page, "point-to-place-condition.png");
@@ -63549,6 +63554,9 @@ test("place a reaction condition on the side pointed to with Text", async t => {
   await page.mouse.move(...position(1, -20));
   await marker.waitFor({ state: "attached" });
   assert.equal(await marker.getAttribute("data-condition-placement"), "above");
+  await highlighted.waitFor();
+  assert.notEqual(await shafts.nth(0).getAttribute("stroke"), "#367d80");
+  assert.equal(await shafts.nth(1).getAttribute("stroke"), "#367d80");
   await page.getByRole("status").getByText(/Click to add a condition above the arrow/).waitFor();
   await canvas.press("t");
   await entry.fill("Heat");
@@ -64251,9 +64259,10 @@ test("drag existing captions onto an empty reaction arrow and transfer the whole
   const status = page.getByRole("status");
   const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
   const marker = canvas.locator("[data-condition-drop]");
-  const labels = ["H2O", "Heat"].map(name => canvas.getByText(name, { exact: true }));
+  const highlighted = canvas.locator("[data-highlight-arrow]");
+  const labels = [/^H2O$/, /^Heat$/].map(hasText => canvas.locator("[data-canvas-layer] text").filter({ hasText }));
   const centres = () => Promise.all(labels.map(async label => {
-    const { x, y, width, height } = await label.boundingBox();
+    const { x, y, width, height } = await svgScreenBox(label);
     return [x + width / 2, y + height / 2];
   }));
   const midpoints = () => shafts.evaluateAll(paths => paths.map(path => {
@@ -64292,6 +64301,8 @@ test("drag existing captions onto an empty reaction arrow and transfer the whole
   await shafts.nth(1).waitFor({ state: "attached" });
   await tool("Select");
   const initialArrows = await midpoints();
+  const arrowColours = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("stroke")));
+  const originalColours = await arrowColours();
   const original = await centres();
   checkRoles((await save("cdxml")).buffer);
 
@@ -64314,13 +64325,18 @@ test("drag existing captions onto an empty reaction arrow and transfer the whole
   await aim(0, -25);
   await marker.waitFor();
   assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await highlighted.waitFor();
+  assert.deepEqual(await arrowColours(), ["#367d80", originalColours[1]]);
   await page.keyboard.down("Shift");
   await marker.waitFor({ state: "detached" });
+  await highlighted.waitFor({ state: "detached" });
+  assert.deepEqual(await arrowColours(), originalColours);
   await page.keyboard.up("Shift");
   await marker.waitFor();
   await canvas.press("Escape");
   await page.mouse.up();
   await marker.waitFor({ state: "detached" });
+  await highlighted.waitFor({ state: "detached" });
   assert.deepEqual(await centres(), original);
   checkRoles((await save("cdxml")).buffer);
 
@@ -64339,11 +64355,14 @@ test("drag existing captions onto an empty reaction arrow and transfer the whole
   await aim(1, 24);
   await marker.waitFor();
   assert.equal(await marker.getAttribute("data-condition-drop"), "below");
+  await highlighted.waitFor();
+  assert.deepEqual(await arrowColours(), [originalColours[0], "#367d80"]);
   await page.mouse.up();
   await status.getByText("Reaction conditions moved", { exact: true }).waitFor();
   const moved = await centres();
   assert.ok(moved.every(([, y]) => y > initialArrows[1][1]));
   assert.deepEqual(await midpoints(), initialArrows);
+  assert.deepEqual(await arrowColours(), originalColours);
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await centres(), placed);
@@ -64621,13 +64640,15 @@ test("snap a condition to exposed shafts, including a major arc beyond its endpo
   await editor.waitFor({ state: "detached" });
   await tool("Select");
 
-  const heat = canvas.getByText("Heat", { exact: true });
+  const heat = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^Heat$/ });
   const marker = canvas.locator("[data-condition-drop]");
   async function moveCaption([x, y]) {
-    const box = await heat.boundingBox();
+    const box = await svgScreenBox(heat);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 8 });
+    // Read the preview for the final position, after intermediate moves have painted.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   async function cancelDrag() {
     await page.keyboard.press("Escape");

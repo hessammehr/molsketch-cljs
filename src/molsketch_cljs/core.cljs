@@ -6074,7 +6074,10 @@
            (str id-prefix "-canvas") {:editing-label (:editing-label atom-input)
                                       :omit-label (when (:preview condensation) (:id condensation))
                                       :omit-caption (when (:existing? caption-draft) (:id caption-draft))
-                                      :preview-bond (:bond existing-bond-preview)}]
+                                      :preview-bond (:bond existing-bond-preview)
+                                      :highlight-arrow (or (get-in (or (:gesture state) (:template-preview state))
+                                                                   [:condition-drop :arrow])
+                                                           (get-in state [:caption-condition :arrow]))}]
           (when-let [id (get-in state [:transform-edit :pivot-atom])]
             (let [[x y] (get-in document [:nodes id :pos])]
               [:circle {:cx x :cy y :r (/ 5 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)
