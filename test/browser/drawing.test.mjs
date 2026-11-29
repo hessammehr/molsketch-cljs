@@ -18647,6 +18647,7 @@ test("keep a linked arrow snapped when the centre lane is too short", async t =>
 test("preview the selected curved arrow in clear space and leave attachment targets available", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const guide = page.locator("svg.arrow-placement-preview");
+  const status = page.getByRole("status");
   const shaft = 'path[fill="none"][stroke-width]';
   await tool("Bond");
   await drag([220, 190], [260, 190]);
@@ -18687,9 +18688,13 @@ test("preview the selected curved arrow in clear space and leave attachment targ
   await guide.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+z");
   await canvas.locator(shaft).waitFor({ state: "detached" });
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await guide.waitFor({ state: "detached" });
+  await page.mouse.move(afterPan[0], afterPan[1] + 12);
   await guide.waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await canvas.locator(shaft).waitFor({ state: "attached" });
+  await status.getByText("Redone", { exact: true }).waitFor();
   await guide.waitFor({ state: "detached" });
   assert.equal(await canvas.locator(shaft).getAttribute("d"), afterPanGeometry);
   await countBonds(1);
