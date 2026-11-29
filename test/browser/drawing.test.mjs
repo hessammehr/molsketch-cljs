@@ -22692,6 +22692,97 @@ test("open molecule actions from a ring through the transparent part of foregrou
   }
 });
 
+test("grab an arrow beside its shaft on a painted fused ring", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(400, 350);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  await tool("Ring fill");
+  await fillColour(tools, "#EAE5F2");
+  await click(400, 350);
+  const fill = canvas.locator('[data-ring-fill][fill="#EAE5F2" i]');
+  await fill.waitFor();
+
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([300, 350], [500, 350]);
+  await page.keyboard.up("Alt");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]');
+  await shaft.waitFor({ state: "attached" });
+  await tool("Select");
+  await click(750, 450);
+  const hover = canvas.locator("[data-ring-interior-hover]");
+  const from = await point([400, 352.5]);
+  const oldPath = await shaft.getAttribute("d");
+  const oldBonds = await lineGeometry(canvas);
+  const oldFill = await fill.getAttribute("points");
+  await page.mouse.move(...await point([400, 362]));
+  await hover.waitFor();
+  await page.mouse.move(...from);
+  await hover.waitFor({ state: "detached" });
+  await canvas.press("Enter");
+  const arrowEdit = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await arrowEdit.waitFor();
+  await arrowEdit.getByRole("button", { name: "Cancel", exact: true }).click();
+  await arrowEdit.waitFor({ state: "detached" });
+
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(from[0] + 28, from[1], { steps: 6 });
+  await page.waitForFunction(previous => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") !== previous, oldPath);
+  const movedPath = await shaft.getAttribute("d");
+  assert.deepEqual(await lineGeometry(canvas), oldBonds, "dragging near the shaft keeps the fused ring still");
+  assert.equal(await fill.getAttribute("points"), oldFill);
+  await page.mouse.up();
+  assert.equal(await shaft.getAttribute("d"), movedPath);
+  assert.equal(await fill.getAttribute("points"), oldFill);
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), oldPath);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), movedPath);
+
+  await click(750, 450);
+  const interior = await point([400, 362]);
+  await page.mouse.move(...interior);
+  await hover.waitFor();
+  await page.mouse.down();
+  await page.mouse.move(interior[0] + 32, interior[1], { steps: 5 });
+  await page.waitForFunction(previous => document.querySelector("svg.canvas [data-ring-fill]").getAttribute("points") !== previous, oldFill);
+  assert.notDeepEqual(await lineGeometry(canvas), oldBonds, "open space still grabs the fused ring");
+  assert.equal(await shaft.getAttribute("d"), movedPath);
+  await canvas.press("Escape");
+  await page.waitForFunction(expected => document.querySelector("svg.canvas [data-ring-fill]").getAttribute("points") === expected, oldFill);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), oldBonds);
+  assert.equal(await fill.getAttribute("points"), oldFill);
+  await screenshot(page, "arrow-across-painted-indane.png");
+
+  const save = format => saveChainFixture(page, tools, "arrow-across-painted-indane", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    await fill.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+    const besideShaft = await shaft.evaluate(path => {
+      const middle = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return [middle.x, middle.y + 2.5];
+    });
+    await page.mouse.move(...besideShaft);
+    await canvas.press("Enter");
+    await arrowEdit.waitFor();
+    await arrowEdit.getByRole("button", { name: "Cancel", exact: true }).click();
+    await arrowEdit.waitFor({ state: "detached" });
+  }
+});
+
 test("select and move a fused molecule from an unfilled ring interior", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350], pentagon = [400, 293], blank = [950, 510];
@@ -22730,6 +22821,8 @@ test("select and move a fused molecule from an unfilled ring interior", async t 
   await tool("Select");
   await click(...blank);
   await drag(pentagon, [550, 430]);
+  await page.waitForFunction(x => Math.abs(document.querySelector("svg.canvas [data-bond] line").x1.baseVal.value - x) < 0.001,
+    original[0][0] + (550 - pentagon[0]) / 2.5);
   const moved = await lineGeometry(canvas);
   const shift = moved[0].slice(0, 2).map((value, i) => value - original[0][i]);
   assert.ok(shift.every(value => value > 15), "Dragging the empty face moves the molecule");
@@ -22759,7 +22852,10 @@ test("select and move a fused molecule from an unfilled ring interior", async t 
   await page.mouse.down();
   await page.mouse.move(x + width / 2 + 88, y + height / 2 - 32, { steps: 5 });
   await page.mouse.up();
-  near((await caption.boundingBox()).x, x + 88, 0.05);
+  await page.waitForFunction(expected => {
+    const text = [...document.querySelectorAll("svg.canvas text")].find(text => text.textContent === "Note");
+    return text && Math.abs(text.getBoundingClientRect().x - expected) < 0.05;
+  }, x + 88);
   assert.deepEqual(await lineGeometry(canvas), moved);
   await canvas.press("ControlOrMeta+z");
   await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();

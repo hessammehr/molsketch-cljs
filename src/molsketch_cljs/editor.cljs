@@ -1594,18 +1594,29 @@
           (or (covering-object (document state) point bracket) bracket))
         (target state point) bracket)))
 
+(defn- visible-arrow-by-ring? [document point [_ id :as item] fill-layer radius]
+  ;; An unpainted face has no surface to hide a shaft inside its rim.
+  (when (and (arrow-item? document item)
+             (or (nil? fill-layer) (drawing/object-above? document id fill-layer)))
+    (let [arrow (get-in document item)]
+      (second (selection/object-ink-hit document point radius #(identical? arrow %))))))
+
 (defn ring-interior-at [{:keys [view] :as state} point [kind :as item]]
   (when (and point (not= :nodes kind))
     (let [doc (document state)]
       (when-let [{:keys [face colour] :as shape} (ring-fills/interior-shape-at doc point)]
-        (let [layer (if colour (drawing/ring-fill-item doc face) [:nodes (first face)])]
+        (let [fill-layer (when colour (drawing/ring-fill-item doc face))
+              layer (or fill-layer [:nodes (first face)])
+              zoom (:zoom view)
+              limit (/ (get-in doc [:style :bond-length]) 6)]
           (when (or (nil? item)
-                    (and (= :objects kind) (not (covering-object doc point layer)))
+                    (and (= :objects kind)
+                         (not (covering-object doc point layer))
+                         (not (visible-arrow-by-ring? doc point item fill-layer
+                                                      (min (/ selection-grab-pixels zoom) limit))))
                     ;; Keep small faces grabbable at fit scale while giving
                     ;; visible bond ink and its immediate edge priority.
-                    (and (= :bonds kind)
-                         (not (selection/bond-at doc point (min (/ 3 (:zoom view))
-                                                              (/ (get-in doc [:style :bond-length]) 6))))))
+                    (and (= :bonds kind) (not (selection/bond-at doc point (min (/ 3 zoom) limit)))))
             shape))))))
 
 (defn ring-face-selected? [document selection face]
