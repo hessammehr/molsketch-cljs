@@ -44,6 +44,10 @@
   (swap! app-state #(-> % (dissoc :template-panel) (editor/arm-library-template template)))
   (some-> @svg-element .focus))
 
+(defn- scroll-results-to-start! [dialog]
+  (when-let [results (.querySelector dialog ".template-library-results")]
+    (set! (.-scrollTop results) 0)))
+
 (defn save-selection! [{:keys [app-state library] :as session} ^js event]
   (.preventDefault event)
   (let [form (.-currentTarget event)
@@ -56,8 +60,10 @@
       :else (let [fragment (m/copy-document (editor/document snapshot) selection)]
               (when (persist! session (assoc @library name fragment) (str "Saved " name) name)
                 (.reset form)
-                (let [search (.querySelector (.closest form ".template-library-dialog") ".template-search")]
-                  (set! (.-value search) name)))))))
+                (let [dialog (.closest form ".template-library-dialog")
+                      search (.querySelector dialog ".template-search")]
+                  (set! (.-value search) name)
+                  (scroll-results-to-start! dialog)))))))
 
 (defn thumbnail [fragment & [attrs targets]]
   (let [{:keys [left top width height]} (drawing/export-frame fragment)]
@@ -115,7 +121,7 @@
 
 (defn card [{:keys [library] :as session} {:keys [name fragment] :as template} saved?]
   [:div.template-card
-   [:button.template-shape {:type "button" :on-click #(select-template! session template)}
+   [:button.template-shape {:type "button" :title name :on-click #(select-template! session template)}
     (thumbnail fragment) [:span name]]
    (when saved?
      [:button.template-remove {:type "button" :aria-label (str "Remove " name)
@@ -226,14 +232,17 @@
       [:div.template-library-tools
        [:input.template-search {:type "search" :aria-label "Search templates" :placeholder "Search templates"
                                 :title "Enter chooses an exact or only match · Down arrow browses" :auto-focus true
-                                :on-change #(swap! app-state assoc :template-query (.-value (.-target %)))
+                                :on-change (fn [event]
+                                             (let [input (.-target event)]
+                                               (scroll-results-to-start! (.closest input ".template-library-dialog"))
+                                               (swap! app-state assoc :template-query (.-value input))))
                                 :on-key-down #(search-keys! session %)}]
        [:button {:type "button" :aria-label "Close templates" :title "Close templates · Esc"
                  :on-click #(close! session)} (icons/icon :cancel)]]
       [:div.template-library-results
        (when (seq saved)
          [:<> [:div.template-section-label "Saved"]
-          [:div.template-grid
+          [:div.template-grid.saved-template-grid {:role "group" :aria-label "Saved templates"}
            (for [{:keys [name] :as result} saved]
              ^{:key name} [card session (template-result result style) true])]])
        (when (seq built-ins)

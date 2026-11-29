@@ -85,6 +85,19 @@ test("use the packaged React editor in a host application", async t => {
       assert.equal(await layer.getAttribute("transform"), fitted);
 
       await tools.getByLabel("Ring options", { exact: true }).click();
+      await tools.getByRole("group", { name: "Ring sizes and templates" }).getByRole("button", { name: "Templates…", exact: true }).click();
+      const library = page.getByRole("dialog", { name: "Drawing templates" });
+      const templateSearch = library.getByRole("searchbox");
+      await templateSearch.fill("Decalin");
+      assert.ok(await library.getByRole("button", { name: "Decalin", exact: true }).evaluate(button => {
+        const tile = button.getBoundingClientRect();
+        const results = button.closest(".template-library-results").getBoundingClientRect();
+        return tile.top >= results.top && tile.bottom <= results.bottom;
+      }));
+      await templateSearch.press("Escape");
+      await library.waitFor({ state: "detached" });
+
+      await tools.getByLabel("Ring options", { exact: true }).click();
       const alternating = tools.getByRole("switch", { name: "Alternating double bonds", exact: true });
       const marker = () => alternating.evaluate(element => getComputedStyle(element, "::before").content);
       assert.equal(await marker(), '"○"');

@@ -3950,10 +3950,15 @@
 
 (declare icon-drawer-keys!)
 
-(defn ring-drawer [{:keys [app-state] :as session} state]
+(defn- template-use-label [state]
+  (when-let [template (get-in state [:template-preset :name])]
+    (str "Use " template)))
+
+(defn ring-drawer [{:keys [app-state] :as session} state compact?]
   (let [chosen (:ring-picker-size state 6)
         alternating? (boolean (:ring-picker-alternating? state))
         template (:ring-picker-template state)
+        columns (if compact? 6 5)
         definition (some #(when (= template (:id %)) %) templates/common-heterocycles)]
     [:div.toolbox-split {:role "group" :aria-label "Ring tool"}
      (if definition
@@ -3965,12 +3970,24 @@
         {:options? true :description "Ring" :title (str chosen "-membered ring" (when alternating? " · Alternating double bonds"))}])
      [toolbox-menu nil "tool-variants"
       [:div.toolbox-popover.ring-picker
-       [:div.ring-sizes {:role "group" :aria-label "Ring sizes" :on-key-down (partial icon-drawer-keys! 5)}
+       [:div.ring-sizes {:role "group" :aria-label (if compact? "Ring sizes and templates" "Ring sizes")
+                         :style {:grid-template-columns (str "repeat(" columns ", minmax(0, 1fr))")}
+                         :on-key-down (partial icon-drawer-keys! columns)}
         (for [size (range 3 13)
               :let [label (str size "-membered ring")]]
           ^{:key size}
           [menu-action session [tool-icons/ring-icon size alternating?] #(swap! app-state choose-ring-size size)
-           {:aria-label label :title label :pressed (and (nil? definition) (= size chosen))}])]
+           {:aria-label label :title label :pressed (and (nil? definition) (= size chosen))}])
+        (when compact?
+          [:<>
+           [menu-action session (tool-icons/icon :templates) #(template-panel/open! app-state)
+            {:aria-label "Templates…" :title "Templates (Shift+T)" :dialog? true}]
+           (when-let [label (template-use-label state)]
+             [menu-action session [template-panel/thumbnail (get-in state [:template-preset :fragment])
+                                   {:class "tool-icon"}]
+              #(swap! app-state editor/reuse-template)
+              {:aria-label label :title label
+               :pressed (and (= :template (:tool state)) (boolean (get-in state [:template :library-preset?])))}])])]
        ^{:key chosen} [ring-size-entry session chosen]
        [:button.toolbox-check {:type "button" :role "switch" :aria-label "Alternating double bonds"
                                :aria-checked alternating?
@@ -4175,10 +4192,6 @@
        4]
       {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
-
-(defn- template-use-label [state]
-  (when-let [template (get-in state [:template-preset :name])]
-    (str "Use " template)))
 
 (defn- compact-template-tool? [{:keys [pane-size size]}]
   (<= (first (or pane-size size)) 490))
@@ -4398,7 +4411,7 @@
      (when narrow-toolbar? [clean-geometry-button session state document])]]
    [:div.toolbox-row
     [:div.toolbox-group {:role "group" :aria-label "Rings"}
-     [ring-drawer session state]
+     [ring-drawer session state narrow-toolbar?]
      [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
      [ring-fill-tool session state]
      (when-not narrow-toolbar? [template-tool session state])]

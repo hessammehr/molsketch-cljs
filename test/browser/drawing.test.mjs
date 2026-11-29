@@ -17555,6 +17555,113 @@ test("reuse a template directly after switching tools", async t => {
   }
 });
 
+test("find and reuse a scaffold from Ring options in a 280 by 184 pane", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  const search = library.getByRole("searchbox");
+  const results = library.locator(".template-library-results");
+  const decalin = library.getByRole("button", { name: "Decalin", exact: true });
+  const status = page.getByRole("status");
+  const drawer = tools.getByRole("group", { name: "Ring sizes and templates", exact: true });
+  const openRing = () => tools.getByLabel("Ring options", { exact: true }).click();
+  const choose = label => drawer.getByRole("button", { name: label, exact: true });
+  const save = format => saveChainFixture(page, tools, "compact-template-fusion", format);
+  const fullyVisible = (button, parent) => button.evaluate((el, selector) => {
+    const rect = el.getBoundingClientRect();
+    const scroll = el.closest(selector).getBoundingClientRect();
+    return rect.top >= scroll.top && rect.bottom <= scroll.bottom && rect.left >= scroll.left && rect.right <= scroll.right;
+  }, parent);
+
+  assert.equal((await tools.boundingBox()).height, 67);
+  assert.equal((await canvas.boundingBox()).height, 93);
+  await openRing();
+  const browse = choose("Templates…");
+  assert.ok(await fullyVisible(browse, ".ring-picker"));
+  await browse.click();
+  await search.fill("Decalin");
+  assert.ok(await fullyVisible(decalin, ".template-library-results"));
+  await decalin.click();
+  await click(73, 45);
+  await status.getByText("Placed Decalin", { exact: true }).waitFor();
+  await countBonds(11);
+
+  await tool("Select");
+  await page.mouse.dblclick(...await point([73, 45]));
+  await openRing();
+  await browse.click();
+  const name = library.getByRole("textbox", { name: "Template name" });
+  await name.waitFor();
+  assert.ok(await results.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
+  const firstUnfiltered = library.getByRole("button", { name: "Cyclohexane chair", exact: true });
+  await search.fill("pyr");
+  await firstUnfiltered.waitFor({ state: "detached" });
+  assert.ok(await fullyVisible(library.getByRole("button", { name: "Pyrrole", exact: true }), ".template-library-results"));
+  await search.fill("Decalin");
+  assert.ok(await fullyVisible(decalin, ".template-library-results"));
+  await screenshot(page, "compact-template-search-with-selection.png");
+  await name.fill("Scaffold control");
+  await library.getByRole("button", { name: "Save selection", exact: true }).click();
+  await library.getByText("Saved Scaffold control", { exact: true }).waitFor();
+  const saved = library.getByRole("button", { name: "Scaffold control", exact: true });
+  assert.ok(await fullyVisible(saved, ".template-library-results"));
+  assert.ok(await fullyVisible(library.getByRole("button", { name: "Remove Scaffold control", exact: true }), ".template-library-results"));
+  await screenshot(page, "compact-library-saved-scaffold.png");
+  await library.getByRole("button", { name: "Close templates", exact: true }).click();
+  await library.waitFor({ state: "detached" });
+
+  await tool("Ring");
+  await click(181, 45);
+  await countBonds(17);
+  await openRing();
+  const reuse = choose("Use Decalin");
+  assert.ok(await fullyVisible(reuse, ".ring-picker"));
+  await screenshot(page, "compact-ring-options-with-template.png");
+  await reuse.click();
+  const footer = page.locator(".molsketch-editor footer");
+  await footer.getByLabel("Tool options", { exact: true }).click();
+  await footer.getByRole("button", { name: "Choose join site…", exact: true }).click();
+  const join = page.getByRole("dialog", { name: "Template join site" });
+  const automatic = join.getByRole("button", { name: "Automatic site", exact: true });
+  assert.ok(await fullyVisible(automatic, ".join-site-dialog"));
+  const edge = join.getByRole("button", { name: "Ring bond 5–6", exact: true }).locator("line");
+  const site = await edge.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await screenshot(page, "compact-template-join-site.png");
+  await page.mouse.click(...site);
+  await join.waitFor({ state: "detached" });
+
+  const seam = await canvas.locator("[data-bond] line:first-child").evaluateAll(lines => lines.slice(-6).map(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }).sort((a, b) => b[0] - a[0])[0]);
+  await page.mouse.move(...seam);
+  await countBonds(27);
+  await page.mouse.click(...seam);
+  await status.getByText("Fused Decalin", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(27);
+  await canvas.press("f");
+  await screenshot(page, "compact-template-fusion.png");
+  const identity = async () => (await save("smiles")).buffer.toString().trim().split(".").sort();
+  const expected = ["C1CCC2CC3CCCCC3CC2C1", "C1CCC2CCCCC2C1"].sort();
+  assert.deepEqual(await identity(), expected);
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(27);
+    assert.deepEqual(await identity(), expected);
+  }
+});
+
 test("place a horizontal arrow by clicking and override its angle snap during a drag", async t => {
   const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
