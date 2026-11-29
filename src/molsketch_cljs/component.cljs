@@ -205,7 +205,7 @@
       (= [:objects (get-in state [:math-edit :id])]
          (editor/target state (editor/view-point (:view state) point))))))
 
-(defn listen-for-edit-dismissal! [{:keys [app-state svg-element caption-element]}]
+(defn listen-for-edit-dismissal! [{:keys [app-state svg-element caption-element] :as session}]
   (let [dismiss (fn [event]
                   (when-let [canvas (when (or (= 0 (.-button event)) (= "contextmenu" (.-type event)))
                                       @svg-element)]
@@ -232,7 +232,9 @@
                               (do
                                 ;; Let the browser finish composing before applying the caption draft.
                                 (when (= key :text-edit) (some-> @caption-element .blur))
-                                (swap! app-state editor/dismiss-item-edit key)
+                                (if (= key :transform-edit)
+                                  (core/update-transform! session #(editor/dismiss-item-edit % key))
+                                  (swap! app-state editor/dismiss-item-edit key))
                                 (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
                                            (identical? target (.-parentElement canvas)))
                                   (.preventDefault event)

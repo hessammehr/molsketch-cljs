@@ -813,7 +813,18 @@
     (is (= [[57 12] [71 22]] (:box (drawing/label-layout document 1))))
     (is (= #{[:nodes 1]} (selection/rectangle document [55 10] [73 24])))
     (is (= #{[:nodes 1]} (selection/lasso document outer)))
-    (is (empty? (selection/lasso document notch)))))
+    (is (empty? (selection/lasso document notch)))
+    (let [dense (fn [trace]
+                  (into [] (mapcat (fn [[a b]]
+                                    (map #(curves/interpolate a b (/ % 24)) (range 24))))
+                        (v/polygon-edges trace)))]
+      (doseq [trace [outer notch]
+              :let [path (dense trace)
+                    expected (if (= trace outer) #{[:nodes 1]} #{})]
+              laps [1 2 3]
+              direction [path (rseq path)]]
+        (is (= (if (odd? laps) expected #{})
+               (selection/lasso document (into [] cat (repeat laps direction)))))))))
 
 (deftest a-concave-lasso-selects-an-arrow-by-its-shaft-and-head
   (let [arrow (arrows/set-handle {:kind :arrow :from [0 0] :to [108 0]} :bend [54 21.6])

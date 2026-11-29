@@ -2756,21 +2756,29 @@
   (if apply? (swap! app-state editor/apply-repeat) (swap! app-state editor/cancel))
   (when-not (:repeat-edit @app-state) (some-> @svg-element .focus)))
 
-(defn finish-transform! [{:keys [app-state svg-element]} apply?]
+(defn update-transform! [{:keys [app-state svg-element]} step]
   (let [before @app-state
         {:keys [frame-bounds framed-view]} (:transform-edit before)
-        after ((if apply? editor/apply-transform-edit editor/cancel) before)
-        reveal? (and apply? (nil? (:transform-edit after)) frame-bounds
+        after (step before)
+        reveal? (and (not (identical? (:history before) (:history after)))
+                     (nil? (:transform-edit after)) frame-bounds
                      (= (:view before) framed-view) (get-in before [:canvas-layout :compact?]))]
     (if reveal?
       (do
-        ;; The drawing toolbar returns after a compact edit.
+        ;; The toolbar returns after a compact edit. Paint the reframed
+        ;; drawing in the same event as the restored toolbar.
         (flushSync (fn [] (reset! app-state after) (r/flush)))
-        (swap! app-state (fn [state]
-                           (let [svg @svg-element
-                                 {:keys [view size] :as measured} (measure-viewport state svg)]
-                             (update-viewport measured svg (editor/reveal-bounds view size frame-bounds) size)))))
-      (reset! app-state after)))
+        (flushSync
+         (fn []
+           (swap! app-state (fn [state]
+                              (let [svg @svg-element
+                                    {:keys [view size] :as measured} (measure-viewport state svg)]
+                                (update-viewport measured svg (editor/reveal-bounds view size frame-bounds) size))))
+           (r/flush))))
+      (reset! app-state after))))
+
+(defn finish-transform! [{:keys [app-state svg-element] :as session} apply?]
+  (update-transform! session (if apply? editor/apply-transform-edit editor/cancel))
   (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))
 
 (defn- reflection-controls [{:keys [app-state] :as session} {:keys [size view]}

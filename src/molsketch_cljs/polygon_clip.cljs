@@ -42,9 +42,13 @@
     (mapv #(mapv point (array-seq %))
           (array-seq (combine (.. clipper -ClipType -ctUnion) paths nil nil)))))
 
-(defn covered-by-lasso? [contours lasso]
-  (empty? (combine (.. clipper -ClipType -ctDifference)
-                   (into-array (map integer-path contours)) #js [(integer-path lasso)] nil "evenodd")))
+(defn lasso-coverage [points]
+  ;; Most marks are classified by their bounds. Prepare the clip path only
+  ;; when the trace reaches painted ink, then share it across all such marks.
+  (let [path (delay #js [(integer-path points)])]
+    (fn [contours]
+      (empty? (combine (.. clipper -ClipType -ctDifference)
+                       (into-array (map integer-path contours)) @path nil "evenodd")))))
 
 (defn- swept-box [corners [a b]]
   (let [[start end] (if (<= (first a) (first b)) [a b] [b a])

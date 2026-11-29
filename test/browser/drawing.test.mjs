@@ -64932,7 +64932,7 @@ test("keep an exact reaction transform visible as it leaves the original view", 
     ["x1", "y1", "x2", "y2"].map(key => Number(line.getAttribute(key)))));
 
   const visible = async () => {
-    const [area, ink] = await Promise.all([canvas.boundingBox(), documentInk.boundingBox()]);
+    const [area, ink] = await Promise.all([canvas.boundingBox(), svgScreenBox(documentInk)]);
     assert.ok(ink.x >= area.x && ink.y >= area.y && ink.x + ink.width <= area.x + area.width &&
       ink.y + ink.height <= area.y + area.height, `Route ${JSON.stringify(ink)} must fit in ${JSON.stringify(area)}`);
     return ink;
@@ -65008,6 +65008,17 @@ test("keep an exact reaction transform visible as it leaves the original view", 
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  await begin();
+  await page.locator(".molsketch-editor[data-compact-inline-edit]").waitFor();
+  await visible();
+  const canvasBox = await canvas.boundingBox();
+  await page.mouse.click(canvasBox.x + 12, canvasBox.y + 12);
+  await dialog.waitFor({ state: "detached" });
+  await page.locator(".molsketch-editor[data-compact-inline-edit]").waitFor({ state: "detached" });
+  await visible();
+  assert.deepEqual((await save("cdx")).buffer, placed.buffer);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await strokes(), proposed);

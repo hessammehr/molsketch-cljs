@@ -469,9 +469,9 @@
                       (if (< distance nearest) [distance (:title definition)] best)))
                   [radius nil] (:alternative-definitions document))))
 
-(defn- path-inside? [inside? boundary {:keys [points box segments]}]
+(defn- path-inside? [inside? nearby-edges {:keys [points box segments]}]
   (and (inside? (first points))
-       (let [nearby (filterv #(v/boxes-intersect? box (second %)) boundary)]
+       (let [nearby (nearby-edges box)]
          ;; If no lasso edge intersects the box, every point in it is on the same side of the lasso.
          (or (empty? nearby)
              (and (every? inside? (rest points))
@@ -482,9 +482,10 @@
                                            (crossings/crossing-point [segment edge]))) nearby))
                             segments))))))
 
-(defn- lasso-edge [[[x1 y1 :as from] [x2 y2 :as to]] [left top right bottom]]
+(defn- lasso-edge [[[[x1 y1 :as from] [x2 y2 :as to]] [left top right bottom] :as entry] first-row]
   #js {:from from :to to :x x1 :y y1 :dx (- x2 x1) :dy (- y2 y1)
-       :left left :top top :right right :bottom bottom :low (min y1 y2) :high (max y1 y2)})
+       :left left :top top :right right :bottom bottom :low (min y1 y2) :high (max y1 y2)
+       :entry entry :firstRow first-row})
 
 (defn- inside-lasso-band? [^js edges [x y :as point]]
   (loop [i 0 inside? false]
@@ -498,7 +499,7 @@
             (recur (inc i) (if crosses? (not inside?) inside?)))))
       inside?)))
 
-(defn- lasso-hit-test [prepared [left top right bottom]]
+(defn- lasso-queries [prepared [left top right bottom]]
   ;; Each pointer move tests many points against the same edges. Index their
   ;; numeric coordinates by height, including the tolerance for boundary hits.
   (let [height (- bottom top)
@@ -507,50 +508,63 @@
                (constantly 0)
                #(max 0 (min (dec bands) (js/Math.floor (* bands (/ (- % top) height))))))
         index (into-array (repeatedly bands array))]
-    (doseq [[segment [_ low _ high :as box]] prepared
-            :let [edge (lasso-edge segment box)]
-            row (range (band low) (inc (band high)))]
+    (doseq [[_ [_ low _ high] :as entry] prepared
+            :let [first-row (band low)
+                  edge (lasso-edge entry first-row)]
+            row (range first-row (inc (band high)))]
       (.push (aget index row) edge))
-    (fn [[x y :as point]]
-      (and (<= left x right) (<= top y bottom)
-           (inside-lasso-band? (aget index (band y)) point)))))
+    {:inside? (fn [[x y :as point]]
+                (and (<= left x right) (<= top y bottom)
+                     (inside-lasso-band? (aget index (band y)) point)))
+     :nearby-edges (fn [[l t r b]]
+                     (let [start (band t)]
+                       (into [] (mapcat (fn [row]
+                                         (keep (fn [^js edge]
+                                                 ;; An edge occupying several bands is visited once.
+                                                 (when (and (or (= row start) (= row (.-firstRow edge)))
+                                                            (<= l (.-right edge)) (<= (.-left edge) r)
+                                                            (<= t (.-bottom edge)) (<= (.-top edge) b))
+                                                   (.-entry edge)))
+                                               (array-seq (aget index row)))))
+                             (range start (inc (band b))))))}))
 
-(defn- painted-outline-inside? [{:keys [box contours]} trace bounds inside? boundary]
+(defn- painted-outline-inside? [{:keys [box contours]} covered? bounds inside? nearby-edges]
   (and (every? #(inside-box? bounds %) (box-corners box))
-       (if (some #(v/boxes-intersect? box (second %)) boundary)
-         (polygon/covered-by-lasso? contours trace)
+       (if (seq (nearby-edges box))
+         (covered? contours)
          (inside? (ffirst contours)))))
 
-(defn- painted-ink-inside? [{:keys [box polygons]} trace bounds inside? boundary]
+(defn- painted-ink-inside? [{:keys [box polygons]} covered? bounds inside? nearby-edges]
   (and box (every? #(inside-box? bounds %) (box-corners box))
-       (let [nearby (filterv #(v/boxes-intersect? box (second %)) boundary)]
+       (let [nearby (nearby-edges box)]
          (if (empty? nearby)
            (inside? (ffirst (:contours (first polygons))))
            ;; Stroke pieces can overlap with opposite winding. Test each solid on its own.
            (every? (fn [{:keys [box contours]}]
                      (and (inside? (ffirst contours))
                           (or (not-any? #(v/boxes-intersect? box (second %)) nearby)
-                              (polygon/covered-by-lasso? contours trace))))
+                              (covered? contours))))
                    polygons)))))
 
 (defn lasso [document polygon]
   (if (< (count polygon) 3) #{}
     (let [prepared (bound-segments (v/polygon-edges polygon) boundary-slop)
           bounds (v/points-box polygon)
-          inside? (lasso-hit-test prepared bounds)
+          {:keys [inside? nearby-edges]} (lasso-queries prepared bounds)
+          covered? (polygon/lasso-coverage polygon)
           layout (object-picking document)]
       (enclosed-items document inside?
                       (fn [box]
-                        (painted-outline-inside? {:box box :contours [(box-corners box)]} polygon bounds inside? prepared))
+                        (painted-outline-inside? {:box box :contours [(box-corners box)]} covered? bounds inside? nearby-edges))
                       (fn [{:keys [box ink]}]
                         (and (every? #(inside-box? bounds %) (box-corners box))
-                             (painted-ink-inside? @ink polygon bounds inside? prepared)))
+                             (painted-ink-inside? @ink covered? bounds inside? nearby-edges)))
                       (fn [id object]
                         (let [{:keys [ink paths]} (layout id)
                               outline (painted-artwork-outline object)]
                           (cond
-                            ink (painted-ink-inside? @ink polygon bounds inside? prepared)
-                            outline (painted-outline-inside? outline polygon bounds inside? prepared)
+                            ink (painted-ink-inside? @ink covered? bounds inside? nearby-edges)
+                            outline (painted-outline-inside? outline covered? bounds inside? nearby-edges)
                             (and (not= :bracket (:kind object)) (seq paths))
-                            (every? #(path-inside? inside? prepared %) paths)
+                            (every? #(path-inside? inside? nearby-edges %) paths)
                             :else (every? inside? (box-corners (object-box document id))))))))))
