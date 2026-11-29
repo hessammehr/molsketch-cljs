@@ -281,7 +281,7 @@
            (fn [state]
              (if (identical? base (editor/document state))
                (if (and (seq sites) (identical? base (get-in state [:history :present])))
-                 (assoc state :chemistry-issue {:message text :items sites} :message nil)
+                 (assoc state :chemistry-issue {:findings [{:message text :items sites}] :index 0} :message nil)
                  (assoc state :message text))
                state)))))
 
@@ -293,7 +293,7 @@
                         :smiles [transfer/copy-smiles "copy SMILES"])
         base (current session)
         failed! #(transfer-failed! session base (str "Could not " action ": ") %)]
-    (swap! app-state dissoc :chemistry-issue)
+    (swap! app-state dissoc :chemistry-issue :chemistry-check)
     (try
       (let [document (cond
                        (not selection?) (current session)
@@ -522,12 +522,36 @@
                                                   :else "Molecular geometry is already clean") skipped-note)}))))))]
       (if preview? result (.finally result #(swap! app-state dissoc :cleaning?))))))
 
-(defn- clean-available? [state document]
-  (and (not (:cleaning? state))
-       (not (editor/editing? state))
+(defn- molecules-available? [state document]
+  (and (not (editor/editing? state))
        (if (seq (:selection state))
          (seq (m/selection-nodes document (:selection state)))
          (seq (:nodes document)))))
+
+(defn- clean-available? [state document]
+  (and (not (:cleaning? state)) (molecules-available? state document)))
+
+(defn- check-structure! [{:keys [app-state] :as session}]
+  (let [base (current session)
+        request (js-obj)
+        selection (:selection @app-state)
+        finish! (fn [message issue]
+                  (swap! app-state
+                         (fn [state]
+                           (if (identical? request (:chemistry-check state))
+                             (cond-> (dissoc state :chemistry-check)
+                               (identical? base (get-in state [:history :present]))
+                               (assoc :message message :chemistry-issue issue))
+                             state))))]
+    (swap! app-state #(-> % (assoc :chemistry-check request :message nil)
+                         (dissoc :chemistry-issue)))
+    (-> (chemistry/check-structures base selection)
+        (.then (fn [{:keys [count findings]}]
+                 (if (seq findings)
+                   (finish! nil {:findings findings :index 0})
+                   (finish! (if (= 1 count) "No issues found in the molecule"
+                              (str "No issues found in " count " molecules")) nil))))
+        (.catch #(finish! (str "Could not check structure. " (.-message %)) nil)))))
 
 (defn change-hydrogens! [session mode]
   (let [explicit? (= :explicit mode)
@@ -664,7 +688,7 @@
                    (#{:smiles :rxn} format) (exported-reaction session)
                    :else (exported session))
         circles? (:chemdraw-circles? @app-state)]
-    (swap! app-state dissoc :chemistry-issue)
+    (swap! app-state dissoc :chemistry-issue :chemistry-check)
     (-> (analysis/await-pending document)
         (.then (fn [document]
                  (if (and chemdraw-stereobonds? (#{:cdx :cdxml} format))
@@ -4297,6 +4321,8 @@
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
        [menu-action session "Clean geometry" #(clean! session) {:title "L" :disabled (not (clean-available? state document))}]
        [menu-action session "Preview geometry cleanup…" #(clean! session true) {:disabled (not (clean-available? state document))}]
+       [menu-action session "Check structure" #(check-structure! session)
+        {:disabled (or (:chemistry-check state) (not (molecules-available? state document)))}]
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
@@ -5702,14 +5728,24 @@
                                :on-click #(do (fit! session) (some-> @svg-element .focus))}
    (tool-icons/icon :fit-drawing)])
 
+(defn- chemistry-finding [{:keys [findings index]}]
+  (get findings index))
+
+(defn- chemistry-issue-message [{:keys [findings index] :as issue}]
+  (when-let [{:keys [message skipped?]} (chemistry-finding issue)]
+    (str (when (next findings) (str (inc index) "/" (count findings) " · "))
+         (when skipped? "Could not check this molecule. ")
+         message)))
+
 (defn- locate-chemistry-issue! [{:keys [app-state svg-element] :as session}]
   (let [state @app-state
         document (editor/document state)
-        items (get-in state [:chemistry-issue :items])]
+        {:keys [items]} (chemistry-finding (:chemistry-issue state))]
     (when (and (seq items) (not (editor/editing? state)))
-      (let [atoms (into (set (map second items)) (mapcat #(m/neighbours document (second %))) items)
+      (let [seeds (m/selection-nodes document items)
+            atoms (into seeds (mapcat #(m/neighbours document %)) seeds)
             context (m/molecular-items document atoms)]
-        (swap! app-state assoc :tool :select :selection items :hover nil)
+        (swap! app-state assoc :tool :select :selection items :hover nil :ring-interior-hover nil)
         (fit-items! session @app-state context)
         (some-> @svg-element .focus)))))
 
@@ -5717,6 +5753,25 @@
   [:button.editor-locate-chemistry {:type "button" :aria-label "Locate chemical issue" :title "Locate chemical issue"
                                    :on-click #(locate-chemistry-issue! session)}
    (tool-icons/icon :search)])
+
+(defn- step-chemistry-control [{:keys [app-state] :as session} label icon index amount disabled?]
+  [:button {:type "button" :aria-label label :title label :disabled disabled?
+            :on-click #(do (swap! app-state assoc-in [:chemistry-issue :index] (+ index amount))
+                           (locate-chemistry-issue! session))}
+   (tool-icons/icon icon)])
+
+(defn- footer-actions [session {:keys [chemistry-issue] :as state} document]
+  (when (and (or (seq (:nodes document)) (seq (:objects document)))
+             (not (or (editor/editing? state) (:touch state))))
+    (let [{:keys [findings index]} chemistry-issue]
+      (cond-> []
+        (next findings)
+        (conj [step-chemistry-control session "Previous chemical issue" :previous index -1 (zero? index)])
+        (seq findings)
+        (conj [locate-chemistry-control session])
+        (next findings)
+        (conj [step-chemistry-control session "Next chemical issue" :next index 1 (= index (dec (count findings)))])
+        true (conj [fit-drawing-control session])))))
 
 (defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review actions]
   ;; Keep the canvas edge in place while controls and live hints change.
@@ -6231,7 +6286,8 @@
                "Adjust the transform or allow the overlap · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
-             (get-in state [:chemistry-issue :message])
+             (when (:chemistry-check state) "Checking structures…")
+             (chemistry-issue-message (:chemistry-issue state))
              (message-with-analysis document (:message state))
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)
@@ -6250,8 +6306,4 @@
                                                 (some-> (.-currentTarget event) (.closest "details") command-menu/close!)
                                                 (review-aromatic! session))}
            "Review aromatic bonds…"])
-        (when (and (or (seq (:nodes document)) (seq (:objects document)))
-                   (not (or (editor/editing? state) (:touch state))))
-          (cond-> []
-            (:chemistry-issue state) (conj [locate-chemistry-control session])
-            true (conj [fit-drawing-control session])))])]))
+        (footer-actions session state document)])]))

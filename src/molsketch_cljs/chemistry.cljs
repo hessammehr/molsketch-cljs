@@ -1386,6 +1386,34 @@
         components (m/components document)]
     (if (seq selection) (filterv #(some seeds %) components) components)))
 
+(defn- check-component [toolkit document ids]
+  (let [items (m/molecular-items document ids)
+        molecule (m/selected-document document items)
+        graph (volatile! nil)]
+    (try
+      (vreset! graph (require-chemical-graph molecule))
+      (use-graph-molecule toolkit @graph #(check-ordered-stereo @graph %))
+      nil
+      (catch :default error
+        (let [{:keys [kind atoms atom]} (ex-data error)
+              owners (::display-atom (meta @graph))
+              sites (into #{} (comp (map #(get owners % %)) (filter ids) (map #(vector :nodes %)))
+                          (cond-> (vec atoms) atom (conj atom)))]
+          {:kind kind
+           :message (.-message error)
+           :items (if (seq sites) sites items)
+           :skipped? (nil? @graph)})))))
+
+(defn check-structures
+  "Check each complete molecule touched by the selection, or all molecules with no selection."
+  [document selection]
+  (let [components (property-components document selection)]
+    (-> (ready!)
+        (.then (fn [toolkit]
+                 (let [findings (into [] (keep #(check-component toolkit document %)) components)]
+                   {:count (count components)
+                    :findings (into (filterv (complement :skipped?) findings) (filter :skipped?) findings)}))))))
+
 (defn- properties-graph [document selection]
   (let [components (property-components document selection)
         ids (into #{} cat components)]

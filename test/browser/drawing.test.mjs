@@ -35760,6 +35760,93 @@ async function saveChainFixture(page, tools, name, format, selection = false) {
   return { name: filename, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
 }
 
+test("check whole molecules and move between chemical issues without changing the drawing", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const footer = page.locator("footer");
+  const status = footer.getByRole("status");
+  const locate = footer.getByRole("button", { name: "Locate chemical issue", exact: true });
+  const next = footer.getByRole("button", { name: "Next chemical issue", exact: true });
+  const previous = footer.getByRole("button", { name: "Previous chemical issue", exact: true });
+  const label = element => canvas.locator("[data-canvas-layer] text").filter({ hasText: new RegExp("^" + element + "$") });
+  const checkButton = tools.getByRole("button", { name: "Check structure", exact: true });
+  const openTools = () => tools.getByLabel("Tools", { exact: true }).click();
+  const check = async () => { await openTools(); await checkButton.click(); };
+  const save = format => saveChainFixture(page, tools, "structure-check", format);
+
+  await openTools();
+  assert.equal(await checkButton.isEnabled(), false);
+  await openTools();
+  for (const [x, key] of [[235, "f"], [756, "Shift+c"]]) {
+    await tool("Double bond");
+    await drag([x, 280], [x + 36, 280]);
+    await tool("Select");
+    await page.mouse.move(...await point([x + 36, 280]));
+    await canvas.press(key);
+  }
+  await label("F").waitFor();
+  await label("Cl").waitFor();
+  await tool("Benzene");
+  await click(515, 440);
+  await countBonds(8);
+  await tool("Select");
+  await click(950, 535);
+  const original = await save("cdx");
+  const unchanged = await lineGeometry(canvas);
+  const view = await canvasMatrix(canvas);
+
+  await check();
+  await status.getByText(/^1\/2 · F has valence 2/).waitFor();
+  assert.deepEqual(await canvasMatrix(canvas), view);
+  assert.equal(await previous.isEnabled(), false);
+  await locate.click();
+  await canvas.locator("[data-text-highlight]").waitFor();
+  assert.notDeepEqual(await canvasMatrix(canvas), view);
+  await next.click();
+  await status.getByText(/^2\/2 · Cl has valence 2/).waitFor();
+  assert.equal(await next.isEnabled(), false);
+  await previous.click();
+  await status.getByText(/^1\/2 · F has valence 2/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), unchanged);
+  await screenshot(page, "structure-check-located.png");
+  await click(990, 530);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+
+  await footer.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+  await clickSvgGlyph(page, label("Cl"));
+  await check();
+  await status.getByText(/^Cl has valence 2/).waitFor();
+  assert.equal(await next.count(), 0);
+  await locate.click();
+  await canvas.press("o");
+  await label("O").waitFor();
+  await locate.waitFor({ state: "detached" });
+  await check();
+  await status.getByText("No issues found in the molecule", { exact: true }).waitFor();
+  await click(990, 530);
+  await check();
+  await status.getByText(/^F has valence 2/).waitFor();
+  await locate.click();
+  await canvas.press("o");
+  await label("F").waitFor({ state: "detached" });
+  await click(990, 530);
+  await check();
+  await status.getByText("No issues found in 3 molecules", { exact: true }).waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C=O.C=O.c1ccccc1");
+  await canvas.press("ControlOrMeta+z");
+  await label("F").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label("F").waitFor({ state: "detached" });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await check();
+    await status.getByText("No issues found in 3 molecules", { exact: true }).waitFor();
+  }
+});
+
 test("locate and repair the atom that prevents a reaction SMILES export", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const footer = page.locator("footer");

@@ -175,7 +175,7 @@
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
-                :structure-search :chemistry-issue :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?)
+                :structure-search :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
@@ -241,7 +241,7 @@
   (cond-> (dissoc state :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
-                  :paste-placement? :chemistry-issue :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?)
+                  :paste-placement? :chemistry-issue :chemistry-check :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?)
     (get-in state [:message :open-result]) dismiss-open-result
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")

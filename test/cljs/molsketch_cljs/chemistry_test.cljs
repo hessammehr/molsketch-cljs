@@ -24,6 +24,31 @@
 
 (defn approx? [a b] (< (abs (- a b)) 0.002))
 
+(deftest structure-checks-scope-complete-molecules-and-distinguish-skips
+  (async done
+    (let [drawing (-> (assoc m/blank :nodes {11 {:pos [0 0] :elem :C}
+                                             30 {:pos [14.4 0] :elem :F}
+                                             46 {:pos [30 28] :elem :C :label "Unknown"}
+                                             62 {:pos [45 28] :elem :C :element-list {:elements [:F :Cl]}}
+                                             87 {:pos [60 28] :elem :C}
+                                             91 {:pos [74.4 28] :elem :O}})
+                      (m/connect 11 30 {:order 2})
+                      (m/connect 87 91))
+          report #(mapv (juxt :kind :items :skipped?) (:findings %))]
+      (-> (js/Promise.all #js [(chemistry/check-structures drawing #{})
+                              (chemistry/check-structures drawing #{[:nodes 11]})
+                              (chemistry/check-structures drawing #{[:nodes 91]})])
+          (.then (fn [[all invalid valid]]
+                   (is (= [4 1 1] (mapv :count [all invalid valid])))
+                   (is (= [[:invalid-valence #{[:nodes 30]} false]
+                           [:unexpanded-labels #{[:nodes 46]} true]
+                           [:element-list #{[:nodes 62]} true]]
+                          (report all)))
+                   (is (= [[:invalid-valence #{[:nodes 30]} false]] (report invalid)))
+                   (is (empty? (:findings valid)))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
+
 (deftest smiles-errors-reference-drawing-atoms
   (async done
     (let [invalid (-> (assoc m/blank :nodes {12 {:pos [-14.4 0] :elem :C}
