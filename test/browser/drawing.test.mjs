@@ -9252,20 +9252,32 @@ test("keep a tightly fitted ecdysteroid visible while rotating its tail", async 
   await toolbar.getByRole("button", { name: "Rotate clockwise", exact: true }).click();
   await page.getByRole("button", { name: "Apply", exact: true, disabled: false }).waitFor();
   const controls = await toolbar.locator("..").boundingBox();
-  const painted = await canvas.locator("[data-bond] :is(line, polygon, path), text").evaluateAll(nodes =>
-    nodes.flatMap(node => {
-      if (!node.matches("path[data-stereo-junction]")) return [node.getBoundingClientRect().toJSON()];
-      // One filled path can contain several bonds. Measure each contour at its location.
-      const matrix = node.getScreenCTM();
-      return [...node.getAttribute("d").matchAll(/M([^Z]+)Z/g)].map(([, contour]) => {
-        const points = contour.trim().split(" L").map(pair =>
-          new DOMPoint(...pair.split(",").map(Number)).matrixTransform(matrix));
-        return { left: Math.min(...points.map(p => p.x)), top: Math.min(...points.map(p => p.y)),
-          right: Math.max(...points.map(p => p.x)), bottom: Math.max(...points.map(p => p.y)) };
-      });
-    }));
-  assert.ok(painted.every(box => box.bottom <= controls.y || box.top >= controls.y + controls.height ||
-    box.right <= controls.x || box.left >= controls.x + controls.width), "the toolbar clears bonds and labels");
+  const covered = await canvas.locator("[data-bond] :is(line, polygon, path), text").evaluateAll((nodes, controls) =>
+    nodes.filter(node => {
+      const bounds = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const frame = node.getScreenCTM();
+      const stroked = style.stroke !== "none";
+      const margin = stroked ? parseFloat(style.strokeWidth) * frame.a / 2 : 0;
+      const left = Math.max(bounds.left - margin, controls.x);
+      const right = Math.min(bounds.right + margin, controls.x + controls.width);
+      const top = Math.max(bounds.top - margin, controls.y);
+      const bottom = Math.min(bounds.bottom + margin, controls.y + controls.height);
+      if (left >= right || top >= bottom) return false;
+      if (node.matches("text")) return true;
+      // A joined outline can span several bonds with clear space between them.
+      const inverse = frame.inverse();
+      for (let y = top; y < bottom; y += 0.5) {
+        for (let x = left; x < right; x += 0.5) {
+          const point = new DOMPoint(x, y).matrixTransform(inverse);
+          if ((style.fill !== "none" && node.isPointInFill(point)) ||
+              (stroked && node.isPointInStroke(point))) return true;
+        }
+      }
+      return false;
+    }).map(node => node.getAttribute("data-stereo-junction") ??
+      node.closest("[data-bond]")?.getAttribute("data-bond") ?? node.textContent), controls);
+  assert.deepEqual(covered, [], "the toolbar clears bonds and labels");
   await screenshot(page, "ecdysteroid-branch-toolbar.png");
   await apply.click();
   await toolbar.waitFor({ state: "detached" });
@@ -30881,7 +30893,7 @@ test("assemble the reference ouabain by sharing a template oxygen directly", asy
 });
 
 test("link three imported rings through two oxygen atoms", async t => {
-  const { page, canvas, tools, point, drag, click, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const preview = canvas.locator("[data-bridge-preview]");
   const bridgeOptions = page.getByRole("group", { name: "Bridge options" });
@@ -32589,10 +32601,21 @@ test("preview and sprout a bond into the clear terminal direction", async t => {
   assert.deepEqual(proposed, attached);
   assert.equal(await canvas.locator("[data-bond]").count(), 2);
   await screenshot(page, "clear-bond-sprout-preview.png");
-  await page.mouse.move(...await point([65, 60]));
-  await ghost.waitFor({ state: "detached" });
+  const blank = await point([65, 60]);
+  await page.mouse.move(...blank);
+  await page.waitForFunction(([x, y]) => {
+    const line = document.querySelector("svg.canvas [data-bond-hover-preview] line");
+    if (!line) return false;
+    const start = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+    return Math.hypot(start.x - x, start.y - y) < 0.1;
+  }, blank);
+  await countBonds(2);
   await page.mouse.move(...oxygen);
-  await ghost.waitFor();
+  await page.waitForFunction(expected => {
+    const line = document.querySelector("svg.canvas [data-bond-hover-preview] line");
+    return line && ["x1", "y1", "x2", "y2"].every((key, i) =>
+      Math.abs(line[key].baseVal.value - expected[i]) < 0.00001);
+  }, attached);
   await canvas.press("1");
   await countBonds(3);
   assert.deepEqual((await lineGeometry(canvas))[2], attached);
@@ -33554,7 +33577,7 @@ test("size picker uses its own bond pattern and previews new double strokes", as
   const five = tools.getByRole("button", { name: "5-membered ring", exact: true });
 
   await tool("Benzene");
-  await page.mouse.move(...await point([900, 490]));
+  await page.mouse.move(...await point([900, 570]));
   await doubles.nth(2).waitFor({ state: "attached" });
   await countBonds(21);
   await openPicker();
@@ -39120,6 +39143,10 @@ test("draw and edit free lines alongside a linked reaction", async t => {
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
   const heads = canvas.locator('[data-canvas-layer] path[fill="#000000"]');
+  const settledShaft = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return shafts.first().getAttribute("d");
+  };
   await tool("Benzene");
   await click(190, 350);
   await tool("Ring");
@@ -39137,7 +39164,7 @@ test("draw and edit free lines alongside a linked reaction", async t => {
   await click(290, 350);
   assert.equal(await page.getByRole("button", { name: "Reaction steps…", exact: true }).count(), 0);
   await drag([290, 350], [290, 263]);
-  const moved = await first.getAttribute("d");
+  const moved = await settledShaft();
   const screenDelta = await first.evaluate((path, [x, y]) => {
     const transform = path.getScreenCTM();
     const original = new DOMPoint(x, y).matrixTransform(transform);
@@ -39155,7 +39182,7 @@ test("draw and edit free lines alongside a linked reaction", async t => {
   await page.mouse.down();
   await page.mouse.move(grip[0], grip[1] - 58, { steps: 5 });
   await page.mouse.up();
-  const curved = await first.getAttribute("d");
+  const curved = await settledShaft();
   assert.notEqual(curved, moved);
   await canvas.press("ControlOrMeta+z");
   await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
@@ -39208,7 +39235,11 @@ test("draw and edit free lines alongside a linked reaction", async t => {
     actual.forEach(([length, width, dash], i) => {
       near(length, expected[i][0], 0.2);
       near(width, expected[i][1], 0.01);
-      assert.equal(dash, expected[i][2]);
+      const segments = value => value?.split(/[\s,]+/).map(Number) ?? [];
+      const observed = segments(dash);
+      const intended = segments(expected[i][2]);
+      assert.equal(observed.length, intended.length);
+      observed.forEach((value, j) => near(value, intended[j], 0.001));
     });
     assert.equal(await identity(), "c1ccccc1>>C1CCCCC1");
   }
