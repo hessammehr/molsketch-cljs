@@ -64171,6 +64171,7 @@ test("reshape and position an atom in a linked reaction without covering nearby 
 
   await openPosition();
   await enter(clearTarget);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await artwork.waitFor({ state: "detached" });
   await molecule.waitFor({ state: "detached" });
   assert.equal(await apply.isEnabled(), true);
