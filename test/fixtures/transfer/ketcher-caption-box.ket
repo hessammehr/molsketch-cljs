@@ -1,0 +1,33 @@
+{
+  "root": {
+    "nodes": [
+      {"$ref":"mol0"},
+      {"type":"text","data":{
+          "position":{"x":0,"y":-0.83,"z":0},
+          "content":"{\"blocks\":[{\"type\":\"unstyled\",\"text\":\"88 g/mol\",\"inlineStyleRanges\":[]}]}",
+          "pos":[{"x":0,"y":-0.83,"z":0},{"x":0,"y":-1.23,"z":0},{"x":1.5,"y":-1.23,"z":0},{"x":1.5,"y":-0.83,"z":0}]
+      }},
+      {"type":"text","data":{
+          "position":{"x":2.15,"y":-0.85,"z":0},
+          "content":"{\"blocks\":[{\"type\":\"unstyled\",\"text\":\"H2O\",\"inlineStyleRanges\":[{\"offset\":0,\"length\":3,\"style\":\"CUSTOM_FONT_SIZE_20px\"},{\"offset\":1,\"length\":1,\"style\":\"SUBSCRIPT\"}]},{\"type\":\"unstyled\",\"text\":\"Reflux\",\"inlineStyleRanges\":[]}]}",
+          "pos":[{"x":2.15,"y":-0.85,"z":0},{"x":2.15,"y":-1.7,"z":0},{"x":3.27,"y":-1.7,"z":0},{"x":3.27,"y":-0.85,"z":0}]
+      }},
+      {"type":"text","data":{
+          "position":{"x":-0.8,"y":-2.35,"z":0},
+          "content":"{\"blocks\":[{\"type\":\"unstyled\",\"text\":\"Workup\",\"inlineStyleRanges\":[]}]}"
+      }}
+    ]
+  },
+  "mol0": {
+    "type": "molecule",
+    "atoms": [
+      {"location":[-0.8660254037844386,0.5,0],"label":"C"},
+      {"location":[0,0,0],"label":"N"},
+      {"location":[0.8660254037844386,0.5,0],"label":"C"},
+      {"location":[1.7320508075688772,0,0],"label":"C"},
+      {"location":[2.598076211353316,0.5,0],"label":"N"},
+      {"location":[3.4641016151377544,0,0],"label":"C"}
+    ],
+    "bonds": [{"type":1,"atoms":[0,1]},{"type":1,"atoms":[1,2]},{"type":1,"atoms":[2,3]},{"type":1,"atoms":[3,4]},{"type":1,"atoms":[4,5]}]
+  }
+}

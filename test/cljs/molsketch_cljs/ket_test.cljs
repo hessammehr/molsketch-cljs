@@ -1,5 +1,6 @@
 (ns molsketch-cljs.ket-test
   (:require [cljs.test :refer [deftest is]]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -8,6 +9,7 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
 (defn source [node molecule]
@@ -65,6 +67,33 @@
     (is (< (+ y (:line-width style)) lower-top source-centre lower-bottom))
     (is (< (- source-centre 2) (/ (+ lower-top lower-bottom) 2) (+ source-centre 2)))
     (is (< (+ lower-bottom 1) next-top))
+    (is (= document (svg/read (svg/write document))))))
+
+(deftest ket-keeps-a-measured-caption-width-and-its-relative-formatting
+  (let [file (fs/readFileSync "test/fixtures/transfer/ketcher-caption-box.ket" "utf8")
+        document (ket/read file)
+        [[_ annotation] [_ condition] [_ workup]] (sort-by key (:objects document))
+        style #(merge (:style document) (:style %))
+        layout #(typography/layout (style %) (:runs % [{:text (:text %)}]))
+        length (get-in document [:style :bond-length])
+        [h two o reflux] (:runs (layout condition))
+        source (ket/parse-json file)
+        anchored (ket/caption length (get-in source [:root :nodes 1 :data]))
+        contacts #(drawing/atom-label-contact document [{:box (v/points-box (drawing/caption-corners document %))}] #{})
+        unmeasured (-> source
+                       (assoc-in [:root :nodes 1 :data :pos 2 :x] 3)
+                       clj->js js/JSON.stringify ket/read)
+        fallback (val (first (sort-by key (:objects unmeasured))))]
+    (is (< (abs (- (* 1.5 length) (:width (layout annotation)))) 1e-8))
+    (is (< (abs (- (* 1.12 length) (:width (layout condition)))) 1e-8))
+    (is (= 32 (get-in two [:run :face])))
+    (is (= (:size h) (:size o)))
+    (is (< (abs (- (/ (:size h) (:size reflux)) (/ 20 14))) 1e-8))
+    (is (seq (contacts anchored)))
+    (is (empty? (contacts annotation)))
+    (is (= (first (:pos anchored)) (first (:pos annotation))))
+    (is (< 0 (- (second (:pos annotation)) (second (:pos anchored))) (* 0.3 length)))
+    (is (= 10 (:font-size (style workup)) (:font-size (style fallback))))
     (is (= document (svg/read (svg/write document))))))
 
 (deftest ket-queries-survive-compatible-editable-formats

@@ -4,9 +4,11 @@
             [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.model :as m]
-            [molsketch-cljs.typography :as typography]))
+            [molsketch-cljs.typography :as typography]
+            [molsketch-cljs.util :as v]))
 
 (defn require! [condition message]
   (when-not condition (throw (ex-info (str "KET: " message) {}))))
@@ -19,8 +21,13 @@
 (defn parse-json [text]
   (js->clj (js/JSON.parse text) :keywordize-keys true))
 
+(defn- point-components [location]
+  (cond
+    (map? location) ((juxt :x :y :z) location)
+    (sequential? location) location))
+
 (defn point [scale location]
-  (let [[x y z] (if (map? location) ((juxt :x :y :z) location) location)]
+  (let [[x y z] (point-components location)]
     (require! (and (js/Number.isFinite x) (js/Number.isFinite y) (or (nil? z) (= 0 z)))
               "Expected a finite 2D coordinate")
     [(* scale x) (* (- scale) y)]))
@@ -138,21 +145,61 @@
                   (and (<= from start) (<= end to) size) (assoc :size size)))
               {:text (subs text start end)} styles))))
 
-(defn caption [scale {:keys [content position]}]
+(defn- caption-box-width [scale position points]
+  ;; Ketcher's ReText stores its measured four corners alongside the text anchor.
+  (when (and (vector? points) (= 4 (count points)))
+    (let [[[l t] [lx b] [r by] [rx ry] :as corners] (mapv point-components points)
+          [x y] (point-components position)]
+      (when (and (= x l lx) (= y t ry) (= r rx) (= b by)
+                 (every? (fn [[px py]] (and (js/Number.isFinite px) (js/Number.isFinite py))) corners))
+        (let [width (* scale (- r l))]
+          (when (and (js/Number.isFinite width) (pos? width)) width))))))
+
+(defn caption [scale {:keys [content position pos]}]
   (let [{:keys [blocks entityMap]} (parse-json content)
         _ (require! (and (vector? blocks) (empty? entityMap)) "Unsupported caption content")
         {:keys [font-size] :as style} m/default-style
         lines (mapv #(line-runs font-size %) blocks)
         runs (captions/compact (apply concat (interpose [{:text "\n"}] lines)))
+        factor (when-let [width (caption-box-width scale position pos)]
+                 (let [measured (:width (typography/layout style runs))]
+                   (when (pos? measured) (/ width measured))))
         size #(or (:size %) font-size)
         tallest (when-let [line (seq (first lines))] (apply max-key size line))
         {:keys [ascent descent units]} (:metrics (typography/font style tallest))
         ;; Ketcher's ReText centres the first SVG line box at the model position.
-        baseline (* (size tallest) (/ (+ ascent descent) (* 2 units)))
-        [x y] (point scale position)]
-    (captions/with-runs (cond-> {:kind :text :pos [x (+ y baseline)]}
-                          (next lines) (assoc :style {:line-spacing :auto}))
-                        runs)))
+        baseline (* (or factor 1) (size tallest) (/ (+ ascent descent) (* 2 units)))
+        [x y] (point scale position)
+        object (cond-> {:kind :text :pos [x (+ y baseline)]}
+                 (next lines) (assoc :style {:line-spacing :auto}))]
+    (cond-> (captions/with-runs object runs)
+      factor (captions/scale-type font-size factor))))
+
+(defn- clear-caption-labels [document [id object]]
+  (let [box (when (and (= :text (:kind object)) (get-in object [:style :font-size]))
+              (first (drawing/object-ink-boxes document id)))
+        labels (when box (seq (drawing/atom-label-contact document [{:box box}] #{})))]
+    (if labels
+      (let [[l t r b] box
+            [x y xx yy :as label-box] (v/points-box (mapcat #(:box (drawing/label-layout document %)) labels))
+            {:keys [bond-length line-width]} (:style document)
+            moves [[(- x r line-width) 0] [(+ (- xx l) line-width) 0]
+                   [0 (- y b line-width)] [0 (+ (- yy t) line-width)]]
+            away (v/displacement (v/box-center label-box) (:pos object))
+            rank (fn [move] [(- (v/inner-product away (v/normalize move 1))) (v/len-squared move)])
+            other (mapcat #(drawing/object-ink-boxes document %) (remove #{id} (keys (:objects document))))
+            clear? (fn [offset]
+                     (let [shifted (v/offset-box box offset)
+                           ink [{:box shifted}]]
+                       (and (<= (v/len offset) (* 0.3 bond-length))
+                            (empty? (drawing/atom-label-contact document ink #{}))
+                            (empty? (drawing/bond-ink-contact document ink #{}))
+                            (not-any? #(v/boxes-intersect? shifted %) other))))]
+        ;; Keep the caption on the side of the label where it was authored.
+        (if-let [offset (first (filter clear? (sort-by rank moves)))]
+          (update-in document [:objects id :pos] v/translate offset)
+          document))
+      document)))
 
 (defn drawing-object [scale {:keys [type data location prop] :as object}]
   (case type
@@ -185,8 +232,9 @@
         groups (group-by :type entries)
         chemistry (reduce #(add-molecule 1 %1 %2) m/blank (get groups "molecule"))
         scale (/ (get-in m/blank [:style :bond-length]) (or (m/median-bond-length chemistry) 1))
-        scaled (update chemistry :nodes update-vals #(update % :pos (fn [p] (mapv (partial * scale) p))))]
-    (molfile/validate
-     (reduce (fn [document object]
-               (assoc-in document [:objects (m/next-id document)] (drawing-object scale object)))
-             scaled (remove #(= "molecule" (:type %)) entries)))))
+        scaled (update chemistry :nodes update-vals #(update % :pos (fn [p] (mapv (partial * scale) p))))
+        document (molfile/validate
+                  (reduce (fn [document object]
+                            (assoc-in document [:objects (m/next-id document)] (drawing-object scale object)))
+                          scaled (remove #(= "molecule" (:type %)) entries)))]
+    (reduce clear-caption-labels document (sort-by key (:objects document)))))
