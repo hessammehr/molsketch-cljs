@@ -39637,6 +39637,8 @@ test("draw, reverse and bend retrosynthesis arrows and reopen the native files",
 
   await tool("Select");
   await pick(0);
+  const bends = canvas.locator('[data-arrow-handle=":bend"]');
+  const firstArrow = await bends.getAttribute("data-arrow-id");
   await canvas.press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit arrow" });
   await openArrowSettings(edit);
@@ -39665,9 +39667,11 @@ test("draw, reverse and bend retrosynthesis arrows and reopen the native files",
   assert.deepEqual(await geometry(), reversed);
 
   await pick(3);
-  const bend = canvas.locator('[data-arrow-handle=":bend"]');
-  const box = await svgScreenBox(bend);
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const bend = bends.and(canvas.locator(`[data-arrow-id]:not([data-arrow-id="${firstArrow}"])`));
+  const [x, y] = await bend.evaluate(circle => {
+    const point = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return [point.x, point.y];
+  });
   const reshaping = canvas.and(page.locator(".reshaping-arrow"));
   await page.mouse.move(x, y);
   await page.mouse.down();
