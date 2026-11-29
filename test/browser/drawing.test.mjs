@@ -20578,6 +20578,10 @@ test("keep a bond visible while freely moving a labelled atom", async t => {
   await countBonds(1);
   await lines.first().waitFor({ state: "attached" });
   const before = await lineGeometry(canvas);
+  const waitForEndpoint = x => page.waitForFunction(endpoint => {
+    const line = document.querySelector("svg.canvas [data-bond] line");
+    return line && Math.abs(line.x2.baseVal.value - endpoint) < 0.00004;
+  }, x);
   const baseline = await save("cdxml", "before-labelled-bond-shortening");
   const start = await point(nitrogen);
   async function begin(altFirst) {
@@ -20610,11 +20614,11 @@ test("keep a bond visible while freely moving a labelled atom", async t => {
   await lines.first().waitFor({ state: "attached" });
   await page.mouse.move(...safe, { steps: 4 });
   await highlights.first().waitFor({ state: "detached" });
+  await waitForEndpoint(before[0][2] - 2);
   const shortening = await lineGeometry(canvas);
   assert.ok(bondLength(shortening[0]) > 1 && bondLength(shortening[0]) < bondLength(before[0]));
   await finish();
   assert.deepEqual(await lineGeometry(canvas), shortening);
-  const waitForEndpoint = x => canvas.locator(`[data-bond] line[x2="${x}"]`).waitFor({ state: "attached" });
   await canvas.press("ControlOrMeta+z");
   await waitForEndpoint(before[0][2]);
   assert.deepEqual(await lineGeometry(canvas), before);
@@ -20632,6 +20636,120 @@ test("keep a bond visible while freely moving a labelled atom", async t => {
     stroke.forEach((coordinate, index) => near(coordinate, shortening[0][index], 0.00004));
     assert.equal((await save("smiles", "shortened-labelled-bond")).buffer.toString().trim(), "NO");
   }
+});
+
+test("keep labelled bonds visible when setting an exact bond length", async t => {
+  const { page, canvas, tools, tool, drag, click, countBonds } = await drawing(t);
+  const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const length = dialog.getByRole("textbox", { name: "Length (pt)", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const covered = canvas.locator("[data-bond-length-label]");
+  const strokes = canvas.locator("[data-bond] line");
+  const save = (format, name) => saveChainFixture(page, tools, name, format);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  async function editBond(line) {
+    const point = await line.evaluate(el => {
+      const p = new DOMPoint((el.x1.baseVal.value + el.x2.baseVal.value) / 2,
+        (el.y1.baseVal.value + el.y2.baseVal.value) / 2).matrixTransform(el.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...point);
+    await canvas.press("Enter");
+    await openBondSettings(dialog);
+    await length.waitFor();
+  }
+  async function rejectLength(value, message, count, savedStrokes) {
+    await length.fill(value);
+    const alert = dialog.getByRole("alert").filter({ hasText: message });
+    await alert.waitFor();
+    assert.equal(await alert.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      const clip = element.closest(".bond-settings-drawer, .bond-tools").getBoundingClientRect();
+      return bounds.top >= clip.top && bounds.bottom <= clip.bottom;
+    }), true, "The full validation message fits in the visible part of the inspector");
+    assert.equal(await length.getAttribute("aria-invalid"), "true");
+    await covered.nth(count - 1).waitFor({ state: "attached" });
+    assert.equal(await covered.count(), count);
+    assert.equal(await apply.isDisabled(), true);
+    assert.deepEqual(await lineGeometry(canvas), savedStrokes);
+    await length.press("Enter");
+    assert.equal(await dialog.isVisible(), true);
+  }
+
+  await tool("Bond");
+  await drag([318, 330], [354, 330]);
+  await tool("Oxygen (O)");
+  await click(318, 330);
+  await tool("Nitrogen (N)");
+  await click(354, 330);
+  await tool("Select");
+  await strokes.first().waitFor({ state: "attached" });
+  const start = await lineGeometry(canvas);
+  const original = await save("cdxml", "before-exact-labelled-bond");
+  await editBond(strokes.first());
+  await rejectLength("4", "Atom labels would cover the bond", 2, start);
+  await screenshot(page, "exact-labelled-bond-blocked.png");
+  await length.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdxml", "cancelled-exact-labelled-bond")).buffer, original.buffer);
+
+  await editBond(strokes.first());
+  await rejectLength("8", "Atom labels would cover the bond", 2, start);
+  await dialog.getByText("Dimensions", { exact: true }).click();
+  await dialog.getByLabel("Label margin (pt)", { exact: true }).fill("0");
+  await covered.first().waitFor({ state: "detached" });
+  assert.equal(await length.getAttribute("aria-invalid"), "false");
+  assert.equal(await apply.isEnabled(), true);
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  const finalStroke = (await lineGeometry(canvas))[0];
+  assert.ok(bondLength(finalStroke) > 1 && bondLength(finalStroke) < bondLength(start[0]));
+  const waitForEndpoint = x => page.waitForFunction(
+    endpoint => document.querySelector("svg.canvas [data-bond] line")?.x2.baseVal.value === endpoint, x);
+  await canvas.press("ControlOrMeta+z");
+  await waitForEndpoint(start[0][2]);
+  assert.deepEqual(await lineGeometry(canvas), start);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForEndpoint(finalStroke[2]);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format, "exact-short-labelled-bond");
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    const [restored] = await lineGeometry(canvas);
+    restored.forEach((coordinate, index) => near(coordinate, finalStroke[index], 0.00004));
+    assert.equal((await save("smiles", "exact-short-labelled-bond")).buffer.toString().trim(), "NO");
+  }
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  await tool("Ring");
+  await click(530, 330);
+  await countBonds(6);
+  const terminal = await strokes.first().evaluate(el => {
+    const p = new DOMPoint(el.x1.baseVal.value, el.y1.baseVal.value).matrixTransform(el.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Oxygen (O)");
+  await page.mouse.click(...terminal);
+  await canvas.getByText("O", { exact: true }).waitFor();
+  await tool("Select");
+  await canvas.press("Escape");
+  const ring = await lineGeometry(canvas);
+  await editBond(strokes.nth(3));
+  await rejectLength("3", "Atom labels would cover a bond in the ring", 1, ring);
+  await screenshot(page, "exact-ring-length-blocked.png");
+  await length.fill("12.75");
+  await covered.first().waitFor({ state: "detached" });
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  const resized = await lineGeometry(canvas);
+  assert.equal(resized.length, 6);
+  assert.ok(bondLength(resized[3]) < bondLength(ring[3]));
+  assert.equal((await save("smiles", "resized-labelled-ring")).buffer.toString().trim(), "C1CCOCC1");
 });
 
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {

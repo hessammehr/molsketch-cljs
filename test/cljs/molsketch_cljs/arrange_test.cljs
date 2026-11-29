@@ -41,6 +41,22 @@
     (is (= document (arrange/translate-placement forced atom [10 0] {})))
     (is (nil? (arrange/layout-error (arrange/translation document #{[:bonds 3]} shorten))))))
 
+(deftest bond-length-edits-keep-label-clearance
+  (let [chain (assoc m/blank
+                     :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [14.4 0] :elem :N}}
+                     :bonds {3 {:ends [1 2] :nodes #{1 2} :order 1}})
+        ring (assoc m/blank
+                    :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [14.4 0]} 3 {:pos [14.4 14.4]} 4 {:pos [0 14.4]}}
+                    :bonds {5 {:nodes #{1 2}} 6 {:nodes #{2 3}} 7 {:nodes #{3 4}} 8 {:nodes #{4 1}}})]
+    (is (thrown-with-msg? js/Error #"Atom labels would cover the bond"
+          (arrange/resize-bond chain 3 8 1)))
+    (let [shortened (arrange/resize-bond chain 3 8 1 #(assoc-in % [:bonds 3 :style :margin] 0))]
+      (is (close? 8 (get-in shortened [:nodes 2 :pos 0])))
+      (is (some? (drawing/visible-bond-axis shortened 1 2 0.907 0))))
+    (is (thrown-with-msg? js/Error #"Atom labels would cover a bond in the ring"
+          (arrange/resize-bond ring 7 3 nil)))
+    (is (close? 12 (:length (arrange/bond-resize-options (arrange/resize-bond ring 7 12 nil) 7))))))
+
 (deftest changing-other-artwork-checks-a-stationary-mechanism-arrow
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml" "utf8"))
         [arrow-id arrow] (first (:objects document))

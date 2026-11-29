@@ -303,6 +303,7 @@
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] :is(.bond-strokes, .circle-colour-drawer) { padding: 0 0 4px; margin: 0 0 3px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] .circle-colour-drawer .format-drawer-options { padding-top: 0; margin-top: 0; border-top: 0; }
 :where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-toolbar { position: static; flex: none; }
+:where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-error { flex: none; }
 :where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-settings-drawer { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 :where(.molsketch-editor) .bond-tools[data-drawer-above] .bond-settings { margin: 0 0 3px; padding: 3px 5px 7px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) :is(.bond-settings, .arrow-settings) { margin-top: 3px; }

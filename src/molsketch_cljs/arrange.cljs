@@ -199,13 +199,15 @@
 (defn selection-bounds [document selection]
   (bounds document (when (seq selection) (framed-items document selection))))
 
-(defn- translated-bond-labels [before after atoms]
+(defn- incident-bonds [document atoms]
+  (distinct (mapcat #(m/incident-bonds document %) atoms)))
+
+(defn- translation-boundary-bonds [document atoms]
   (let [boundary (into #{} cat (for [id atoms
-                                     neighbour (m/neighbours before id)
+                                     neighbour (m/neighbours document id)
                                      :when (not (atoms neighbour))]
-                                 [id neighbour]))
-        bonds (distinct (mapcat #(m/incident-bonds before %) boundary))]
-    (drawing/newly-covered-bond-labels before after bonds)))
+                                 [id neighbour]))]
+    (incident-bonds document boundary)))
 
 (defn translation [document selection offset & [{:keys [snap-reaction-angle? allow-overlap?]}]]
   (let [items (transform-items document selection)]
@@ -216,7 +218,8 @@
             fitted (mechanism-arrows/refit-translated-anchors document moved)
             result (reaction-geometry/reflow-participants document fitted items snap-reaction-angle?)
             covered (when (and (not allow-overlap?) (not= [0 0] offset))
-                      (translated-bond-labels document (:document result) atoms))]
+                      (drawing/newly-covered-bond-labels document (:document result)
+                                                         (translation-boundary-bonds document atoms)))]
         (when-not allow-overlap? (mechanism-arrows/check-arrow-clearance document (:document result)))
         (cond-> result
           (seq covered) (assoc :hidden-bond-error
@@ -373,17 +376,21 @@
       (when-let [frame (bond-frame document id)]
         (assoc frame :sides (separable-bond-sides document id))))))
 
-(defn resize-bond [document id length fixed]
+(defn resize-bond
+  "Resize a bond and check the final ink after applying any accompanying formatting."
+  [document id length fixed & [format-bond]]
   (let [{:keys [axis midpoint sides] current :length} (bond-resize-options document id)
         side (if fixed (some #(when (= fixed (:fixed %)) %) sides) (first sides))
-        [a] (m/ends (get-in document [:bonds id]))]
+        bond (get-in document [:bonds id])
+        [a] (m/ends bond)
+        format-bond (or format-bond identity)]
     (when-not current
       (throw (ex-info "Choose a bond with a visible length and no custom abbreviation attachment" {:field :length})))
     (when-not (and (number? length) (<= (/ 1 65536) length (/ 2147483647 65536)))
       (throw (ex-info "Enter a positive bond length below 32768 pt" {:field :length})))
     (when (and fixed (not side))
       (throw (ex-info "Choose a fixed endpoint on a bond outside a ring" {:field :fixed})))
-    (if (< (abs (- length current)) 1e-9) document
+    (if (< (abs (- length current)) 1e-9) (format-bond document)
       (let [atoms (or (:atoms side) (m/component document a))
             selection (into #{} (map #(vector :nodes %)) atoms)
             factor (/ length current)
@@ -396,7 +403,15 @@
                             (every? #(<= -32768 % (/ 2147483647 65536)) (get-in resized [:nodes atom :pos])))
                           atoms)
           (throw (ex-info "The resized molecule exceeds the drawing’s coordinate range" {:field :length})))
-        (mechanism-arrows/refit-transformed-anchors document resized)))))
+        (let [edited (format-bond (mechanism-arrows/refit-transformed-anchors document resized))
+              affected (if side (translation-boundary-bonds document atoms) (incident-bonds document atoms))
+              covered (drawing/newly-covered-bond-labels document edited affected
+                                                         {bond (get-in edited [:bonds id])})]
+          (when (seq covered)
+            (throw (ex-info (if side "Atom labels would cover the bond"
+                                "Atom labels would cover a bond in the ring")
+                            {:field :length :covered-labels covered})))
+          edited)))))
 
 (defn- pivot-sides [document id]
   (when (= 1 (get-in document [:bonds id :order] 1))

@@ -6312,19 +6312,24 @@
                  (assoc fields field value))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
                          (select-keys fields edited-bond-keys))
-        edit (-> draft (assoc :fields fields) (dissoc :preview :error :error-field :reaction-spacing-message))]
+        edit (-> draft (assoc :fields fields) (dissoc :preview :error :error-field :covered-labels :reaction-spacing-message))]
     (try
-      (let [resized (if (= (:length fields) (:length initial)) base
-                      (arrange/resize-bond base id (second (read-dimension :length (:length fields))) (:fixed fields)))
-            before (get-in resized [:bonds id :style])
-            style (patch-dimensions before (:dimensions initial) (:dimensions fields))
-            properties (cond-> properties (not= before style) (assoc :style style))
-            changed (if (seq properties) (construction/change-bond resized id properties) resized)
+      (let [format-bond (fn [resized]
+                          (let [before (get-in resized [:bonds id :style])
+                                style (patch-dimensions before (:dimensions initial) (:dimensions fields))
+                                properties (cond-> properties (not= before style) (assoc :style style))]
+                            (if (seq properties) (construction/change-bond resized id properties) resized)))
+            changed (if (= (:length fields) (:length initial))
+                      (format-bond base)
+                      (arrange/resize-bond base id (second (read-dimension :length (:length fields)))
+                                           (:fixed fields) format-bond))
             changed (mechanism-arrows/reflow-edited-ink base changed)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base changed)]
         (assoc state :bond-edit (assoc edit :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
       (catch :default error
-        (assoc state :bond-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
+        (let [{:keys [field covered-labels]} (ex-data error)]
+          (assoc state :bond-edit (assoc edit :error (.-message error) :error-field field
+                                        :covered-labels covered-labels)))))))
 
 (defn preview-bond-dimension [state key value]
   (preview-bond state :dimensions (assoc (get-in state [:bond-edit :fields :dimensions]) key value)))

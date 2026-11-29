@@ -3218,6 +3218,7 @@
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (or (boolean error) (and ids (nil? preview)))}
         (tool-icons/icon :apply)]]
+      (when error [:p.atom-error.bond-error {:role "alert"} error])
       (when (= panel :strokes)
         [:div.caption-controls.bond-strokes {:role "group" :aria-label "Stroke styles" :data-format-options "strokes"}
          (for [[value label] displays]
@@ -3228,11 +3229,9 @@
             (bond-preview-icon {:order order :display value})])])
       (when (and side? (= panel :positions))
         [bond-editor-positions angle side initial-side change! focus-drawer?])
-      (if (= panel :settings)
+      (when (= panel :settings)
         [:div.bond-settings-drawer
-         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays])
-         (when error [:p.atom-error {:role "alert"} error])]
-        (when error [:p.atom-error {:role "alert"} error]))]]))
+         (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays])])]]))
 
 (defn finish-arrow! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-arrow) (swap! app-state dissoc :arrow-edit))
@@ -6137,9 +6136,11 @@
                               (or floating?
                                   (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
                       fill-target])
-                   (when-let [{:keys [id panel fields]} (:bond-edit state)]
-                     (when (and id (= :settings panel) (or (:fixed fields) (m/positionable-double? fields)))
-                       [bond-end-labels document id (:fixed fields) zoom]))
+                   (when-let [{:keys [id panel fields covered-labels]} (:bond-edit state)]
+                     [:<>
+                      (atom-label-obstruction-overlay document covered-labels :data-bond-length-label zoom)
+                      (when (and id (= :settings panel) (or (:fixed fields) (m/positionable-double? fields)))
+                        [bond-end-labels document id (:fixed fields) zoom])])
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
