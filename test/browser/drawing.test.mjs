@@ -3594,6 +3594,7 @@ test("click away from a pending formula and keep drawing", async t => {
   const bonds = await lineGeometry(canvas);
   releaseRenderer();
   await formula.waitFor({ timeout: 10000 });
+  await status.getByText("Formula applied", { exact: true }).waitFor();
   assert.equal(await formula.getAttribute("aria-label"), tex);
   assert.deepEqual(await lineGeometry(canvas), bonds);
   assert.equal(await tools.getByRole("button", { name: "Arrow", exact: true }).getAttribute("aria-pressed"), "true");
@@ -3603,7 +3604,10 @@ test("click away from a pending formula and keep drawing", async t => {
   assert.deepEqual(await lineGeometry(canvas), bonds);
   await canvas.press("ControlOrMeta+Shift+z");
   await formula.waitFor();
+  await status.getByText("Redone", { exact: true }).waitFor();
   await screenshot(page, "formula-after-click-away.png");
+  await page.mouse.move(...await point([540, 301]));
+  await status.getByText(/The arrow would cross a bond/).waitFor();
   const saved = await saveChainFixture(page, tools, "formula-after-click-away", "svg");
   await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);

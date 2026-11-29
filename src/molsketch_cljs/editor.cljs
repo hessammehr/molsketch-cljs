@@ -2130,12 +2130,15 @@
     (and (nil? previous) colour) (assoc :style {:color colour})))
 
 (defn- place-ready-formula [state formula {:keys [id previous] :as draft}]
-  (let [document (document state)]
-    (if (and previous (not= previous (get-in document [:objects id])))
-      (assoc state :message "The formula changed while it was typesetting. Open it again.")
-      (let [item [:objects (if previous id (m/next-id document))]]
-        (-> (commit-import state (assoc-in document item (math-artwork formula draft)))
-            (assoc :message "Formula applied"))))))
+  (let [document (document state)
+        next (if (and previous (not= previous (get-in document [:objects id])))
+               (assoc state :message "The formula changed while it was typesetting. Open it again.")
+               (let [item [:objects (if previous id (m/next-id document))]]
+                 (-> (commit-import state (assoc-in document item (math-artwork formula draft)))
+                     (assoc :message "Formula applied"))))]
+    ;; The renderer can finish while the pointer is still over the last arrow target.
+    (cond-> next
+      (= :arrow (:tool state)) (assoc :arrow-preview-paused? true :blocked-arrow-message nil))))
 
 (defn place-ready-import [state]
   (if (import-ready? state)
@@ -5099,6 +5102,7 @@
       moved? (resume-history state (cond-> message cancel-formula? (str " · Pending formula cancelled")))
       ;; Releasing the shortcut's modifiers can retarget a stationary brush.
       (and moved? (= :bond (:tool state))) (assoc :bond-preview-paused ::history)
+      (and moved? (= :arrow (:tool state))) (assoc :arrow-preview-paused? true)
       (= :arrow (:tool state)) repoint
       (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true))))
 
