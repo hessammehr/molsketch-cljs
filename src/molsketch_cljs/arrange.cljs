@@ -1747,6 +1747,18 @@
   (check-placement-clearance before (check-mechanism-clearance before layout options)
                              (assoc options :check-captions? true) molecule-message artwork-message))
 
+(defn- check-transformed-bond-clearance [before {:keys [document] :as layout} {:keys [allow-overlap?]}]
+  (if (identical? (:nodes before) (:nodes document))
+    layout
+    (let [changed (keep (fn [[id node]] (when-not (identical? node (get-in before [:nodes id])) id))
+                        (:nodes document))
+          labels (drawing/newly-covered-bond-labels before document (incident-bonds before changed))]
+      (if (seq labels)
+        (cond-> (assoc layout :covered-labels labels)
+          (not allow-overlap?) (assoc :hidden-bond-error
+                                      (ex-info "Atom labels would cover a bond" {:feature :hidden-bond-labels :nodes labels})))
+        layout))))
+
 (defn translation-placement [document motion options]
   (if (and (not (or (:mechanism-error motion) (:hidden-bond-error motion)))
            (not (identical? (:nodes document) (:nodes (:document motion)))))
@@ -1760,9 +1772,12 @@
   (apply-layout (translation-placement document (translation document selection offset options) options)))
 
 (defn- check-transform-placement [document layout options]
-  (check-placement-clearance document layout (assoc options :check-captions? true)
-                             "The transform would overlap another molecule"
-                             "The transform would put a molecule under foreground artwork"))
+  (let [layout (check-transformed-bond-clearance document layout options)]
+    (if (:hidden-bond-error layout)
+      layout
+      (check-placement-clearance document layout (assoc options :check-captions? true)
+                                 "The transform would overlap another molecule"
+                                 "The transform would put a molecule under foreground artwork"))))
 
 (defn pivot-transform-layout [document selection {:keys [operation value pivot]} options]
   (let [transform (case operation :rotate rotate :scale scale)
@@ -1805,10 +1820,13 @@
                     :else document)
           layout (cond-> {:document aligned :selection selected :reference-bond (:ends target)
                           :guide {:ends [(v/displacement reach midpoint) (v/translate midpoint reach)]}}
-                   (= :length mode) (assoc :lengths [length (:length target)]))]
-      (check-layout-clearance document layout options
-                              "The alignment would overlap another molecule"
-                              "The alignment would put a molecule under foreground artwork"))))
+                   (= :length mode) (assoc :lengths [length (:length target)]))
+          layout (check-transformed-bond-clearance document layout options)]
+      (if (:hidden-bond-error layout)
+        layout
+        (check-layout-clearance document layout options
+                                "The alignment would overlap another molecule"
+                                "The alignment would put a molecule under foreground artwork")))))
 
 (defn align-bond [document bond mode reference & [options]]
   (apply-layout (bond-alignment document bond mode reference options)))

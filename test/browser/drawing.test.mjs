@@ -44239,6 +44239,10 @@ test("keep a mechanism arrow clear when transforming its labelled molecule", asy
   const scaled = async () => {
     await openTransform();
     await dialog.getByLabel("Scale (%)").fill("35");
+    const warning = dialog.getByRole("alert").filter({ hasText: "Atom labels would cover a bond" });
+    await warning.waitFor();
+    await dialog.getByRole("checkbox", { name: "Allow overlap", exact: true }).click();
+    await warning.waitFor({ state: "detached" });
     await page.waitForFunction(() => {
       const lines = [...document.querySelectorAll("svg.canvas [data-bond] line")];
       return lines.length >= 2 && lines.every(line => line.getTotalLength() < 6);
@@ -44354,6 +44358,10 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   await dialog.getByLabel("Scale (%)").press("Enter");
   await dialog.waitFor();
   await dialog.getByLabel("Scale (%)").fill("55");
+  const labelsCovered = dialog.getByRole("alert").filter({ hasText: "Atom labels would cover a bond" });
+  const permitOverlap = dialog.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  await labelsCovered.waitFor();
+  await permitOverlap.click();
   await dialog.getByRole("alert").waitFor({ state: "detached" });
   assert.ok(await dialog.getByRole("button", { name: "Apply" }).isEnabled());
   await checkSpacing();
@@ -44374,9 +44382,14 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
   await blockedDrag.waitFor();
   await waitPath(original);
   await page.mouse.move(...gripAt(0.7));
-  await blockedDrag.waitFor({ state: "detached" });
+  const clippedDrag = page.getByRole("status").getByText(/Atom labels would cover a bond/);
+  await clippedDrag.waitFor();
+  await waitPath(original);
+  await page.keyboard.down("Control");
+  await page.getByRole("status").getByText("Scale 70%", { exact: true }).waitFor();
   await checkSpacing();
   assert.notEqual(await path(), original);
+  await page.keyboard.up("Control");
   await page.mouse.move(...gripAt(0.04));
   await blockedDrag.waitFor();
   await page.mouse.up();
@@ -44417,6 +44430,8 @@ test("transform a mechanism arrow with both isotope-labelled molecules", async t
     await canvas.press("ControlOrMeta+a");
     await canvas.press("Shift+d");
     await dialog.getByLabel("Scale (%)").fill("55");
+    await labelsCovered.waitFor();
+    await permitOverlap.click();
     await page.waitForFunction(d =>
       document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") !== d, original);
     await checkSpacing();
@@ -64839,6 +64854,125 @@ test("recover from overlaps while rotating and scaling a reaction with its grips
     assert.deepEqual((await save("smiles")).buffer, identity);
   }
   await screenshot(page, "scaled-reaction-clear-of-frame.png");
+});
+
+test("keep a labelled ring visible during scaling and bond length matching", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "scaled-labelled-ring") => saveChainFixture(page, tools, name, format);
+  const frame = canvas.locator("[data-transform-frame]");
+  const covered = canvas.locator("[data-layout-covered-label]");
+  const strokes = () => lineGeometry(canvas);
+  const mid = async i => {
+    const [a, b] = await Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)]);
+    return a.map((value, axis) => (value + b[axis]) / 2);
+  };
+  await tool("Ring");
+  await click(552, 367);
+  await countBonds(6);
+  const [oxygen, nitrogen] = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...oxygen);
+  await tool("Nitrogen (N)");
+  await page.mouse.click(...nitrogen);
+  await canvas.getByText("NH", { exact: true }).waitFor();
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([820, 400], [832, 400]);
+  await page.keyboard.up("Alt");
+  await countBonds(7);
+  await tool("Select");
+  const original = await strokes();
+  assert.equal(original.length, 7);
+  const identity = (await save("smiles", "labelled-ring-identity")).buffer;
+  const saved = await save("cdx", "before-labelled-ring-scaling");
+  const selectRing = async () => {
+    await canvas.press("Escape");
+    await page.mouse.dblclick(...await mid(3));
+    await frame.waitFor({ state: "attached" });
+  };
+  const corner = async id => {
+    const box = await canvas.locator(`[data-transform-handle="${id}"]`).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+
+  await selectRing();
+  const [grip, opposite] = await Promise.all([corner(2), corner(0)]);
+  const tooSmall = grip.map((coordinate, i) => opposite[i] + 0.35 * (coordinate - opposite[i]));
+  const blocked = status.getByText(/Atom labels would cover a bond.*allows overlap/);
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(...tooSmall, { steps: 8 });
+  await blocked.waitFor();
+  await covered.first().waitFor({ state: "attached" });
+  assert.deepEqual(await strokes(), original);
+  await screenshot(page, "scale-grip-covered-bond.png");
+  await page.keyboard.down("Control");
+  await status.getByText("Scale 35%", { exact: true }).waitFor();
+  assert.ok((await strokes()).length < original.length);
+  await page.keyboard.up("Control");
+  await blocked.waitFor();
+  await page.mouse.up();
+  await covered.first().waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx", "blocked-labelled-ring-scaling")).buffer, saved.buffer);
+
+  const align = page.getByRole("toolbar", { name: "Match bond length", exact: true });
+  await canvas.press("Escape");
+  await page.mouse.click(...await mid(3), { button: "right" });
+  await page.getByRole("menuitem", { name: "Match bond length…", exact: true }).click();
+  await page.mouse.move(...await mid(6));
+  await page.getByRole("alert").filter({ hasText: "Atom labels would cover a bond" }).waitFor();
+  await covered.first().waitFor({ state: "attached" });
+  assert.equal(await align.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true);
+  assert.deepEqual(await strokes(), original);
+  await canvas.press("Escape");
+  await align.waitFor({ state: "detached" });
+
+  await selectRing();
+  await canvas.press("Shift+d");
+  const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const scale = transform.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  const allow = transform.getByRole("checkbox", { name: "Allow overlap", exact: true });
+  const warning = transform.getByRole("alert");
+  const apply = transform.getByRole("button", { name: "Apply", exact: true });
+  await scale.fill("35");
+  await warning.filter({ hasText: "Atom labels would cover a bond" }).waitFor();
+  await covered.first().waitFor({ state: "attached" });
+  assert.equal(await scale.getAttribute("aria-invalid"), "true");
+  assert.equal(await apply.isDisabled(), true);
+  assert.deepEqual(await strokes(), original);
+  await allow.click();
+  await warning.waitFor({ state: "detached" });
+  assert.equal(await allow.isChecked(), true);
+  assert.ok((await strokes()).length < original.length);
+  await allow.click();
+  await warning.waitFor();
+  assert.deepEqual(await strokes(), original);
+  await scale.fill("85");
+  await covered.first().waitFor({ state: "detached" });
+  await apply.click();
+  await transform.waitFor({ state: "detached" });
+  const applied = await strokes();
+  assert.equal(applied.length, 7);
+  near(bondLength(applied[3]), 0.85 * bondLength(original[3]), 0.00004);
+  assert.deepEqual(applied[6], original[6]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await strokes(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await strokes(), applied);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    const reopened = await strokes();
+    assert.equal(reopened.length, original.length);
+    reopened.forEach((segment, i) => segment.forEach((coordinate, j) => near(coordinate, applied[i][j], 0.00005)));
+    assert.deepEqual((await save("smiles", "scaled-labelled-ring-identity")).buffer, identity);
+  }
 });
 
 test("preview molecule and painted artwork overlaps during an exact reaction transform", async t => {

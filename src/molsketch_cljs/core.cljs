@@ -1536,8 +1536,8 @@
                       ^{:key index} [:polygon {:points (drawing/points contour)}])]
                    (text-highlight (picking/object-box document id) zoom id "#A86B00"))])])
 
-(defn- layout-overlap-overlay [base proposal {:keys [molecule-overlap artwork-overlap atom-id]} zoom]
-  (when (or molecule-overlap artwork-overlap)
+(defn- layout-overlap-overlay [base proposal {:keys [covered-labels molecule-overlap artwork-overlap atom-id]} zoom]
+  (when (or (seq covered-labels) molecule-overlap artwork-overlap)
     (let [moved (into #{} cat (concat (:moved molecule-overlap) (:moved artwork-overlap)))
           atom-items (when (and base (moved atom-id))
                        (into [[:nodes atom-id]]
@@ -1551,6 +1551,7 @@
                                (concat (:molecules molecule-overlap) (:molecules artwork-overlap))))]
       [:g {:pointer-events "none" :aria-hidden true
            :data-layout-molecule-overlap (when molecule-overlap true)}
+       (atom-label-obstruction-overlay proposal covered-labels :data-layout-covered-label zoom)
        (for [box boxes]
          ^{:key box}
          [:g {:stroke "#A86B00" :stroke-width (/ 1.5 zoom)}
@@ -4637,7 +4638,7 @@
         [:label.transform-overlap {:on-mouse-down focus-checkbox!}
          [:input {:type "checkbox" :checked (boolean allow-overlap?)
                   :on-change #(swap! app-state editor/allow-alignment-overlap (.. % -target -checked))}]
-         (if placement-warning "Allow overlap" "Allow arrow overlap")])]]))
+         (if (or placement-warning (seq (:covered-labels preview))) "Allow overlap" "Allow arrow overlap")])]]))
 
 (defn- aiming-area [{:keys [view size]} from [dx dy]]
   (let [[width height] size
@@ -5599,11 +5600,11 @@
 
 (defn- transform-editor [{:keys [app-state] :as session}
                          {:keys [kind base selection fields focus-field atom-id pivot-atom preview error error-field obstacles
-                                 allow-overlap? ratio blocked? molecule-overlap artwork-overlap notice]}
+                                 allow-overlap? ratio blocked? label-overlap? molecule-overlap artwork-overlap notice]}
                          docked?]
   (let [state @app-state
         sizing? (= :artwork-size kind)
-        layout-overlap? (or molecule-overlap artwork-overlap)
+        layout-overlap? (or molecule-overlap artwork-overlap label-overlap?)
         overlap? (or layout-overlap? (seq obstacles) allow-overlap?)
         control-height (cond sizing? (if (< (first (:size state)) 240) 70 40) atom-id 40 :else 66)
         issue (or error notice)
@@ -5879,6 +5880,7 @@
                         (when (and face (not (ring-fills/fill-matches? document face colour)))
                           (ring-fills/set-fill document face colour)))
         aligned (:preview alignment)
+        aligned-drawing (when-not (:hidden-bond-error aligned) (:document aligned))
         branch (:branch-edit state)
         reaction (when-let [draft (:reaction-edit state)]
                    (let [merge-schemes (reaction-edit/draft-merge-schemes draft)]
@@ -5996,7 +5998,7 @@
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
               :transform canvas-transform}
-          [drawing/structure (or (:document aligned) (:document preview) ring-document fill-document
+          [drawing/structure (or aligned-drawing (:document preview) ring-document fill-document
                                  (:document existing-bond-preview) (:preview condensation) (:preview stereo) colour-document document)
            (or (:base alignment) (:base branch) (:base spacing) (when picking-participant? (:base placement))
                (when (:preview condensation) (:base condensation))
@@ -6060,14 +6062,14 @@
                         :let [[x y] (get-in document [:nodes id :pos])]]
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
              (when aligned [alignment-overlay aligned zoom])
-             [layout-overlap-overlay (:base alignment) (:document aligned) aligned zoom]
+             [layout-overlap-overlay (:base alignment) (or aligned-drawing document) aligned zoom]
              (when-let [obstacles (:obstacles (ex-data (:mechanism-error aligned)))]
                [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
                 (arrow-obstruction-overlay (:document aligned) obstacles zoom)])
              (when-let [atom (:atom alignment)]
                [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)}
                 [:g {:data-atom-alignment-source atom}
-                 [item-highlight (or (:document aligned) document) [:nodes atom] zoom false]]
+                 [item-highlight (or aligned-drawing document) [:nodes atom] zoom false]]
                 (when-let [reference (:reference-atom aligned)]
                   [:g {:data-atom-alignment-reference reference}
                    [item-highlight document [:nodes reference] zoom false]])])]

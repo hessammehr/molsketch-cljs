@@ -2281,13 +2281,13 @@
         [(get-in (document state) [:nodes start :pos]) point]))))
 
 (defn selection-frame [state]
-  (let [{:keys [mode frame transformation selection grip]} (:gesture state)]
+  (let [{:keys [mode frame transformation selection grip preview]} (:gesture state)]
     (cond
       (= :transform mode)
       (cond-> (cond
                 (or (:pair frame) (:caption? frame) (:shape frame))
                 (arrange/selection-frame (document state) selection (:zoom frame))
-                transformation (arrange/moved-frame frame transformation (document state) selection)
+                (and transformation preview) (arrange/moved-frame frame transformation (document state) selection)
                 :else frame)
         (= :rotate (:operation grip)) (assoc :rotation-pivot (:center frame)))
       (and (#{:select :lasso} (:tool state)) (not (#{:box :lasso} mode)))
@@ -4220,7 +4220,7 @@
     ;; Pointer events inside the same snap interval leave the proposal intact.
     (if (= input (:transform-input gesture)) state
       (let [state (update state :gesture #(-> (dissoc % :error :on-pivot? :preview :transformation :curve-obstacles
-                                                     :molecule-overlap :artwork-overlap)
+                                                     :covered-labels :molecule-overlap :artwork-overlap)
                                               (assoc :transform-input input)))]
         (if transform
           (try
@@ -4231,10 +4231,11 @@
                                         :stretch (brackets/stretch-pair base (:pair frame) value pivot)
                                         :round-shape (arrange/round-shape base (get-in frame [:shape :item]) value options)
                                         :resize-shape (arrange/resize-shape base (get-in frame [:shape :item]) value pivot options))})
-                  error (arrange/layout-error layout)]
+                  error (arrange/layout-error layout)
+                  clear? (nil? (:hidden-bond-error layout))]
               (update state :gesture merge
-                      (select-keys layout [:molecule-overlap :artwork-overlap])
-                      {:transformation transform :preview (:document layout)}
+                      (select-keys layout [:covered-labels :molecule-overlap :artwork-overlap])
+                      {:transformation transform :preview (when clear? (:document layout))}
                       (when error {:error (str (.-message error) " · ⌘/Ctrl allows overlap")})))
             (catch :default error
               (let [{:keys [feature obstacles]} (ex-data error)]
@@ -4896,7 +4897,7 @@
 
 (defn- preview-transform-draft [state {:keys [base selection fields center edited atom-id pivot-atom allow-overlap?] :as draft} field]
   (let [draft (dissoc draft :preview :error :error-field :obstacles :blocked? :notice :arrow-artwork
-                      :molecule-overlap :artwork-overlap)]
+                      :covered-labels :molecule-overlap :artwork-overlap)]
     (try
       (frame-transform-preview
        (assoc state :transform-edit
@@ -4914,10 +4915,15 @@
                                                          (assoc options :at at :pivot-atom pivot-atom
                                                                 :angle (transform-number :angle (:angle fields))
                                                                 :factor (/ (transform-number :percent (:percent fields)) 100))))
-                      error (arrange/layout-error layout)]
+                      error (arrange/layout-error layout)
+                      hidden (:hidden-bond-error layout)
+                      covered (or (:covered-labels layout) (:nodes (ex-data hidden)))]
                   (cond-> (merge draft (select-keys layout [:molecule-overlap :artwork-overlap :arrow-artwork])
-                                 {:preview (:document layout) :notice (reaction-spacing-message layout)
+                                 {:preview (when-not hidden (:document layout)) :notice (reaction-spacing-message layout)
+                                  :covered-labels covered
+                                  :label-overlap? (or (seq covered) (and allow-overlap? (:label-overlap? draft)))
                                   :obstacles (:obstacles (ex-data (:mechanism-error layout)))})
+                    hidden (assoc :error-field field)
                     error (assoc :blocked? true :error (.-message error)))))))
       (catch :default error
         (let [{:keys [feature obstacles] marked-field :field} (ex-data error)]

@@ -57,6 +57,21 @@
           (arrange/resize-bond ring 7 3 nil)))
     (is (close? 12 (:length (arrange/bond-resize-options (arrange/resize-bond ring 7 12 nil) 7))))))
 
+(deftest transforms-keep-visible-bonds-clear-of-atom-labels
+  (let [document (-> m/blank
+                     (assoc :nodes {1 {:pos [0 0] :elem :O} 2 {:pos [14.4 0] :elem :N}})
+                     (m/connect 1 2))
+        selected #{[:bonds 3]}
+        shrink {:operation :scale :value 0.35}
+        blocked (arrange/pivot-transform-layout document selected shrink {})
+        forced (arrange/pivot-transform-layout document selected shrink {:allow-overlap? true})]
+    (is (= #{1 2} (:covered-labels blocked) (:covered-labels forced)))
+    (is (= :hidden-bond-labels (-> blocked arrange/layout-error ex-data :feature)))
+    (is (nil? (arrange/layout-error forced)))
+    (is (thrown-with-msg? js/Error #"Atom labels would cover a bond"
+          (arrange/transform document selected {:factor 0.35})))
+    (is (nil? (arrange/layout-error (arrange/transform-layout document selected {:factor 0.85}))))))
+
 (deftest changing-other-artwork-checks-a-stationary-mechanism-arrow
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/mechanism-between-neighbouring-bonds.cdxml" "utf8"))
         [arrow-id arrow] (first (:objects document))
@@ -1016,6 +1031,8 @@
     (is (= (arrange/scale ethanol picked 1.3 opposite) (editor/document corner)))
     (is (= (arrange/scale ethanol picked 1.3 center) (editor/document central) (editor/document placed)))
     (is (pos? (get-in through [:gesture :transformation :value])))
+    (is (= ethanol (editor/document through)))
+    (is (= (:corners (editor/selection-frame before)) (:corners (editor/selection-frame through))))
     (is (= (:style ethanol) (:style (editor/document placed))))))
 
 (deftest a-single-arrow-keeps-its-existing-geometry-handles
