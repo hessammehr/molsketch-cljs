@@ -51218,11 +51218,16 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
   const requested = page.waitForRequest("**/RDKit_minimal.wasm");
   await clean.click();
   await requested;
+  await clean.and(page.locator('[aria-busy="true"]')).waitFor();
+  assert.equal(await clean.isEnabled(), false);
+  assert.equal(await clean.getAttribute("title"), "Checking molecular geometry…");
   await click(480, 380);
   await frame.waitFor({ state: "detached" });
+  await canvas.press("l");
   assert.deepEqual(await lineGeometry(canvas), distorted);
   releaseToolkit();
   await status.getByText("Cleaned 1 molecule", { exact: true }).waitFor({ timeout: 10000 });
+  await clean.and(page.locator('[aria-busy="false"]')).waitFor();
   const cleaned = await lineGeometry(canvas);
   assert.notDeepEqual(cleaned.slice(0, 2), distorted.slice(0, 2));
   assert.deepEqual(cleaned.at(-1), distorted.at(-1));

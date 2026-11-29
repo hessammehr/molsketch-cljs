@@ -481,22 +481,27 @@
           (.then (fn [chair]
                    {:document chair :changed? (not= document chair) :summary "Drew ring as a chair"}))))))
 
-(defn clean! [session & [preview?]]
-  (run-structure-edit! session preview?
-    {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
-     :failure-label "Could not clean up structure" :apply-after-on-dismiss? true}
-    (fn [base selection]
-      (-> (chemistry/cleanup-result base selection)
-          (.then (fn [{:keys [document cleaned skipped]}]
-                   (let [skipped-note (when (seq skipped)
-                                        (str " · Skipped " (count skipped) ": " (:error (first skipped))))]
-                     {:document document :changed? (pos? cleaned)
-                      :summary (str (cond (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
-                                          (seq skipped) "No geometry changed"
-                                          :else "Molecular geometry is already clean") skipped-note)})))))))
+(defn clean! [{:keys [app-state] :as session} & [preview?]]
+  (when-not (:cleaning? @app-state)
+    (when-not preview? (swap! app-state assoc :cleaning? true))
+    (let [result
+          (run-structure-edit! session preview?
+            {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
+             :failure-label "Could not clean up structure" :apply-after-on-dismiss? true}
+            (fn [base selection]
+              (-> (chemistry/cleanup-result base selection)
+                  (.then (fn [{:keys [document cleaned skipped]}]
+                           (let [skipped-note (when (seq skipped)
+                                                (str " · Skipped " (count skipped) ": " (:error (first skipped))))]
+                             {:document document :changed? (pos? cleaned)
+                              :summary (str (cond (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
+                                                  (seq skipped) "No geometry changed"
+                                                  :else "Molecular geometry is already clean") skipped-note)}))))))]
+      (if preview? result (.finally result #(swap! app-state dissoc :cleaning?))))))
 
 (defn- clean-available? [state document]
-  (and (not (editor/editing? state))
+  (and (not (:cleaning? state))
+       (not (editor/editing? state))
        (if (seq (:selection state))
          (seq (m/selection-nodes document (:selection state)))
          (seq (:nodes document)))))
@@ -1286,7 +1291,7 @@
             (and (= lower "l") (.-shiftKey event) (not alt?)
                  (reaction-edit/selected-scheme (editor/document state) (:selection state)))
             (do (when-not (.-repeat event) (swap! app-state editor/begin-reaction-layout)) true)
-            (= lower "l") (do (clean! session) true)
+            (= lower "l") (do (when-not (.-repeat event) (clean! session)) true)
             (= lower "m") (do (when-not (.-repeat event)
                                 (toggle-aromatic! session state))
                               true)
@@ -4374,8 +4379,10 @@
       (.stopPropagation event))))
 
 (defn- clean-geometry-button [{:keys [svg-element] :as session} state document]
-  [:button {:type "button" :aria-label "Clean geometry" :aria-keyshortcuts "L"
-            :title (if (seq (:selection state)) "Clean selected molecules (L)" "Clean geometry for all molecules (L)")
+  [:button {:type "button" :aria-label "Clean geometry" :aria-keyshortcuts "L" :aria-busy (boolean (:cleaning? state))
+            :title (cond (:cleaning? state) "Checking molecular geometry…"
+                         (seq (:selection state)) "Clean selected molecules (L)"
+                         :else "Clean geometry for all molecules (L)")
             :disabled (not (clean-available? state document))
             :on-click #(do (clean! session) (some-> @svg-element .focus))}
    (tool-icons/icon :clean-geometry)])
