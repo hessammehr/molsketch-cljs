@@ -2633,6 +2633,74 @@ test("preserve and edit overlapping draw.io cells in SVG paint order", async t =
   await screenshot(page, "drawio-layered-reaction.png");
 });
 
+test("edit an exposed bond where an earlier atom is covered by a panel", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "bond-over-covered-atom", format);
+  const figure = `{:nodes {1 {:pos [120 110] :elem :O :paint-band 0}
+                          2 {:pos [135 110]} 3 {:pos [142.5 123]} 4 {:pos [135 136]}
+                          5 {:pos [120 136]} 6 {:pos [112.5 123]}
+                         10 {:pos [120 94] :paint-band 2}
+                         11 {:pos [120 126]} 12 {:pos [132 134] :elem :O}}
+                   :bonds {20 {:nodes #{10 11} :ends [10 11] :order 1 :style {:color "#205f61"}}
+                           21 {:nodes #{11 12} :ends [11 12] :order 1 :style {:color "#205f61"}}
+                           31 {:nodes #{1 2} :ends [1 2] :order 1}
+                           32 {:nodes #{2 3} :ends [2 3] :order 1}
+                           33 {:nodes #{3 4} :ends [3 4] :order 1}
+                           34 {:nodes #{4 5} :ends [4 5] :order 1}
+                           35 {:nodes #{5 6} :ends [5 6] :order 1}
+                           36 {:nodes #{6 1} :ends [6 1] :order 1}}
+                   :objects {40 {:kind :shape :shape :rectangle :center [120 110]
+                                 :major [135 110] :minor [120 118] :filled? true
+                                 :style {:color "#ede2f5"} :paint-band 1}}}`;
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+  };
+  await open({ name: "layered-overlap.molsketch", mimeType: "application/octet-stream", buffer: Buffer.from(figure) });
+  await tool("Select");
+  const stroke = canvas.locator('[data-bond="20"] line');
+  const locate = () => stroke.first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const midpoint = await locate();
+  await page.mouse.move(...midpoint);
+  const highlight = canvas.locator('[data-bond-highlight="20"]');
+  await highlight.waitFor({ state: "attached" });
+  await page.mouse.click(...midpoint, { button: "right" });
+  const menu = page.getByRole("menu", { name: "Bond options" });
+  await menu.getByRole("menuitemradio", { name: "O atom", exact: true }).waitFor();
+  await menu.getByRole("menuitem", { name: "Edit bond…", exact: true }).press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await canvas.press("2");
+  await stroke.nth(1).waitFor({ state: "attached" });
+  assert.equal(await canvas.locator('[data-bond="31"] line').count(), 1);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCOCC1.C=CO");
+  await canvas.press("ControlOrMeta+z");
+  await stroke.nth(1).waitFor({ state: "detached" });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCOCC1.CCO");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await stroke.nth(1).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await stroke.nth(1).waitFor({ state: "detached" });
+  await tool("Double bond");
+  await page.mouse.click(...midpoint);
+  await stroke.nth(1).waitFor({ state: "attached" });
+  await countBonds(8);
+  const saved = await save("svg");
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await open(saved);
+  await stroke.nth(1).waitFor({ state: "attached" });
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCOCC1.C=CO");
+  await screenshot(page, "bond-over-covered-atom.png");
+});
+
 test("arrange the enlarged draw.io route at its imported scale", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const status = page.getByRole("status");

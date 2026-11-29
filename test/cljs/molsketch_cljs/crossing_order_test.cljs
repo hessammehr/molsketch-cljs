@@ -8,6 +8,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.selection :as selection]
             ["fs" :as fs]))
 
 (defn- layout [specs]
@@ -35,7 +36,12 @@
                      (assoc-in [:nodes 5 :paint-band] 1))]
     (is (= #{[102 101]} (layers document)))
     (is (= 1 (get (m/paint-bands document) [:bonds 103])))
-    (is (= (layers document) (layers (-> document svg/write svg/read))))))
+    (is (= (layers document) (layers (-> document svg/write svg/read))))
+    (let [overlaid (-> document
+                       (assoc-in [:nodes 1 :paint-band] 2)
+                       (assoc-in [:bonds 101 :order] 1))]
+      (is (= 101 (selection/bond-at overlaid [120 70] 2))
+          "Visible paint order wins where both bonds touch the pointer"))))
 
 (deftest move-one-crossing-without-editing-any-chemistry-or-other-crossings
   (let [original crossing-stack

@@ -74,7 +74,10 @@
 (defn- bond-outlines [document crossing-gaps?]
   (let [cache (if crossing-gaps? bond-hit-cache overlapping-bonds-cache)]
     (or (.get cache document)
-        (let [depth (fn [[id _]] (drawing/bond-depth id (get-in document [:bonds id])))
+        (let [bands (m/paint-bands document)
+              depth (fn [[id _]]
+                      (into [(get bands [:bonds id] js/Infinity)]
+                            (drawing/bond-depth id (get-in document [:bonds id]))))
               artwork (drawing/bond-artwork document crossing-gaps?)
               outlines (vec (for [[id shape] (reverse (sort-by depth artwork))
                                   primitive (drawing/bond-primitives shape)

@@ -1363,11 +1363,12 @@
             id))
         labels))
 
-(defn atom-at [document point radius & [mode]]
-  (let [centre (second (first (sort (atom-centre-hits document point radius (= :pick mode)))))]
+(defn atom-at [document point radius & [mode accept?]]
+  (let [accepted (if accept? (partial filter (comp accept? second)) identity)
+        centre (second (first (sort (accepted (atom-centre-hits document point radius (= :pick mode))))))]
     (if (= :centre mode)
       centre
-      (let [labels (sort (atom-label-hits document point))
+      (let [labels (sort (accepted (atom-label-hits document point)))
             nearest (second (first labels))]
         ;; Resolve competing targets by the measured glyph bounds. Clear
         ;; space still reaches a bond endpoint or the label's larger target.
@@ -1375,28 +1376,18 @@
               (atom-glyph-hit document point labels))
             centre nearest)))))
 
-(defn hit [document point radius & [include-unpainted?]]
-  (let [atom (atom-at document point radius :pick)
-        [bond-distance bond] (when-not atom (selection/bond-hit document point radius))
-        chemistry (cond atom [:nodes atom] bond [:bonds bond])
-        ink (selection/object-ink-hit document point (if atom 1e-8 radius))
-        [distance object] (if (or chemistry (second ink)) ink
-                            (selection/object-hit document point radius include-unpainted?))]
-    (if (and object (or (nil? chemistry)
-                        (and (if atom (zero? distance) (<= distance bond-distance))
-                             (drawing/object-above? document object chemistry))))
-      [:objects object] chemistry)))
-
 (defn- visible-atom-at [document point radius mode]
-  (when-let [id (atom-at document point radius mode)]
-    (let [item [:nodes id]
-          centre (get-in document [:nodes id :pos])]
-      (when (and (not (covering-object document point item))
-                 (or (not (covering-object document centre item))
-                     (when-not (= :centre mode)
-                       (let [{[a b] :box :keys [runs]} (drawing/label-layout document id)]
-                         (and (seq runs) (selection/inside-box? (into a b) point))))))
-        id))))
+  (let [cover (delay (let [[distance id] (selection/object-ink-hit document point 1e-8)]
+                       (when (zero? distance) id)))]
+    (atom-at document point radius mode
+      (fn [id]
+        (let [item [:nodes id]
+              centre (get-in document [:nodes id :pos])]
+          (and (or (nil? @cover) (not (drawing/object-above? document @cover item)))
+               (or (= point centre) (not (covering-object document centre item))
+                   (when-not (= :centre mode)
+                     (let [{[a b] :box :keys [runs]} (drawing/label-layout document id)]
+                       (and (seq runs) (selection/inside-box? (into a b) point)))))))))))
 
 (defn- exposed-bond-contact? [document point id ink]
   (let [item [:bonds id]]
@@ -1408,6 +1399,25 @@
 
 (defn- visible-bond-at [document point radius]
   (second (visible-bond-hit document point radius)))
+
+(defn hit [document point radius & [include-unpainted?]]
+  (let [atom (atom-at document point radius :pick)
+        [bond-distance bond] (when-not atom (selection/bond-hit document point radius))
+        chemistry (cond atom [:nodes atom] bond [:bonds bond])
+        ink (selection/object-ink-hit document point (if atom 1e-8 radius))
+        [distance object] (if (or chemistry (second ink)) ink
+                            (selection/object-hit document point radius include-unpainted?))]
+    (cond
+      (nil? chemistry) (when object [:objects object])
+      (and object (if atom (zero? distance) (<= distance bond-distance))
+           (drawing/object-above? document object chemistry))
+      ;; An exposed item can share the pointer with chemistry covered by this object.
+      (or (when atom (when-let [id (visible-atom-at document point radius :pick)] [:nodes id]))
+          (let [[nearest id] (visible-bond-hit document point radius)]
+            (when (and id (or (< nearest distance) (not (drawing/object-above? document object [:bonds id]))))
+              [:bonds id]))
+          [:objects object])
+      :else chemistry)))
 
 (defn- closer-than-label? [document point atom distance]
   (every? #(< distance (glyph-distance point %)) (drawing/label-glyphs document atom nil)))
