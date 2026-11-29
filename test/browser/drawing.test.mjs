@@ -39277,6 +39277,8 @@ test("choose a pictured arrow style and bend through straight with a live snap o
     return [p.x, p.y];
   });
   const path = canvas.locator('path[fill="none"][stroke-width]');
+  const waitForBendChange = d =>
+    canvas.locator(`path[fill="none"][stroke-width]:not([d="${d}"])`).waitFor({ state: "attached" });
   const original = await path.getAttribute("d");
   const tail = await position("from");
   const head = await position("to");
@@ -39292,6 +39294,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await page.mouse.move(...bend);
   await page.mouse.down();
   await page.mouse.move(centre, axis + 4);
+  await waitForBendChange(original);
   const easing = (await position("bend"))[1] - axis;
   assert.ok(easing > 0 && easing < 4, `expected easing toward straight, got ${easing}px`);
   await page.mouse.move(centre, axis + 2);
@@ -39316,7 +39319,9 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await freeBend.waitFor();
   await flat.waitFor({ state: "detached" });
   near((await position("bend"))[1], axis + 2, 0.1);
+  const forward = await path.getAttribute("d");
   await page.mouse.move(centre, axis - 1);
+  await waitForBendChange(forward);
   near((await position("bend"))[1], axis - 1, 0.1);
   (await headSize()).forEach((dimension, i) => near(dimension, straightHead[i], 0.2));
   await page.keyboard.up("Meta");
@@ -39344,6 +39349,7 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   await page.keyboard.down("Control");
   await page.mouse.down();
   await page.mouse.move(centre, axis + 2);
+  await waitForBendChange(straight);
   await page.mouse.up();
   await page.keyboard.up("Control");
   near((await position("bend"))[1], axis + 2, 0.1);
@@ -69196,7 +69202,8 @@ test("arrange a two-step route around neighbouring artwork", async t => {
     await condition.waitFor({state:"detached"});
   }
   await tool("Benzene");
-  await click(413,267);
+  // Start from a crowded layout, including the ring's overlap with existing ink.
+  await canvas.click({ position: { x: 413, y: 267 }, modifiers: ["Alt"] });
   await countBonds(26);
   await tool("Text");
   await canvas.click({position:{x:637,y:269},modifiers:["Alt"]});
