@@ -24136,6 +24136,64 @@ test("keep the box preview when the mouse releases and only capture loss reaches
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
+test("keep the highlighted box selection when the browser interrupts the pointer sequence", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(275, 215);
+  await click(450, 215);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([196, 141]);
+  const end = await point([522, 276]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const preview = canvas.locator("[data-atom-highlight]");
+  const before = await lineGeometry(canvas);
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  const startBox = async () => {
+    await canvas.press("Escape");
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end);
+    await preview.nth(11).waitFor({ state: "attached" });
+  };
+
+  await startBox();
+  await page.mouse.up();
+  await frame.waitFor();
+  const expected = await frame.boundingBox();
+
+  for (const interruption of ["pointermove", "pointercancel", "blur"]) {
+    await startBox();
+    await canvas.evaluate((svg, { interruption, start: [clientX, clientY] }) => {
+      if (interruption === "blur") svg.blur();
+      else svg.dispatchEvent(new PointerEvent(interruption, {
+        bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer),
+        pointerType: "mouse", button: -1, buttons: 0,
+      }));
+    }, { interruption, start });
+    await page.mouse.up();
+    await frame.waitFor();
+    assert.deepEqual(await frame.boundingBox(), expected, interruption);
+    assert.deepEqual(await lineGeometry(canvas), before);
+  }
+
+  await startBox();
+  await page.keyboard.down("Alt");
+  await preview.first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await frame.waitFor({ state: "detached" });
+
+  await startBox();
+  await canvas.press("Escape");
+  await preview.first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  await frame.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+});
+
 test("keep the lasso preview and its selection in sync when a trace doubles back", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
