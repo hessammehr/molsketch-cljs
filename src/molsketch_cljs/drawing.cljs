@@ -1137,18 +1137,19 @@
       0)))
 
 (defn- hash-setback [document end opposite axis half-width spacing line-width length]
-  (if (and (empty? (atom-runs document end))
-           (some #(not ((:nodes %) opposite)) (painted-incident-bonds document end)))
-    (let [clearance (for [[ray width] (axial-joins document end opposite)
-                          :let [sine (abs (crossings/cross ray axis))
-                                cosine (v/inner-product ray axis)]
-                          :when (and (pos? cosine) (> sine 1e-8))]
-                      ;; The near corner of a hash bar must clear the adjacent
-                      ;; stroke. Bound the setback when the axes nearly coincide.
+  (let [neighbours (remove #((:nodes %) opposite) (painted-incident-bonds document end))]
+    (if (and (seq neighbours) (empty? (atom-runs document end)))
+      (let [clearance (for [{ray :axis :keys [width slope]} (keep (partial junction-profile document end) neighbours)
+                            :let [sine (abs (crossings/cross ray axis))
+                                  cosine (v/inner-product ray axis)]
+                            :when (and (pos? cosine) (> sine 1e-8))]
+                      ;; Project the near corner of a bar onto both axes of the
+                      ;; neighbouring stroke. A wedge changes width along its axis.
                       (min (* 0.45 length)
-                           (/ (+ width (* 0.2 line-width) (* half-width cosine)) sine)))]
-      (reduce max spacing clearance))
-    0))
+                           (/ (+ width (* 0.2 line-width) (* half-width (+ cosine (* slope sine))))
+                              (max 1e-8 (- sine (* slope cosine))))))]
+        (reduce max spacing clearance))
+      0)))
 
 (defn stereo-outline [document display narrow wide p q s]
   (let [length (v/distance p q)

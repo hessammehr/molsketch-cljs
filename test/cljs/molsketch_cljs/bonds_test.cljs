@@ -1265,6 +1265,39 @@
     (is (>= (count bars) 5))
     (is (every? #(< 0.52 (separation %)) (mapcat identity bars)) (str display " at " rotation "°"))))
 
+(deftest a-hashed-wedge-clears-the-painted-edge-of-a-solid-wedge
+  (doseq [[wedge hash angle] [[:wedge-end :hash 18] [:wedge :hash-end 35]
+                             [:wedge :hash 18] [:wedge-end :hash-end 35]]
+          rotation [0 71 183]
+          :let [centre [32 32]
+                point #(v/translate centre (v/rotate-degrees [14.4 0] (+ rotation %)))
+                document (-> (assoc m/blank :nodes {1 {:pos centre} 2 {:pos (point 0)}
+                                                    3 {:pos (point angle)} 4 {:pos (point 205)}})
+                             (m/connect 1 2 {:display wedge})
+                             (m/connect 1 3 {:display hash})
+                             (m/connect 1 4))
+                neighbours (concat (rendered-polygons document 5) (rendered-polygons document 7))
+                bars (rendered-polygons document 6)]]
+    (is (>= (count bars) 5))
+    (is (not (polygon/padded-overlap? neighbours bars 0.08))
+        (str wedge " with " hash " at " angle "°, rotated " rotation "°"))))
+
+(deftest a-native-shallow-junction-reopens-with-distinct-hash-bars
+  (let [root "test/fixtures/native/mixed-wedge-hash-junction"
+        document (-> (fs/readFileSync (str root ".cdx")) cdx/read chemdraw/read)
+        document-ink (group-by (comp :display val) (:bonds document))
+        outline (fn [display]
+                  (mapcat #(rendered-polygons document (key %)) (document-ink display)))
+        neighbours (concat (outline :wedge-end) (outline :solid))
+        bars (outline :hash)
+        native (vec (native-polygons (str root ".svg")))
+        native-neighbours [(first native) (peek native)]
+        native-bars (subvec native 1 (dec (count native)))]
+    (is (= 9 (count native-bars)))
+    (is (= 2 (count (filter #(polygon/areas-overlap? native-neighbours [%]) native-bars))))
+    (is (= 7 (count bars)))
+    (is (not (polygon/padded-overlap? neighbours bars 0.08)))))
+
 (deftest the-triple-bond-joins-at-its-centre-stroke
   (doseq [wedge [:wedge :wedge-end]
           display [:solid :bold]

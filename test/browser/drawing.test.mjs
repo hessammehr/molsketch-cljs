@@ -30621,6 +30621,74 @@ test("render continuous solid and hashed stereobond junctions at different scale
   }
 });
 
+test("keep adjacent solid and hashed wedges distinct while editing a stereocentre", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const origin = [245, 250];
+  const wedgeEnd = [305, 250], hashEnd = [302, 270], plainEnd = [195, 227];
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  for (const end of [wedgeEnd, hashEnd, plainEnd]) await drag(origin, end);
+  await page.keyboard.up("Alt");
+  await countBonds(3);
+  await tool("Select");
+  for (const [position, element] of [[wedgeEnd, "o"], [hashEnd, "n"]]) {
+    await page.mouse.move(...await point(position));
+    await canvas.press(element);
+  }
+  await canvas.getByText("OH", { exact: true }).waitFor();
+  const position = (end, fraction) => origin.map((v, i) => v + (end[i] - v) * fraction);
+  await page.mouse.move(...await point(position(wedgeEnd, 0.67)));
+  await canvas.press("w");
+  await page.mouse.move(...await point(position(hashEnd, 0.42)));
+  await canvas.press("h");
+  await page.mouse.move(...await point([800, 360]));
+  const outline = canvas.locator("path[data-stereo-junction]");
+  await outline.waitFor();
+  const strokes = canvas.locator("[data-bond]").nth(1).locator("polygon");
+  const geometry = () => strokes.evaluateAll(parts => parts.map(part => part.getAttribute("points")));
+  const check = async () => {
+    await countBonds(3);
+    await strokes.nth(4).waitFor();
+    const overlap = await strokes.evaluateAll(bars => {
+      const joined = bars[0].ownerSVGElement.querySelector("path[data-stereo-junction]");
+      return bars.some(bar => {
+        const points = [...bar.points];
+        const centre = points.reduce(([x, y], point) => [x + point.x / points.length, y + point.y / points.length], [0, 0]);
+        return points.some(p => joined.isPointInFill(new DOMPoint(0.96 * p.x + 0.04 * centre[0], 0.96 * p.y + 0.04 * centre[1])));
+      });
+    });
+    assert.equal(overlap, false, "the bars clear the solid wedge");
+  };
+  await screenshot(page, "mixed-wedge-hash-junction.png");
+  await check();
+  const expected = await geometry();
+  await canvas.press("ControlOrMeta+z");
+  await strokes.nth(4).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check();
+  assert.deepEqual(await geometry(), expected);
+
+  const save = format => saveChainFixture(page, tools, "mixed-wedge-hash-junction", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const smiles = await identity();
+  assert.match(smiles, /^C\[C@{1,2}H\]\(N\)O$/);
+  const cdxml = await save("cdxml");
+  const document = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  assert.deepEqual([...document.getElementsByTagName("b")].map(bond => bond.getAttribute("Display") || "Solid"),
+    ["WedgeEnd", "WedgedHashBegin", "Solid"]);
+  const native = {
+    name: "native-mixed-wedge-hash-junction.cdx", mimeType: "chemical/x-cdx",
+    buffer: await readFile(new URL("../fixtures/native/mixed-wedge-hash-junction.cdx", import.meta.url)),
+  };
+  for (const payload of [await save("svg"), await save("cdx"), cdxml, native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await page.getByRole("status").getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await check();
+    assert.equal(await identity(), smiles);
+  }
+});
+
 test("drag new alkyne and allene bonds straight with an Option override", async t => {
   const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
   const save = format => saveChainFixture(page, tools, "linear-terminal-bonds", format);
