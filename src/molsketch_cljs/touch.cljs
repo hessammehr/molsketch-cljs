@@ -46,9 +46,9 @@
                (current-contact? state touch))
       (editor/view-point (:view state) start))))
 
-(defn- begin-edit [state {:keys [view start modifiers] :as touch}]
+(defn- begin-edit [state {:keys [view start modifiers] :as touch} & [moved?]]
   (when (current-contact? state touch)
-    (if (and (:structure-preview state) (not (:pan modifiers)))
+    (if (and moved? (get-in state [:structure-preview :apply-after-on-dismiss?]) (not (:pan modifiers)))
       (editor/dismiss-structure-preview state)
       (editor/pointer-down state (editor/view-point view start) modifiers))))
 
@@ -88,8 +88,9 @@
         :drawing (cond-> (dissoc state :touch)
                    (:gesture state) (editor/pointer-up (editor/view-point (:view state) point) modifiers))
         :pending (let [state (dissoc state :touch)
-                       edited (begin-edit state touch)
-                       end (if (> (v/distance start point) drag-distance) point start)]
+                       moved? (> (v/distance start point) drag-distance)
+                       edited (begin-edit state touch moved?)
+                       end (if moved? point start)]
                    (if (:gesture edited)
                      (editor/pointer-up edited (editor/view-point (:view state) end) modifiers)
                      (or edited state)))

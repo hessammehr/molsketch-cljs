@@ -33,7 +33,7 @@ test("use the packaged React editor in a host application", async t => {
   const html = `<!doctype html><link rel="stylesheet" href="/style.css">
     <main style="width:280px;height:184px"></main><script type="module" src="/editor.js"></script>`;
   const cleanupHost = `<!doctype html><link rel="stylesheet" href="/style.css">
-    <button id="save">Save to entry</button><main style="width:960px;height:540px"></main>
+    <button id="save">Save to entry</button><main style="width:960px;height:540px;line-height:1.55"></main>
     <script type="module" src="/editor.js"></script>`;
   const routes = new Map([
     ["/cleanup", ["text/html; charset=utf-8", cleanupHost]], ["/RDKit_minimal.wasm", ["application/wasm", toolkit]],
@@ -135,9 +135,11 @@ test("use the packaged React editor in a host application", async t => {
     const before = panel.getByRole("button", { name: "Before", exact: true });
     const after = panel.getByRole("button", { name: "After", exact: true });
     async function preview() {
+      const canvasTop = (await canvas.boundingBox()).y;
       await tools.getByLabel("Tools", { exact: true }).click();
       await tools.getByRole("button", { name: "Preview geometry cleanup…", exact: true }).click();
       await panel.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+      assert.equal((await canvas.boundingBox()).y, canvasTop);
       await after.focus();
     }
     await tools.getByLabel("File", { exact: true }).click();
@@ -148,6 +150,16 @@ test("use the packaged React editor in a host application", async t => {
     const distorted = await geometry();
     const edits = await changes();
     assert.ok(original && distorted.length > 4);
+
+    const host = page.locator("main");
+    const narrowTools = tools.and(host.locator(".toolbox-narrow"));
+    await host.evaluate(element => { element.style.width = "280px"; });
+    await narrowTools.waitFor();
+    await preview();
+    await canvas.press("Escape");
+    await panel.waitFor({ state: "detached" });
+    await host.evaluate(element => { element.style.width = "960px"; });
+    await narrowTools.waitFor({ state: "detached" });
 
     await preview();
     const cleaned = await geometry();

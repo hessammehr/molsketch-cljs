@@ -3016,6 +3016,12 @@
   (let [state (dismiss-open-result state)]
     (cond
       (:pan modifiers) (begin-gesture state point modifiers)
+      (:structure-preview state)
+      (let [comparison? (get-in state [:structure-preview :apply-after-on-dismiss?])
+            dismissed (dismiss-structure-preview state)]
+        (if (and comparison? (#{:select :lasso} (:tool state)))
+          (begin-gesture dismissed point modifiers)
+          dismissed))
       (:number-edit state) (pick-atom-number (track-pointer state point modifiers) point)
       (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
       (:transform-edit state) (cancel (track-pointer state point modifiers))

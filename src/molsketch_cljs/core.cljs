@@ -5164,15 +5164,14 @@
             (when (and (not (:touch state)) (= :pending (get-in pressed [:touch :mode])))
               (schedule-touch-menu! session canvas id position))))
         (or (:touch state) (:gesture state)) nil
-        (and (:structure-preview state) (not (:pan modifiers)))
-        (swap! app-state editor/dismiss-structure-preview)
         :else (when-let [position (canvas-point state canvas event)]
-                (.setPointerCapture canvas id)
-                (swap! app-state
-                       (fn [state]
-                         (let [next (editor/pointer-down state position modifiers)]
-                           (cond-> next
-                             (:gesture next) (update :gesture assoc :pointer-id id :footer-height footer-height))))))))))
+                (let [pressed (swap! app-state
+                                     (fn [state]
+                                       (let [next (editor/pointer-down state position modifiers)]
+                                         (cond-> next
+                                           (:gesture next) (update :gesture assoc :pointer-id id :footer-height footer-height)))))]
+                  (when (or (:gesture pressed) (not (:structure-preview state)))
+                    (.setPointerCapture canvas id))))))))
 
 (defn- area-drag? [{:keys [mode area-dragged? modifiers]} client]
   (and (#{:box :lasso} mode)
@@ -5612,7 +5611,7 @@
 
 (defn structure-preview-controls [{:keys [app-state] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label
-                                          atom-labels error hint]}]
+                                          atom-labels error hint apply-after-on-dismiss?]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
@@ -5627,9 +5626,13 @@
     (when (some? inspection-aromatic)
       [:button {:type "button" :aria-pressed (boolean inspecting?)
                 :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
-    [:button {:type "button" :on-click #(finish-structure-preview! session false) :title "Escape"} "Cancel"]
-    [:button {:type "button" :on-click #(finish-structure-preview! session true) :title "Enter"
-              :disabled (nil? preview)} apply-label]]
+    [:button {:type "button" :on-click #(finish-structure-preview! session false)
+              :aria-label "Cancel" :title (if apply-after-on-dismiss? "Cancel · Esc" "Escape")}
+     (if apply-after-on-dismiss? (tool-icons/icon :cancel) "Cancel")]
+    [:button {:type "button" :on-click #(finish-structure-preview! session true)
+              :aria-label apply-label :title (if apply-after-on-dismiss? (str apply-label " · Enter") "Enter")
+              :disabled (nil? preview)}
+     (if apply-after-on-dismiss? (tool-icons/icon :apply) apply-label)]]
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
@@ -5748,6 +5751,10 @@
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
+       (:apply-after-on-dismiss? structure-preview)
+       [:div.cleanup-comparison
+        [toolbox session state document true narrow-toolbar?]
+        [structure-preview-controls session structure-preview]]
        (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
        (and reaction (not destination-choice))
        [reaction-panel/panel reaction (editor/map-gesture state)

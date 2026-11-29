@@ -51253,10 +51253,12 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
     near(actual.head, expected.head, 0.05);
   };
   const panel = page.getByRole("region", { name: "Geometry cleanup preview" });
+  const canvasTop = (await canvas.boundingBox()).y;
   const open = async () => {
     await page.mouse.click(...await point([552, 295]), { button: "right" });
     await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
     await panel.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
+    assert.equal((await canvas.boundingBox()).y, canvasTop, "opening the comparison keeps the drawing in place");
   };
   async function save(name) {
     await tools.getByLabel("File", { exact: true }).click();
@@ -51303,6 +51305,21 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
     await panel.waitFor({ state: "detached" });
     await check(cleaned);
     await canvas.press("Control+z");
+    await check(original);
+  }
+  const spectator = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
+  const spectatorHighlight = canvas.locator(`[data-bond-highlight="${spectator}"]`);
+  for (const selectSpectator of [
+    () => click(895, 333),
+    async () => page.touchscreen.tap(...await point([895, 333])),
+  ]) {
+    await open();
+    await selectSpectator();
+    await panel.waitFor({ state: "detached" });
+    await page.mouse.move(...await point([1090, 450]));
+    await spectatorHighlight.waitFor();
+    await check(cleaned);
+    await canvas.press("ControlOrMeta+z");
     await check(original);
   }
   await canvas.press("Control+Shift+z");
