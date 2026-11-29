@@ -1429,7 +1429,9 @@
             half-width (/ (:line-width (drawing/style document bond)) 2)]
         (> (v/distance-line-section from to ink) (+ half-width 1e-8)))))
 
-(defn- bond-near-atom [document point atom zoom]
+(def ^:private selection-grab-pixels 2)
+
+(defn- bond-near-atom [document point atom zoom reach]
   (let [centre (get-in document [:nodes atom :pos])
         core (/ (atom-pick-radius document atom centre (/ 4 zoom)) 2)]
     ;; Keep the junction and its ordinary axial stroke available for atom
@@ -1437,7 +1439,7 @@
     ;; the atom's hit area when the pointer directly meets that ink.
     (when (> (v/distance point centre) core)
       (let [flank? #(off-axis-contact? document (get-in document [:bonds %1]) atom %2)
-            [distance id ink] (selection/bond-hit document point (/ 0.75 zoom)
+            [distance id ink] (selection/bond-hit document point (/ reach zoom)
                                 (fn [id ink]
                                   ;; Rounded pixels between strokes can still reach
                                   ;; the flank. Actual ink on the axis keeps priority.
@@ -1451,7 +1453,7 @@
 
 (defn- curve-pick [document point zoom]
   (if-let [id (visible-atom-at document point (/ 7 zoom) :pick)]
-    (or (bond-near-atom document point id zoom) {:item [:nodes id]})
+    (or (bond-near-atom document point id zoom 0.75) {:item [:nodes id]})
     (let [[_ id ink] (visible-bond-hit document point (/ 5 zoom))]
       (when id {:item [:bonds id] :ink-point ink}))))
 
@@ -1517,7 +1519,7 @@
            (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
                  (arrow-near-atom doc point id (:zoom view)))
                (when (and (= :nodes kind) picking?)
-                 (:item (bond-near-atom doc point id (:zoom view))))
+                 (:item (bond-near-atom doc point id (:zoom view) selection-grab-pixels)))
                item))
          (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
@@ -2334,7 +2336,7 @@
   (and point item (#{:select :lasso} (:tool state))
        (not (in-selection? (document state) (:selection state) item))
        ;; Clicks can reach further than a grab. Keep a small margin for thin or rounded ink.
-       (nil? (target state point (= :lasso (:tool state)) (/ 2 (get-in state [:view :zoom]))))))
+       (nil? (target state point (= :lasso (:tool state)) (/ selection-grab-pixels (get-in state [:view :zoom]))))))
 
 (defn- molecule-selection [document atom]
   (let [atoms (or (reactions/linked-participant document atom) (m/component document atom))]

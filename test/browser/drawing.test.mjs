@@ -5132,6 +5132,78 @@ test("drag a single bond locally and double-click to move its whole molecule", a
   await undo(before);
 });
 
+test("grab a bond beside a different molecule's terminal atom", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const save = format => saveChainFixture(page, tools, "bond-by-terminal-atom", format);
+  await tool("Bond");
+  await drag([245, 260], [281, 260]);
+  await drag([265, 345], [301, 345]);
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.dblclick(...await point([283, 345]));
+  await drag([283, 345], [283, 270]);
+  await click(815, 440);
+
+  const before = await lineGeometry(canvas);
+  const zoom = (await canvasMatrix(canvas))[0];
+  const origin = await point([263, 262.5]);
+  const dragBond = async () => {
+    await page.mouse.move(...origin);
+    await page.mouse.down();
+    await page.mouse.move(origin[0] - 12, origin[1] - 24, { steps: 4 });
+  };
+  const cancelDrag = async hint => {
+    await canvas.press("Escape");
+    await page.mouse.up();
+    await status.getByText(hint, { exact: false }).waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), before);
+  };
+  await dragBond();
+  await status.getByText("Moving both bond ends", { exact: false }).waitFor();
+  const preview = await lineGeometry(canvas);
+  assert.deepEqual(preview[1], before[1], "the nearby atom and its bond stay fixed");
+  preview[0].forEach((value, i) => near(value, before[0][i] + (i % 2 ? -24 : -12) / zoom, 0.03));
+  await screenshot(page, "bond-by-terminal-atom-preview.png");
+  await cancelDrag("Moving both bond ends");
+
+  const [x, y] = await lineEnd(canvas, 1, 1);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 10, y + 19, { steps: 4 });
+  await status.getByText("Bond length locked", { exact: false }).waitFor();
+  const pivoted = await lineGeometry(canvas);
+  assert.deepEqual(pivoted[0], before[0]);
+  assert.deepEqual(pivoted[1].slice(2), before[1].slice(2));
+  near(bondLength(pivoted[1]), bondLength(before[1]), 0.00005);
+  await cancelDrag("Bond length locked");
+
+  await dragBond();
+  await status.getByText("Moving both bond ends", { exact: false }).waitFor();
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    const reopened = await lineGeometry(canvas);
+    reopened.forEach((line, index) => {
+      near(bondLength(line), bondLength(preview[index]), 0.01);
+      near(line[0] - reopened[0][0], preview[index][0] - preview[0][0], 0.01);
+      near(line[1] - reopened[0][1], preview[index][1] - preview[0][1], 0.01);
+    });
+  }
+});
+
 test("pivot terminal substituents without losing alkene or wedge stereochemistry", async t => {
   const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
   const mark = async (coordinate, key) => {
