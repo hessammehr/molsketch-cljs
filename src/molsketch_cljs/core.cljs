@@ -1846,10 +1846,16 @@
    (when existing-bond
      [:g {:data-existing-bond-target existing-bond}
       (bond-highlight document existing-bond "#A86B00")])
-   (let [{:keys [ring-drop-target preview]} (:gesture state)]
-     (when (and preview ring-drop-target)
+   (let [{:keys [mode target ring-drop-target preview error]} (:gesture state)
+         hover-preview (:ring-preview state)
+         [kind id] (if (= :ring mode) target (when hover-preview (:target hover-preview (:hover state))))]
+     (cond
+       (and preview ring-drop-target)
        [:g {:data-ring-drop-target (name (first ring-drop-target)) :aria-hidden true}
-        (item-highlight document ring-drop-target zoom false)]))
+        (item-highlight document ring-drop-target zoom false)]
+       (= :bonds kind)
+       [:g {:data-ring-fusion-target id :aria-hidden true}
+        (bond-highlight document id (if (or error (:error hover-preview)) "#A86B00" "#367d80"))]))
    (when-let [{:keys [points link new-edges double-strokes preview-bonds attachment circle]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -5145,14 +5151,14 @@
                 (or (:gesture state) (:ring-preview state))]
             (or error
                 (str (if (= :ring mode)
-                       (str (case (first ring-drop-target)
-                              :bonds "Release to fuse"
+                       (str (case (first (or ring-drop-target target))
+                              :bonds (str "Release to fuse a " (:ring-size state 6) "-membered ring")
                               :nodes (if attachment "Release to link by a bond" "Release to share this atom")
                               (str (:ring-size state 6) "-membered ring · Release to place"
                                    (when-not target " · Drag onto a bond or atom to attach")))
                             (when ring-drop-target " · Alt keeps it free")
                             " · [ / ] resizes")
-                       (case (first (:hover state))
+                       (case (first target)
                        :bonds (if seam-count (str "Click to close the ring along " seam-count " existing bonds")
                                 "Click to fuse along this bond · Drag across it to choose the side")
                        :nodes (if link "Click to attach by a single bond · Drag to set direction"

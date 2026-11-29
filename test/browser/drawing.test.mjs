@@ -33371,6 +33371,27 @@ test("keep different ring sizes off the occupied side of a shared bond", async t
   await countBonds(6);
   const hexagon = await lineGeometry(canvas);
   const seam = await point([420, 209]);
+  const shiftedAlongSeam = await point([432, 210]);
+  const fusion = canvas.locator("[data-ring-fusion-target]");
+  await page.mouse.move(...seam);
+  await fusion.waitFor({ state: "attached" });
+  const edgeId = await fusion.getAttribute("data-ring-fusion-target");
+  await status.getByText(/Click to fuse along this bond/).waitFor();
+  await page.mouse.down();
+  await countBonds(11);
+  assert.equal(await fusion.getAttribute("data-ring-fusion-target"), edgeId);
+  await status.getByText(/Release to fuse/).waitFor();
+  const displayed = await lineGeometry(canvas);
+  await page.mouse.move(...shiftedAlongSeam, { steps: 4 });
+  await screenshot(page, "ring-fusion-along-seam.png");
+  await page.mouse.up();
+  await countBonds(11);
+  await fusion.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), displayed);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), hexagon);
+
   await page.mouse.move(...seam);
   await page.mouse.down();
   await page.mouse.move(...await point([420, 242]), { steps: 4 });
@@ -33379,6 +33400,7 @@ test("keep different ring sizes off the occupied side of a shared bond", async t
   await status.getByText(/This side of the bond already bounds a ring/).waitFor();
   await occupiedSide.waitFor();
   await countBonds(6);
+  await page.mouse.move(...await point([432, 208]), { steps: 4 });
   await screenshot(page, "nested-ring-prevented.png");
   await page.mouse.up();
   await countBonds(6);
@@ -34403,7 +34425,7 @@ test("resize a ring and change a bond brush during a drag without committing a s
   await countBonds(11);
   await keys.press("5");
   await countBonds(10);
-  await status.getByText(/5-membered ring.*Release to place/).waitFor();
+  await status.getByText(/Release to fuse a 5-membered ring/).waitFor();
   await keys.press("Backspace");
   assert.equal(await bonds.count(), 10);
   await keys.press("Control+z");

@@ -3707,7 +3707,17 @@
   (assoc (dissoc state :ring-preview-paused?) :tool :ring :ring-size size
          :alternating alternating? :message nil))
 
-(defn ring-options [state {:keys [base target start]} point modifiers]
+(defn- dragged-fusion-side [document bond start point zoom]
+  (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds bond])))
+        [dx dy] (v/displacement a b)
+        normal (v/normalize [(- dy) dx] zoom)
+        travel (v/inner-product normal (v/displacement start point))
+        side (v/inner-product normal (v/displacement a point))]
+    ;; Travel along the bond should not override the last intentional side.
+    (when (and (> (abs travel) 3) (> (abs side) 3))
+      (if (pos? side) :right :left))))
+
+(defn ring-options [state {:keys [base target start ring-side]} point modifiers]
   (let [view (:view state)
         moved? (> (v/distance start point) (/ 3 (:zoom view)))
         drop-target (when (and moved? (not (or target (:alt modifiers))))
@@ -3722,7 +3732,10 @@
                       angle (v/angle (v/displacement origin point))]
                   (if (:alt modifiers) angle (* 30 (js/Math.round (/ angle 30))))))]
     (case kind
-      :bonds (assoc options :bond id :side (when moved? (construction/side-toward base id (if drop-target start point))))
+      :bonds (assoc options :bond id :side
+                    (if drop-target
+                      (construction/side-toward base id start)
+                      (or (dragged-fusion-side base id start point (:zoom view)) ring-side)))
       :nodes (assoc options (ring-atom-option state base id) id :angle angle)
       (let [radius (construction/ring-radius size (get-in base [:style :bond-length]))]
         (assoc options :at (v/translate start (v/rotate-degrees [(- radius) 0] (or angle 0))) :angle angle)))))
@@ -3731,7 +3744,8 @@
   (when (and (= :ring (:tool state)) (not-any? state [:gesture :ring-preview-paused?]))
     (when-let [point (pointer-position state)]
       (let [base (document state)
-            options (ring-options state {:base base :target (ring-target state point) :start point}
+            target (ring-target state point)
+            options (ring-options state {:base base :target target :start point}
                                   point (:pointer-modifiers state))
             key [:ring options (boolean (:hover state)) (:drawing-colour state) (raster-ink/revision)]]
         (cached-construction-preview base key
@@ -3739,7 +3753,7 @@
                 result (if (:alternating? options) (construction/ring base options preview)
                            (construction/ring-layout base options preview))
                 clearance (:clearance-document result)
-                layout (cond-> (select-keys result [:points :link :replaced-hydrogens])
+                layout (cond-> (assoc (select-keys result [:points :link :replaced-hydrogens]) :target target)
                          (< 1 (count (:seams result))) (assoc :new-edges (construction/new-ring-edges result)
                                                              :seam-count (count (:seams result)))
                          clearance (assoc :document clearance))]
@@ -4394,10 +4408,11 @@
                                (cond-> result (and join (not= base (:document result))) (assoc :connect-to join)))))))
 
 (defn- preview-ring-drag [state {:keys [base ring-preview-key] :as gesture} point modifiers]
-  (let [{:keys [drop-target] :as options} (ring-options state gesture point modifiers)
+  (let [{:keys [drop-target side] :as options} (ring-options state gesture point modifiers)
         key [options (:drawing-colour state) (raster-ink/revision)]]
     (if (= ring-preview-key key) state
-      (preview-construction (update state :gesture assoc :ring-preview-key key :ring-drop-target drop-target)
+      (preview-construction (update state :gesture assoc :ring-preview-key key :ring-drop-target drop-target
+                                    :ring-side side)
                             #(build-ring base (dissoc options :drop-target))))))
 
 (defn- preview-mark-move [state edit]
