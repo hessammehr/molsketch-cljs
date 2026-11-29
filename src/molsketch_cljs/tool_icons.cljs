@@ -68,6 +68,7 @@
    :suggest-maps "M6 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM6.5 7l1.1.8m1.3 1 1.1.8M12.5 1.8v4.4m-2.2-2.2h4.4"
    :bond-changes "M1 8h4m1.8-2 2 2-2 2m4.2-4h4m-4 4h4"
    :fit-step "M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4m2-2h8m-2-2 2 2-2 2"
+   :fit-drawing "M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4M5.5 5.5h5v5h-5Z"
    :arrange-reaction "M1.5 12h13M2.5 4.5h3v4h-3Zm4.5 0h3v4H7Zm4.5 0h3v4h-3Z"
    :cancel "m4.5 4.5 7 7m0-7-7 7"
    :trash "M2.5 4h11M6 4V2h4v2M3.5 4l.7 9.5h7.6l.7-9.5m-6 2.5V11m3-4.5V11"

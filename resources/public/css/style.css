@@ -423,6 +423,8 @@
 :where(.molsketch-editor) .short-editor-footer summary::after { content: none; }
 :where(.molsketch-editor) .short-editor-footer .toolbox-popover { top: auto; bottom: calc(100% + 4px); inset-inline: 4px; width: auto; }
 :where(.molsketch-editor) .short-editor-footer .toolbox-popover p { margin: 2px 0; overflow-wrap: anywhere; }
+:where(.molsketch-editor) footer[data-fit-control] .editor-footer-content { padding-inline-end: 36px; }
+:where(.molsketch-editor) .editor-fit-drawing { position: absolute; inset-inline-end: 5px; inset-block-end: 0; display: grid; place-items: center; width: 28px; height: 24px; padding: 2px; border-color: transparent; background: transparent; color: #52605c; }
 :where(.molsketch-editor) .review-aromatic { font: inherit; color: #254e4b; padding: 1px 7px; border: 1px solid #bccac2; border-radius: 4px; background: #f0f4f1; cursor: pointer; }
 :where(.molsketch-editor) .review-aromatic:hover { background: #e1eae5; }
 

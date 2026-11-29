@@ -83,6 +83,21 @@ test("use the packaged React editor in a host application", async t => {
       assert.ok(drawingWidth > 70, "The first fit should make the structures large enough to inspect");
       await canvas.press("f");
       assert.equal(await layer.getAttribute("transform"), fitted);
+      const fitDrawing = page.getByRole("button", { name: "Fit drawing in canvas", exact: true });
+      await fitDrawing.locator("svg.tool-icon").waitFor();
+      assert.equal(await fitDrawing.isEnabled(), true);
+      const zoomAway = async chord => {
+        await canvas.press(chord);
+        await page.waitForFunction(view => document.querySelector("[data-canvas-layer]").getAttribute("transform") !== view,
+          fitted);
+      };
+      await zoomAway("ControlOrMeta+=");
+      await canvas.press("ControlOrMeta+0");
+      assert.equal(await layer.getAttribute("transform"), fitted);
+      await zoomAway("ControlOrMeta+-");
+      await fitDrawing.click();
+      assert.equal(await layer.getAttribute("transform"), fitted);
+      assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
 
       await tools.getByLabel("Ring options", { exact: true }).click();
       await tools.getByRole("group", { name: "Ring sizes and templates" }).getByRole("button", { name: "Templates…", exact: true }).click();

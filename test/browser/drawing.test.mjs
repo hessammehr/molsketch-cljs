@@ -16236,6 +16236,8 @@ test("fit a fused reaction product as the host shrinks before resize delivery", 
   const saved = () => saveChainFixture(page, tools, "fit-fused-product", "cdx");
   const before = (await saved()).buffer;
   const fitKey = "Shift+f";
+  const footer = page.locator(".molsketch-editor > footer");
+  const fitButton = footer.getByRole("button", { name: "Fit drawing in canvas", exact: true });
   const shrink = async () => {
     await page.evaluate(() => { window.editorResize.held = true; });
     await page.setViewportSize({ width: 280, height: 184 });
@@ -16291,6 +16293,22 @@ test("fit a fused reaction product as the host shrinks before resize delivery", 
   await resumeObserver();
   await canvas.press("f");
   fitsMatch(await canvasMatrix(canvas), wholeDrawing);
+  for (const chord of ["Control+0", "Meta+0"]) {
+    await canvas.press(fitKey);
+    fitsMatch(await canvasMatrix(canvas), immediate);
+    await page.mouse.move(...await lineEnd(canvas, -1, 1));
+    await canvas.locator("[data-atom-highlight]").waitFor();
+    await canvas.press(chord);
+    fitsMatch(await canvasMatrix(canvas), wholeDrawing);
+    await canvas.locator("[data-transform-frame]").waitFor();
+  }
+  assert.equal(await fitButton.getAttribute("aria-keyshortcuts"), "Meta+0 Control+0");
+  await canvas.press(fitKey);
+  await fitButton.click();
+  fitsMatch(await canvasMatrix(canvas), wholeDrawing);
+  assert.ok(await canvas.evaluate(svg => document.activeElement === svg));
+  near((await footer.boundingBox()).height, 24, 0.001);
+  await screenshot(page, "fit-drawing-footer.png");
   assert.deepEqual((await saved()).buffer, before);
 });
 
@@ -17401,6 +17419,8 @@ test("find and use contextual drawing shortcuts at a narrow viewport", async t =
   await shortcuts.getByText("Adjust overall charge on a bracket", { exact: true }).waitFor();
   await search.fill("Ctrl+-");
   await shortcuts.getByText("Zoom around the pointer", { exact: true }).waitFor();
+  await search.fill("Ctrl+0");
+  await shortcuts.getByText("Fit drawing", { exact: true }).waitFor();
   await search.fill("option+9");
   await shortcuts.getByText("Allow new bonds to overlap artwork", { exact: true }).waitFor();
   await shortcuts.getByText("Fuse a ring on the other side", { exact: true }).waitFor();
@@ -37764,7 +37784,8 @@ test("keep a counted linker's formula and chemistry attached to the correct ends
     await tools.locator('input[type="file"]').setInputFiles(file);
     await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
     await reversed.waitFor();
-    await reversed.click({ button: "right" });
+    await canvas.press("ControlOrMeta+0");
+    await clickSvgGlyph(page, reversed, { button: "right" });
     await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
     await countBonds(5);
     const expanded = await snapshot();
@@ -41551,8 +41572,7 @@ test("draw from a second lone pair beside a selected arrow handle at page fit", 
   await canvas.press("ControlOrMeta+Shift+z");
   await shafts.nth(1).waitFor();
   assert.equal(await shafts.nth(1).getAttribute("d"), secondPath);
-  await page.mouse.move(...await point([980, 650]));
-  await canvas.press("f");
+  await canvas.press("ControlOrMeta+0");
   await tool("Select");
   await screenshot(page, "two-arrows-from-separate-lone-pairs.png");
 
@@ -49299,6 +49319,9 @@ test("fit the active reaction step without leaving atom mapping", async t => {
       assert.equal(await source.getAttribute("cx"), pending);
       assert.equal(await step.inputValue(), "1");
       await fitChanged(() => chooseReactionAction(actions, "Fit route"));
+      await step.focus();
+      near(await fitChanged(() => page.keyboard.press("ControlOrMeta+0")), pageZoom, 0.001);
+      assert.equal(await source.getAttribute("cx"), pending);
       await fitChanged(() => canvas.press("Shift+f"));
       await canvas.locator("[data-map-source]").waitFor();
     }

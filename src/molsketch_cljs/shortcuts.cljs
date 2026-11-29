@@ -99,7 +99,8 @@
      ["Clean molecular geometry" "L"]
      ["Undo / redo" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
      ["Pan canvas before or during a drag" "Hold Space"]
-     ["Fit drawing away from an atom / fit selection" "F / Shift + F"]
+     ["Fit drawing" "⌘/Ctrl + 0 / F when no atom is targeted" ["⌘/Ctrl + 0" "F"]]
+     ["Fit selection" "Shift + F"]
      ["Zoom around the pointer" "⌘/Ctrl + + or −" ["⌘/Ctrl + +" "⌘/Ctrl + =" "⌘/Ctrl + −"]]
      ["Cancel or return to Select" "Esc"]]]
    [:text "Text and brackets"
@@ -134,6 +135,7 @@
      ["Suggest atom maps for one step / the whole route" "M / Shift + M"]
      ["Add or edit a condition" "T"]
      ["Fit the active step" "Shift + F"]
+     ["Fit the drawing while editing steps" "⌘/Ctrl + 0 / F"]
      ["Move between steps on the canvas" "Left arrow / Right arrow"]
      ["Undo / redo a scheme draft edit" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
      ["Apply the reaction scheme" "Enter"]

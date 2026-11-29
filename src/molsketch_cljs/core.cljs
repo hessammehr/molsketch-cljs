@@ -195,6 +195,14 @@
       (message! session "Select artwork to fit")
       (fit-items! session state selection))))
 
+(defn- fit-drawing-shortcut? [^js event]
+  (and (= "0" (.-key event)) (or (.-metaKey event) (.-ctrlKey event))
+       (not (or (.-altKey event) (.-shiftKey event)))))
+
+(defn- fit-from-key! [session ^js event]
+  (when-not (.-repeat event) (fit! session))
+  true)
+
 (defn- fit-reaction! [{:keys [app-state] :as session} scope]
   (if (= scope :drawing)
     (fit! session)
@@ -945,6 +953,7 @@
            (or (= lower "c") (= "KeyC" (.-code event))))
       (do (when-not (.-repeat event)
             (copy-reaction! session :step (if (.-altKey event) :cdxml :svg))) true)
+      (fit-drawing-shortcut? event) (fit-from-key! session event)
       command false
       (= key "?") (open-shortcuts! session)
       (and (= key "Enter") (not button?)) (do (finish-reaction! session true) true)
@@ -1015,7 +1024,8 @@
       (and (= " " key) (not align))
       (do (when-not repeat? (swap! app-state editor/begin-drag-pan)) true)
 
-      align (contains? #{"a" "c" "d" "g" "k" "p" "s" "x" "y" "z" "+" "=" "-"} lower)
+      align (or (fit-drawing-shortcut? event)
+                (contains? #{"a" "c" "d" "g" "k" "p" "s" "x" "y" "z" "+" "=" "-"} lower))
 
       (and (= :ring mode) ring-key)
       (do (when-not repeat?
@@ -1141,6 +1151,7 @@
             (and (= :reaction-map (get-in state [:gesture :mode])) (#{"ArrowLeft" "ArrowRight"} key))
             (reaction-key session event state key lower command)
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
+            (fit-drawing-shortcut? event) (fit-from-key! session event)
             (:structure-preview state) (structure-preview-key! session event key lower command)
             (:reaction-edit state) (reaction-key session event state key lower command)
             (:reaction-extension state)
@@ -4261,7 +4272,7 @@
          [menu-action session "Link selected reaction" #(swap! app-state editor/link-reaction) {:title "Shift-R"}])]
       [:div.toolbox-section
        [:h3 "Appearance"]
-       [menu-action session "Fit drawing" #(fit! session) {:title "F"}]
+       [menu-action session "Fit drawing" #(fit! session) {:title "⌘/Ctrl+0"}]
        [menu-action session "Fit selection" #(fit! session true)
         {:title "Shift+F" :disabled (empty? (:selection state))}]
        [:div.toolbox-pair
@@ -5668,9 +5679,16 @@
    [:button {:type "button" :title "Insert a structure from text (⌘/Ctrl-K)"
              :on-click #(begin-structure-input! session)} "Insert structure"]])
 
-(defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review]
+(defn- fit-drawing-control [{:keys [svg-element] :as session}]
+  [:button.editor-fit-drawing {:type "button" :aria-label "Fit drawing in canvas"
+                               :title "Fit drawing (⌘/Ctrl+0)" :aria-keyshortcuts "Meta+0 Control+0"
+                               :on-click #(do (fit! session) (some-> @svg-element .focus))}
+   (tool-icons/icon :fit-drawing)])
+
+(defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review fit-control]
   ;; Keep the canvas edge in place while controls and live hints change.
   [:footer {:class (when short? "short-editor-footer") :data-captured (when captured-height true)
+            :data-fit-control (when fit-control true)
             :style (cond-> {}
                      captured-height (assoc :height captured-height)
                      short? (assoc "--toolbox-room" (str (max 0 (- room 8)) "px")))}
@@ -5687,7 +5705,8 @@
         [toolbox-menu [tool-icons/icon :status-details] "footer-status-details"
          [:div.toolbox-popover [:p message] review]
          {:aria-label "Status details" :title "Show the full status message"}])
-      review)]])
+      review)]
+   fit-control])
 
 (defn- message-with-analysis [document message]
   (if-let [note (analysis/status document)]
@@ -6196,4 +6215,7 @@
                                     :on-click (fn [event]
                                                 (some-> (.-currentTarget event) (.closest "details") command-menu/close!)
                                                 (review-aromatic! session))}
-           "Review aromatic bonds…"])])]))
+           "Review aromatic bonds…"])
+        (when (and (or (seq (:nodes document)) (seq (:objects document)))
+                   (not (or (editor/editing? state) (:touch state))))
+          [fit-drawing-control session])])]))
