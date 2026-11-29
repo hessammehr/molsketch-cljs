@@ -37734,6 +37734,99 @@ test("aim a fitted alkyl chain into the open angle at an oxygen", async t => {
   assert.equal((await save("smiles")).buffer.toString().trim(), "CCCCOC");
 });
 
+test("grow a chain from a written hydrogen and still join a pointed atom", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const junctions = [[376, 300], [376, 437]];
+  const amine = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^NH2$/ });
+  const alcohol = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^OH$/ });
+  const target = canvas.locator("[data-connect-to]");
+  const save = format => saveChainFixture(page, tools, "chain-from-written-hydrogen", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const afterPreview = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const positions = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    return [...xml.getElementsByTagName("n")].filter(node => ["7", "8"].includes(node.getAttribute("Element")))
+      .map(node => [node.getAttribute("Element"), node.getAttribute("p")]).sort();
+  };
+
+  await tool("Bond");
+  for (const [x, y] of junctions) await drag([x - 36, y], [x, y]);
+  await countBonds(2);
+  await tool("Select");
+  for (const [index, label] of ["NH₂", "OH"].entries()) {
+    await page.mouse.move(...await point(junctions[index]));
+    await canvas.press("t");
+    const field = page.getByRole("textbox", { name: "Atom or label" });
+    await field.fill(label);
+    await field.press("Enter");
+    await field.waitFor({ state: "detached" });
+  }
+  await amine.waitFor();
+  await alcohol.waitFor();
+  const fixed = await positions();
+  assert.equal(fixed.length, 2);
+  const original = await lineGeometry(canvas);
+  const start = await svgGlyphPoint(amine, true);
+  const destination = await svgGlyphPoint(alcohol, true);
+  const nitrogen = fixed.find(([element]) => element === "7")[1].split(/\s+/).map(Number);
+  await tool("Chain");
+  await page.mouse.move(...start);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(start[0] + 63, start[1], { steps: 4 });
+  await afterPreview();
+  await countBonds(4);
+  await page.mouse.move(start[0], start[1] - 124, { steps: 8 });
+  await afterPreview();
+  await countBonds(6);
+  const open = await lineGeometry(canvas);
+  const tip = open.slice(2).flatMap(([x1, y1, x2, y2]) => [[x1, y1], [x2, y2]]).sort((a, b) => a[1] - b[1])[0];
+  near(tip[0], nitrogen[0], 0.015);
+  near(nitrogen[1] - tip[1], 4 * 14.4 * Math.cos(Math.PI / 6), 0.015);
+  assert.equal(await target.count(), 0);
+  await screenshot(page, "chain-from-written-hydrogen-preview.png");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await lineGeometry(canvas), open);
+  assert.deepEqual((await identity()).split(".").sort(), ["CCCCNC", "CO"]);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await amine.waitFor();
+
+  await page.mouse.move(...start);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(...destination, { steps: 8 });
+  await target.waitFor();
+  await countBonds(6);
+  await screenshot(page, "chain-join-written-hydrogens-preview.png");
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await target.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), fixed);
+  assert.equal(await identity(), "CNCCCOC");
+  const joined = await lineGeometry(canvas);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), joined);
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const source = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.deepEqual(await positions(), fixed);
+    assert.equal(await identity(), "CNCCCOC");
+  }
+});
+
 test("fit a chain around foreground artwork and preview a deliberate overlap", async t => {
   const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

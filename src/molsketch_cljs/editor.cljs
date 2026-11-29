@@ -3677,21 +3677,25 @@
 (defn- chain-options [gesture point modifiers]
   (let [{:keys [base target start view]} gesture
         atom (when (= :nodes (first target)) (second target))
-        start (if atom (get-in base [:nodes atom :pos]) start)
+        origin (if atom (get-in base [:nodes atom :pos]) start)
         length (get-in base [:style :bond-length])
         pointed (visible-atom-at base point (pointer-radius view) :pick)
         pointed (when-not (= atom pointed) pointed)
-        toward (get-in base [:nodes pointed :pos] point)
-        parameters (construction/drag-parameters start toward length (:alt modifiers) false)
+        ;; A free drag from a written label follows the grip. An explicit
+        ;; destination still supplies its own atom centre for the fit.
+        toward (cond pointed (get-in base [:nodes pointed :pos])
+                     atom (v/translate origin (v/displacement start point))
+                     :else point)
+        parameters (construction/drag-parameters origin toward length (:alt modifiers) false)
         parameters (if (and atom (seq (m/neighbours base atom)) (not pointed) (not (:alt modifiers)))
                      (construction/snap-chain-attachment base atom toward parameters)
                      (assoc parameters :flip? (construction/preferred-flip? base atom (:angle parameters))))
         {:keys [bonds angle flip?] :as aimed} (cond-> parameters (:shift modifiers) construction/flip-chain)
-        endpoint (peek (construction/chain-points start bonds length angle flip?))
+        endpoint (peek (construction/chain-points origin bonds length angle flip?))
         near (or pointed (when-not (:alt modifiers) (snapped-join-atom base point endpoint view)))
         join (when-not (= near atom) near)
         layout (if (:alt modifiers) aimed parameters)]
-    (cond-> (assoc layout :at start :atom atom :join join
+    (cond-> (assoc layout :at origin :atom atom :join join
                           :alternate? (:shift modifiers) :auto-flip? (not (:alt modifiers))
                           :free-angle? (:alt modifiers)
                           :allow-crossings? (:alt modifiers) :allow-overlap? (:alt modifiers))
