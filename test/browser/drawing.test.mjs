@@ -12476,7 +12476,7 @@ test("keep caption controls steady while typing and clear the whole field withou
   await caption.press("Shift+Enter");
   await caption.press("O");
   assert.equal(await value(), "AgWfy\n\nO", "intentional blank lines remain in the draft");
-  const selected = () => caption.evaluate(input => input.ownerDocument.getSelection().toString());
+  const selected = () => caption.evaluate(input => input.ownerDocument.getSelection().toString().replaceAll("\u200b", ""));
   await caption.press("Shift+Home");
   assert.equal(await selected(), "O");
   await caption.press("Home");
@@ -64100,6 +64100,7 @@ test("reshape and position an atom in a linked reaction without covering nearby 
     return [local.x, local.y];
   }, position);
   const [frameTarget, moleculeTarget, clearTarget] = await Promise.all([frameAim, moleculeAim, clearAim].map(fromScreen));
+  const shaftTarget = await fromScreen(await point([720, 300]));
   const artwork = canvas.locator("[data-layout-artwork-overlap]");
   const molecule = canvas.locator("[data-layout-molecule-overlap]");
   const crossing = "The move would put a molecule under foreground artwork";
@@ -64125,6 +64126,7 @@ test("reshape and position an atom in a linked reaction without covering nearby 
   await artwork.waitFor({ state: "attached" });
   await page.mouse.up();
   await page.keyboard.up("Alt");
+  await artwork.waitFor({ state: "detached" });
   assert.deepEqual(await geometry(), original);
   assert.deepEqual(await arrows(), oldArrows);
   assert.deepEqual((await save("cdx")).buffer, start.buffer);
@@ -64176,8 +64178,19 @@ test("reshape and position an atom in a linked reaction without covering nearby 
   assert.equal(clear.length, original.length);
   const changed = clear.filter((stroke, i) => stroke.some((value, coordinate) => value !== original[i][coordinate]));
   assert.equal(changed.length, 1, "Only the oxygen bond reshapes");
+  assert.deepEqual(await arrows(), oldArrows, "A side branch that clears the arrow keeps the original shafts");
+  await enter(shaftTarget);
+  await page.waitForFunction(previous => {
+    const paths = document.querySelectorAll('svg.canvas [data-canvas-layer] path[fill="none"][stroke-width]');
+    return paths[1] && paths[1].getAttribute("d") !== previous;
+  }, oldArrows[1]);
   const newArrows = await arrows();
-  assert.notEqual(newArrows[1], oldArrows[1], "The outgoing reaction shaft follows the edit");
+  assert.equal(newArrows[0], oldArrows[0]);
+  const [newFrom, , , newTo] = pathPoints(newArrows[1]);
+  const [oldFrom, , , oldTo] = pathPoints(oldArrows[1]);
+  assert.ok(newFrom[0] > oldFrom[0], "The outgoing shaft shortens to clear the oxygen");
+  near(newTo[0], oldTo[0], 0.00001);
+  assert.equal(newTo[1], oldTo[1]);
   await y.press("Enter");
   await dialog.waitFor({ state: "detached" });
   await status.getByText("Atom positioned", { exact: true }).waitFor();
@@ -68599,7 +68612,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
     await scheme.getByRole("button", { name: "Apply scheme" }).click();
     await page.getByText("Reaction scheme saved", { exact: true }).waitFor();
     await canvas.press("Control+z");
-    await page.getByRole("button", { name: "Reaction steps…", exact: true }).waitFor({ state: "detached" });
+    await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
     await openFirstStep();
     await role.waitFor();
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -70052,15 +70065,17 @@ test("remove a saved arrow from its own reaction conditions at page fit", async 
   };
   await importDrawing("legacy-arrow-condition.cdxml", Buffer.from(new XMLSerializer().serializeToString(document)));
   await countBonds(17);
+  const bonds = await lineGeometry(canvas);
   const secondShaft = canvas.locator('path[fill="none"][stroke-width]').nth(1);
   const position = () => secondShaft.evaluate(path => {
     const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [point.x, point.y];
   });
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
-  const selectCondition = async () => {
-    await page.mouse.move(...await position());
+  const selectCondition = async (aim = true) => {
+    if (aim) await page.mouse.move(...await position());
     await canvas.press("r");
+    assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).inputValue(), "1");
     await scheme.getByRole("button", { name: "Above arrow", exact: true }).click();
     await page.mouse.move(...await position());
   };
@@ -70073,11 +70088,14 @@ test("remove a saved arrow from its own reaction conditions at page fit", async 
   await scheme.waitFor({ state: "detached" });
 
   await canvas.press("ControlOrMeta+z");
-  await selectCondition();
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  await selectCondition(false);
   await scheme.getByTitle(/Above arrow.*3 assigned/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
   await canvas.press("Escape");
   await scheme.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
   await selectCondition();
   await scheme.getByTitle(/Above arrow.*2 assigned/).waitFor();
   await canvas.press("Escape");

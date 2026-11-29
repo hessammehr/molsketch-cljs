@@ -575,15 +575,19 @@
       selection)))
 
 (defn- open-reaction [state infer? & [selected-step]]
-  (let [state (cancel state)
+  (let [{[kind id :as hover] :hover :as state} (cancel state)
         document (document state)
-        selection (reaction-selection document (:selection state) (:hover state))
+        selection (reaction-selection document (:selection state) hover)
         draft (reaction-edit/start document selection)
         nearby? (and (nil? (:scope draft)) (or infer? (not= selection (:selection state))))
         proposed (cond selected-step (assoc draft :steps [selected-step] :active 0)
                        nearby? (reaction-edit/suggest-roles draft)
-                       :else draft)]
-    (assoc state :reaction-edit (assoc (reaction-edit/attach-inferred proposed) :return-tool (:tool state))
+                       :else draft)
+        draft (reaction-edit/attach-inferred proposed)
+        active (when (and (= :objects kind) (nil? selected-step))
+                 (get (reaction-edit/indexes-by-arrow (:steps draft)) id))]
+    (assoc state :reaction-edit (cond-> (assoc draft :return-tool (:tool state))
+                                  (some? active) (assoc :active active))
            :tool :select :hover nil :message nil)))
 
 (defn begin-reaction [state & [infer?]] (open-reaction state infer?))
@@ -6068,7 +6072,9 @@
   (filterv #(m/positionable-double? (get-in document [:bonds %])) ids))
 
 (defn double-bonds-for-shortcut [state]
-  (let [[kind id] (:hover state)
+  (let [[kind id] (if-let [point (pointer-position state)]
+                   (hover-target state point)
+                   (:hover state))
         selected (selected-bond-ids state)]
     (positionable-bonds (document state)
                         (cond
