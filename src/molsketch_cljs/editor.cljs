@@ -2191,11 +2191,15 @@
 (defn bridge-atom [[kind id]]
   (when (= kind :nodes) id))
 
+(defn bridge-elements [{:keys [bridge-length bridge-element bridge-overrides]
+                        :or {bridge-length 1 bridge-element :C}}]
+  (mapv #(get bridge-overrides % bridge-element) (range bridge-length)))
+
 (defn bridge-result [state base from to modifiers previous]
   (when (and from to (not= from to))
     (let [length (:bridge-length state 1)
           options {:ends [from to] :length length
-                   :elements (vec (repeat length (:bridge-element state :C)))
+                   :elements (bridge-elements state)
                    :allow-overlap? (boolean (:alt modifiers))
                    :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
       (if (and (identical? base (:base previous)) (= options (:options previous))
@@ -2251,10 +2255,26 @@
       (hover-template (:template-point state) (:template-modifiers state)))))
 
 (defn bridge-option [state key value]
-  (refresh-bridge (assoc state key value) (or (:pointer-modifiers state) (get-in state [:bridge :modifiers]))))
+  (let [next (case key
+               :bridge-length
+               (cond-> (assoc state key value :bridge-overrides (select-keys (:bridge-overrides state) (range value)))
+                 (or (= value 1) (some-> (:bridge-index state) (>= value))) (dissoc :bridge-index))
+               :bridge-element
+               (if-some [index (:bridge-index state)]
+                 (assoc-in state [:bridge-overrides index] value)
+                 (-> state (assoc key value) (dissoc :bridge-overrides)))
+               (assoc state key value))]
+    (refresh-bridge next (or (:pointer-modifiers state) (get-in state [:bridge :modifiers])))))
 
 (defn bridge-preview [state]
   (or (get-in state [:gesture :bridge-result]) (get-in state [:bridge :result])))
+
+(defn- bridge-preview-index [state point]
+  (when (and (= :bridge (:tool state)) (get-in state [:bridge :end]))
+    (let [{:keys [document atoms]} (bridge-preview state)]
+      (when document
+        (let [id (bridge-atom (hit document point (/ 10 (get-in state [:view :zoom]))))]
+          (first (keep-indexed #(when (= %2 id) %1) atoms)))))))
 
 (defn commit-bridge [state {:keys [document atoms link?]}]
   (let [state (commit state document)
@@ -3049,7 +3069,8 @@
       (update state :gesture dissoc :map-preview :map-target))))
 
 (defn pointer-down [state point modifiers]
-  (let [state (dismiss-open-result state)]
+  (let [state (dismiss-open-result state)
+        bridge-index (when-not (:pan modifiers) (bridge-preview-index state point))]
     (cond
       (:pan modifiers) (begin-gesture state point modifiers)
       (:structure-preview state)
@@ -3076,6 +3097,7 @@
       (= :element (:tool state)) (begin-element state point modifiers)
       (= :text (:tool state)) (begin-text-at state point modifiers)
       (= :math (:tool state)) (begin-math-at state point)
+      (some? bridge-index) (bridge-option (track-pointer state point modifiers) :bridge-index bridge-index)
       :else (if-let [symbol (pointed-symbol state point)]
               (begin-symbol-move state point modifiers symbol)
               (if (= :annotation (:tool state))

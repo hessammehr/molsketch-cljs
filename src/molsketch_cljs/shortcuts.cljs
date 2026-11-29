@@ -42,7 +42,7 @@
      ["Alternating ring" "Shift + 4 / Shift + 5 / Shift + 6 / Shift + 7 / Shift + 8"]
      ["Template library" "Shift + T"]
      ["Connect two atoms through a bridge" "Shift + B"]
-     ["Choose element while drawing a bridge" "C / N / O / S"]
+     ["Set the element of the active bridge atom or all atoms" "C / N / O / S"]
      ["Straight / equilibrium arrow" "A / Shift + A"]
      ["Curved arrow / fishhook" "Q / Shift + Q"]
      ["Draw an arrow without 15° angle snapping" "Alt or ⌘/Ctrl + drag"]

@@ -320,11 +320,26 @@
 :where(.molsketch-editor) .arrow-edit-tail-options { flex: 1 1 100%; padding-top: 2px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .arrow-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(100px, 100%), 1fr)); gap: 8px; }
 :where(.molsketch-editor) .bridge-tools label { display: flex; gap: 4px; align-items: center; padding-inline: 3px; }
-:where(.molsketch-editor) .bridge-tools select { color: inherit; font: inherit; background: white; border: 1px solid #d5ded9; border-radius: 3px; min-height: 27px; }
-:where(.molsketch-editor) .docked-bridge-tools { flex: none; }
-:where(.molsketch-editor) .docked-bridge-tools .caption-controls { flex-wrap: nowrap; }
+:where(.molsketch-editor) .bridge-tools select {
+  appearance: none; box-sizing: border-box; color: inherit; font: inherit; min-height: 27px;
+  border: 1px solid #d5ded9; border-radius: 3px; padding: 0 16px 0 5px;
+  background: linear-gradient(45deg, transparent 50%, #52605c 50%) right 8px center / 4px 4px no-repeat,
+              linear-gradient(135deg, #52605c 50%, transparent 50%) right 4px center / 4px 4px no-repeat,
+              white;
+}
+:where(.molsketch-editor) .bridge-tools .caption-controls { flex-wrap: nowrap; }
+:where(.molsketch-editor) .bridge-count { width: 36px; }
+:where(.molsketch-editor) .bridge-position { width: 60px; }
+:where(.molsketch-editor) .bridge-element { width: 62px; }
+:where(.molsketch-editor) .bridge-tools .caption-controls button { width: 28px; min-width: 28px; padding-inline: 3px; }
+:where(.molsketch-editor) .docked-bridge-tools { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+:where(.molsketch-editor) .docked-bridge-tools .caption-controls { width: max-content; flex-wrap: nowrap; }
+:where(.molsketch-editor) .docked-bridge-tools label { padding-inline: 0; }
+:where(.molsketch-editor) .docked-bridge-tools label > span { display: none; }
+:where(.molsketch-editor) .docked-bridge-tools .bridge-count { width: 32px; }
+:where(.molsketch-editor) .docked-bridge-tools .bridge-position { width: 55px; }
 :where(.molsketch-editor) .docked-bridge-tools :is(select, button) { min-height: 23px; height: 23px; padding-block: 0; }
-:where(.molsketch-editor) .docked-bridge-tools .caption-controls button { min-width: 24px; padding-inline: 3px; }
+:where(.molsketch-editor) .docked-bridge-tools .caption-controls button { width: 24px; min-width: 24px; }
 :where(.molsketch-editor) .caption-settings { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 5px 3px 2px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .caption-settings select, :where(.molsketch-editor) .caption-settings input { font: inherit; color: inherit; padding: 3px; background: white; border: 1px solid #d5ded9; border-radius: 3px; }
 :where(.molsketch-editor) :is(.caption-type-controls, .caption-colour) { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }

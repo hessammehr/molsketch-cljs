@@ -1586,14 +1586,23 @@
 (defn bridge-overlay [document state zoom]
   (let [{:keys [start end]} (:bridge state)
         start (or (get-in state [:gesture :bridge-start]) start)
-        {preview :document {:keys [ends]} :options :keys [bonds bridge-collision]} (editor/bridge-preview state)
+        {preview :document {:keys [ends]} :options :keys [atoms bonds bridge-collision]} (editor/bridge-preview state)
         document (or preview document)
-        colour "#367d80"]
+        colour "#367d80"
+        index (:bridge-index state)]
     [:g {:aria-hidden true}
      (when preview
        [:g {:data-bridge-preview true}
         (for [id bonds]
           (with-meta (bond-highlight preview id colour) {:key id}))])
+     (when-let [id (get atoms index)]
+       (let [[x y] (get-in document [:nodes id :pos])
+             {:keys [runs box]} (drawing/label-layout document id)]
+         [:g {:data-bridge-atom (inc index)}
+          (if (seq runs)
+            (text-highlight (apply into box) zoom id colour)
+            [:circle {:cx x :cy y :r (/ 7 zoom) :fill "none" :stroke colour
+                      :stroke-width (/ 1.4 zoom)}])]))
      (when-let [{:keys [marks artwork]} bridge-collision]
        (let [amber "#A86B00"
              dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -4858,10 +4867,16 @@
 
 (defn bridge-controls [{:keys [app-state svg-element]} state docked?]
   (let [{:keys [start end result]} (:bridge state)
+        elements (editor/bridge-elements state)
+        length (count elements)
+        index (:bridge-index state)
+        active-element (if (some? index) (get elements index)
+                           (when (apply = elements) (first elements)))
         style (when-not docked?
                 (if (and start end)
                   (let [document (or (:document result) (editor/document state))]
-                    (floating-tools-style state (drawing/bounds document (into [start end] (:atoms result)) []) 222 42))
+                    (floating-tools-style state (drawing/bounds document (into [start end] (:atoms result)) [])
+                                          (if (> length 1) 312 225) 42 false (inline-control-boxes document nil)))
                   {:left 6 :top 6}))
         change! (fn [property value]
                   (swap! app-state editor/bridge-option property value)
@@ -4869,12 +4884,21 @@
     [:div.bridge-tools {:class (if docked? "docked-bridge-tools" "inline-text-tools caption-tools")
                         :role "group" :aria-label "Bridge options" :style style}
      [:div.caption-controls
-      [:label "Atoms"
-       [:select {:aria-label "New atoms" :title "Number of new atoms" :value (:bridge-length state 1)
+      [:label [:span "Atoms"]
+       [:select.bridge-count {:aria-label "New atoms" :title "Number of new atoms" :value length
                  :on-change #(change! :bridge-length (js/parseInt (.. % -target -value)))}
         (for [n (range 1 (inc bridges/max-atoms))] ^{:key n} [:option {:value n} n])]]
-      [:select {:aria-label "Bridge element" :title "Bridge element" :value (name (:bridge-element state :C))
+      (when (> length 1)
+        [:select.bridge-position {:aria-label "Bridge atom position" :title "Choose an atom to change, counted from the first bridgehead"
+                  :value (if (some? index) (inc index) "all")
+                  :on-change #(let [choice (.. % -target -value)]
+                                (change! :bridge-index (when-not (= "all" choice) (dec (js/parseInt choice)))))}
+         [:option {:value "all"} "All"]
+         (for [[i element] (map-indexed vector elements)]
+           ^{:key i} [:option {:value (inc i)} (str (inc i) " · " (name element))])])
+      [:select.bridge-element {:aria-label "Bridge element" :title "Bridge element" :value (if active-element (name active-element) "mixed")
                 :on-change #(change! :bridge-element (keyword (.. % -target -value)))}
+       (when-not active-element [:option {:value "mixed" :disabled true} "Mixed"])
        (for [element bridges/brush-elements] ^{:key element} [:option {:value (name element)} (name element)])]
       [:button {:type "button" :aria-label "Flip bridge" :title "Flip bridge" :aria-pressed (boolean (:bridge-flip? state))
                 :on-click #(change! :bridge-flip? (not (:bridge-flip? state)))}
@@ -5122,7 +5146,7 @@
               (str (cond
                      error error
                      (and (:gesture state) document) (str "Release to place the " path)
-                     (get-in state [:bridge :end]) (str "Review the " path ", then press Enter")
+                     (get-in state [:bridge :end]) "Click a preview atom · C N O S changes it · Enter places"
                      (get-in state [:bridge :start]) "Point at the second atom · C N O S changes element"
                      :else "Click two atoms or drag between them · C N O S changes element")
                    (hydrogen-replacement-note replaced-hydrogens)))

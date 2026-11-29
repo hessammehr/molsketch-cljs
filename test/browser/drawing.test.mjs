@@ -32035,6 +32035,141 @@ test("pick both bridgeheads and adjust an oxygen bridge in a 280 by 184 pane", a
   }
 });
 
+test("connect two drawn rings with a mixed-element bridge in one edit", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
+    viewport: { width: 820, height: 500 },
+  });
+  const status = page.getByRole("status");
+  const options = page.getByRole("group", { name: "Bridge options", exact: true });
+  const preview = canvas.locator("[data-bridge-preview]");
+  await tool("Benzene");
+  await click(240, 215);
+  await tool("Ring");
+  await click(450, 215);
+  await countBonds(12);
+  const ringLines = await lineGeometry(canvas);
+  const ends = await Promise.all([0, 6].map(async (first, i) => {
+    const vertices = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+      canvas.locator("[data-bond]").nth(first + index).locator("line").first().evaluate(line => {
+        const p = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM());
+        return [p.x, p.y];
+      })));
+    vertices.sort(([x1], [x2]) => i ? x1 - x2 : x2 - x1);
+    return vertices[0];
+  }));
+
+  await tool("Build bridge");
+  await options.getByLabel("New atoms").selectOption("3");
+  await page.mouse.click(...ends[0]);
+  await page.mouse.move(...ends[1]);
+  await preview.waitFor();
+  await page.mouse.click(...ends[1]);
+  const position = options.getByLabel("Bridge atom position");
+  const element = options.getByLabel("Bridge element");
+  await position.selectOption("1");
+  await element.selectOption("O");
+  await position.selectOption("3");
+  await canvas.press("n");
+  const oxygen = canvas.getByText("O", { exact: true });
+  const nitrogen = canvas.locator("text").filter({ hasText: /^NH$|^HN$/ });
+  await oxygen.waitFor();
+  await nitrogen.waitFor();
+  await countBonds(16);
+  const fitted = await lineGeometry(canvas);
+  assert.deepEqual(fitted.slice(0, ringLines.length), ringLines);
+  assert.equal(await canvas.locator('[data-bridge-atom="3"]').count(), 1);
+  const label = await oxygen.boundingBox();
+  await page.mouse.click(label.x + label.width / 2, label.y + label.height / 2);
+  await canvas.locator('[data-bridge-atom="1"]').waitFor();
+  assert.equal(await position.inputValue(), "1");
+  const mixed = element.locator('option[value="mixed"]');
+  await position.selectOption("all");
+  await mixed.waitFor({ state: "attached" });
+  assert.equal(await element.inputValue(), "mixed");
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  await options.locator("xpath=ancestor::footer").waitFor();
+  await screenshot(page, "mixed-bridge-compact.png");
+  const { bar, editor, overflow } = await options.evaluate(node => ({
+    bar: node.getBoundingClientRect().toJSON(),
+    editor: node.closest(".molsketch-editor").getBoundingClientRect().toJSON(),
+    overflow: node.scrollWidth - node.clientWidth,
+  }));
+  assert.ok(bar.left >= editor.left && bar.right <= editor.right && bar.height <= 25 && overflow <= 1,
+    `bridge toolbar ${JSON.stringify(bar)} should fit in ${JSON.stringify(editor)} with no horizontal overflow, found ${overflow}px`);
+  await position.selectOption("1");
+  await mixed.waitFor({ state: "detached" });
+  assert.equal(await element.inputValue(), "O");
+  await page.setViewportSize({ width: 820, height: 500 });
+  await options.locator("xpath=ancestor::footer").waitFor({ state: "detached" });
+  assert.ok(await options.evaluate(node => node.clientHeight >= node.scrollHeight - 1 && node.clientHeight < 42));
+  const coversInk = await options.evaluate(node => {
+    const bar = node.getBoundingClientRect();
+    return [...node.closest(".molsketch-editor").querySelectorAll("svg.canvas [data-bond], svg.canvas [data-canvas-layer] text")]
+      .some(mark => {
+        const ink = mark.getBoundingClientRect();
+        return bar.left < ink.right && ink.left < bar.right && bar.top < ink.bottom && ink.top < bar.bottom;
+      });
+  });
+  assert.equal(coversInk, false);
+  await screenshot(page, "mixed-bridge-preview.png");
+  await canvas.press("Escape");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), ringLines);
+  await tool("Build bridge");
+  await page.mouse.move(...ends[0]);
+  await page.mouse.down();
+  await page.mouse.move(...ends[1], { steps: 6 });
+  await oxygen.waitFor();
+  await nitrogen.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await page.mouse.up();
+  await status.getByText("Structures linked", { exact: true }).waitFor();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), ringLines);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(16);
+  assert.deepEqual(await lineGeometry(canvas), fitted);
+  await tool("Select");
+  await click(675, 348);
+  await screenshot(page, "mixed-bridge-drawing.png");
+
+  const save = format => saveChainFixture(page, tools, "mixed-bridge", format);
+  const cdxml = await save("cdxml");
+  const xml = new DOMParser().parseFromString(cdxml.buffer.toString(), "application/xml");
+  const atoms = [...xml.getElementsByTagName("n")];
+  const elements = new Map(atoms.map(atom => [atom.getAttribute("id"), atom.getAttribute("Element") ?? "6"]));
+  const graph = [...xml.getElementsByTagName("b")].map(bond => ["B", "E"].map(end => bond.getAttribute(end)));
+  const neighbours = id => graph.filter(edge => edge.includes(id)).map(edge => edge.find(other => other !== id));
+  const aryl = new Set([...xml.getElementsByTagName("b")].filter(bond => bond.getAttribute("Order") === "2")
+    .flatMap(bond => ["B", "E"].map(end => bond.getAttribute(end))));
+  const o = [...elements].find(([, element]) => element === "8")[0];
+  const n = [...elements].find(([, element]) => element === "7")[0];
+  const [oAryl, methylene] = [neighbours(o).find(id => aryl.has(id)), neighbours(o).find(id => !aryl.has(id))];
+  assert.ok(oAryl);
+  assert.equal(elements.get(methylene), "6");
+  assert.deepEqual(neighbours(methylene).sort(), [n, o].sort());
+  assert.equal(neighbours(n).filter(id => !aryl.has(id)).length, 2);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccc(OCNC2CCCCC2)cc1");
+  const native = await Promise.all(["cdx", "cdxml"].map(async format => ({
+    name: `mixed-bridge-ChemDraw.${format}`, mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/native/mixed-bridge.${format}`, import.meta.url)),
+  })));
+  for (const source of [cdxml, await save("svg"), await save("cdx"), ...native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText("Opened " + source.name, { exact: false }).waitFor();
+    await countBonds(16);
+    await oxygen.waitFor();
+    await nitrogen.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("close a diaryl ether macrocycle with three consecutive Bridge drags", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 720, height: 580 } });
   const status = page.getByRole("status");
