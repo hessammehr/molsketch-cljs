@@ -919,23 +919,63 @@
         "luminanceToAlpha" [[0 0 0 0 0] [0 0 0 0 0] [0 0 0 0 0] [0.2126 0.7152 0.0722 0 0]]
         nil))))
 
-(defn- color-matrix-parameters [children style]
-  (let [[[tag attrs] :as steps] (mapv node-parts (filter vector? children))]
-    (when (and (= :feColorMatrix tag) (= 1 (count steps))
+(def ^:private identity-transfer [:linear 1 0])
+
+(defn- transfer-curve [{:keys [type tableValues slope intercept amplitude exponent offset]}]
+  (case type
+    "linear" [:linear (js/Number (or slope 1)) (js/Number (or intercept 0))]
+    "gamma" [:gamma (js/Number (or amplitude 1)) (js/Number (or exponent 1)) (js/Number (or offset 0))]
+    ("table" "discrete") (if-let [values (seq (numbers tableValues))]
+                           [(keyword type) (vec values)]
+                           identity-transfer)
+    identity-transfer))
+
+(defn transfer-channel [[kind p q r] value]
+  (let [out (case kind
+              :linear (+ (* p value) q)
+              :gamma (+ (if (zero? p) 0 (* p (js/Math.pow value q))) r)
+              :table (let [last-index (dec (count p))
+                           position (* value last-index)
+                           i (js/Math.floor position)
+                           fraction (- position i)]
+                       (+ (* (- 1 fraction) (p i)) (* fraction (p (min (inc i) last-index)))))
+              :discrete (p (min (dec (count p)) (js/Math.floor (* value (count p))))))]
+    (max 0 (min 1 out))))
+
+(defn- transfer-functions [children]
+  ;; The last function for each channel wins. Missing functions are identity.
+  (let [curves (into {} (map (fn [[tag attrs]] [tag (transfer-curve attrs)])) (filter vector? children))
+        ordered (mapv #(get curves % identity-transfer) [:feFuncR :feFuncG :feFuncB :feFuncA])]
+    (if (every? #(= :linear (first %)) ordered)
+      ;; A linear function is a diagonal colour matrix, so simple recolouring can stay vector.
+      {:rows (mapv (fn [index [_ slope intercept]]
+                     (assoc [0 0 0 0 intercept] index slope))
+                   (range 4) ordered)}
+      {:curves ordered})))
+
+(defn- color-filter-parameters [children style]
+  (let [[[tag attrs functions] :as steps] (mapv node-parts (filter vector? children))]
+    (when (and (= 1 (count steps))
                (contains? #{nil "SourceGraphic" "SourceAlpha"} (:in attrs))
                (not-any? attrs [:x :y :width :height]))
-      (when-let [rows (color-matrix-rows attrs)]
-        (let [space (:color-interpolation-filters (inherit style attrs))]
-          {:kind :svg-color-matrix :rows rows
-           :preserves-alpha? (= (peek rows) (peek identity-colour))
-           :source-alpha? (= "SourceAlpha" (:in attrs)) :linear? (not= "sRGB" space)})))))
+      (when-let [{:keys [rows curves] :as transfer}
+                 (case tag
+                   :feColorMatrix (when-let [rows (color-matrix-rows attrs)] {:rows rows})
+                   :feComponentTransfer (transfer-functions functions)
+                   nil)]
+        (let [alpha (peek (or rows curves))
+              space (:color-interpolation-filters (inherit style attrs))]
+          (assoc transfer :kind :svg-color-filter
+                 :preserves-alpha? (= alpha (if rows (peek identity-colour) identity-transfer))
+                 :paints-transparent? (pos? (if rows (peek alpha) (transfer-channel alpha 0)))
+                 :source-alpha? (= "SourceAlpha" (:in attrs)) :linear? (not= "sRGB" space)))))))
 
 (defn color-matrix-channel [[ar ag ab aa bias] r g b a]
   (max 0 (min 1 (+ (* ar r) (* ag g) (* ab b) (* aa a) bias))))
 
 (defn- affine-srgb? [{:keys [rows preserves-alpha? linear?]}]
   ;; An unclamped affine RGB conversion commutes with source-over and sRGB interpolation.
-  (and preserves-alpha? (not linear?)
+  (and rows preserves-alpha? (not linear?)
        (every? (fn [[r g b a bias]]
                  (and (zero? a)
                       (<= -1e-12 (+ bias (min 0 r) (min 0 g) (min 0 b)))
@@ -980,23 +1020,23 @@
             [tag attrs children] (some-> node node-parts)
             extent-relative? (not= "userSpaceOnUse" (:filterUnits attrs))
             primitive-relative? (= "objectBoundingBox" (:primitiveUnits attrs))
-            color-matrix (when (= tag :filter) (color-matrix-parameters children style))
+            color-filter (when (= tag :filter) (color-filter-parameters children style))
             blur (when (and (= tag :filter) (seq items)) (gaussian-blur-parameters children style))
             shadow (when (and (= tag :filter) (seq items))
                      (some-> (drop-shadow-operations children) (drop-shadow-parameters (:color style))))]
-        (if-not (or color-matrix blur shadow)
+        (if-not (or color-filter blur shadow)
           (do (when (seq items) (warn! "SVG filter effects")) items)
           (let [bounds (when (or extent-relative? (and (or blur shadow) primitive-relative?))
                          (some->> (bounding-box-matrix context render) (multiply matrix)))
                 extent (if extent-relative? bounds matrix)
                 primitive (if primitive-relative? bounds matrix)]
-            (if (and extent (or color-matrix primitive))
+            (if (and extent (or color-filter primitive))
               (when-let [area (effect-area extent (if extent-relative? [1 1] viewport) attrs)]
                 (cond
-                  color-matrix
-                  (if-let [vectors (recolor-items items color-matrix)]
+                  color-filter
+                  (if-let [vectors (recolor-items items color-filter)]
                     [{:kind :clip :paths [area] :items vectors}]
-                    [(assoc color-matrix :items items :area area)])
+                    [(assoc color-filter :items items :area area)])
                   blur
                   (if (or (:source-alpha? blur) (some pos? (:deviation blur)))
                     [(assoc blur :items items :area area :matrix primitive)]

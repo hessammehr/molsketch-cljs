@@ -386,7 +386,7 @@
       :opacity-group (update item :items transform-all)
       :clip (-> item (update :paths transform-all) (update :items transform-all))
       :mask (-> item (update :area transform) (update :mask-items transform-all) (update :items transform-all))
-      :svg-color-matrix (-> item (update :area transform) (update :items transform-all))
+      :svg-color-filter (-> item (update :area transform) (update :items transform-all))
       (:svg-shadow :svg-blur) (-> item (update :matrix #(svg/multiply matrix %))
                                   (update :area transform) (update :items transform-all))
       (update item :matrix #(svg/multiply matrix %)))))
@@ -501,7 +501,7 @@
             (when-let [path (outline-mask-text item)] (mask-path-layers path type options))
             (throw (ex-info "SVG text masks require font outlines" {})))
     :opacity-group (soft-mask "SVG masks with partly transparent groups")
-    (:svg-shadow :svg-blur :svg-color-matrix) (soft-mask "SVG masks with filters")
+    (:svg-shadow :svg-blur :svg-color-filter) (soft-mask "SVG masks with filters")
     (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-mask-text) (mask-region item options))]
                     (for [child items
                           [operation polygons] (mask-layers child type options)]
@@ -742,7 +742,7 @@
     :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
     :mask (mask-items item clip options)
     (:svg-shadow :svg-blur) (convolution-items item clip options)
-    :svg-color-matrix (let [extent (region (clipped-region (region-paths (:area item)) clip))]
+    :svg-color-filter (let [extent (region (clipped-region (region-paths (:area item)) clip))]
                         (when (:bounds extent)
                           [(assoc (dissoc item :area) :clip extent
                                   :items (clip-items items nil (assoc options :sample-paints? true)))]))
@@ -796,7 +796,7 @@
     :opacity-group (array-seq (painted-region items pattern-budget))
     :svg-shadow (throw (ex-info "SVG shadows require sampled coverage" {}))
     :svg-blur (throw (ex-info "SVG blurs require sampled coverage" {}))
-    :svg-color-matrix (if (:preserves-alpha? item)
+    :svg-color-filter (if (:preserves-alpha? item)
                         (array-seq (intersection (painted-region items pattern-budget)
                                                  (region-paths (:area item)) nil))
                         (throw (ex-info "SVG alpha filters require sampled coverage" {})))

@@ -1587,6 +1587,13 @@ test("transfer SVG colour filters beside editable chemistry", t => checkVectorCl
   opaqueImages: 1, alphaImages: 2, textRuns: ["RGB response"], dropAt: [730, 320], pixelCheck: { size: [368, 120] },
 }));
 
+test("transfer a translucent VectorCraft guide beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "vectorcraft-translucent-guide.svg", filename: "benzene-with-vectorcraft-guide",
+  sourceSelector: "filter > feComponentTransfer > feFuncA[slope='.56']", clipCount: 1,
+  fillColours: [], alphaImages: 1, pixelCheck: { size: [208, 104] },
+  emfNotice: "EMF sampled SVG colour filters into transparent images. Save SVG to retain the vector artwork.",
+}));
+
 test("transfer a dropped SVG Gaussian blur beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "svg-gaussian-blur.svg", filename: "benzene-with-gaussian-blur",
   sourceSelector: "filter > feGaussianBlur", clipCount: 3, fillColours: [0xeaf3f5, 0x666d2a],

@@ -219,8 +219,8 @@
     (:svg-shadow :svg-blur) (when-let [placed (bitmap/prepare-convolution item images warn!)]
                              (sampled-paint! (if (= kind :svg-shadow) :shadow :blur))
                              (bitmap-records frame placed))
-    :svg-color-matrix (when-let [placed (bitmap/prepare-color-matrix item images warn!)]
-                        (sampled-paint! :color-matrix)
+    :svg-color-filter (when-let [placed (bitmap/prepare-color-filter item images warn!)]
+                        (sampled-paint! :color-filter)
                         (bitmap-records frame placed))
     (:opacity-group :soft-mask) (when-let [placed (bitmap/prepare-group item images warn!)]
                      (sampled-paint! (if (= kind :soft-mask) :mask :group))
@@ -300,7 +300,7 @@
                          (@sampled-paints :mask) (conj "EMF composited soft SVG masks into transparent images. Save SVG to retain their vector artwork.")
                          (@sampled-paints :shadow) (conj "EMF sampled SVG drop shadows into transparent images. The source artwork stays vector where supported.")
                          (@sampled-paints :blur) (conj "EMF sampled SVG blurs into transparent images. Save SVG to retain the vector artwork.")
-                         (@sampled-paints :color-matrix) (conj "EMF sampled SVG colour filters into transparent images. Save SVG to retain the vector artwork.")
+                         (@sampled-paints :color-filter) (conj "EMF sampled SVG colour filters into transparent images. Save SVG to retain the vector artwork.")
                          (seq @omitted) (conj (str "EMF could not fully preserve " (str/join ", " (sort @omitted))
                                                    ". Save SVG for the complete artwork.")))}
       @needs-outlines (assoc :needs-outlines? true))))

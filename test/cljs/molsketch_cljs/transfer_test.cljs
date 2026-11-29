@@ -174,6 +174,29 @@
     (is (= :svg-import (get-in document [:warnings 0 :kind])))
     (is (= document (svg/read (svg/write document)) (native/read (native/write document))))))
 
+(deftest svg-component-transfer-only-keeps-static-channel-functions
+  (let [import (fn [channels]
+                 (svg/read (str "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='30'>"
+                                "<defs><filter id='tone'><feComponentTransfer>" channels
+                                "</feComponentTransfer></filter></defs>"
+                                "<path d='M2 2H38V20H2Z' filter='url(#tone)'/></svg>")))
+        valid (import (str "<feFuncR type='table' tableValues='0 .2 .7 1'/>"
+                           "<feFuncG type='discrete' tableValues='0,.55,1'/>"
+                           "<feFuncB type='gamma' amplitude='0.8' exponent='2' offset='1e-2'/>"
+                           "<feFuncA type='linear' slope='0.6' intercept='.1'/>"))
+        stored (get-in valid [:objects 1 :artwork :source])]
+    (is (empty? (:warnings valid)))
+    (is (every? #(str/includes? stored %) ["tableValues" "exponent" "offset=\"1e-2\"" "intercept"]))
+    (is (= valid (svg/read (svg/write valid)) (native/read (native/write valid))))
+    (doseq [invalid ["<feFuncA type='linear' slope='1e999'/>"
+                     "<feFuncR type='gamma' offset='99%'/>"
+                     "<feFuncB type='table' tableValues='0 Infinity'/>"
+                     "<feFuncG href='https://example.invalid/remote.svg'/>"
+                     "<feFuncG><feFlood/></feFuncG>"]]
+      (let [document (import invalid)]
+        (is (= :svg-import (get-in document [:warnings 0 :kind])))
+        (is (not (str/includes? (svg/write document) "<feComponentTransfer")))))))
+
 (deftest svg-font-shorthand-obeys-longhand-order-and-priority
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='20'>"
                     "<style>.label {font-weight:900; font: italic 600 small-caps 12px Arial;}"

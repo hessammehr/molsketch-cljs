@@ -12,12 +12,18 @@
 (def svg-uri "http://www.w3.org/2000/svg")
 
 (def ^:private filter-primitives
-  #{"feDropShadow" "feGaussianBlur" "feOffset" "feFlood" "feComposite" "feMerge" "feMergeNode" "feColorMatrix"})
+  #{"feDropShadow" "feGaussianBlur" "feOffset" "feFlood" "feComposite" "feMerge" "feMergeNode"
+    "feColorMatrix" "feComponentTransfer"})
+
+(def ^:private transfer-channels #{"feFuncR" "feFuncG" "feFuncB" "feFuncA"})
+(def ^:private transfer-types #{"identity" "table" "discrete" "linear" "gamma"})
+(def ^:private matrix-types #{"matrix" "saturate" "hueRotate" "luminanceToAlpha"})
+(def ^:private transfer-coefficients #{"slope" "intercept" "amplitude" "exponent" "offset"})
 
 (def ^:private elements
   (into #{"svg" "g" "defs" "symbol" "use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline"
           "text" "tspan" "clipPath" "mask" "linearGradient" "radialGradient" "stop" "pattern" "marker" "image" "filter"}
-        filter-primitives))
+        (into filter-primitives transfer-channels)))
 
 (def ^:private drawing-elements
   #{"use" "path" "rect" "circle" "ellipse" "line" "polygon" "polyline" "text" "image"})
@@ -56,17 +62,20 @@
 
 (def ^:private functional-colour #"(?:rgb|hsl)a?\([0-9.,%+ /-]+\)")
 
+(defn- finite-number? [value]
+  (and (re-matches number-pattern value) (js/Number.isFinite (js/Number value))))
+
 (defn- safe-value? [key value]
   (cond
     (= key "id") (re-matches fragment-id value)
     (= key "filter") (or (= "none" value) (paint-ref value))
     (#{"filterUnits" "primitiveUnits"} key) (#{"objectBoundingBox" "userSpaceOnUse"} value)
     (#{"in" "in2" "result"} key) (re-matches fragment-id value)
-    (= key "type") (#{"matrix" "saturate" "hueRotate" "luminanceToAlpha"} value)
+    (= key "type") (or (matrix-types value) (transfer-types value))
     (= key "values") (let [numbers (str/split value #"[,\s]+")]
-                       (and (<= (count numbers) 20)
-                            (every? #(and (re-matches number-pattern %)
-                                          (js/Number.isFinite (js/Number %))) numbers)))
+                       (and (<= (count numbers) 20) (every? finite-number? numbers)))
+    (= key "tableValues") (or (str/blank? value) (every? finite-number? (str/split value #"[,\s]+")))
+    (and (transfer-coefficients key) (not= "offset" key)) (finite-number? value)
     (= key "operator") (#{"over" "in" "out" "atop" "xor"} value)
     (= key "edgeMode") (#{"none" "duplicate" "wrap"} value)
     (= key "stdDeviation") (let [numbers (str/split value #"[,\s]+")]
@@ -114,28 +123,38 @@
        (every? (fn [[key value]] (safe-value? key (str/trim value)))
                (select-keys attrs ["operator" "edgeMode" "stdDeviation" "in" "in2" "result" "filterUnits" "primitiveUnits"]))))
 
+(defn- transfer-channel? [{:keys [name attrs children]}]
+  (and (transfer-channels name)
+       (valid-filter-attributes? attrs)
+       (or (nil? (attrs "type")) (transfer-types (str/trim (attrs "type"))))
+       (every? (fn [[key value]]
+                 (let [value (str/trim value)]
+                   (if (= key "tableValues") (safe-value? key value) (finite-number? value))))
+               (select-keys attrs (conj transfer-coefficients "tableValues")))
+       (empty? (filter-children children))))
+
 (defn- supported-filter? [{:keys [attrs children]}]
   (let [primitives (filter-children children)
         [primitive & others] primitives]
     (and (valid-filter-attributes? attrs)
          (seq primitives)
-         (every? (fn [{:keys [name attrs] :or {attrs {}}}]
-                   (and (valid-filter-attributes? attrs)
-                        (or (not= name "feColorMatrix")
-                            (every? (fn [[key value]] (safe-value? key (str/trim value)))
-                                    (select-keys attrs ["type" "values"])))))
-                 primitives)
+         (every? #(valid-filter-attributes? (:attrs % {})) primitives)
          (if (some #(= "feDropShadow" (:name %)) primitives)
            (and (empty? others) (empty? (filter-children (:children primitive)))
                 (contains? #{nil "SourceGraphic" "SourceAlpha"} (some-> (get-in primitive [:attrs "in"]) str/trim)))
-           (every? (fn [{:keys [name children]}]
+           (every? (fn [{:keys [name attrs children]}]
                      (and (filter-primitives name)
                           (not= "feMergeNode" name)
-                          (if (= name "feMerge")
-                            (every? #(and (= "feMergeNode" (:name %)) (valid-filter-attributes? (:attrs %))
-                                          (empty? (filter-children (:children %))))
-                                    (filter-children children))
-                            (empty? (filter-children children)))))
+                          (let [children (filter-children children)]
+                            (case name
+                              "feMerge" (every? #(and (= "feMergeNode" (:name %)) (valid-filter-attributes? (:attrs %))
+                                                       (empty? (filter-children (:children %)))) children)
+                              "feComponentTransfer" (every? transfer-channel? children)
+                              "feColorMatrix" (and (empty? children)
+                                                   (or (nil? (attrs "type")) (matrix-types (str/trim (attrs "type"))))
+                                                   (or (nil? (attrs "values"))
+                                                       (safe-value? "values" (str/trim (attrs "values")))))
+                              (empty? children)))))
                    primitives)))))
 
 (defn- static-tree [{:keys [name attrs children] :as node} rules ancestors omitted!]

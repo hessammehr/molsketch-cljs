@@ -132,12 +132,52 @@
         reject! (fn [warning] (throw (js/Error. warning)))
         [cropped] (emf-clip/prepare (emf-svg/scene source reject! (constantly {})) reject! (constantly {}))
         [filter-item] (:items cropped)
-        sample (partial pixel-at (emf-bitmap/prepare-color-matrix filter-item {} reject!))]
-    (is (= :svg-color-matrix (:kind filter-item)))
+        sample (partial pixel-at (emf-bitmap/prepare-color-filter filter-item {} reject!))]
+    (is (= :svg-color-filter (:kind filter-item)))
     (is (= [64 0 0 128] (sample [8 6])))
     (is (= [0 0 0 0] (sample [15 6])))
     (is (= [0 0 0 64] (sample [28 6])))
     (is (= [0 0 0 0] (sample [31 6])))))
+
+(deftest svg-component-transfer-maps-composited-colour-and-alpha
+  (let [source [:svg {:width 36 :height 24 :overflow "visible"}
+                [:defs
+                 [:filter {:id "channels" :filterUnits "userSpaceOnUse" :x 2 :y 2 :width 28 :height 16
+                           :color-interpolation-filters "sRGB"}
+                  [:feComponentTransfer {}
+                   [:feFuncR {:type "linear" :slope "0"}]
+                   [:feFuncR {:type "table" :tableValues "0 .25 1"}]
+                   [:feFuncG {:type "gamma" :exponent "2"}]
+                   [:feFuncB {:type "discrete" :tableValues "0 .5 1"}]
+                   [:feFuncA {:type "table" :tableValues ".25 .75"}]]]]
+                [:rect {:x 6 :y 4 :width 18 :height 9 :fill "#80bf40" :fill-opacity ".5"
+                        :filter "url(#channels)"}]]
+        reject! (fn [warning] (throw (js/Error. warning)))
+        measure (constantly {})
+        [item] (emf-clip/prepare (emf-svg/scene source reject! measure) reject! measure)
+        sample (partial pixel-at (emf-bitmap/prepare-color-filter item {} reject!))]
+    (is (= [32 72 0 128] (sample [8 6])))
+    (is (= [0 0 0 64] (sample [28 6])))
+    (is (= [0 0 0 0] (sample [31 6])))))
+
+(deftest svg-linear-component-transfer-keeps-vector-paint
+  (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'>"
+                    "<defs><filter id='tone' color-interpolation-filters='sRGB'>"
+                    "<feComponentTransfer><feFuncR type='linear' slope='0.5'/><feFuncG type='identity'/>"
+                    "<feFuncB type='linear' slope='0' intercept='0.5'/></feComponentTransfer></filter></defs>"
+                    "<rect width='50' height='25' fill='#804000' filter='url(#tone)'/></svg>")
+        [artwork omitted?] (svg-artwork/from-source source)
+        {:keys [bytes warnings]} (emf/export (assoc m/blank :objects {1 artwork}))
+        records (records bytes)
+        tags (set (map first records))]
+    (is (not omitted?))
+    (is (empty? warnings))
+    (is (contains? tags (emf/record-types :fill-path)))
+    (is (not (contains? tags (emf/record-types :alpha-blend))))
+    (is (some (fn [[tag view]]
+                (and (= tag (emf/record-types :brush))
+                     (= 0x804040 (.getUint32 view 16 true))))
+              records))))
 
 (deftest unrecognised-static-svg-filter-still-exports-its-source-paths
   (let [[artwork] (svg-artwork/from-source
