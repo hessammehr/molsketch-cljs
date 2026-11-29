@@ -34,6 +34,8 @@ EMF preserves bevels and fractional miter limits on embedded SVG strokes. Clippe
 
 EMF carries supported SVG drop shadows as transparent image layers beneath the source artwork. Use SVG in Inkscape for the shadow and its editable filter settings.
 
+EMF carries a standalone SVG Gaussian blur as a transparent image patch, including directional blurs and blurs of the source alpha. Surrounding artwork stays vector. Save SVG to keep the source geometry and filter settings. EMF reports unsupported filter chains, custom primitive regions and edge modes. [SVG Gaussian blur](https://www.w3.org/TR/filter-effects-1/#feGaussianBlurElement)
+
 EMF keeps simple sRGB desaturation and colour adjustments as vectors when they can be applied directly to the source paints. Other supported colour matrices use image patches. Save SVG to retain the filter settings and source curves. [SVG colour matrices](https://www.w3.org/TR/filter-effects-1/#feColorMatrixElement)
 
 Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.

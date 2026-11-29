@@ -108,7 +108,7 @@
                   (let [scene (emf-svg/scene (source steps) reject! (constantly {}))
                         shadow (first (filter #(= :svg-shadow (:kind %))
                                               (tree-seq :items :items (first (emf-clip/prepare scene reject! (constantly {}))))))]
-                    (emf-bitmap/prepare-shadow shadow {} reject!)))
+                    (emf-bitmap/prepare-convolution shadow {} reject!)))
         bitmap (prepare sequence-a)
         sample (partial pixel-at bitmap)
         equivalent (prepare sequence-b)]
@@ -141,12 +141,49 @@
 
 (deftest unrecognised-static-svg-filter-still-exports-its-source-paths
   (let [[artwork] (svg-artwork/from-source
-                   "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'><defs><filter id='blur'><feGaussianBlur stdDeviation='1'/></filter></defs><rect width='50' height='25' fill='#407d88' filter='url(#blur)'/></svg>")
+                   "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='30'><defs><filter id='blur'><feGaussianBlur stdDeviation='1' edgeMode='wrap'/></filter></defs><rect width='50' height='25' fill='#407d88' filter='url(#blur)'/></svg>")
         {:keys [bytes warnings]} (emf/export (assoc m/blank :objects {1 artwork}))
         tags (set (map first (records bytes)))]
     (is (= ["EMF could not fully preserve SVG filter effects. Save SVG for the complete artwork."] warnings))
     (is (contains? tags (emf/record-types :fill-path)))
     (is (not (contains? tags (emf/record-types :alpha-blend))))))
+
+(deftest gaussian-svg-blur-convolves-premultiplied-colour-and-axis-specific-alpha
+  (let [filter-attrs {:id "soft" :filterUnits "userSpaceOnUse" :x 2 :y 2 :width 36 :height 20}
+        reject! (fn [warning] (throw (js/Error. warning)))
+        measure (constantly {})
+        samples (fn [space input crop]
+                  (let [source [:svg {:width 40 :height 24 :overflow "visible"}
+                                [:defs [:filter (assoc (merge filter-attrs crop) :color-interpolation-filters space)
+                                        [:feGaussianBlur {:in input :stdDeviation "3 0"}]]]
+                                [:g {:filter "url(#soft)"}
+                                 [:rect {:x 6 :y 7 :width 12 :height 10 :fill "#ff0000"}]
+                                 [:rect {:x 18 :y 7 :width 12 :height 10 :fill "#0000ff"}]]]
+                        [item] (emf-clip/prepare (emf-svg/scene source reject! measure) reject! measure)]
+                    (is (= :svg-blur (:kind item)))
+                    (partial pixel-at (emf-bitmap/prepare-convolution item {} reject!))))
+        srgb (samples "sRGB" "SourceGraphic" nil)
+        linear (samples "linearRGB" "SourceGraphic" nil)
+        matte (samples "linearRGB" "SourceAlpha" nil)
+        cropped (samples "sRGB" "SourceGraphic" {:x 12 :width 14})]
+    (let [[r g b a] (srgb [12 10])]
+      (is (and (<= 241 r 255) (zero? g) (<= 0 b 9) (<= 246 a 255))
+          "The centre of a wide unbroken channel remains nearly opaque"))
+    (let [[r _ b a] (srgb [18 10])
+          [light-r _ light-b light-a] (linear [18 10])]
+      (is (<= 118 r 137))
+      (is (<= 118 b 137))
+      (is (= 255 a light-a))
+      (is (> light-r (+ r 50)))
+      (is (> light-b (+ b 50))))
+    (let [[r g b a] (srgb [5 10])]
+      (is (<= 65 a 115) "The horizontal fade extends outside the original geometric bounds")
+      (is (= [r g b] [a 0 0]))
+      (is (= [0 0 0 a] (matte [5 10]))))
+    (is (= [0 0 0 0] (srgb [6.5 6])) "The zero vertical deviation leaves a sharp edge")
+    (is (= [0 0 0 0] (srgb [1.5 10])) "The filter region crops the horizontal fade")
+    (is (= [0 0 0 0] (cropped [11.9 10])))
+    (is (> (peek (cropped [12.1 10])) 247) "Ink outside the crop still contributes to the convolution")))
 
 (deftest a-degenerate-object-bounds-filter-leaves-the-stroke-visible
   (let [original "<svg xmlns='http://www.w3.org/2000/svg' width='65' height='30'><defs><filter id='shadow'><feDropShadow/></filter></defs><line x1='10' y1='15' x2='50' y2='15' fill='none' stroke='#407d88' stroke-width='2' filter='url(#shadow)'/></svg>"

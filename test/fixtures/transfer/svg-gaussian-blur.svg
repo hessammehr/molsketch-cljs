@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="110" viewBox="0 0 320 110">
+  <defs>
+    <filter id="mix" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5 1.8"/>
+    </filter>
+    <filter id="tilted" primitiveUnits="objectBoundingBox" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation=".13 .06"/>
+    </filter>
+    <filter id="matte" filterUnits="userSpaceOnUse" x="227" y="30" width="59" height="55">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2 4"/>
+    </filter>
+    <filter id="sharp"><feGaussianBlur stdDeviation="0"/></filter>
+    <clipPath id="card">
+      <path d="M-34-22H34V22H-34Z M0-4H8V4H0Z" clip-rule="evenodd"/>
+    </clipPath>
+  </defs>
+  <rect x="2" y="2" width="316" height="106" rx="4" fill="#f5f3ea"/>
+  <g filter="url(#mix)">
+    <rect x="24" y="37" width="30" height="34" fill="#bc4e40"/>
+    <rect x="54" y="37" width="30" height="34" fill="#3c74a9"/>
+  </g>
+  <g transform="translate(154 54) rotate(-24)" filter="url(#tilted)" clip-path="url(#card)">
+    <rect x="-24" y="-12" width="48" height="24" rx="4" fill="#27867b"/>
+    <rect x="10" y="-9" width="17" height="18" fill="#e8a832" opacity=".65"/>
+  </g>
+  <circle cx="244" cy="53" r="19" fill="#932c6e" fill-opacity=".65" filter="url(#matte)"/>
+  <circle cx="293" cy="53" r="10" fill="#2a6d66" filter="url(#sharp)"/>
+  <g font-family="Arial" font-size="9" fill="#343e4d">
+    <text x="24" y="96">Light blending</text>
+    <text x="123" y="96">Directional blur</text>
+    <text x="227" y="96">Alpha profile</text>
+  </g>
+</svg>

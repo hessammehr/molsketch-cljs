@@ -861,18 +861,32 @@
             [blur offset flood]))
         nil))))
 
+(defn- blur-deviation [{:keys [stdDeviation edgeMode]}]
+  (let [[sx sy :as values] (if (nil? stdDeviation) [0] (numbers stdDeviation))]
+    (when (and (contains? #{nil "none"} edgeMode)
+               (<= 1 (count values) 2) (every? #(and (js/Number.isFinite %) (<= 0 %)) values))
+      [sx (or sy sx)])))
+
 (defn- drop-shadow-parameters [[blur offset flood] color]
-  (let [[sx sy :as values] (or (numbers (:stdDeviation blur)) [0])
+  (let [deviation (blur-deviation blur)
         delta (mapv #(if-let [value (offset %)] (unitless (str value)) 0) [:dx :dy])
         color (:color flood color)
         tint (:flood-color flood "#000000")
         tint (if (= "currentcolor" (str/lower-case tint)) (or color "#000000") tint)
         paint (colour/colord tint)]
-    (when (and (contains? #{nil "none"} (:edgeMode blur))
-               (<= 1 (count values) 2) (every? #(and (js/Number.isFinite %) (<= 0 %)) values)
-               (every? js/Number.isFinite delta) (.isValid paint))
-      {:deviation [sx (or sy sx)] :offset delta :rgb (rgb-channels paint)
+    (when (and deviation (every? js/Number.isFinite delta) (.isValid paint))
+      {:deviation deviation :offset delta :rgb (rgb-channels paint)
        :opacity (* (.alpha paint) (alpha (:flood-opacity flood)))})))
+
+(defn- gaussian-blur-parameters [children style]
+  (let [[[tag attrs] :as steps] (mapv node-parts (filter vector? children))]
+    (when (and (= :feGaussianBlur tag) (= 1 (count steps))
+               (contains? #{nil "SourceGraphic" "SourceAlpha"} (:in attrs))
+               (not-any? attrs [:x :y :width :height]))
+      (when-let [deviation (blur-deviation attrs)]
+        {:kind :svg-blur :deviation deviation :offset [0 0]
+         :source-alpha? (= "SourceAlpha" (:in attrs))
+         :linear? (not= "sRGB" (:color-interpolation-filters (inherit style attrs)))}))))
 
 (def ^:private identity-colour [[1 0 0 0 0] [0 1 0 0 0] [0 0 1 0 0] [0 0 0 1 0]])
 
@@ -967,20 +981,27 @@
             extent-relative? (not= "userSpaceOnUse" (:filterUnits attrs))
             primitive-relative? (= "objectBoundingBox" (:primitiveUnits attrs))
             color-matrix (when (= tag :filter) (color-matrix-parameters children style))
+            blur (when (and (= tag :filter) (seq items)) (gaussian-blur-parameters children style))
             shadow (when (and (= tag :filter) (seq items))
                      (some-> (drop-shadow-operations children) (drop-shadow-parameters (:color style))))]
-        (if-not (or color-matrix shadow)
+        (if-not (or color-matrix blur shadow)
           (do (when (seq items) (warn! "SVG filter effects")) items)
-          (let [bounds (when (or extent-relative? (and shadow primitive-relative?))
+          (let [bounds (when (or extent-relative? (and (or blur shadow) primitive-relative?))
                          (some->> (bounding-box-matrix context render) (multiply matrix)))
                 extent (if extent-relative? bounds matrix)
                 primitive (if primitive-relative? bounds matrix)]
             (if (and extent (or color-matrix primitive))
               (when-let [area (effect-area extent (if extent-relative? [1 1] viewport) attrs)]
-                (if color-matrix
+                (cond
+                  color-matrix
                   (if-let [vectors (recolor-items items color-matrix)]
                     [{:kind :clip :paths [area] :items vectors}]
                     [(assoc color-matrix :items items :area area)])
+                  blur
+                  (if (or (:source-alpha? blur) (some pos? (:deviation blur)))
+                    [(assoc blur :items items :area area :matrix primitive)]
+                    [{:kind :clip :paths [area] :items items}])
+                  :else
                   [{:kind :clip :paths [area]
                     :items (if (pos? (:opacity shadow))
                              (into [(assoc shadow :kind :svg-shadow :items items :area area :matrix primitive)] items)

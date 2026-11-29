@@ -207,7 +207,7 @@
   (let [x (max left l) y (max top t) end-x (min right r) end-y (min bottom b)]
     (when (and (< x end-x) (< y end-y)) [x y end-x end-y])))
 
-(declare group-layers prepare-shadow prepare-color-matrix)
+(declare group-layers prepare-convolution prepare-color-matrix)
 
 (defn- composite-layer [{:keys [kind items mask-items] :as item} images warn!]
   (when-let [layers (seq (group-layers items images warn!))]
@@ -225,7 +225,7 @@
                       :clip (group-layers items images warn!)
                       :image (when-let [image (prepare-image item images warn!)] [image])
                       :sampled-paint [(assoc item :bounds (:bounds region))]
-                      :svg-shadow (when-let [shadow (prepare-shadow item images warn!)] [shadow])
+                      (:svg-shadow :svg-blur) (when-let [filtered (prepare-convolution item images warn!)] [filtered])
                       :svg-color-matrix (when-let [filtered (prepare-color-matrix item images warn!)] [filtered])
                       (:opacity-group :soft-mask) (when-let [layer (composite-layer item images warn!)] [layer]))))
         items))
@@ -329,36 +329,77 @@
       (blur-pass! alpha scratch line-length line-count step line-step radius edge)
       (.set alpha scratch))))
 
-(defn- tint-shadow! [{:keys [pixels width height] :as grid} [sx sy] [r g b] opacity]
+(defn- blur-plane! [{:keys [width height] :as grid} plane scratch [sx sy]]
   (let [[dx dy] (pixel-size grid)
-        count (.-length pixels)
+        horizontal (/ sx dx)
+        vertical (/ sy dy)]
+    (blur-axis! plane scratch width height 1 width horizontal)
+    (blur-axis! plane scratch height width width 1 vertical)))
+
+(defn- tint-shadow! [{:keys [pixels] :as grid} deviation [r g b] opacity]
+  (let [count (.-length pixels)
         matte (js/Float32Array. count)
         scratch (js/Float32Array. count)]
     (dotimes [i count]
       (aset matte i (channel (aget pixels i) 24)))
-    (blur-axis! matte scratch width height 1 width (/ sx dx))
-    (blur-axis! matte scratch height width width 1 (/ sy dy))
+    (blur-plane! grid matte scratch deviation)
     (dotimes [i count]
       (let [alpha (* opacity (max 0 (aget matte i)))
             dim (fn [value] (js/Math.round (* value (/ alpha 255))))]
         (aset pixels i (pack (dim b) (dim g) (dim r) (js/Math.round alpha)))))))
 
-(defn prepare-shadow [{:keys [items matrix clip offset deviation rgb opacity]} images warn!]
+(defn- blur-colour! [{:keys [pixels] :as grid} deviation linear?]
+  (let [count (.-length pixels)
+        matte (js/Float32Array. count)
+        values (js/Float32Array. count)
+        scratch (js/Float32Array. count)]
+    (dotimes [i count]
+      (aset matte i (channel (aget pixels i) 24)))
+    (blur-plane! grid matte scratch deviation)
+    ;; Keep the original alpha in the packed pixels until all source channels
+    ;; have been converted and convolved in premultiplied colour space.
+    (doseq [shift [0 8 16]]
+      (dotimes [i count]
+        (let [pixel (aget pixels i) a (channel pixel 24) value (channel pixel shift)]
+          (aset values i (if (and linear? (pos? a))
+                           (* a (svg/srgb->linear (* 255 (/ value a))))
+                           value))))
+      (blur-plane! grid values scratch deviation)
+      (let [mask (bit-not (bit-shift-left 255 shift))]
+        (dotimes [i count]
+          (let [a (max 0 (min 255 (aget matte i)))
+                value (max 0 (min a (aget values i)))
+                value (if (and linear? (pos? a))
+                        (* (/ a 255) (svg/linear->srgb (/ value a)))
+                        value)]
+            (aset pixels i (bit-or (bit-and mask (aget pixels i))
+                                   (bit-shift-left (js/Math.round value) shift)))))))
+    (dotimes [i count]
+      (let [a (js/Math.round (max 0 (min 255 (aget matte i))))]
+        (aset pixels i (bit-or (bit-and 0xffffff (aget pixels i)) (bit-shift-left a 24)))))))
+
+(defn prepare-convolution [{:keys [kind items matrix clip offset deviation rgb opacity source-alpha? linear?]} images warn!]
   (when-let [layers (seq (group-layers items images warn!))]
-    (let [[sx sy] deviation
+    (let [shadow? (= kind :svg-shadow)
+          [sx sy] deviation
           [left top :as bounds] (mapv + (group-bounds layers)
                                       [(- (+ 0.75 (* 4 sx))) (- (+ 0.75 (* 4 sy)))
                                        (+ 0.75 (* 4 sx)) (+ 0.75 (* 4 sy))])
           [x y] (v/translate [left top] offset)
           output (v/points-box (map #(svg/project matrix (v/translate % offset)) (v/box-corners bounds)))]
-      (if-not (every? js/Number.isFinite (concat (map #(* 4 %) bounds) output))
-        (warn! "SVG shadows outside the supported coordinate range")
+      (if-not (every? js/Number.isFinite (concat (map #(* 4 %) bounds) output
+                                               [(* 16 (- (nth bounds 2) left) (- (nth bounds 3) top))]))
+        (warn! (if shadow? "SVG shadows outside the supported coordinate range" "SVG blurs outside the supported coordinate range"))
         (when-let [window (clipping/raster-window clip output)]
-          (let [{:keys [pixels width height] :as grid} (paint-grid bounds "the full resolution of large SVG shadows" warn!)
+          (let [warning (if shadow? "the full resolution of large SVG shadows" "the full resolution of large SVG blurs")
+                {:keys [pixels width height] :as grid} (paint-grid bounds warning warn!)
                 [dx dy] (pixel-size grid)
                 [a b c d :as placement] (svg/multiply matrix [dx 0 0 dy x y])]
             (render-layers! grid layers warn!)
-            (tint-shadow! grid deviation rgb opacity)
+            (cond
+              shadow? (tint-shadow! grid deviation rgb opacity)
+              source-alpha? (tint-shadow! grid deviation [0 0 0] 1)
+              :else (blur-colour! grid deviation linear?))
             (if (and (pos? a) (pos? d) (< (abs b) 1e-10) (< (abs c) 1e-10)
                      (= output (:bounds window)) (nil? (:includes? window)))
               (assoc grid :bounds output)

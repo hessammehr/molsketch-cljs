@@ -387,8 +387,8 @@
       :clip (-> item (update :paths transform-all) (update :items transform-all))
       :mask (-> item (update :area transform) (update :mask-items transform-all) (update :items transform-all))
       :svg-color-matrix (-> item (update :area transform) (update :items transform-all))
-      :svg-shadow (-> item (update :matrix #(svg/multiply matrix %))
-                      (update :area transform) (update :items transform-all))
+      (:svg-shadow :svg-blur) (-> item (update :matrix #(svg/multiply matrix %))
+                                  (update :area transform) (update :items transform-all))
       (update item :matrix #(svg/multiply matrix %)))))
 
 (defn- pattern-tiles [polygons {:keys [size items] :as pattern} parent budget]
@@ -501,7 +501,7 @@
             (when-let [path (outline-mask-text item)] (mask-path-layers path type options))
             (throw (ex-info "SVG text masks require font outlines" {})))
     :opacity-group (soft-mask "SVG masks with partly transparent groups")
-    (:svg-shadow :svg-color-matrix) (soft-mask "SVG masks with filters")
+    (:svg-shadow :svg-blur :svg-color-matrix) (soft-mask "SVG masks with filters")
     (:clip :mask) (let [extent (if (= kind :clip) (clip-region paths outline-mask-text) (mask-region item options))]
                     (for [child items
                           [operation polygons] (mask-layers child type options)]
@@ -704,7 +704,17 @@
         (soft-mask-items item clip options)
         (throw error)))))
 
-(defn- shadow-items [{[a b c d :as primitive] :matrix :keys [area items offset deviation] :as item} clip options]
+(defn- blur-input-region [{:keys [paths bounds]} local [sx sy]]
+  (when bounds
+    (let [pixels (mapcat array-seq (array-seq paths))
+          local-bounds (v/points-box (map #(svg/project local (point %)) pixels))
+          pad-x (+ 0.75 (* 4 sx))
+          pad-y (+ 0.75 (* 4 sy))
+          padded (mapv + local-bounds [(- pad-x) (- pad-y) pad-x pad-y])]
+      ;; SourceGraphic can contribute ink from outside the filter crop.
+      (region #js [(integer-path (v/box-corners padded))]))))
+
+(defn- convolution-items [{[a b c d :as primitive] :matrix :keys [kind area items offset deviation] :as item} clip options]
   (let [sx (js/Math.hypot a b) sy (js/Math.hypot c d)
         ;; Work in the filter axes at approximately the final physical scale.
         matrix (when (and (pos? sx) (pos? sy)) (svg/multiply primitive [(/ 1 sx) 0 0 (/ 1 sy) 0 0]))
@@ -712,14 +722,18 @@
         deviation (mapv * deviation [sx sy])]
     (when-let [local (and matrix (svg/inverse matrix))]
       (when-not (every? js/Number.isFinite (concat local offset deviation))
-        (throw (ex-info "SVG shadows outside the supported coordinate range" {})))
+        (throw (ex-info (if (= kind :svg-shadow) "SVG shadows outside the supported coordinate range"
+                          "SVG blurs outside the supported coordinate range") {})))
       (let [transform (partial transform-item local)
-            input (region (region-paths (transform area)))
+            output (if (= kind :svg-blur) (region (clipped-region (region-paths area) clip)) clip)
+            input (if (= kind :svg-blur)
+                    (blur-input-region output local deviation)
+                    (region (region-paths (transform area))))
             content (when (:bounds input)
                       (clip-items (mapv transform items) input (assoc options :sample-paints? true)))]
         (when (seq content)
           [(assoc (dissoc item :area) :items content :matrix matrix
-                  :clip clip :offset offset :deviation deviation)])))))
+                  :clip output :offset offset :deviation deviation)])))))
 
 (defn- clip-item [{:keys [kind paths items] :as item} clip options]
   (case kind
@@ -727,7 +741,7 @@
                      (when (seq children) [(assoc item :items children)]))
     :clip (clip-group items (clip-region paths #(outline-clip-text % options false)) paths clip options)
     :mask (mask-items item clip options)
-    :svg-shadow (shadow-items item clip options)
+    (:svg-shadow :svg-blur) (convolution-items item clip options)
     :svg-color-matrix (let [extent (region (clipped-region (region-paths (:area item)) clip))]
                         (when (:bounds extent)
                           [(assoc (dissoc item :area) :clip extent
@@ -781,6 +795,7 @@
   (case kind
     :opacity-group (array-seq (painted-region items pattern-budget))
     :svg-shadow (throw (ex-info "SVG shadows require sampled coverage" {}))
+    :svg-blur (throw (ex-info "SVG blurs require sampled coverage" {}))
     :svg-color-matrix (if (:preserves-alpha? item)
                         (array-seq (intersection (painted-region items pattern-budget)
                                                  (region-paths (:area item)) nil))

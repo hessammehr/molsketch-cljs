@@ -1587,6 +1587,14 @@ test("transfer SVG colour filters beside editable chemistry", t => checkVectorCl
   opaqueImages: 1, alphaImages: 2, textRuns: ["RGB response"], dropAt: [730, 320], pixelCheck: { size: [368, 120] },
 }));
 
+test("transfer a dropped SVG Gaussian blur beside editable chemistry", t => checkVectorClipExport(t, {
+  fixture: "svg-gaussian-blur.svg", filename: "benzene-with-gaussian-blur",
+  sourceSelector: "filter > feGaussianBlur", clipCount: 3, fillColours: [0xeaf3f5, 0x666d2a],
+  alphaImages: 3, textRuns: ["Light blending", "Directional blur", "Alpha profile"], dropAt: [730, 320],
+  emfNotice: "EMF sampled SVG blurs into transparent images. Save SVG to retain the vector artwork.",
+  pixelCheck: { size: [320, 110] },
+}));
+
 test("export reused and nested clipping outlines as vectors beside editable chemistry", t => checkVectorClipExport(t, {
   fixture: "reused-clip.svg", filename: "Benzene with a reused vector clip",
   sourceSelector: "clipPath[clip-path] use[clip-path]", clipCount: 2, fillColours: [0x887d40],
