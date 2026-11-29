@@ -104,6 +104,7 @@
                  :template-storage-key template-storage-key
                  :library (r/atom (template-panel/restored-library template-storage-key))
                  :svg-element (atom nil)
+                 :rendered-area (volatile! nil)
                  :caption-element (atom nil)}]
     (assoc session :attach-canvas (canvas-ref session (and (not standalone?) (seq (m/all-items document)))))))
 
@@ -160,13 +161,13 @@
                  (when-not (editor/editing? after) (refresh!))))
     #(remove-watch app-state :chemistry-toolkit)))
 
-(defn listen-for-window-blur! [{:keys [app-state standalone?] :as session}]
+(defn listen-for-window-blur! [{:keys [app-state standalone? rendered-area] :as session}]
   (let [blur (fn [_]
                ;; A window switch can interrupt a held gesture between events.
                ;; Inline drafts stay available when the user returns.
                (swap! app-state
                       (fn [state]
-                        (-> state touch/clear editor/cancel-gesture
+                        (-> state touch/clear (core/interrupt-gesture @rendered-area)
                             (cond-> (:nudge state) editor/cancel-nudge)
                             editor/pointer-leave
                             (dissoc :item-menu :space :space-panned?)))))

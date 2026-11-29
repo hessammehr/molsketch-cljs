@@ -1407,8 +1407,8 @@
 
 (defn- keep-visible-box-selection [finished {:keys [gesture pointer-modifiers]} rendered]
   (let [shown (:gesture rendered)]
-    ;; The event handler belongs to the last rendered canvas. A move and release can
-    ;; arrive together, leaving an empty box in state before the browser can show it.
+    ;; A move and release can arrive together, leaving an empty box in state
+    ;; before the browser can show it.
     (if (and (= :box (:mode gesture)) (previewed-area-drag? gesture) (previewed-area-drag? shown)
              (empty? (:selection finished)) (empty? (:selection-preview gesture))
              (seq (:selection-preview shown)) (identical? (:start gesture) (:start shown))
@@ -1421,6 +1421,11 @@
   (-> (editor/finish-area-selection state)
       (keep-visible-box-selection state rendered)
       (remember-area-drag true)))
+
+(defn interrupt-gesture [state rendered]
+  (if (previewed-area-drag? (:gesture state))
+    (finish-area-drag state rendered)
+    (editor/cancel-gesture state)))
 
 (defn leave-editor! [app-state focus-moved? rendered]
   (swap! app-state (fn [state]
@@ -5329,7 +5334,7 @@
   (and (#{:box :lasso} mode)
        (or area-dragged? (> (v/distance-squared (:client modifiers) client) 9))))
 
-(defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase rendered]
+(defn- canvas-pointer-change! [{:keys [app-state rendered-area] :as session} event phase]
   (let [id (.-pointerId event)
         canvas (.-currentTarget event)
         interrupted? (#{:cancel :capture-lost} phase)]
@@ -5350,13 +5355,9 @@
                                 (zero? (bit-and 1 (.-buttons event))))]
         (when (and (not touch) (or (nil? gesture) owner?))
           (cond
-            ;; A browser interruption can arrive before pointerup. Keep the visible
-            ;; selection and stop a buttonless move from clearing its preview.
-            (and owner? (previewed-area-drag? gesture) (or interrupted? released-move?))
-            (swap! app-state #(-> % (finish-area-drag rendered) editor/pointer-leave))
-
-            interrupted?
-            (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
+            (or interrupted? (and (previewed-area-drag? gesture) released-move?))
+            (when owner?
+              (swap! app-state #(-> % (interrupt-gesture @rendered-area) editor/pointer-leave)))
 
             :else
             (when-let [position (canvas-point state canvas event)]
@@ -5369,7 +5370,7 @@
                           (when owner? (track-edge-pan! session canvas id)))
                   :up (when owner?
                         (swap! app-state
-                               #(cond-> (keep-visible-box-selection (editor/pointer-up % position mods) % rendered)
+                               #(cond-> (keep-visible-box-selection (editor/pointer-up % position mods) % @rendered-area)
                                   (= 0 (.-button event))
                                   (remember-area-drag (area-drag? gesture client))))))))))))))
 
@@ -5893,7 +5894,7 @@
       (str/join " · " (remove nil? [message note])))
     message))
 
-(defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix] :as session} label]
+(defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix rendered-area] :as session} label]
   (let [state @app-state
         structure-preview (:structure-preview state)
         {:keys [ring-fill-edit circle-edit]} structure-preview
@@ -5971,7 +5972,7 @@
                            :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                                                       (.contains (.-currentTarget %) (.-relatedTarget %)))
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
-                                       (leave-editor! app-state (some? (.-relatedTarget %)) state))
+                                       (leave-editor! app-state (some? (.-relatedTarget %)) @rendered-area))
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
@@ -6039,11 +6040,11 @@
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-pointer-down #(when-not (:structure-search @app-state) (canvas-pointer-down! session %))
-                    :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move state))
+                    :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
-                    :on-pointer-up #(canvas-pointer-change! session % :up state)
-                    :on-pointer-cancel #(canvas-pointer-change! session % :cancel state)
-                    :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost state)
+                    :on-pointer-up #(canvas-pointer-change! session % :up)
+                    :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
+                    :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost)
                     :on-double-click #(when-not (some @app-state [:structure-search :number-edit]) (canvas-double-click! session %))
                     :on-drag-over #(hover-import-drop! session %)
                     :on-drag-leave #(leave-import-drop! session %)
@@ -6055,6 +6056,9 @@
              branch-placement (when (get-in state [:template :branch]) (or (:gesture state) preview))
              relocating? (boolean (get-in state [:template :relocate]))]
          [:g {:data-canvas-layer true
+              ;; Keep the committed preview available to native window events.
+              :ref (when (previewed-area-drag? (:gesture state))
+                     #(vreset! rendered-area (when % (select-keys state [:gesture :pointer-modifiers]))))
               :data-condensation-preview (when (:preview condensation) true)
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)

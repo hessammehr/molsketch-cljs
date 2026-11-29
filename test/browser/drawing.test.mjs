@@ -24531,14 +24531,15 @@ test("keep visible box highlights when an empty move and release arrive in the s
   await frame.waitFor();
   const expected = await frame.boundingBox();
 
-  for (const phase of ["pointerup", "pointercancel"]) {
+  for (const phase of ["pointerup", "pointercancel", "window blur"]) {
     await startBox();
     await canvas.evaluate((svg, { phase, start: [clientX, clientY] }) => {
       const event = { bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse" };
       svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
       if (svg.querySelectorAll("[data-atom-highlight]").length !== 12)
         throw new Error("The empty box was rendered before release");
-      svg.dispatchEvent(new PointerEvent(phase, { ...event, button: 0, buttons: 0 }));
+      if (phase === "window blur") window.dispatchEvent(new FocusEvent("blur"));
+      else svg.dispatchEvent(new PointerEvent(phase, { ...event, button: 0, buttons: 0 }));
     }, { phase, start });
     await page.mouse.up();
     await frame.waitFor();
@@ -24581,10 +24582,11 @@ test("keep the highlighted box selection when the browser interrupts the pointer
   await frame.waitFor();
   const expected = await frame.boundingBox();
 
-  for (const interruption of ["pointermove", "pointercancel", "blur"]) {
+  for (const interruption of ["pointermove", "pointercancel", "blur", "window blur"]) {
     await startBox();
     await canvas.evaluate((svg, { interruption, start: [clientX, clientY] }) => {
-      if (interruption === "blur") svg.blur();
+      if (interruption === "window blur") window.dispatchEvent(new FocusEvent("blur"));
+      else if (interruption === "blur") svg.blur();
       else svg.dispatchEvent(new PointerEvent(interruption, {
         bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer),
         pointerType: "mouse", button: -1, buttons: 0,
