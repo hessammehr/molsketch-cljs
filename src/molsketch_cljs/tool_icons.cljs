@@ -53,6 +53,7 @@
    :number-atoms "M2 5l2-2v10M2 13h4M9.5 5c0-2.6 4.5-2.6 4.5 0 0 2.4-4.5 4.3-4.5 8H14"
    :flip-barb "M2 8h12M11 5l3 3m-3 3 3-3M5 5l-2 3 2 3"
    :flip-bend "M2 8l6-4 6 4m-9 2 3 2 3-2"
+   :chair-flip "M1.5 6l2.8 3 4.9-1L14 9l-2.8-3-4.9 1ZM6 3h4m-1.5-1.5L10 3 8.5 4.5M10 12.5H6M7.5 11 6 12.5 7.5 14"
    :reaction-arrow "M1.5 8h13m-3-3 3 3-3 3"
    :reverse-arrow "M14.5 8h-13m3-3-3 3 3 3"
    :reaction-steps "M1.5 5h9m-2-2 2 2-2 2m-3 4h9m-2-2 2 2-2 2"

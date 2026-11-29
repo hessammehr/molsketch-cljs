@@ -29719,6 +29719,8 @@ test("draw a substituted ring as a chair from its context menu", async t => {
 
   const preview = page.getByRole("region", { name: "Draw as chair preview" });
   const apply = preview.getByRole("button", { name: "Apply chair" });
+  const flip = preview.getByRole("button", { name: "Flip chair" });
+  const readChair = () => fill.getAttribute("points");
   async function begin() {
     const [x, y] = await point(centre);
     await page.mouse.click(x, y, { button: "right" });
@@ -29728,21 +29730,32 @@ test("draw a substituted ring as a chair from its context menu", async t => {
   }
 
   await begin();
-  assert.notEqual(await fill.getAttribute("points"), original);
+  const preferred = await readChair();
+  assert.notEqual(preferred, original);
+  await canvas.press("x");
+  await flip.and(preview.locator('button[aria-pressed="true"]')).waitFor();
+  const opposite = await readChair();
+  assert.notEqual(opposite, preferred);
+  assert.notEqual(opposite, original);
   await preview.getByRole("button", { name: "Before" }).click();
   await preview.locator('button[aria-pressed="true"]').filter({ hasText: /^Before$/ }).waitFor();
   assert.equal(await fill.getAttribute("points"), original);
   await preview.getByRole("button", { name: "After" }).click();
   await preview.locator('button[aria-pressed="true"]').filter({ hasText: /^After$/ }).waitFor();
+  assert.equal(await readChair(), opposite);
   await screenshot(page, "draw-as-chair-preview.png");
+  await flip.click();
+  await flip.and(preview.locator('button[aria-pressed="false"]')).waitFor();
+  assert.equal(await readChair(), preferred);
   await canvas.press("Escape");
   await preview.waitFor({ state: "hidden" });
   assert.equal(await fill.getAttribute("points"), original);
   await begin();
+  await flip.click();
   await apply.click();
   await page.getByRole("status").getByText("Drew ring as a chair", { exact: true }).waitFor();
   const chair = await fill.getAttribute("points");
-  assert.notEqual(chair, original);
+  assert.equal(chair, opposite);
   assert.equal(await fill.getAttribute("fill"), colour);
   await canvas.press("ControlOrMeta+z");
   await page.waitForFunction(points => document.querySelector("[data-ring-fill]")?.getAttribute("points") === points, original);
@@ -29762,6 +29775,35 @@ test("draw a substituted ring as a chair from its context menu", async t => {
     assert.equal((await fill.getAttribute("fill")).toLowerCase(), colour.toLowerCase());
     assert.equal(await identity(), expected);
   }
+  await page.setViewportSize({ width: 320, height: 540 });
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+  const viewBeforeReview = await canvasMatrix(canvas);
+  const ringPoint = await fill.evaluate(polygon => {
+    const vertices = Array.from(polygon.points);
+    const centre = axis => vertices.reduce((sum, vertex) => sum + vertex[axis], 0) / vertices.length;
+    const point = new DOMPoint(centre("x"), centre("y")).matrixTransform(polygon.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.click(...ringPoint, { button: "right" });
+  await page.getByRole("menuitem", { name: "Draw as chair…" }).click();
+  await flip.waitFor();
+  assert.ok((await preview.boundingBox()).height < 48, "The chair controls fit in one row at 320 px");
+  const checkVisible = () => canvas.evaluate(svg => {
+    const viewport = svg.getBoundingClientRect();
+    const ink = svg.querySelector("[data-canvas-layer] > g[shape-rendering]").getBoundingClientRect();
+    return ink.left >= viewport.left + 7 && ink.right <= viewport.right - 7 &&
+      ink.top >= viewport.top + 7 && ink.bottom <= viewport.bottom - 7;
+  });
+  const framed = await canvasMatrix(canvas);
+  assert.ok(await checkVisible(), "The wider chair and both labels fit in the preview");
+  await screenshot(page, "draw-as-chair-compact.png");
+  await flip.click();
+  await flip.and(preview.locator('button[aria-pressed="true"]')).waitFor();
+  assert.ok(await checkVisible(), "The alternate chair fits at the same scale");
+  assert.deepEqual(await canvasMatrix(canvas), framed);
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await canvasMatrix(canvas), viewBeforeReview);
 });
 
 test("render continuous solid and hashed stereobond junctions at different scales", async t => {

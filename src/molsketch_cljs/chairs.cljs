@@ -62,6 +62,9 @@
              :equatorial [(* x radial) (* y radial) (/ (- z) 3)]}))
         (range 6)))
 
+(def ^:private flipped-chair
+  (mapv #(update-vals % (fn [[x y z]] [x y (- z)])) chair))
+
 (defn- median-edge [points]
   (let [lengths (vec (sort (map #(apply v/distance %) (aromatic/paired points))))]
     (/ (+ (lengths 2) (lengths 3)) 2)))
@@ -78,7 +81,7 @@
 (defn- mean-position [points]
   (v/scale (reduce v/translate points) (/ 1 (count points))))
 
-(defn- assignment [ring-bonds frames root neighbours sense]
+(defn- assignment [ring-bonds frames root neighbours sense axial-bonds]
   (let [{:keys [position axial equatorial]} (frames root)
         extra (mapv :bond neighbours)
         ring-rays (into {} (keep (fn [[id {:keys [nodes]}]]
@@ -95,7 +98,13 @@
                    (mapv (fn [branch direction]
                            (assoc branch :ray (project 1 direction) :axial? (= direction axial)))
                          neighbours directions))))]
-    (or (rays [equatorial axial]) (rays [axial equatorial]))))
+    (some (fn [directions]
+            (let [branches (rays directions)]
+              (when (and (some? branches)
+                         (or (nil? axial-bonds)
+                             (every? #(= (:axial? %) (contains? axial-bonds (:bond %))) branches)))
+                branches)))
+          [[equatorial axial] [axial equatorial]])))
 
 (defn- place-branch [drawing before root position {:keys [atom atoms ray]}]
   (let [old (get-in before [:nodes root :pos])
@@ -125,19 +134,19 @@
           (m/edit-bond drawing bond {:display :wavy :clear-source-stereo? true})))
       drawing)))
 
-(defn- layout [document {:keys [ring bonds branches]} stereo height offset]
+(defn- layout [document {:keys [ring bonds branches]} stereo height offset projection axial-bonds]
   (let [before (ring-fills/points document ring)
-        projected-ring (mapv #(project height (:position %)) chair)
+        projected-ring (mapv #(project height (:position %)) projection)
         ring (if (= (pos? (aromatic/signed-area-twice before))
                     (pos? (aromatic/signed-area-twice projected-ring))) ring (vec (reverse ring)))
         members (set ring)
         slots (vec (take 6 (drop offset (cycle ring))))
-        frames (zipmap slots chair)
+        frames (zipmap slots projection)
         centre (mean-position before)
         scale (/ (median-edge before) (median-edge projected-ring))
         positions (zipmap slots (map #(v/translate centre (v/scale % scale)) projected-ring))
         ring-bonds (select-keys (:bonds document) bonds)
-        arranged (mapv (fn [root] [root (assignment ring-bonds frames root (branches root) (stereo root))]) slots)]
+        arranged (mapv (fn [root] [root (assignment ring-bonds frames root (branches root) (stereo root) axial-bonds)]) slots)]
     (when (every? (comp some? second) arranged)
       (let [moved (reduce (fn [result [root substituents]]
                             (let [position (positions root)
@@ -159,6 +168,8 @@
                            outlined arranged)]
         (when marked
           {:document marked
+           :offset offset
+           :axial-bonds (into #{} (comp (filter :axial?) (map :bond)) exocyclic)
            :score [(reduce + 0 (map (comp count :atoms) (filter :axial? exocyclic)))
                    height
                    (reduce + (map #(v/distance-squared (get-in document [:nodes % :pos]) (positions %)) slots))]})))))
@@ -181,20 +192,28 @@
                                   (count (drawing/atom-labels-across document [[axis (/ width 2)]] (:nodes bond)))))]
     (+ text-overlaps bond-overlaps)))
 
-(defn candidates [document site stereo place]
+(defn candidates [document site stereo place & [opposite-of]]
   (let [component (m/component document (first (:ring site)))
+        offset (:offset opposite-of)
+        projection (if opposite-of flipped-chair chair)
+        offsets (if opposite-of (map #(mod (+ offset %) 6) [0 2 4]) (range 6))
+        axial-bonds (when opposite-of
+                      (into #{} (comp (map :bond) (remove (:axial-bonds opposite-of)))
+                            (mapcat val (:branches site))))
         rank (fn [{:keys [document score] :as candidate}]
                (let [part (m/selected-document document (m/molecular-items document component))
                      clashes [(count (drawing/bond-crossings part)) (label-collisions part)]]
-                 (assoc candidate :rank (into clashes score))))
+                 (assoc candidate :rank (into (cond-> clashes
+                                               opposite-of (conj (if (= offset (:offset candidate)) 0 1)))
+                                             score))))
         at-height (fn [height]
                     (keep (fn [offset]
-                            (when-let [candidate (layout document site stereo height offset)]
+                            (when-let [candidate (layout document site stereo height offset projection axial-bonds)]
                               (when-let [placed (place (:document candidate))]
                                 (rank (assoc candidate :document placed)))))
-                          (range 6)))
+                          offsets))
         regular (vec (at-height 1))
         ;; Stretch the projection before lengthening any of the substituents.
         taller (when-not (some #(= [0 0] (subvec (:rank %) 0 2)) regular)
                  (mapcat at-height [1.25 1.75]))]
-    (mapv :document (sort-by :rank (into regular taller)))))
+    (sort-by :rank (into regular taller))))

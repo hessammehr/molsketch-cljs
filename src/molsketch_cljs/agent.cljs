@@ -393,7 +393,7 @@
    "overall-charge" [:id :pos :charge :style]
    "invert-stereocentre" [:id]
    "invert-stereocentres" [:items]
-   "draw-as-chair" [:id]
+   "draw-as-chair" [:id :conformation]
    "mark-stereo-unknown" [:id]
    "stereo-group" [:items :group :show-label]
    "stereochemistry" [:items :show]
@@ -661,8 +661,9 @@
                             {:keys [document bond ring-size]} (arrange/remove-linker document atom fixed)]
                         (-> context (assoc :document document :selection #{[:bonds bond]} :ring-resize? (some? ring-size))
                             (bind-id id :bonds bond)))
-      "draw-as-chair" (-> (chemistry/draw-as-chair document (reference context :bonds id))
-                          (.then #(assoc context :document %)))
+      "draw-as-chair" (let [conformation (choice (:conformation command "preferred") #{:preferred :opposite} "chair conformation")]
+                        (-> (chemistry/draw-as-chair document (reference context :bonds id) conformation)
+                            (.then #(assoc context :document %))))
       "invert-stereocentre" (-> (chemistry/invert-stereocentre document (reference context :nodes id))
                                (.then #(assoc context :document %)))
       "invert-stereocentres" (let [ids (m/inversion-targets document (targets context command))]

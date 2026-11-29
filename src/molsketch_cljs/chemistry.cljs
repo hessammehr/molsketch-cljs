@@ -1076,7 +1076,15 @@
                                  (merge-cleaned-geometry document candidate) anchors)]
         (when (clear? candidate) (fit-edited-geometry document candidate options))))))
 
-(defn draw-as-chair [document id]
+(defn- verified-chair [layouts items expected]
+  (let [verify (fn [{:keys [document] :as candidate}]
+                 (-> (tetrahedral-table document items)
+                     (.then #(when (= expected (normalized-stereo-table (:table %))) candidate))
+                     (.catch (constantly nil))))]
+    (-> (js/Promise.all (into-array (map verify layouts)))
+        (.then #(some identity (array-seq %))))))
+
+(defn chair-conformers [document id include-opposite?]
   (let [site (chairs/site document id)]
     (when-not site
       (throw (ex-info "Choose a saturated six-membered ring with separate substituents" {:bond id})))
@@ -1088,18 +1096,27 @@
           place #(when (clear? %) (fit-edited-geometry document % {:reclip-anchors? true}))]
       (-> (tetrahedral-table document items true)
           (.then (fn [{:keys [table] :as baseline}]
-                   (let [candidates (chairs/candidates document site (ring-stereo baseline ring) place)
-                         expected (normalized-stereo-table table)
-                         verify (fn [candidate]
-                                  (-> (tetrahedral-table candidate items)
-                                      (.then #(when (= expected (normalized-stereo-table (:table %))) candidate))
-                                      (.catch (constantly nil))))]
+                   (let [stereo (ring-stereo baseline ring)
+                         candidates (chairs/candidates document site stereo place)
+                         expected (normalized-stereo-table table)]
                      (when (empty? candidates)
                        (throw (ex-info "No chair fits without new overlaps. Make more space around the ring." {:bond id})))
-                     (js/Promise.all (into-array (map verify candidates))))))
-          (.then (fn [results]
-                   (or (some identity (array-seq results))
-                       (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))))))))
+                     (-> (verified-chair candidates items expected)
+                         (.then (fn [preferred]
+                                  (when-not preferred
+                                    (throw (ex-info "No chair layout retained the assigned stereochemistry" {:bond id})))
+                                  (let [result [(:document preferred)]]
+                                    (if include-opposite?
+                                      (-> (verified-chair (chairs/candidates document site stereo place preferred) items expected)
+                                          (.then #(cond-> result % (conj (:document %)))))
+                                      result))))))))))))
+
+(defn draw-as-chair [document id & [conformation]]
+  (let [opposite? (= conformation :opposite)]
+    (-> (chair-conformers document id opposite?)
+        (.then (fn [conformers]
+                 (or (get conformers (if opposite? 1 0))
+                     (throw (ex-info "The opposite chair does not fit while retaining stereochemistry" {:bond id}))))))))
 
 (defn- clear-cleanup-placement [document cleaned]
   (let [fit (cleanup-placement document (set (keys (:nodes cleaned))) (set (keys (:bonds cleaned))))]

@@ -487,6 +487,11 @@
 :where(.molsketch-editor) .cleanup-comparison .reaction-actions button { display: inline-flex; align-items: center; justify-content: center; min-height: 29px; min-width: 30px; }
 :where(.molsketch-editor) .reaction-row { font-size: 13px; }
 :where(.molsketch-editor) .reaction-row button { padding: 5px 7px; }
+@container (max-width: 350px) {
+  :where(.molsketch-editor) .chair-preview { padding-inline: 5px; gap: 3px; }
+  :where(.molsketch-editor) .chair-preview .reaction-actions { gap: 3px; }
+  :where(.molsketch-editor) .chair-preview button { min-width: 28px; padding-inline: 4px; }
+}
 :where(.molsketch-editor) .reaction-roles { gap: 2px; }
 :where(.molsketch-editor) .reaction-row select { font: inherit; color: inherit; background: white; border: 1px solid #cdd6d2; border-radius: 4px; padding: 5px; }
 :where(.molsketch-editor:has(> .reaction-scheme)) { --reaction-feedback-height: 35px; padding-block-end: var(--reaction-feedback-height); }

@@ -256,7 +256,7 @@
                                            :reflect "Branch reflection cancelled"
                                            "Branch rotation cancelled"))
     (:reaction-extension state) (assoc :view (view-before-frame state :reaction-extension) :message "Step placement cancelled")
-    (get-in state [:structure-preview :layout-scheme]) (assoc :view (view-before-frame state :structure-preview))
+    (get-in state [:structure-preview :frame-bounds]) (assoc :view (view-before-frame state :structure-preview))
     (get-in state [:transform-edit :frame-bounds]) (assoc :view (view-before-frame state :transform-edit))
     (= :bond (get-in state [:gesture :mode])) (dissoc :hover)
     (#{:bond :chain :ring :shape :template :box :lasso} (get-in state [:gesture :mode]))
@@ -315,6 +315,22 @@
         {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base document)]
     (update state :structure-preview assoc :preview document :summary summary
             :reaction-spacing-message (reaction-spacing-message reflow))))
+
+(defn set-chair-options [state options]
+  (let [{:keys [base chair-bond]} (:structure-preview state)
+        atom (first (m/ends (get-in base [:bonds chair-bond])))
+        items (m/molecular-items base (m/component base atom))
+        bounds (v/points-box (mapcat #(v/box-corners (arrange/bounds % items)) (cons base options)))]
+    (-> (assoc-in state [:structure-preview :chair-options] options)
+        (frame-layout :structure-preview bounds))))
+
+(defn flip-chair-preview [state]
+  (let [{:keys [chair-options chair-index summary]} (:structure-preview state)]
+    (if (next chair-options)
+      (let [index (if (= 1 chair-index) 0 1)]
+        (-> (preview-structure state (chair-options index) summary)
+            (update :structure-preview assoc :chair-index index :before? false)))
+      state)))
 
 (defn begin-circle-edit [state face]
   (let [base (document state)]

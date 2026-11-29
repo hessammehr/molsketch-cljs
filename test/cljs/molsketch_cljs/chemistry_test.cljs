@@ -113,39 +113,51 @@
           (.then (fn [_] (done)))
           (.catch (fn [error] (is false (.-message error)) (done)))))))
 
+(defn- axial-arms [document arms]
+  (into #{} (filter (fn [id]
+                      (let [[a b] (m/ends (get-in document [:bonds id]))]
+                        (approx? (get-in document [:nodes a :pos 0]) (get-in document [:nodes b :pos 0])))))
+        arms))
+
 (defn- assert-chair-geometry [before after {:keys [bonds branches]} axial wavy]
   (let [length (fn [drawing bond]
                  (apply v/distance (map #(get-in drawing [:nodes % :pos]) (m/ends bond))))
-        arms (map :bond (mapcat val branches))
-        vertical? (fn [id]
-                    (let [[a b] (m/ends (get-in after [:bonds id]))]
-                      (approx? (get-in after [:nodes a :pos 0]) (get-in after [:nodes b :pos 0]))))]
+        arms (map :bond (mapcat val branches))]
     (is (= (set (keys (:nodes before))) (set (keys (:nodes after)))))
     (is (= 3 (count (filter #(= :bold (get-in after [:bonds % :display])) bonds))))
     (doseq [[id bond] (:bonds before) :when (not (bonds id))]
       (is (approx? (length before bond) (length after bond))))
-    (when (some? axial) (is (= axial (count (filter vertical? arms)))))
+    (when (some? axial) (is (= axial (count (axial-arms after arms)))))
     (when wavy (is (= wavy (count (filter #(= :wavy (get-in after [:bonds % :display])) arms)))))))
 
-(defn- check-chair [{:keys [smiles axial wavy]}]
+(defn- check-chair [{:keys [smiles axial wavy flip?]}]
   (-> (chemistry/read-smiles smiles)
       (.then (fn [before]
                (let [id (first (filter #(chairs/site before %) (sort (keys (:bonds before)))))
-                     site (chairs/site before id)]
+                     {:keys [branches] :as site} (chairs/site before id)
+                     arms (map :bond (mapcat val branches))]
                  (-> (js/Promise.all #js [(chemistry/write-smiles before)
-                                        (chemistry/draw-as-chair before id)])
-                     (.then (fn [[identity after]]
-                              (assert-chair-geometry before after site axial wavy)
-                              (.then (chemistry/write-smiles after) #(is (= identity %) smiles))))))))))
+                                        (chemistry/chair-conformers before id flip?)])
+                     (.then (fn [[identity [preferred opposite :as layouts]]]
+                              (assert-chair-geometry before preferred site axial wavy)
+                              (when flip?
+                                (is (some? opposite) smiles)
+                                (when opposite
+                                  (assert-chair-geometry before opposite site nil wavy)
+                                  (is (= (set (remove (axial-arms preferred arms) arms))
+                                         (axial-arms opposite arms)) smiles)))
+                              (-> (js/Promise.all (into-array (map chemistry/write-smiles layouts)))
+                                  (.then #(is (every? (fn [result] (= identity result)) %) smiles)))))))))))
 
 (deftest chair-projections-preserve-configuration-and-substituent-geometry
   (async done
-    (let [examples [{:smiles "O[C@H]1CCC[C@@H](O)C1" :axial 0}
-                    {:smiles "O[C@H]1CCC[C@H](O)C1" :axial 1}
-                    {:smiles "OC1CCCC(O)C1" :wavy 2}
+    (let [examples [{:smiles "CC1CCCCC1" :axial 0 :flip? true}
+                    {:smiles "O[C@H]1CCC[C@@H](O)C1" :axial 0 :flip? true}
+                    {:smiles "O[C@H]1CCC[C@H](O)C1" :axial 1 :flip? true}
+                    {:smiles "OC1CCCC(O)C1" :wavy 2 :flip? true}
                     {:smiles "OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O"}
                     {:smiles "C/C=C/[C@@H](Cl)[C@H]1CC[C@@H](O)CC1"}
-                    {:smiles "C[C@]1(O)CCC[C@@H](O)C1"}]]
+                    {:smiles "C[C@]1(O)CCC[C@@H](O)C1" :flip? true}]]
       (-> (js/Promise.all (into-array (map check-chair examples)))
           (.then (fn [_] (done)))
           (.catch (fn [error] (is false (.-message error)) (done)))))))

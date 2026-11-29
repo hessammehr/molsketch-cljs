@@ -463,7 +463,7 @@
       (message! session pending-label))
     (-> (js/Promise.resolve nil)
         (.then #(operation base selection))
-        (.then (fn [{:keys [document changed? summary inspection-aromatic]}]
+        (.then (fn [{:keys [document changed? summary inspection-aromatic chair-options]}]
                  (swap! app-state
                         (fn [state]
                           (cond
@@ -475,7 +475,8 @@
                                        "The drawing changed. Start the edit again."))
                             (and request changed?)
                             (cond-> (editor/preview-structure state document summary)
-                              (some? inspection-aromatic) (assoc-in [:structure-preview :inspection-aromatic] inspection-aromatic))
+                              (some? inspection-aromatic) (assoc-in [:structure-preview :inspection-aromatic] inspection-aromatic)
+                              (seq chair-options) (editor/set-chair-options chair-options))
                             changed? (assoc (editor/commit state document) :message summary)
                             :else (assoc (dissoc state :structure-preview) :message summary))))))
         (.catch (fn [error]
@@ -497,12 +498,13 @@
 
 (defn draw-as-chair! [session bond]
   (run-structure-edit! session true
-    {:title "Draw as chair" :apply-label "Apply chair" :pending-label "Checking stereochemistry…"
+    {:title "Draw as chair" :apply-label "Apply chair" :pending-label "Checking stereochemistry…" :chair-bond bond
      :failure-label "Could not draw the chair"}
     (fn [document _]
-      (-> (chemistry/draw-as-chair document bond)
-          (.then (fn [chair]
-                   {:document chair :changed? (not= document chair) :summary "Drew ring as a chair"}))))))
+      (-> (chemistry/chair-conformers document bond true)
+          (.then (fn [[chair opposite :as chairs]]
+                   {:document chair :changed? (or (not= document chair) (some? opposite))
+                    :chair-options chairs :summary "Drew ring as a chair"}))))))
 
 (defn clean! [{:keys [app-state] :as session} & [preview?]]
   (when-not (:cleaning? @app-state)
@@ -1099,8 +1101,11 @@
 
 (defn- structure-preview-key! [{:keys [app-state] :as session} event key lower command]
   (let [element ({"c" :C "n" :N "o" :O "s" :S} lower)
-        {:keys [insertion removal]} (:structure-preview @app-state)]
+        {:keys [insertion removal chair-options]} (:structure-preview @app-state)]
     (cond
+      (and (next chair-options) (not command) (= "x" lower))
+      (do (when-not (.-repeat event) (swap! app-state editor/flip-chair-preview)) true)
+
       (and insertion (not command)
            (or element (and (nil? (:ring-size insertion)) (#{"ArrowLeft" "ArrowRight"} key))))
       (do (when-not (.-repeat event)
@@ -5700,8 +5705,9 @@
 
 (defn structure-preview-controls [{:keys [app-state] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label
-                                          atom-labels error hint apply-after-on-dismiss?]}]
-  [:section.reaction-panel.reaction-row {:aria-label (str title " preview")}
+                                          atom-labels error hint apply-after-on-dismiss? chair-options chair-index]}]
+  [:section.reaction-panel.reaction-row {:aria-label (str title " preview")
+                                         :class (when chair-options "chair-preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
    [:div.reaction-actions {:on-mouse-down focus-pressed-button!}
@@ -5712,16 +5718,21 @@
               :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
     [:button {:type "button" :aria-pressed (and (some? preview) (not (or before? inspecting?))) :disabled (nil? preview)
               :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? false)} "After"]
+    (when (next chair-options)
+      [:button {:type "button" :aria-label "Flip chair" :title "Swap axial and equatorial · X"
+                :aria-pressed (and (not before?) (= 1 chair-index))
+                :on-click #(swap! app-state editor/flip-chair-preview)}
+       (tool-icons/icon :chair-flip)])
     (when (some? inspection-aromatic)
       [:button {:type "button" :aria-pressed (boolean inspecting?)
                 :on-click #(swap! app-state update :structure-preview assoc :before? false :inspecting? true)} "Bond lines"])
     [:button {:type "button" :on-click #(finish-structure-preview! session false)
               :aria-label "Cancel" :title (if apply-after-on-dismiss? "Cancel · Esc" "Escape")}
-     (if apply-after-on-dismiss? (tool-icons/icon :cancel) "Cancel")]
+     (if (or apply-after-on-dismiss? chair-options) (tool-icons/icon :cancel) "Cancel")]
     [:button {:type "button" :on-click #(finish-structure-preview! session true)
               :aria-label apply-label :title (if apply-after-on-dismiss? (str apply-label " · Enter") "Enter")
               :disabled (nil? preview)}
-     (if apply-after-on-dismiss? (tool-icons/icon :apply) apply-label)]]
+     (if (or apply-after-on-dismiss? chair-options) (tool-icons/icon :apply) apply-label)]]
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
