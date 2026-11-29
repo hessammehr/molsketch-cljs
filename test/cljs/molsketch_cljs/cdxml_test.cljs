@@ -950,12 +950,15 @@
                     "<t id='3' p='620 50'><s>Wide caption</s></t></page></CDXML>")
         document (cdxml/read source)
         original (cdxml/write-for-transfer document)
+        in-page-edit (assoc-in document [:objects 2 :text] "Edited caption")
         selection (m/selected-document document #{[:objects 3]})
         selected (parsed (cdxml/write-for-transfer selection))
         page (first (cdxml/children selected "page"))
         poster (str/replace source "WidthPages='1' HeightPages='1'"
                              "DrawingSpace='Poster' Width='523' Height='770' PageOverlap='0'")]
     (is (= source original))
+    (is (= "0 0 523 770" (get-in (first (cdxml/children (parsed (cdxml/write-for-transfer in-page-edit)) "page"))
+                                      [:attrs "BoundingBox"])))
     (is (= "poster" (get-in page [:attrs "DrawingSpace"])))
     (is (nil? (get-in page [:attrs "WidthPages"])))
     (is (= 1 (count (cdxml/children page "t"))))
@@ -982,6 +985,40 @@
     (is (= [0 0 523 770] (box (first (cdxml/children tree "page")))))
     (is (= [left top right bottom]
            (into [] cat (map (comp cdx/read-point vec) (partition 8 (chemdraw/prop native 0x204))))))))
+
+(deftest edited-native-sheet-grid-grows-only-on-the-crossed-axes
+  (let [original (str "<CDXML><page id='1' BoundingBox='0 0 1046 1540' WidthPages='2' HeightPages='2'"
+                      " Header='Header' Footer='Footer' PrintTrimMarks='yes'><t id='2' p='67 69'>"
+                      "<s>Original artwork</s></t></page></CDXML>")
+        document (cdxml/read original)
+        save-page (fn [doc] (:attrs (first (cdxml/children (parsed (cdxml/write-for-transfer doc)) "page"))))
+        add-caption (fn [pos] (assoc-in document [:objects 3] {:kind :text :pos pos :text "New material"}))]
+    (is (= original (cdxml/write-for-transfer document)))
+    (doseq [[pos extent columns rows] [[[600 1700] "0 0 1046 2310" "2" "3"]
+                                       [[1110 600] "0 0 1569 1540" "3" "2"]
+                                       [[1110 1700] "0 0 1569 2310" "3" "3"]]]
+      (let [page (save-page (add-caption pos))]
+        (is (= extent (page "BoundingBox")))
+        (is (= [columns rows] (mapv page ["WidthPages" "HeightPages"])))
+        (is (= ["Header" "Footer" "yes"] (mapv page ["Header" "Footer" "PrintTrimMarks"])))
+        (is (nil? (page "DrawingSpace")))))
+    (let [tiny (cdxml/read (str/replace original "0 0 1046 1540" "0 0 0.05 0.05"))
+          too-many-sheets (assoc-in tiny [:objects 3] {:kind :text :pos [2000 100] :text "New material"})]
+      (is (thrown-with-msg? js/Error #"page count range" (cdxml/write-for-transfer too-many-sheets))))))
+
+(deftest a-growing-native-poster-keeps-its-original-width-and-tiling
+  (let [source (str "<CDXML><page id='1' BoundingBox='0 0 540 680' DrawingSpace='Poster'"
+                    " Width='540' Height='680' PageOverlap='20'><t id='2' p='500 90'>"
+                    "<s>Source</s></t></page></CDXML>")
+        document (cdxml/read source)
+        edited (-> document (assoc-in [:objects 2 :text] "In")
+                   (assoc-in [:objects 3] {:kind :text :pos [150 755] :rotation 18 :text "New row"}))
+        [_ _ _ ink-bottom] (drawing/bounds edited)
+        height (js/Math.ceil (+ ink-bottom 36))
+        page (:attrs (first (cdxml/children (parsed (cdxml/write-for-transfer edited)) "page")))]
+    (is (= source (cdxml/write-for-transfer document)))
+    (is (= ["Poster" "540" (str height) "20"] (mapv page ["DrawingSpace" "Width" "Height" "PageOverlap"])))
+    (is (= (str "0 0 540 " height) (page "BoundingBox")))))
 
 (deftest typed-properties-and-invalid-input
   (doseq [[name input expected] [["p" "-1.25 2e1" "-1.25 20"]

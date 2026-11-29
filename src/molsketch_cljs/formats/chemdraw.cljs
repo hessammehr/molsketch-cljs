@@ -2547,6 +2547,9 @@
   (let [{:keys [tree partial?]} (:cdx-source document)]
     (and tree (not partial?))))
 
+(defn- page-counts [page]
+  (mapv #(max 1 (number-prop page % 1)) [0x80f 0x810]))
+
 (defn- page-dimensions [page]
   (let [box (prop page 0x204)
         [origin extent] (when (= 16 (count box)) (map (comp cdx/read-point vec) (partition 8 box)))]
@@ -2555,30 +2558,69 @@
           (if (= 1 (number-prop page 0x811 0))
             [(coord-prop page 0x812 (first standard-page-size))
              (coord-prop page 0x813 (second standard-page-size))]
-            (mapv * standard-page-size [(max 1 (number-prop page 0x80f 1))
-                                        (max 1 (number-prop page 0x810 1))]))))))
+            (mapv * standard-page-size (page-counts page)))))))
+
+(defn- set-page-bounds [properties extent]
+  (if (cdx/point-in-range? extent)
+    (assoc properties 0x204 (into (cdx/point [0 0]) (cdx/point extent)))
+    (dissoc properties 0x204)))
+
+(defn- extend-page-grid [page available overflow]
+  (let [counts (page-counts page)
+        sheet (mapv / available counts)
+        required (mapv (fn [count dimension outside]
+                         (if outside (max count (js/Math.ceil (/ outside dimension))) count))
+                       counts sheet overflow)]
+    (when (some true? (map #(and (< %1 %2) (> %2 32767)) counts required))
+      (throw (ex-info "The drawing exceeds ChemDraw's page count range. Use editable SVG to retain the full canvas." {})))
+    (update page :properties
+            (fn [properties]
+              (reduce (fn [result [tag before after]]
+                        (if (= before after) result (assoc result tag (cdx/bytes after 2))))
+                      (set-page-bounds properties (mapv * sheet required))
+                      (map vector [0x80f 0x810] counts required))))))
+
+(defn- extend-poster [page available required]
+  (let [max-extent (- 32768 (/ 1 65536))
+        [width height :as extent] (mapv (fn [existing edge]
+                                         (if edge
+                                           (min max-extent (max existing (js/Math.ceil (+ edge page-margin))))
+                                           existing))
+                                       available required)]
+    (update page :properties
+            #(-> %
+                 (dissoc 0x80f 0x810)
+                 (assoc 0x811 [1] 0x812 (cdx/coordinate width) 0x813 (cdx/coordinate height))
+                 (set-page-bounds extent)))))
 
 (defn- fit-transfer-page [tree document]
-  (let [path (page-path tree)]
-    (if (or (retain-page-layout? document) (nil? path)
+  (let [path (page-path tree)
+        native? (retain-page-layout? document)
+        {:keys [baseline] original :tree} (:cdx-source document)]
+    (if (or (nil? path)
+            (and native? (or (identical? tree original)
+                             (= baseline (dissoc document :cdx-source))))
             (next (filter #(= 0x8001 (:tag %)) (:children tree))))
       tree
       (let [page (get-in tree path)
             available (page-dimensions page)
+            space (number-prop page 0x811 0)
             [_ _ right bottom] (drawing/bounds (drawing/with-artwork-placeholders document))
-            ink [right bottom]
-            max-extent (- 32768 (/ 1 65536))]
-        (when-not (cdx/point-in-range? ink)
+            ink [right bottom]]
+        (when (and (not native?) (not (cdx/point-in-range? ink)))
           (throw (ex-info "The drawing exceeds ChemDraw's coordinate range. Use editable SVG to retain the full canvas." {})))
-        (if (and available (some true? (map > ink available)))
-          (let [[width height :as extent] (mapv (fn [existing edge]
-                                                 (min max-extent (max existing (js/Math.ceil (+ edge page-margin)))))
-                                               available ink)]
-            (update-in tree (conj path :properties)
-                       #(-> %
-                            (dissoc 0x80f 0x810)
-                            (assoc 0x811 [1] 0x812 (cdx/coordinate width) 0x813 (cdx/coordinate height)
-                                   0x204 (into (cdx/point [0 0]) (cdx/point extent))))))
+        (if (and available (or (not native?) (#{0 1} space)) (some true? (map > ink available)))
+          (let [prior (if native? (subvec (drawing/bounds (drawing/with-artwork-placeholders baseline)) 2) available)
+                ;; Grow for the edit. Leave pre-existing page and ink differences alone.
+                overflow (mapv (fn [edge limit before] (when (> edge (max limit before)) edge))
+                               ink available prior)]
+            (cond
+              (not-any? some? overflow) tree
+              (some #(and % (not (cdx/point-in-range? [% 0]))) overflow)
+              (throw (ex-info "The drawing exceeds ChemDraw's coordinate range. Use editable SVG to retain the full canvas." {}))
+              (and native? (zero? space))
+              (update-in tree path extend-page-grid available overflow)
+              :else (update-in tree path extend-poster available (if native? overflow ink))))
           tree)))))
 
 (defn write-for-transfer

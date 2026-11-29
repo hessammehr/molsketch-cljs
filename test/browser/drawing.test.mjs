@@ -3253,6 +3253,83 @@ test("extend native content bounds after drawing beside a ChemDraw import", asyn
   assert.deepEqual(boundsAndSource(await save("cdxml", "reopened-native-content")), editedBox);
 });
 
+test("extend an imported ChemDraw page grid when drawing a new row", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, {
+    viewport: { width: 1000, height: 860 },
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = {
+    name: "mixed-bridge.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/mixed-bridge.cdxml", import.meta.url)),
+  };
+  const reopen = async payload => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+  };
+  const save = (format, name) => saveChainFixture(page, tools, name, format);
+  const parsePage = payload => {
+    const xml = new DOMParser().parseFromString(payload.buffer.toString("utf8"), "application/xml");
+    const page = xml.getElementsByTagName("page")[0];
+    return { page, points: [...page.getElementsByTagName("n")].map(atom => atom.getAttribute("p").split(/\s+/).map(Number)) };
+  };
+  await reopen(source);
+  await countBonds(16);
+  const untouched = await save("cdxml", "original-page");
+  const original = parsePage(untouched);
+  assert.equal(original.page.getAttribute("BoundingBox"), "0 0 523 770");
+  const oldStrokes = await lineGeometry(canvas);
+
+  const [zoom] = await canvasMatrix(canvas);
+  await page.mouse.move(160, 140);
+  await page.mouse.wheel(0, 1000 * Math.log(zoom / 0.6));
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.8);
+  const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+  const centre = [a * 130 + c * 850 + e, b * 130 + d * 850 + f];
+  const bounds = await canvas.boundingBox();
+  assert.ok(centre[1] > bounds.y && centre[1] < bounds.y + bounds.height, "the new row is in view");
+  await tool("Benzene");
+  await page.mouse.click(...centre);
+  await countBonds(22);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, oldStrokes.length), oldStrokes);
+  await tool("Select");
+  await page.mouse.move(700, 280);
+  await screenshot(page, "extended-native-page.png");
+  const cdxml = await save("cdxml", "extended-native-page");
+  const cdx = await save("cdx", "extended-native-page");
+
+  const assertPrintedPage = edited => {
+    const { page, points } = parsePage(edited);
+    assert.equal(page.getAttribute("WidthPages"), "1");
+    assert.equal(page.getAttribute("HeightPages"), "2");
+    assert.equal(page.getAttribute("BoundingBox"), "0 0 523 1540");
+    for (const property of ["HeaderPosition", "FooterPosition", "PrintTrimMarks"])
+      assert.equal(page.getAttribute(property), original.page.getAttribute(property));
+    points.slice(0, original.points.length).forEach((point, i) =>
+      point.forEach((value, axis) => near(value, original.points[i][axis], 0.000025)));
+    assert.equal(points.length, 21);
+    assert.ok(points.slice(original.points.length).every(([, y]) => y > 770 && y < 1540));
+  };
+  assertPrintedPage(cdxml);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(16);
+  assert.deepEqual((await save("cdxml", "undone-native-page")).buffer, untouched.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(22);
+  const chemistry = (await save("smiles", "extended-native-page")).buffer;
+  const native = await Promise.all(["cdx", "cdxml"].map(async format => ({
+    name: `two-sheet-extension.${format}`, mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/native/two-sheet-extension.${format}`, import.meta.url)),
+  })));
+  for (const payload of [cdxml, cdx, await save("svg", "extended-native-page"), ...native]) {
+    await reopen(payload);
+    await countBonds(22);
+    assertPrintedPage(await save("cdxml", "reopened-native-page"));
+    assert.deepEqual((await save("smiles", "reopened-native-page")).buffer, chemistry);
+  }
+});
+
 test("preserve local ChemDraw caption and atom typography when dropping a second drawing", async t => {
   const { page, canvas, tools, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

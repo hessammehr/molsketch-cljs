@@ -210,6 +210,8 @@ The bridge sheet fits shallow carbon, oxygen and nitrogen bridges to fixed six- 
 
 The mixed bridge control joins benzene and cyclohexane through O–CH₂–NH using the standalone preview. ChemDraw 18 re-saved both editable files. The browser walkthrough reopens them and verifies the bridge sequence and molecular identity.
 
+The two-sheet control extends the mixed bridge document by drawing benzene below its first sheet. Both ChemDraw 18 re-saves retain the original print settings, two printable sheets and all 22 bonds. The browser walkthrough checks the page grid and chemistry after reopening.
+
 The template sheet captures cyclohexane and oxane chairs, a symmetric norbornane bridge inside a regular hexagon, and decalin with an upright shared edge. It checks reusable placement and all four molecular identities. The generated-bicyclics sheet checks the regular outer rings and symmetric bridges for norbornane, 7-oxanorbornane, bicyclo[2.2.2]octane and nortropane from SMILES.
 
 The Ouabain assembly comes from a blank-canvas template workflow. Hovering over the steroid’s hydroxyl previews a shared oxygen and loss of its hydrogen. The browser verifies both join modes, cancellation, history, and four editable reopens. Both ChemDraw 18 saves retain the same wedges and connectivity. The independent SVG was exported from the moved and re-saved CDX.
