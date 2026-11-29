@@ -265,6 +265,14 @@
 
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
+        s (style document node)
+        minus (when (and (neg? (:charge node 0)) (empty? (:label-runs node)))
+                (:charge (formula-groups canonical-runs)))
+        canonical-runs (cond->> canonical-runs
+                         minus (mapv #(if (= % minus)
+                                        (assoc % :formal-minus? true :text (str/replace (:text %) "-" "−")
+                                               :rise (* 0.06 (:font-size s)))
+                                        %)))
         query (label-element-list document node)
         centered? (and (nil? (:label-pos node))
                        (or (= :center (:label-alignment node))
@@ -278,7 +286,6 @@
                       (when centered? :center)
                       (when (:label-reverse? node) :right)
                       (if (:label-anchor node) :left (automatic-label-alignment document id)))
-        s (style document node)
         stacked (stacked-label s node canonical-runs alignment)
         s (if (and (#{:above :below} alignment) (nil? (get-in node [:style :line-height])))
             (assoc s :line-height (* (/ 7 6) (/ (- (get-in (typography/measure-run s {:text "N"}) [:box 0 1])) (:font-size s)))) s)
@@ -291,6 +298,10 @@
                    :above (stack-formula-runs canonical-runs true)
                    :below (stack-formula-runs canonical-runs false)
                    (if right? (reverse-formula-runs canonical-runs) canonical-runs)))
+        runs (if (and minus (not (#{:above :below} alignment)))
+               (mapv #(cond-> % (:formal-minus? %)
+                        (assoc (if right? :space-after :space-before) (* 0.08 (:font-size s)))) runs)
+               runs)
         anchor (if centered? "middle"
                    (case (:label-anchor node) :end "end" :middle "middle" :start "start" (if right? "end" "start")))
         layout (typography/layout s runs)
@@ -369,7 +380,8 @@
         (when (contains? (if (pos? charge) #{"+"} #{"-" "−"}) (:text run))
           (let [{:keys [runs pos anchor style]} (label-layout document id)
                 layout (typography/layout style runs)
-                ink (typography/placed-bounds (update layout :runs #(filterv (fn [part] (= run (:run part))) %))
+                ink (typography/placed-bounds (update layout :runs #(filterv (fn [{part :run}]
+                                                                              (or (= run part) (:formal-minus? part))) %))
                                                anchor pos)]
             (when ink {:run run :box ink :symbol (if (pos? charge) :plus :minus)})))))))
 

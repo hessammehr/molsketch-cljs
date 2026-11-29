@@ -4267,6 +4267,10 @@
     (update state :gesture assoc :selection-preview preview :subtract-selection? alt
             :drag-hint (when alt "Release to deselect · Esc cancels"))))
 
+(defn finish-area-selection [state]
+  (let [{:keys [area-dragged? click-selection selection-preview]} (:gesture state)]
+    (assoc (cancel state) :selection (or (when-not area-dragged? click-selection) selection-preview))))
+
 (defn- preview-shape [state {:keys [base start view]} point {:keys [shift alt]}]
   (let [[dx dy :as drag] (v/displacement start point)
         edge (max (abs dx) (abs dy))
@@ -4718,12 +4722,15 @@
           state)))))
 
 (defn pointer-up [state point modifiers]
-  (let [{:keys [mode base start last drag-pan] :as gesture} (:gesture state)
+  (let [{:keys [mode base start last drag-pan area-dragged?] :as gesture} (:gesture state)
+        click-radius (/ 3 (get-in state [:view :zoom]))
         state (if drag-pan (update (pointer-move state point modifiers) :gesture dissoc :drag-pan) state)
-        point (if drag-pan last point)
+        ;; Once a box has been previewed, release commits its last drawn extent.
+        ;; Very quick drags with no intermediate move still use the release point.
+        point (if (or drag-pan (and (= :box mode) area-dragged?)) last point)
         state (pointer-move state point modifiers)
         doc (document state)
-        moved? (> (v/distance start point) (/ 3 (get-in state [:view :zoom])))]
+        moved? (> (v/distance start point) click-radius)]
     (case mode
       :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit])
                       (dissoc state :gesture) (cancel state)))
@@ -4835,8 +4842,7 @@
       :template (if (get-in state [:gesture :error])
                   (repoint (cancel state))
                   (commit-template state (assoc (:gesture state) :document doc) modifiers))
-      (:box :lasso) (let [{:keys [area-dragged? click-selection selection-preview]} (:gesture state)]
-                       (assoc (cancel state) :selection (or (when-not area-dragged? click-selection) selection-preview)))
+      (:box :lasso) (finish-area-selection state)
       (cancel state))))
 
 (defn transform-number [field input]
@@ -6008,7 +6014,7 @@
             seed (cond-> (apply dissoc properties edited-keys)
                    formula (into (map (fn [key] [key (formula key)]) edited-keys)))
             seed (atoms/update-node node seed)
-            edits (atoms/with-valence-hydrogens seed (if id (m/bond-order base id) 0) valence-edits)]
+            edits (atoms/with-valence-hydrogens seed (if id (m/covalent-bond-order base id seed) 0) valence-edits)]
         (merge properties edits))
       properties)))
 

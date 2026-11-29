@@ -88,7 +88,7 @@
            [{:elem :N} ["N" "H" "3"] false] [{:elem :P} ["P" "H" "3"] false]
            [{:elem :O :isotope 18} ["18" "O" "H" "2"] false]
            [{:elem :O :charge 1} ["O" "H" "3" "+"] false]
-           [{:elem :O :charge -1} ["O" "H" "-"] false]
+           [{:elem :O :charge -1} ["O" "H" "−"] false]
            [{:elem :O :radical 2} ["O" "H" "•"] false]
            [{:elem :O :hide-hydrogens? true} ["O"] false]
            [{:elem :O :label-alignment :left} ["O" "H" "2"] false]]]

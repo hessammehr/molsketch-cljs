@@ -137,9 +137,11 @@
           (recur (next parts) next-offset 0 (inc line) result (assoc widths line x)
                  (cond-> aligned-widths (:soft-break? run) (assoc line (soft-line-width style result line)))
                  (conj starts next-offset))
-          (let [measured (measure-run style run)]
-            (recur (next parts) next-offset (+ x (:width measured)) line
-                   (conj result (assoc (dissoc measured :width) :run run :x x :y (script-offset style run)
+          (let [measured (measure-run style run)
+                x (+ x (:space-before run 0))]
+            (recur (next parts) next-offset (+ x (:width measured) (:space-after run 0)) line
+                   (conj result (assoc (dissoc measured :width) :run run :x x
+                                       :y (- (script-offset style run) (:rise run 0))
                                        :line line :size (run-size style run)))
                    widths aligned-widths starts))))
       {:runs result :line-widths (assoc widths line x) :aligned-widths aligned-widths :line-starts starts})))

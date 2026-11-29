@@ -5279,11 +5279,14 @@
   (and (#{:box :lasso} mode)
        (or area-dragged? (> (v/distance-squared (:client modifiers) client) 9))))
 
+(defn- remember-area-drag [state dragged?]
+  (update state :recent-area-drags (fn [[_ previous]] [previous dragged?])))
+
 (defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
   (let [id (.-pointerId event)
         canvas (.-currentTarget event)]
     (if (touch-event? event)
-      (if (= :cancel phase) (swap! app-state touch/cancel id)
+      (if (#{:cancel :capture-lost} phase) (swap! app-state touch/cancel id)
         (when-let [position (events/svg-point canvas event)]
           (let [mods (modifiers session event)]
             (if (= :move phase)
@@ -5296,8 +5299,17 @@
       (let [{:keys [touch gesture] :as state} @app-state
             owner? (and gesture (= id (:pointer-id gesture)))]
         (when (and (not touch) (or (nil? gesture) owner?))
-          (if (= :cancel phase)
-            (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
+          (if (#{:cancel :capture-lost} phase)
+            (when owner?
+              (swap! app-state
+                     (fn [state]
+                       (editor/pointer-leave
+                        (if (and (= :capture-lost phase) (= "mouse" (.-pointerType event))
+                                 (zero? (bit-and 1 (.-buttons event)))
+                                 (#{:box :lasso} (:mode gesture)) (:area-dragged? gesture))
+                          ;; The browser released the button but the canvas missed pointerup.
+                          (remember-area-drag (editor/finish-area-selection state) true)
+                          (editor/cancel-gesture state))))))
             (when-let [position (canvas-point state canvas event)]
               (let [{:keys [client] :as mods} (modifiers session event)]
                 (case phase
@@ -5309,8 +5321,7 @@
                   :up (when owner?
                         (swap! app-state #(cond-> (editor/pointer-up % position mods)
                                            (= 0 (.-button event))
-                                           (update :recent-area-drags
-                                                   (fn [[_ previous]] [previous (area-drag? gesture client)]))))))))))))))
+                                           (remember-area-drag (area-drag? gesture client))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
@@ -5982,7 +5993,7 @@
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
-                    :on-lost-pointer-capture #(canvas-pointer-change! session % :cancel)
+                    :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost)
                     :on-double-click #(when-not (some @app-state [:structure-search :number-edit]) (canvas-double-click! session %))
                     :on-drag-over #(hover-import-drop! session %)
                     :on-drag-leave #(leave-import-drop! session %)

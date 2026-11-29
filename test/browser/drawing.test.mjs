@@ -9445,7 +9445,7 @@ test("preview and apply a side-chain command plan to a live ecdysteroid", async 
   await page.mouse.click(...screen);
   const artwork = canvas.locator("g[shape-rendering]");
   const beforeArtwork = await artwork.innerHTML();
-  const ion = canvas.locator("text").filter({ hasText: /^O-$/ });
+  const ion = canvas.locator("text").filter({ hasText: /^O[-−]$/ });
   await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
@@ -9854,6 +9854,13 @@ test("substitute and restore the written hydrogen on aromatic pyrrole", async t 
   await countBonds(5);
   await label.waitFor();
   assert.equal(await smiles(), "c1cc[nH]c1");
+  await page.mouse.move(...await svgGlyphPoint(label, false));
+  await canvas.press("-");
+  await canvas.locator('[data-chemical-symbol="circle-minus"]').waitFor();
+  await label.waitFor({ state: "detached" });
+  assert.equal(await smiles(), "c1cc[n-]c1");
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor();
   await tool("Bond");
   await page.mouse.click(...await svgGlyphPoint(label, false));
   await countBonds(6);
@@ -14105,10 +14112,10 @@ test("pick and export a native charged atom by its visible label", async t => {
   await input.fill("HO⁻");
   await input.press("Enter");
   await hydronium.waitFor({ state: "detached" });
-  const hydroxides = await canvas.locator("text").filter({ hasText: /^OH-$/ }).all();
+  const hydroxides = await canvas.locator("text").filter({ hasText: /^OH[-−]$/ }).all();
   assert.equal(hydroxides.length, 2);
   for (const hydroxide of hydroxides) {
-    const minus = hydroxide.getByText("-", { exact: true });
+    const minus = hydroxide.getByText(/^[−-]$/);
     const baseline = Number(await hydroxide.locator("tspan").first().getAttribute("y"));
     assert.ok(Number(await minus.getAttribute("y")) < baseline);
   }
@@ -14144,7 +14151,7 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await formula.press("Enter");
   await formula.waitFor({ state: "detached" });
   const acid = canvas.locator("text").filter({ hasText: /^OH$/ });
-  const ion = canvas.locator("text").filter({ hasText: /^O-$/ });
+  const ion = canvas.locator("text").filter({ hasText: /^O[-−]$/ });
   await acid.waitFor();
   const baseline = (await lineGeometry(canvas)).slice(0, 6);
   await tool("Select");
@@ -14168,7 +14175,7 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await hydrogens.fill("1");
   await acid.waitFor();
   await charge.fill("-1");
-  await canvas.locator("text").filter({ hasText: /^OH-$/ }).waitFor();
+  await canvas.locator("text").filter({ hasText: /^OH−$/ }).waitFor();
   await charge.press("Escape");
   await acid.waitFor();
 
@@ -24029,6 +24036,104 @@ test("keep a fast box selection when the browser counts the release as a double-
     return frame && frame.x > 380 && frame.width < 110;
   });
   assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
+test("commit the visible box selection when release reports a different position", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(275, 215);
+  await click(450, 215);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([196, 141]);
+  const end = await point([522, 276]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const preview = canvas.locator("[data-atom-highlight]");
+  const before = await lineGeometry(canvas);
+
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  const releaseAt = coordinates => canvas.evaluate((svg, [clientX, clientY]) => {
+    svg.dispatchEvent(new PointerEvent("pointerup", {
+      bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer),
+      pointerType: "mouse", button: 0, buttons: 0,
+    }));
+  }, coordinates);
+  const dragWithReleaseAt = async coordinates => {
+    await canvas.press("Escape");
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end);
+    await preview.nth(11).waitFor({ state: "attached" });
+    await releaseAt(coordinates);
+    await page.mouse.up();
+    await frame.waitFor();
+    return frame.boundingBox();
+  };
+  const expected = await dragWithReleaseAt(start);
+  assert.ok(expected.width > 190);
+  assert.deepEqual(await dragWithReleaseAt([end[0], start[1]]), expected);
+
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end);
+  await preview.nth(11).waitFor({ state: "attached" });
+  await page.mouse.move(...start);
+  await preview.first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  await frame.waitFor({ state: "detached" });
+
+  await page.mouse.down();
+  await Promise.all([page.mouse.move(...end), page.mouse.up()]);
+  await frame.waitFor();
+  assert.deepEqual(await frame.boundingBox(), expected);
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await canvas.press("Escape");
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await releaseAt(end);
+  await page.mouse.up();
+  await frame.waitFor();
+  assert.deepEqual(await frame.boundingBox(), expected);
+});
+
+test("keep the box preview when the mouse releases and only capture loss reaches the canvas", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(275, 215);
+  await click(450, 215);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([196, 141]);
+  const end = await point([522, 276]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const preview = canvas.locator("[data-atom-highlight]");
+  const before = await lineGeometry(canvas);
+
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end);
+  await page.mouse.up();
+  await frame.waitFor();
+  const expected = await frame.boundingBox();
+  await canvas.press("Escape");
+  await frame.waitFor({ state: "detached" });
+
+  await canvas.evaluate(svg => {
+    document.addEventListener("pointerup", event => event.stopPropagation(), { capture: true, once: true });
+    svg.addEventListener("lostpointercapture", event => { svg.dataset.testReleaseButtons = event.buttons; }, { once: true });
+  });
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...end);
+  await preview.nth(11).waitFor({ state: "attached" });
+  await page.mouse.up();
+  await page.locator("svg.canvas[data-test-release-buttons='0']").waitFor();
+  await frame.waitFor();
+  assert.deepEqual(await frame.boundingBox(), expected);
+  assert.deepEqual(await lineGeometry(canvas), before);
 });
 
 test("keep the lasso preview and its selection in sync when a trace doubles back", async t => {
@@ -41821,6 +41926,35 @@ test("transfer custom atom labels with editable doublet dots", async t => {
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await centre(dot), before);
+});
+
+test("give the inline bromide minus a full-width glyph and a clear gap", async t => {
+  const { page, canvas, tools } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "bromide.molsketch", mimeType: "application/octet-stream",
+    buffer: Buffer.from("{:nodes {1 {:elem :Br :pos [100 100] :charge -1}} :bonds {} :objects {}}"),
+  });
+  const label = canvas.locator("text").filter({ hasText: /^Br−$/ });
+  await label.waitFor();
+  const metrics = await label.evaluate(element => [...element.querySelectorAll("tspan")].map(span => [
+    Number(span.getAttribute("x")), Number(span.getAttribute("y")), span.getComputedTextLength(),
+  ]));
+  const [[atomX, atomY, atomWidth], [minusX, minusY, minusWidth]] = metrics;
+  assert.ok(minusX - atomX - atomWidth > 0.7, "The minus clears the atom's advance");
+  assert.ok(atomY - minusY > 4.1 && minusWidth > 4, "The raised superscript has a substantial stroke");
+  const exported = await saveChainFixture(page, tools, "bromide-label", "svg");
+  const svg = new DOMParser().parseFromString(exported.buffer.toString(), "image/svg+xml");
+  const [atom, minus] = Array.from(svg.getElementsByTagName("tspan"));
+  assert.equal(minus.textContent, "−");
+  near(Number(minus.getAttribute("x")) - Number(atom.getAttribute("x")), minusX - atomX, 0.00002);
+  assert.equal((await saveChainFixture(page, tools, "bromide-label", "smiles")).buffer.toString().trim(), "[Br-]");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(exported);
+  await page.getByRole("status").getByText("Opened bromide-label.svg", { exact: false }).waitFor();
+  await label.waitFor();
+  await screenshot(page, "bromide-minus-spacing.png");
 });
 
 test("drag fixed inline charges without shifting the labelled ions", async t => {

@@ -46,10 +46,12 @@
 
 (defn lone-pair-capacity [document id]
   (let [{:keys [elem charge abbreviation] :or {elem :C charge 0} :as node} (get-in document [:nodes id])
+        aromatic (m/aromatic-bond-count document id)
         electrons (valence-electrons elem)]
     (when (and node electrons (not abbreviation) (atoms/simple-label? node)
-               (not-any? #(or (m/dative-bond? %) (= 1.5 (:order %))) (m/incident-bonds document id)))
-      (let [shared (+ (m/bond-order document id) (m/hydrogens document id))
+               (or (zero? aromatic) (and (= elem :N) (= 2 aromatic) (<= -1 charge 1)))
+               (not-any? m/dative-bond? (m/incident-bonds document id)))
+      (let [shared (+ (m/covalent-bond-order document id) (m/hydrogens document id))
             unpaired (symbols/unpaired-count node)]
         (max 0 (int (/ (- electrons charge shared unpaired) 2)))))))
 

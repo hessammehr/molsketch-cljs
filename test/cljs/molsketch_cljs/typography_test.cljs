@@ -30,7 +30,7 @@
         saved (cdxml/read (fs/readFileSync "test/fixtures/native/isolated-formulas.cdxml" "utf8"))
         pairs (for [id (sort (keys (:nodes draft)))]
                 [(drawing/label-layout draft id) (drawing/label-layout saved id)])
-        label-text #(apply str (map :text (:runs %)))
+        label-text #(str/replace (apply str (map :text (:runs %))) "−" "-")
         neutral (filter #(= :right (:alignment (second %))) pairs)]
     (is (= 24 (count (:nodes saved)) (count pairs)))
     (is (= 9 (count neutral)))
@@ -107,8 +107,13 @@
         note (typography/layout (drawing/style authored caption) (captions/runs caption))
         [cx cy] (:pos caption)
         shift-x (- (:x witness) (+ cx (typography/anchor-offset note (:text-anchor caption) 0)))
-        shift-y (- (:y witness) cy)]
-    (doseq [document [authored imported binary editable-xml]]
+        shift-y (- (:y witness) cy)
+        authored-runs (map (fn [run]
+                             (if (= "-" (:text run))
+                               (-> run (assoc :text "−") (update :x + 0.8) (update :y - 0.6))
+                               run)) native-runs)]
+    (compare-label-positions authored ids authored-runs [shift-x shift-y] [0.008 0.002])
+    (doseq [document [imported binary editable-xml]]
       (compare-label-positions document ids native-runs [shift-x shift-y] [0.008 0.002]))
     (let [id 27
           pos (v/translate (get-in imported [:nodes id :label-pos]) [2 -2])

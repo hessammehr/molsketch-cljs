@@ -190,24 +190,13 @@
                    (atoms/update-node node {:hydrogen-count (max 0 (- hydrogen-count (js/Math.ceil order)))}))
       document)))
 
-(defn- covalent-order [document id]
-  (let [{:keys [elem charge hydrogen-count] :or {charge 0}} (get-in document [:nodes id])
-        order (m/bond-order document id)
-        donor? (or (= elem :O)
-                   (and (= elem :N) (zero? charge)
-                        (or (pos? (or hydrogen-count 0)) (> order 3))))]
-    ;; Two aromatic bonds at a lone-pair donor contribute two to its valence.
-    (if (and donor? (= 2 (count (filter #(= 1.5 (:order %)) (m/incident-bonds document id)))))
-      (dec order)
-      order)))
-
 (defn- inferred-bond-charge [document id added replaced]
   (let [{:keys [elem charge valence radical hydrogen-count abbreviation]
          :or {charge 0 hydrogen-count 0} :as node} (get-in document [:nodes id])
         candidate ({:B -1 :N 1 :O 1} elem)]
     (when (and (pos? added) candidate (zero? charge) (nil? valence) (nil? abbreviation)
                (zero? (or radical 0)) (atoms/simple-label? node))
-      (let [before (+ (covalent-order document id) hydrogen-count)
+      (let [before (+ (m/covalent-bond-order document id) hydrogen-count)
             after (+ before added (- replaced))
             neutral-limit (peek (m/valences elem))]
         (when (and (<= before neutral-limit) (> after neutral-limit)
@@ -228,7 +217,7 @@
   (let [{:keys [elem hydrogen-count radical] :as node} (get-in before [:nodes id])]
     (if (and (neg? increase) (int? increase) (or (some? hydrogen-count) (= elem :N))
              (not (pos? (or radical 0))) (atoms/simple-label? node))
-      (let [order (covalent-order before id)
+      (let [order (m/covalent-bond-order before id)
             hydrogen-count (or hydrogen-count
                                ;; MOL files may specify only the total valence of a substituted aromatic N.
                                (when (and (= elem :N) (= -1 increase) (= 3 order) (= 4 (m/bond-order before id))
@@ -452,7 +441,7 @@
             node (get-in joined [:nodes to])
             valences (or (m/allowed-valences node) (when (= :H (:elem node)) [1]))
             limit (when (seq valences) (apply max valences))
-            order (+ (covalent-order document to) added (or (:hydrogen-count node) 0) (m/radical-valence node))]
+            order (+ (m/covalent-bond-order document to) added (or (:hydrogen-count node) 0) (m/radical-valence node))]
         (when (and limit (> order limit))
           (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
         (mechanism-arrows/refit-merged-anchors document (drawing/reflow-imported-labels document joined #{to}) #{to})))))

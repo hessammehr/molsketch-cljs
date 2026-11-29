@@ -1264,6 +1264,22 @@
 (defn bond-order [document id]
   (reduce + 0 (map #(bond-valence % id) (incident-bonds document id))))
 
+(defn aromatic-bond-count [document id]
+  (count (filter #(= 1.5 (:order %)) (incident-bonds document id))))
+
+(defn covalent-bond-order
+  "Valence at a heteroatom whose lone pair contributes to an aromatic ring."
+  ([document id] (covalent-bond-order document id (get-in document [:nodes id])))
+  ([document id {:keys [elem charge hydrogen-count] :or {charge 0}}]
+   (let [order (bond-order document id)
+         donor? (or (= elem :O)
+                    (and (= elem :N)
+                         (or (= charge -1)
+                             (and (zero? charge) (or (pos? (or hydrogen-count 0)) (> order 3))))))]
+     (if (and donor? (= 2 (aromatic-bond-count document id)))
+       (dec order)
+       order))))
+
 (def valences {:C [4] :N [3] :O [2] :S [2 4 6] :P [3 5]
                :F [1] :Cl [1] :Br [1] :I [1] :B [3] :Si [4]})
 

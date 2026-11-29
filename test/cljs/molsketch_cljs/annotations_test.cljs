@@ -187,6 +187,22 @@
       (is (nil? (annotations/lone-pair-capacity document 1)))
       (is (= 1 (count (pairs (annotations/add-lone-pair document 1))))))))
 
+(deftest aromatic-nitrogen-charge-updates-written-hydrogens-and-pair-capacity
+  (doseq [[hydrogens delta expected-charge expected-hydrogens capacity charged-capacity]
+          [[1 -1 -1 0 1 2]
+           [0 1 1 1 1 0]]]
+    (let [neutral (site {:elem :N :hydrogen-count hydrogens} [1.5 1.5])
+          marked (annotations/add-lone-pair neutral 1)
+          charged (annotations/retain-lone-pairs marked (annotations/adjust-charge marked 1 delta true))
+          restored (annotations/adjust-charge charged 1 (- delta) true)]
+      (is (= capacity (annotations/lone-pair-capacity neutral 1)))
+      (is (= expected-charge (get-in charged [:nodes 1 :charge])))
+      (is (= expected-hydrogens (get-in charged [:nodes 1 :hydrogen-count])))
+      (is (= charged-capacity (annotations/lone-pair-capacity charged 1)))
+      (is (= (min capacity charged-capacity) (count (pairs charged))))
+      (is (= hydrogens (get-in restored [:nodes 1 :hydrogen-count])))
+      (is (= capacity (annotations/lone-pair-capacity restored 1))))))
+
 (deftest repeated-placement-fills-available-sides-without-changing-the-ion
   (doseq [[properties orders capacity]
           [[{:elem :N :charge -1 :hydrogen-count 1} [1] 2]

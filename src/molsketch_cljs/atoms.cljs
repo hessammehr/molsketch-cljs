@@ -430,13 +430,13 @@
   ([document id node properties]
    (let [properties (if (and (some #(contains? properties %) [:charge :radical])
                              (not-any? #(contains? properties %) [:elem :label :hydrogen-count]))
-                      (with-valence-hydrogens node (m/bond-order document id) properties)
+                      (with-valence-hydrogens node (m/covalent-bond-order document id node) properties)
                       properties)]
      (update-node node properties (get-in document [:style :font])))))
 
 (defn cycle-radical [document id]
   (let [node (get-in document [:nodes id])
-        order (m/bond-order document id)
+        order (m/covalent-bond-order document id node)
         next-state #(get {0 2 2 3 3 1 1 0} % 0)
         candidates (take 3 (rest (iterate next-state (:radical node 0))))
         radical (or (first (filter #(radical-available? node order %) candidates)) 2)]
