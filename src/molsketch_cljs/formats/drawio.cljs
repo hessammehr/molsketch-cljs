@@ -82,11 +82,13 @@
                          (every? js/Number.isFinite offset))
                 (recur (v/translate centre offset) next-parent (conj seen parent))))))))))
 
-(defn- read-image [cell]
+(defn- read-image [cell rendered-source]
   (when-let [source (image-source (:style cell))]
     (try
-      (let [{:keys [document] :as image} (svg/read-image-url source)]
-        (when (seq (m/all-items document)) image))
+      (when (or (nil? rendered-source) (= source rendered-source)
+                (= (svg/data-url-source source) (svg/data-url-source rendered-source)))
+        (let [{:keys [document] :as image} (svg/read-image-url source)]
+          (when (seq (m/all-items document)) image)))
       (catch :default _ nil))))
 
 (defn- style-fields [style]
@@ -148,7 +150,7 @@
                            (fn [item]
                              (cond-> item (= :text (:kind item))
                                (update :rotation #(v/signed-angle (+ (or % 0) angle))))))))]
-    {:document placed :source-centre centre :centre (:centre frame)
+    {:document placed :source-centre centre :centre (:centre frame) :editable? editable?
      :proportional? (and editable? stretched?)
      :unmirrored? (and editable? (not turn?) (some true? flips))
      :missing-size? (not usable?)}))
@@ -172,21 +174,21 @@
                 (first (m/append-document canvas document offset))))
             original (rest images))))
 
-(defn- read-page [model]
+(defn- read-page [model & [visible]]
   (when model
     (when-not (= "mxGraphModel" (.-nodeName model))
       (throw (ex-info "Expected a draw.io page." {})))
     (let [entries (cell-entries model)
           cells (into {} (map (juxt :id identity)) entries)
           {:keys [images skipped]}
-          (reduce (fn [page {:keys [vertex? edge? style label] :as cell}]
-                    (if-let [image (when vertex? (read-image cell))]
-                      (cond-> (update page :images conj (orient-image image (cell-frame cells cell) style))
+          (reduce (fn [page {:keys [id vertex? edge? style label] :as cell}]
+                    (if-let [image (when vertex? (read-image cell (get visible id)))]
+                      (cond-> (update page :images conj (assoc (orient-image image (cell-frame cells cell) style) :id (:id cell)))
                         label (update :skipped inc))
                       (if (or edge? (and vertex? (or label (not (re-find #"(?:^|;)group(?:;|$)" (or style ""))))))
                         (update page :skipped inc)
                         page)))
-                  {:images [] :skipped 0} entries)
+                  {:images [] :skipped 0} (if visible (filter (comp visible :id) entries) entries))
           missing-positions? (and (next images) (some (comp nil? :centre) images))]
       {:document (cond
                    (empty? images) nil
@@ -194,9 +196,11 @@
                    :else (place-on-page images))
        :skipped skipped :proportional? (some :proportional? images)
        :unmirrored? (some :unmirrored? images) :missing-size? (some :missing-size? images)
-       :missing-positions? missing-positions?})))
+       :missing-positions? missing-positions?
+       :image-ids (into #{} (map :id) images) :editable? (some :editable? images)
+       :positioned? (every? :centre images)})))
 
-(defn read-drawing [source]
+(defn- read-pages [source read-model]
   ;; Desktop copies URI-encoded XML. The web editor can copy the raw model.
   (let [element (root (if (encoded-model? source) (js/decodeURIComponent (str/trim source)) source))
         pages (case (.-nodeName element)
@@ -205,22 +209,72 @@
                 (throw (ex-info "Expected a draw.io file or clipboard selection." {})))
         read-page! #(-> (js/Promise.resolve %)
                         (.then (if (= "mxfile" (.-nodeName element)) page-model identity))
-                        (.then read-page))]
-    (-> (reduce (fn [previous page]
-                  (.then previous (fn [results] (.then (read-page! page) #(conj results %)))))
-                (js/Promise.resolve []) pages)
-        (.then (fn [results]
-                 (let [documents (keep :document results)
-                       skipped (reduce + (keep :skipped results))
-                       notice (str/join " · " (cond-> ["Recovered SVG cells"]
-                                                (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
-                                                (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
-                                                (some :unmirrored? results) (conj "Kept the original handedness of mirrored chemistry")
-                                                (some :missing-size? results) (conj "Kept the original size of cells with unusable dimensions")
-                                                (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")))]
-                   (if (seq documents)
-                     (m/with-import-notice (arrange-in-row documents) notice)
-                     (throw (ex-info "This draw.io diagram has no readable embedded SVG cells." {})))))))))
+                        (.then read-model))]
+    (reduce (fn [previous page]
+              (.then previous (fn [results] (.then (read-page! page) #(conj results %)))))
+            (js/Promise.resolve []) pages)))
+
+(defn- finish-import [results]
+  (let [documents (keep :document results)
+        skipped (reduce + (keep :skipped results))
+        notice (str/join " · " (cond-> ["Recovered SVG cells"]
+                                 (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
+                                 (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
+                                 (some :unmirrored? results) (conj "Kept the original handedness of mirrored chemistry")
+                                 (some :missing-size? results) (conj "Kept the original size of cells with unusable dimensions")
+                                 (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")))]
+    (if (seq documents)
+      (m/with-import-notice (arrange-in-row documents) notice)
+      (throw (ex-info "This draw.io diagram has no readable embedded SVG cells." {})))))
+
+(defn read-drawing [source]
+  (.then (read-pages source read-page) finish-import))
+
+(defn- svg-href [node]
+  (or (attribute node "href") (attribute node "xlink:href")))
+
+(defn- rendered-cells [element]
+  (let [symbols (into {} (for [symbol (array-seq (.getElementsByTagName element "symbol"))
+                               :let [[image & others] (filter #(= 1 (.-nodeType %)) (array-seq (.-childNodes symbol)))]
+                               :when (and (= "image" (some-> image .-localName)) (empty? others))]
+                           [(str "#" (attribute symbol "id")) (svg-href image)]))]
+    (letfn [(painted [node parent-id]
+              (when (= 1 (.-nodeType node))
+                (let [id (or (attribute node "data-cell-id") parent-id)
+                      tag (.-localName node)]
+                  (cond
+                    (#{"defs" "metadata" "style" "title" "desc" "view"} tag) nil
+                    (#{"svg" "g" "a"} tag) (mapcat #(painted % id) (array-seq (.-childNodes node)))
+                    :else [[id (case tag "image" (svg-href node) "use" (symbols (svg-href node)) nil)]]))))]
+      (let [paint (painted element nil)
+            ids (map first paint)]
+        (when (and (seq paint) (every? some? ids) (apply distinct? ids)
+                   (every? #(some-> (second %) svg/data-url?) paint))
+          (into {} paint))))))
+
+(defn- recover-exported-page [diagram visible]
+  (when (seq visible)
+    (let [ids (set (keys visible))]
+      (-> (js/Promise.resolve diagram)
+          (.then #(read-pages % (fn [model] (read-page model visible))))
+          (.then (fn [results]
+                   ;; Embedded diagrams can contain hidden layers or other pages.
+                   (let [matches (filter #(= ids (:image-ids %)) results)
+                         {:keys [editable? positioned? skipped]} (first matches)]
+                     (when (and editable? positioned? (zero? skipped) (nil? (next matches)))
+                       (finish-import matches)))))
+          (.catch (constantly nil))))))
+
+(defn read-exported-svg
+  "Recover a drawn page when its SVG preview consists of identifiable image cells."
+  [source]
+  (when (and (str/includes? source "data-cell-id") (re-find #"\scontent\s*=" source))
+    (let [element (root source)
+          diagram (attribute element "content")]
+      (when (and (= "svg" (.-localName element)) diagram (source? diagram))
+        (-> (or (recover-exported-page diagram (rendered-cells element)) (js/Promise.resolve nil))
+            (.then #(or % (m/with-import-notice (svg/read source)
+                            "Open the .drawio file to recover editable cells from this SVG"))))))))
 
 (defn- image-model [source {:keys [width height]}]
   ;; draw.io stores the SVG's base64 payload without the MIME parameter in cell styles.

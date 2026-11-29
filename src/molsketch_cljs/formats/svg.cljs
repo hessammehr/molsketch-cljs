@@ -52,7 +52,7 @@
 (defn data-url? [source]
   (boolean (re-find data-url-header source)))
 
-(defn- data-url-source [source]
+(defn data-url-source [source]
   (if-let [header (re-find data-url-header source)]
     (let [payload (js/decodeURIComponent (subs source (count header)))]
       (if (re-find #"(?i);base64,$" header)

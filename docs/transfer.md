@@ -16,6 +16,8 @@ In VectorCraft, use **Copy vector artwork** and paste for an editable group. In 
 
 For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Paste** in draw.io. Use **Copy selection** for selected artwork. You can also choose **File → Save → draw.io** and open or import the saved `.drawio` file. **Copy → Vector artwork** provides an SVG URL for **Arrange → Insert → Image…**. Back in Molsketch, open the `.drawio` file or paste its copied cells to recover editable chemistry and embedded SVG artwork. Cell positions, proportional resizing, and rotation carry over. Atom labels stay upright. If a cell has been stretched or mirrored, Molsketch keeps the editable chemistry proportional and preserves its handedness. The import message reports these adjustments and skipped diagram items.
 
+An SVG exported from draw.io with **Include a copy of my diagram** also reopens as editable chemistry when the visible page consists of SVG image cells containing Molsketch drawings. Molsketch recovers the visible cells at the authored diagram scale. Use the `.drawio` file to recover cells from a page that also contains draw.io shapes or connectors. [draw.io SVG export](https://www.drawio.com/docs/manual/export/export-to-svg/)
+
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
 
 For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.

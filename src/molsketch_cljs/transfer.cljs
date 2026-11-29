@@ -141,6 +141,9 @@
 (defn- mime-type [type]
   (-> (or type "") str/lower-case (str/replace #"^web " "") (str/split #";" 2) first str/trim))
 
+(defn- read-svg [source]
+  (or (drawio/read-exported-svg source) (js/Promise.resolve (svg/read source))))
+
 (defn- read-text-document [text filename style {:keys [link-steps?]}]
   (let [source text text (str/trimr text) name (str/lower-case (or filename ""))]
     (try
@@ -149,11 +152,11 @@
         (str/ends-with? name ".cdxml") (restore-native-aromatic (cdxml/read source))
         (str/ends-with? name ".ket") (js/Promise.resolve (ket/read source))
         (str/starts-with? (str/triml text) "{") (js/Promise.resolve (native/read text))
-        (svg/data-url? (str/triml text)) (js/Promise.resolve (svg/read-data-url (str/triml text)))
+        (svg/data-url? (str/triml text)) (read-svg (svg/data-url-source (str/triml text)))
         (raster-artwork/data-url? (str/triml text)) (raster-document (raster-artwork/from-data-url (str/triml text)))
         (or (str/ends-with? name ".drawio") (drawio/source? text)) (drawio/read-drawing source)
         (cdxml-text? text) (restore-native-aromatic (cdxml/read source))
-        (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (js/Promise.resolve (svg/read text))
+        (or (str/ends-with? name ".svg") (re-find #"<svg\b" text)) (read-svg text)
         (or (str/ends-with? name ".sdf") (str/includes? text "$$$$"))
         (js/Promise.resolve (chemistry/combine-records (mapv chemistry/display-mol (molfile/sdf-records text))))
         (or (str/ends-with? name ".mol") (re-find #"V(?:2000|3000)" text)) (js/Promise.resolve (chemistry/read-mol source))

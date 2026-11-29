@@ -63,6 +63,26 @@
           (.catch #(is false (str %)))
           (.finally done)))))
 
+(deftest drawio-exported-svg-recovers-just-the-painted-reaction-cells
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/native/drawio-visible-reaction.svg" "utf8")
+          diagram (fs/readFileSync "test/fixtures/native/drawio-reaction-layout.drawio" "utf8")
+          mixed (str/replace source "</svg>" "<rect width='10' height='10' fill='red'/></svg>")]
+      (-> (js/Promise.all #js [(drawio/read-drawing diagram)
+                              (transfer/read-text source "from-drawio.svg")
+                              (transfer/read-text (svg/data-url source))
+                              (transfer/read-text mixed "mixed.svg")])
+          (.then (fn [[expected file clipboard mixed]]
+                   (is (str/includes? source "hidden-reaction-cell"))
+                   (is (= 34 (count (:bonds expected))))
+                   (is (= expected file clipboard))
+                   (is (= "Recovered SVG cells" (m/import-notice file)))
+                   (is (empty? (:nodes mixed)))
+                   (is (str/includes? (m/import-notice mixed) "Open the .drawio file"))
+                   (is (str/includes? (svg/write mixed) "fill=\"red\""))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
 (deftest headless-pdf-import-keeps-physical-page-sizes-and-vector-content
   (async done
     (-> (transfer/read-pdf (fs/readFileSync "test/fixtures/transfer/vector-pages.pdf"))

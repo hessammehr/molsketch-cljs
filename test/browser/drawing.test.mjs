@@ -2422,7 +2422,7 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const layer = canvas.locator("[data-canvas-layer]");
-  const file = await readFile(resolve(import.meta.dirname, "../fixtures/native/drawio-reaction-layout.drawio"));
+  const file = await readFile(resolve(import.meta.dirname, "../fixtures/native/drawio-visible-reaction.svg"));
   const open = async (name, buffer) => {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
@@ -2453,7 +2453,8 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
     return [Number(text.getAttribute("font-size")), text.getAttribute("transform")];
   }).sort((a, b) => a[0] - b[0]));
 
-  await open("drawio-reaction-layout.drawio", file);
+  await open("drawio-visible-reaction.svg", file);
+  await status.getByText("Recovered SVG cells", { exact: false }).waitFor();
   await checkShafts(0.001);
   const [[plain], [scaled, orientation]] = await captions();
   near(plain, 10, 0.001);
@@ -2497,6 +2498,18 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
     await checkShafts(saved.name.endsWith(".svg") ? 0.001 : 0.015);
     assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
   }
+
+  await tools.getByLabel("File", { exact: true }).click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.evaluate((element, source) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", source);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, `data:image/svg+xml;base64,${file.toString("base64")}`);
+  await countBonds(34);
+  await checkShafts(0.001);
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
 });
 
 test("arrange the enlarged draw.io route at its imported scale", async t => {
