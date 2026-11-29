@@ -71348,10 +71348,7 @@ test("distinguish ring, fused and spiro atoms with an editable ring-bond query",
     await inspector.waitFor({ state: "detached" });
     await find(matches);
   }
-  const selectMarker = async () => {
-    const box = await marker.boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  };
+  const selectMarker = () => clickSvgGlyph(page, marker);
   await selectMarker();
   await edit();
   await mode.selectOption({ label: "Any" });
@@ -71512,7 +71509,7 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
     await inspector.waitFor({ state: "detached" });
   }
   async function find(count) {
-    await marker.click();
+    await clickSvgGlyph(page, marker);
     await canvas.press("ControlOrMeta+f");
     await search.getByText(`1 of ${count} matches`, { exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -71529,12 +71526,12 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
   }
   await edit("unsaturated", "u", true);
   await find(8);
-  await marker.click();
+  await clickSvgGlyph(page, marker);
   await edit("saturated", "u0", false);
   await mark("u").waitFor();
   for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) await reopen(format, "u", 8);
 
-  await marker.click();
+  await clickSvgGlyph(page, marker);
   await edit("saturated", "u0", true);
   await find(2);
   await canvas.press("ControlOrMeta+z");
@@ -71584,7 +71581,7 @@ test("edit additional hydrogen queries and reopen them in editable formats", asy
     await inspector.waitFor({ state: "detached" });
   }
   async function find(count) {
-    await marker.click();
+    await clickSvgGlyph(page, marker);
     await canvas.press("ControlOrMeta+f");
     const result = search.locator('p[aria-live="polite"]');
     await result.filter({ hasNotText: "Finding matches…" }).waitFor();
@@ -71605,12 +71602,12 @@ test("edit additional hydrogen queries and reopen them in editable formats", asy
   }
   await edit("0", "H0");
   await find(1);
-  await marker.click();
+  await clickSvgGlyph(page, marker);
   await edit("2", "H2+", false);
   await marker.getByText("H0", { exact: true }).waitFor();
   for (const format of ["cdx", "cdxml"]) await reopen(format, "H0", 1);
 
-  await marker.click();
+  await clickSvgGlyph(page, marker);
   await edit("2", "H2+");
   await find(12);
   await canvas.press("ControlOrMeta+z");
@@ -71658,7 +71655,7 @@ test("edit atom substitution counts and search for their heavy neighbours", asyn
     await inspector.waitFor({ state: "detached" });
   }
   async function find(count) {
-    await marker.click();
+    await clickSvgGlyph(page, marker);
     await canvas.press("ControlOrMeta+f");
     await search.getByText(`1 of ${count} matches`, { exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -71675,12 +71672,12 @@ test("edit atom substitution counts and search for their heavy neighbours", asyn
   }
   await edit("2", "s2");
   await find(12);
-  await marker.click();
+  await clickSvgGlyph(page, marker);
   await edit("<=1", "s≤1", false);
   await markerText("s2").waitFor();
   for (const format of ["svg", "cdx", "cdxml", "mol", "sdf"]) await reopen(format, "exact", "s2", 12);
 
-  await marker.click();
+  await clickSvgGlyph(page, marker);
   await edit("<=1", "s≤1");
   await find(2);
   await canvas.press("ControlOrMeta+z");
