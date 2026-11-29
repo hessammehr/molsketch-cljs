@@ -4356,7 +4356,7 @@
 
 (defn- clean-geometry-button [{:keys [svg-element] :as session} state document]
   [:button {:type "button" :aria-label "Clean geometry" :aria-keyshortcuts "L"
-            :title (if (seq (:selection state)) "Clean selected molecules (L)" "Clean geometry (L)")
+            :title (if (seq (:selection state)) "Clean selected molecules (L)" "Clean geometry for all molecules (L)")
             :disabled (not (clean-available? state document))
             :on-click #(do (clean! session) (some-> @svg-element .focus))}
    (tool-icons/icon :clean-geometry)])

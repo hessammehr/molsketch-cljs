@@ -50857,6 +50857,7 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
   const status = page.getByRole("status");
   const save = format => saveChainFixture(page, tools, "toolbar-geometry-cleanup", format);
   assert.equal(await clean.isEnabled(), false);
+  assert.equal(await clean.getAttribute("title"), "Clean geometry for all molecules (L)");
   await clean.locator("svg.tool-icon").waitFor();
   assert.equal(await clean.innerText(), "");
 
@@ -50877,6 +50878,7 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
   await page.mouse.dblclick(...await point([145, 230]));
   const frame = canvas.locator("[data-transform-frame]");
   await frame.waitFor();
+  assert.equal(await clean.getAttribute("title"), "Clean selected molecules (L)");
   const distorted = await lineGeometry(canvas);
   assert.ok(distorted.every(line => bondLength(line) > 20));
 
@@ -50917,10 +50919,14 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
     (await lineGeometry(canvas)).forEach(line => near(bondLength(line), 14.3984375, 0.03));
     assert.equal(await identity(), "CC.CCC");
   }
-  await page.setViewportSize({ width: 320, height: 420 });
-  await clean.waitFor();
-  const bar = await tools.boundingBox();
-  assert.ok(bar.height <= 77, `the ${bar.width}px toolbar takes ${bar.height}px`);
+  for (const width of [280, 320]) {
+    await page.setViewportSize({ width, height: 420 });
+    await page.waitForFunction(narrow =>
+      document.querySelector(".toolbox")?.classList.contains("toolbox-narrow") === narrow, width < 320);
+    const bar = await tools.boundingBox();
+    assert.ok(bar.height <= 77, `the ${bar.width}px toolbar takes ${bar.height}px`);
+    await clean.click({ trial: true });
+  }
   await screenshot(page, "clean-geometry-compact-toolbar.png");
 });
 
@@ -51086,7 +51092,18 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   await check(original);
 
   const outside = await point([1090, 450]);
-  for (const dismiss of [() => click(1090, 450), () => page.touchscreen.tap(...outside)]) {
+  const dismissals = [() => click(1090, 450), () => page.touchscreen.tap(...outside)];
+  if ((process.env.MOLSKETCH_BROWSER_ENGINE ?? "chromium") === "chromium") {
+    const client = await page.context().newCDPSession(page);
+    const [x, y] = outside;
+    dismissals.push(async () => {
+      await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 18, y }] });
+      assert.equal(await panel.isVisible(), true);
+      await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    });
+  }
+  for (const dismiss of dismissals) {
     await open();
     await dismiss();
     await panel.waitFor({ state: "detached" });

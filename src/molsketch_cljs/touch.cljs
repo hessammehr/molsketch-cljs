@@ -64,7 +64,10 @@
         (case mode
           :navigate (assoc state :view (moved-view (:view state) points current))
           :drawing (if (:gesture state) (move-finger state point modifiers samples) state)
-          :pending (if (some #(> (v/distance start %) drag-distance) (conj (or samples []) point))
+          ;; Dismiss the cleanup comparison on release, leaving time for a pinch to take over.
+          :pending (if (and (or (get-in touch [:modifiers :pan])
+                                (not (get-in state [:structure-preview :apply-after-on-dismiss?])))
+                            (some #(> (v/distance start %) drag-distance) (conj (or samples []) point)))
                      (let [edited (begin-edit state touch)]
                        (if (:gesture edited)
                          (-> edited
