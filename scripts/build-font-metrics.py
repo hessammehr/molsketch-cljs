@@ -1,6 +1,6 @@
 """Regenerate numerical font metrics; fonts and outlines are never copied.
 
-Requires fontTools and the macOS Helvetica, Arial, and Times New Roman fonts.
+Requires fontTools and the macOS Helvetica, Arial, Times New Roman, and Courier New fonts.
 Normal builds use the committed table and do not run this development utility.
 """
 from pathlib import Path
@@ -50,6 +50,7 @@ families = {
         'italic': 'Helvetica-Oblique', 'bold-italic': 'Helvetica-BoldOblique'}.items()},
     'Arial': supplemental_family('Arial'),
     'Times New Roman': supplemental_family('Times New Roman'),
+    'Courier New': supplemental_family('Courier New'),
 }
 
 lines = ['(ns molsketch-cljs.font-data)', '',
@@ -75,9 +76,9 @@ for family, faces in families.items():
             lines.append(f'   {cp} [{numbers}]')
         lines.append('  } :supports {')
         # Detailed rotation data is used for the two standard chemical label
-        # families. The serif caption face uses axis bounds.
+        # families. The other faces use axis bounds.
         for cp, name in chosen.items():
-            if family == 'Times New Roman' or not (33 <= cp <= 126 or cp in {0x2022, 0x2212}):
+            if family not in {'Helvetica', 'Arial'} or not (33 <= cp <= 126 or cp in {0x2022, 0x2212}):
                 continue
             pen = InkMeasurements(glyphs)
             glyphs[name].draw(pen)

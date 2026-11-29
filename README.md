@@ -84,7 +84,7 @@ The additional checks exercise the full object tree, drawing settings, visible s
 
 Set MOLSKETCH_REFERENCE_SVG to a native ChemDraw SVG export of the same duplicate to compare its eight straight arrowhead contours numerically.
 
-The optional scripts/build-font-metrics.py regenerates numeric metrics from installed macOS Helvetica and Arial fonts using fontTools. Normal builds use the checked-in metrics and need neither fontTools nor font files. Font outlines are not embedded.
+The optional scripts/build-font-metrics.py regenerates numeric metrics from installed macOS Helvetica, Arial, Times New Roman, and Courier New fonts using fontTools. Normal builds use the checked-in metrics and need neither fontTools nor font files. Font outlines are not embedded.
 
 ## License
 

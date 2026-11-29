@@ -9,16 +9,20 @@
         lower (str/lower-case name)
         family (cond (str/includes? lower "arial") "Arial"
                      (re-find #"^times[ -]?new[ -]?roman" lower) "Times New Roman"
+                     (re-find #"^courier[ -]?new" lower) "Courier New"
                      :else "Helvetica")
         bold? (or (pos? (bit-and (:face run 0) 1)) (str/includes? lower "bold"))
         italic? (or (pos? (bit-and (:face run 0) 2)) (re-find #"italic|oblique" lower))
         face (cond (and bold? italic?) :bold-italic bold? :bold italic? :italic :else :regular)]
     {:metrics (get-in data/families [family face])
-     :family (if (re-find #"(?i)^(helvetica|arial|times[ -]?new[ -]?roman)(?:[ -].*)?$" name) family name)
+     :family (if (re-find #"(?i)^(helvetica|arial|times[ -]?new[ -]?roman|courier[ -]?new)(?:[ -].*)?$" name) family name)
      :bold? bold? :italic? italic?}))
 
 (defn css-family [family]
-  (str family (if (= family "Times New Roman") ", Times, serif" ", Arial, sans-serif")))
+  (str family (case family
+                "Times New Roman" ", Times, serif"
+                "Courier New" ", Courier, monospace"
+                ", Arial, sans-serif")))
 
 (defn run-size [style run]
   (* (or (:size run) (:font-size style))

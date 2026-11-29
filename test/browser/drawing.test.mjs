@@ -3193,7 +3193,7 @@ test("preserve local ChemDraw caption and atom typography when dropping a second
   const host = `<CDXML CaptionFont="9" CaptionSize="20">
     <fonttable><font id="9" name="Helvetica"/></fonttable>
     <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0" g="0" b="1"/></colortable>
-    <page id="80"><t id="4" p="20 30"><s>Receiving caption</s></t></page>
+    <page id="80"><t id="4" p="20 30"><s>Host</s></t></page>
   </CDXML>`;
   async function open(file) {
     await tools.getByLabel("File", { exact: true }).click();
@@ -3215,12 +3215,19 @@ test("preserve local ChemDraw caption and atom typography when dropping a second
   const verify = async () => {
     await countBonds(1);
     await canvas.getByText("Local caption", { exact: true }).waitFor();
-    assert.deepEqual(await typography("Receiving caption"), [["Receiving caption", "Helvetica", 20, "normal", "normal", "#000000"]]);
+    assert.deepEqual(await typography("Host"), [["Host", "Helvetica", 20, "normal", "normal", "#000000"]]);
     assert.deepEqual(await typography("Local caption"), [["Local caption", "Courier New", 16, "bold", "normal", "#21773f"]]);
     assert.deepEqual(await typography("Explicit local"), [
       ["Explicit", "Courier New", 12, "normal", "italic", "#e54438"],
       [" local", "Courier New", 16, "bold", "normal", "#21773f"],
     ]);
+    const [leftWordEnd, rightWordStart] = await canvas.locator("text").filter({ hasText: "Explicit local" })
+      .locator("tspan").evaluateAll(([left, right]) => {
+        const last = left.getExtentOfChar(left.getNumberOfChars() - 1);
+        return [last.x + last.width, right.getExtentOfChar(1).x];
+      });
+    const gap = rightWordStart - leftWordEnd;
+    assert.ok(gap > 5, `Expected a visible space between the mixed-style words, found ${gap} pt`);
     assert.deepEqual(await typography("Root caption"), [["Root caption", "Arial", 10, "normal", "normal", "#000000"]]);
     assert.deepEqual(await typography("OH"), [["OH", "Courier New", 13, "normal", "normal", "#21773f"]]);
   };
@@ -3234,6 +3241,7 @@ test("preserve local ChemDraw caption and atom typography when dropping a second
     await open(await saveChainFixture(page, tools, "inherited-caption-styles", format));
     await verify();
   }
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
   await screenshot(page, "inherited-caption-styles.png");
 });
 
