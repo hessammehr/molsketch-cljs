@@ -445,7 +445,7 @@
 :where(.molsketch-editor) .join-site:is(:hover, :focus-visible, [aria-pressed=true]) > :is(line, circle) { stroke: #367d80; stroke-opacity: 0.65; }
 :where(.molsketch-editor) .template-section-label { margin: 0 0 7px; font-size: 12px; color: #536876; }
 :where(.molsketch-editor) .template-grid + .template-grid { margin-top: 9px; }
-:where(.molsketch-editor) .template-remove { margin-top: 4px; padding: 3px 6px; background: transparent; border-color: transparent; color: #536876; }
+:where(.molsketch-editor) .template-remove { display: grid; place-items: center; min-width: 28px; min-height: 28px; margin-top: 4px; padding: 3px; background: transparent; border-color: transparent; color: #536876; }
 :where(.molsketch-editor) .template-save { display: flex; flex: none; gap: 8px; margin-top: 8px; }
 :where(.molsketch-editor) .template-save input { font: inherit; font-size: 12px; min-width: 0; flex: 1; padding: 7px 9px; border: 1px solid #d5ded9; border-radius: 5px; }
 :where(.molsketch-editor) .template-message { flex: none; margin-top: 8px; font-size: 12px; color: #536876; overflow-wrap: anywhere; }
@@ -455,9 +455,11 @@
 :where(.molsketch-editor[data-short-pane]) .template-search { padding-block: 4px; }
 :where(.molsketch-editor[data-short-pane]) .template-library-tools button { flex-basis: 30px; height: 30px; }
 :where(.molsketch-editor[data-short-pane]) .template-grid { gap: 5px; }
+:where(.molsketch-editor[data-short-pane]) .template-grid > .template-card:only-child { grid-column: 1 / -1; }
 :where(.molsketch-editor[data-short-pane]) .template-section-label { display: none; }
 :where(.molsketch-editor[data-short-pane]) .saved-template-grid { grid-template-columns: minmax(0, 1fr); }
-:where(.molsketch-editor[data-short-pane]) .saved-template-grid .template-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+:where(.molsketch-editor[data-short-pane]) .saved-template-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+:where(.molsketch-editor[data-short-pane]) .saved-template-card .template-shape { grid-template-columns: minmax(24px, .55fr) minmax(0, 1fr); gap: 3px; }
 :where(.molsketch-editor[data-short-pane]) .saved-template-grid .template-shape { grid-template-columns: 54px minmax(0, 1fr); }
 :where(.molsketch-editor[data-short-pane]) .template-remove { margin-top: 0; }
 :where(.molsketch-editor[data-short-pane]) .template-shape { grid-template: minmax(0, 1fr) / minmax(28px, .8fr) minmax(0, 1fr); align-items: center; min-height: 50px; padding: 3px 4px; text-align: left; font-size: 12px; line-height: 1.16; }

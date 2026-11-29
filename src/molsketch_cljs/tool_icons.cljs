@@ -70,6 +70,7 @@
    :fit-step "M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4m2-2h8m-2-2 2 2-2 2"
    :arrange-reaction "M1.5 12h13M2.5 4.5h3v4h-3Zm4.5 0h3v4H7Zm4.5 0h3v4h-3Z"
    :cancel "m4.5 4.5 7 7m0-7-7 7"
+   :trash "M2.5 4h11M6 4V2h4v2M3.5 4l.7 9.5h7.6l.7-9.5m-6 2.5V11m3-4.5V11"
    :apply "m2.7 8.3 3.5 3.5 7.1-7.6"
    :apply-all "m1.5 9 3 3L12 4m-5 8 7.5-8"
    :search "M10.2 10.2 14 14m-1.9-7.2a4.6 4.6 0 1 1-9.2 0 4.6 4.6 0 0 1 9.2 0Z"

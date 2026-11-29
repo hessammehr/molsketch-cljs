@@ -89,7 +89,8 @@ test("use the packaged React editor in a host application", async t => {
       const library = page.getByRole("dialog", { name: "Drawing templates" });
       const templateSearch = library.getByRole("searchbox");
       await templateSearch.fill("Decalin");
-      assert.ok(await library.getByRole("button", { name: "Decalin", exact: true }).evaluate(button => {
+      const filtered = library.getByRole("group", { name: "Template search results" });
+      assert.ok(await filtered.getByRole("button", { name: "Decalin", exact: true }).evaluate(button => {
         const tile = button.getBoundingClientRect();
         const results = button.closest(".template-library-results").getBoundingClientRect();
         return tile.top >= results.top && tile.bottom <= results.bottom;

@@ -17567,7 +17567,8 @@ test("find and reuse a scaffold from Ring options in a 280 by 184 pane", async t
   const library = page.getByRole("dialog", { name: "Drawing templates" });
   const search = library.getByRole("searchbox");
   const results = library.locator(".template-library-results");
-  const decalin = library.getByRole("button", { name: "Decalin", exact: true });
+  const filtered = library.getByRole("group", { name: "Template search results" });
+  const decalin = filtered.getByRole("button", { name: "Decalin", exact: true });
   const status = page.getByRole("status");
   const drawer = tools.getByRole("group", { name: "Ring sizes and templates", exact: true });
   const openRing = () => tools.getByLabel("Ring options", { exact: true }).click();
@@ -17606,13 +17607,30 @@ test("find and reuse a scaffold from Ring options in a 280 by 184 pane", async t
   await search.fill("Decalin");
   assert.ok(await fullyVisible(decalin, ".template-library-results"));
   await screenshot(page, "compact-template-search-with-selection.png");
-  await name.fill("Scaffold control");
+  await name.fill("Decalin control");
   await library.getByRole("button", { name: "Save selection", exact: true }).click();
-  await library.getByText("Saved Scaffold control", { exact: true }).waitFor();
-  const saved = library.getByRole("button", { name: "Scaffold control", exact: true });
+  await library.getByText("Saved Decalin control", { exact: true }).waitFor();
+  const saved = filtered.getByRole("button", { name: "Decalin control", exact: true });
   assert.ok(await fullyVisible(saved, ".template-library-results"));
-  assert.ok(await fullyVisible(library.getByRole("button", { name: "Remove Scaffold control", exact: true }), ".template-library-results"));
+  const removeSaved = filtered.getByRole("button", { name: "Remove Decalin control", exact: true });
+  assert.ok(await fullyVisible(removeSaved, ".template-library-results"));
   await screenshot(page, "compact-library-saved-scaffold.png");
+  await search.fill("");
+  await firstUnfiltered.waitFor();
+  const names = await search.evaluate(input => {
+    const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    value.set.call(input, "Decalin");
+    input.dispatchEvent(new InputEvent("input", { inputType: "insertText", bubbles: true }));
+    return Array.from(input.closest(".template-library-dialog").querySelectorAll(".template-shape"), button => button.title);
+  });
+  assert.deepEqual(names, ["Decalin", "Decalin control"], "the grid is ranked as soon as the input is processed");
+  assert.ok(await fullyVisible(decalin, ".template-library-results"));
+  assert.ok(await fullyVisible(saved, ".template-library-results"));
+  await search.press("ArrowDown");
+  assert.ok(await decalin.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await saved.evaluate(button => button === document.activeElement));
+  await screenshot(page, "compact-template-ranked-search.png");
   await library.getByRole("button", { name: "Close templates", exact: true }).click();
   await library.waitFor({ state: "detached" });
 
