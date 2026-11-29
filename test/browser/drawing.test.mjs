@@ -9835,15 +9835,16 @@ test("substitute and restore the written hydrogen on aromatic pyrrole", async t 
   const smiles = async () => (await save("smiles")).buffer.toString().trim();
   const label = canvas.locator("text").filter({ hasText: /^(HN|NH)$/ });
   const eraseBranch = async () => {
-    const line = canvas.locator("[data-bond]:not(:has(line[stroke-dasharray])) line");
-    const midpoint = await line.evaluate(element => {
-      const x = (element.x1.baseVal.value + element.x2.baseVal.value) / 2;
-      const y = (element.y1.baseVal.value + element.y2.baseVal.value) / 2;
-      const point = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
-      return [point.x, point.y];
-    });
+    const anchors = await canvas.locator("[data-bond] line").evaluateAll(lines =>
+      lines.filter(line => line.x1.baseVal.value === line.x2.baseVal.value).map(line => {
+        const x = line.x1.baseVal.value;
+        const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+        const point = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+        return [point.x, point.y];
+      }));
+    assert.equal(anchors.length, 1, "Only the exocyclic bond is vertical");
     await tool("Eraser");
-    await page.mouse.click(...midpoint);
+    await page.mouse.click(...anchors[0]);
     await countBonds(5);
     await label.waitFor();
     assert.equal(await smiles(), "c1cc[nH]c1");
@@ -9861,7 +9862,13 @@ test("substitute and restore the written hydrogen on aromatic pyrrole", async t 
   await screenshot(page, "aromatic-pyrrole-n-methyl.png");
   const methylated = [];
   for (const format of ["mol", "sdf", "cdxml", "cdx", "svg"]) {
-    methylated.push(await save(format, "n-methylpyrrole"));
+    const file = await save(format, "n-methylpyrrole");
+    methylated.push(file);
+    if (format === "mol" || format === "sdf") {
+      const rows = file.buffer.toString().split("\n");
+      assert.match(rows[3], /V2000$/);
+      assert.deepEqual(rows.slice(10, 16).map(row => Number(row.slice(6, 9))).sort(), [1, 1, 1, 1, 2, 2]);
+    }
   }
 
   await eraseBranch();

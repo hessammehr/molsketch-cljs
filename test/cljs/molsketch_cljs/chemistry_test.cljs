@@ -560,6 +560,68 @@
 (deftest chemical-loss-is-explicit
   (is (thrown-with-msg? js/Error #"Expand these labels" (chemistry/write-mol (assoc-in ethanol [:nodes 3 :label] "OEt")))))
 
+(deftest ctfile-aromatic-encoding-preserves-chemistry-and-authored-positions
+  (async done
+    (let [controls (cdxml/read (fs/readFileSync "test/fixtures/transfer/aromatic-ring-controls.cdxml" "utf8"))
+          controls (update controls :bonds update-vals
+                           (fn [bond]
+                             (cond-> bond
+                               (every? #(> (count (m/neighbours controls %)) 1) (:nodes bond))
+                               (assoc :order 1.5))))
+          fused (cdxml/read (fs/readFileSync "test/fixtures/native/aromatic-roundtrip.cdxml" "utf8"))
+          naphthalene (some #(when (= 10 (count %)) %) (m/components fused))
+          fused (-> (m/selected-document fused (m/molecular-items fused naphthalene))
+                    (update :bonds update-vals #(assoc % :order 1.5)))
+          graph (first (m/append-document controls fused [55 100]))
+          pyrrole (some (fn [[id node]] (when (= 1 (:hydrogen-count node)) (m/component graph id))) (:nodes graph))
+          old-mol (molfile/write (m/selected-document graph (m/molecular-items graph pyrrole)))
+          opened (chemistry/read-mol old-mol)
+          moved (m/transform-selection opened (m/all-items opened) (fn [[x y]] [(+ x 15) y]))
+          positions #(mapv :pos (map val (sort-by key (:nodes %))))]
+      (is (= 45 (count (filter #(= 1.5 (:order %)) (vals (:bonds graph))))))
+      (is (= 4 (some :valence (vals (:nodes opened)))))
+      (-> (js/Promise.all #js [(chemistry/export-ctfile graph :mol)
+                              (chemistry/export-ctfile graph :sdf)
+                              (chemistry/export-ctfile opened :mol)
+                              (chemistry/export-ctfile moved :mol)])
+          (.then (fn [[mol sdf untouched rewritten]]
+                   (let [whole (molfile/read (:text mol))
+                         records (molfile/sdf-records (:text sdf))
+                         copied (molfile/read (:text rewritten))]
+                     (is (= old-mol (:text untouched)))
+                     (is (= 7 (count records)))
+                     (is (every? #{1 2} (map :order (mapcat (comp vals :bonds) (concat [whole copied] records)))))
+                     (is (= (count (:nodes graph)) (count (:nodes whole))))
+                     (is (every? true? (map approx? (mapcat identity (positions graph))
+                                                  (mapcat identity (positions whole)))))
+                     (is (not-any? #(str/includes? % "could not be verified") (mapcat :warnings [mol sdf rewritten])))
+                     (js/Promise.all #js [(chemistry/write-smiles graph)
+                                         (chemistry/write-smiles whole)
+                                         (chemistry/write-smiles copied)]))))
+          (.then (fn [[source saved rewritten]]
+                   (is (= source saved))
+                   (is (= "c1cc[nH]c1" rewritten))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest ctfile-aromatic-encoding-keeps-query-bonds-and-reports-unverified-chemistry
+  (async done
+    (let [fixture (cdxml/read (fs/readFileSync "test/fixtures/transfer/aromatic-ring-controls.cdxml" "utf8"))
+          [concrete query] (m/components fixture)
+          graph (-> (m/selected-document fixture (m/molecular-items fixture (into concrete query)))
+                    (update :bonds update-vals #(assoc % :order 1.5)))
+          graph (assoc-in graph [:nodes (apply min query) :element-list] {:elements [:C :N]})
+          [graph a] (m/add-atom graph [300 54])
+          [graph b] (m/add-atom graph [314 54])
+          graph (m/connect graph a b {:order 1.5})]
+      (-> (chemistry/export-ctfile graph :mol)
+          (.then (fn [{:keys [text warnings]}]
+                   (let [bonds (vals (:bonds (molfile/read text)))]
+                     (is (= {1 3, 2 3, 1.5 7} (frequencies (map :order bonds))))
+                     (is (some #(str/includes? % "alternating bonds could not be verified") warnings)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest native-wavy-bond-and-absolute-centres-retain-their-meaning-in-ctfiles
   (async done
     (let [document (-> (fs/readFileSync "test/fixtures/native/ecdysteroid-unknown.cdx") cdx/read chemdraw/read)]

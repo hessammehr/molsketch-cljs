@@ -730,6 +730,11 @@
   (let [data (js->clj (js/JSON.parse (.get_json molecule)) :keywordize-keys true)]
     (some #(when (= "rdkitRepresentation" (:name %)) %) (get-in data [:molecules 0 :extensions]))))
 
+(defn- molblock-bond-orders [^js molecule atoms]
+  (let [printed (molfile/read (.get_v3Kmolblock molecule))]
+    (into {} (map (fn [bond] [(into #{} (map atoms) (:nodes bond)) (:order bond)]))
+          (vals (:bonds printed)))))
+
 (defn aromatic-component [document ids]
   (let [part (m/selected-document document (into #{} (map #(vector :nodes %)) ids))
         graph (require-chemical-graph part)
@@ -836,9 +841,7 @@
     (with-chemical-graph probe
       (fn [^js molecule]
         (let [perceived (into #{} (map bond-order) (:aromaticBonds (rdkit-representation molecule)))
-              printed (molfile/read (.get_v3Kmolblock molecule))
-              by-pair (into {} (map (fn [bond] [(into #{} (map atoms) (:nodes bond)) (:order bond)]))
-                            (vals (:bonds printed)))
+              by-pair (molblock-bond-orders molecule atoms)
               orders (into {} (map (fn [id] [id (by-pair (get-in graph [:bonds id :nodes]))])) bonds)]
           (when-not (and (set/subset? bonds perceived) (every? #{1 2} (vals orders)))
             (throw (ex-info "The marked rings could not all be verified as aromatic" {})))
@@ -1650,12 +1653,71 @@
   (or (some :requires-v3000? records)
       (and (some :atom-lists? records) (not-any? :atom-aliases? records))))
 
+(defn- ctfile-aromatic-components [{:keys [nodes bonds] :as graph}]
+  (when (some #(= 1.5 (:order %)) (vals bonds))
+    (keep (fn [ids]
+            (let [members (select-keys nodes ids)
+                  edges (into {} (filter (fn [[_ bond]] (every? ids (:nodes bond)))) bonds)
+                  aromatic (into #{} (keep (fn [[id bond]] (when (= 1.5 (:order bond)) id))) edges)]
+              (when (and (seq aromatic)
+                         (not-any? #(some % [:element-list :mol-alias :ring-bond-count :unsaturation
+                                              :substitution-count :hydrogen-query]) (vals members))
+                         (not-any? #(or (:query-order %) (:topology %)) (vals edges)))
+                {:probe (assoc m/blank :nodes members :bonds edges) :aromatic aromatic})))
+          (m/components graph))))
+
+(defn- apply-ctfile-aromatic [graph {:keys [orders hydrogens]}]
+  (let [updated (reduce-kv #(assoc-in %1 [:bonds %2 :order] %3) graph orders)]
+    (reduce-kv #(assoc-in %1 [:nodes %2 :hydrogen-count] %3) updated hydrogens)))
+
+(defn- ctfile-aromatic-proposal [toolkit {:keys [probe aromatic]}]
+  (let [atoms (vec (cons nil (sort (keys (:nodes probe)))))
+        bonds (vec (sort (keys (:bonds probe))))
+        by-pair (into {} (map (fn [[id bond]] [(:nodes bond) id])) (:bonds probe))
+        {:keys [orders identity] :as proposal}
+        (use-graph-molecule toolkit probe
+          (fn [molecule]
+            (let [perceived (into #{} (map bonds) (:aromaticBonds (rdkit-representation molecule)))
+                  rings (aromatic/joined-by-vertex (map #(get-in probe [:bonds % :nodes]) perceived))
+                  affected (into #{} (comp (map #(map by-pair %)) (filter #(some aromatic %)) cat) rings)
+                  ends (into #{} (mapcat #(get-in probe [:bonds % :nodes])) affected)
+                  printed (molblock-bond-orders molecule atoms)
+                  orders (into {} (map (fn [id] [id (printed (get-in probe [:bonds id :nodes]))])) affected)
+                  ;; Imported CTfiles may store a total valence calculated
+                  ;; with fractional orders. Preserve the H count it meant.
+                  hydrogens (into {} (keep (fn [[id state]]
+                                             (let [node (get-in probe [:nodes id])]
+                                               (when (and (ends id) (pos? (:valence node 0))
+                                                          (nil? (:hydrogen-count node)))
+                                                 [id (:impHs state 0)]))))
+                                  (map vector (rest atoms) (molecule-atoms molecule)))]
+              {:orders orders :hydrogens hydrogens :identity (smiles-of molecule)})))]
+    (when (and (every? orders aromatic) (every? #{1 2} (vals orders))
+               (= identity (use-graph-molecule toolkit (apply-ctfile-aromatic probe proposal) smiles-of)))
+      proposal)))
+
+(defn- prepare-ctfile-aromatic [graph]
+  (if-let [components (seq (ctfile-aromatic-components graph))]
+    (-> (ready!)
+        (.then (fn [toolkit]
+                 (reduce (fn [result component]
+                           (if-let [proposal (try (ctfile-aromatic-proposal toolkit component)
+                                                  (catch :default _ nil))]
+                             (update result :graph apply-ctfile-aromatic proposal)
+                             (assoc result :unresolved-aromatic? true)))
+                         {:graph graph} components)))
+        (.catch (fn [_] {:graph graph :unresolved-aromatic? true})))
+    (js/Promise.resolve {:graph graph})))
+
 (defn- prepare-ctfile-encoding [records]
   (-> (js/Promise.all (into-array (map compatible-ctfile-graph records)))
       (.then #(prepare-ctfile-graphs (vec (array-seq %))))
-      (.then (fn [graphs]
-               {:graphs graphs
+      (.then #(js/Promise.all (into-array (map prepare-ctfile-aromatic %))))
+      (.then (fn [prepared]
+               {:graphs (mapv :graph (array-seq prepared))
                 :warnings (cond-> []
+                            (some :unresolved-aromatic? (array-seq prepared))
+                            (conj "Kept aromatic bond orders where alternating bonds could not be verified. Some readers may flag those rings.")
                             (some :lists-expanded? records)
                             (conj "Generic atom queries were saved as equivalent element lists. Use CDX, CDXML or editable SVG to keep the class names.")
                             (some (every-pred :v3000? :exclusions?) records)

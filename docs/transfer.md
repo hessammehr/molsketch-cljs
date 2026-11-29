@@ -90,6 +90,8 @@ Drops and pastes finish in the order you send them. An import waits for the curr
 
 Imported shaded and hatched ChemDraw curves are editable shapes. Drag them by the fill and right-click for outline and fill options. CDX and CDXML save the native fill settings. Vector export uses a tint or diagonal hatch and reports the approximation.
 
+New MOL, SDF and RXN output writes verified aromatic systems as alternating bonds. Aromatic query bonds keep their query representation. If the alternating orders cannot be verified, the export retains the original orders and reports them. Save editable SVG for the exact aromatic drawing style. [CTfile bond types](https://mdli.com/downloads/literature/ctfile.pdf#page=15)
+
 Use **File → Copy → ChemDraw** to copy the whole drawing as editable CDXML, or choose **Copy selection → ChemDraw** for selected artwork. The shortcut ⌘/Ctrl-Alt-C uses the selection when present. In ChemDraw 18 choose **Edit → Paste Special → MOL/CDXML Text**. Versions with separate paste commands call it **CDXML Text**. To go back, choose **Edit → Copy As → CDXML Text** in ChemDraw and paste onto the Molsketch canvas. The clipboard copy draws wedges or hashes for stereocentres stored only as bond ordering.
 
 For repeated saves in ChemDraw 18, use CDX to keep palette values exact. Reopening a CDXML document that ChemDraw has saved can lower a colour channel by one 8-bit level.
