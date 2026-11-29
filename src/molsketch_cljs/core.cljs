@@ -1405,10 +1405,24 @@
 (defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
   (and area-dragged? (some? selection-preview)))
 
-(defn- finish-area-drag [state]
-  (remember-area-drag (editor/finish-area-selection state) true))
+(defn- keep-visible-box-selection [finished {:keys [gesture pointer-modifiers]} rendered]
+  (let [shown (:gesture rendered)]
+    ;; The event handler belongs to the last rendered canvas. A move and release can
+    ;; arrive together, leaving an empty box in state before the browser can show it.
+    (if (and (= :box (:mode gesture)) (previewed-area-drag? gesture) (previewed-area-drag? shown)
+             (empty? (:selection finished)) (empty? (:selection-preview gesture))
+             (seq (:selection-preview shown)) (identical? (:start gesture) (:start shown))
+             (= (select-keys pointer-modifiers [:alt :shift])
+                (select-keys (:pointer-modifiers rendered) [:alt :shift])))
+      (assoc finished :selection (:selection-preview shown))
+      finished)))
 
-(defn leave-editor! [app-state focus-moved?]
+(defn- finish-area-drag [state rendered]
+  (-> (editor/finish-area-selection state)
+      (keep-visible-box-selection state rendered)
+      (remember-area-drag true)))
+
+(defn leave-editor! [app-state focus-moved? rendered]
   (swap! app-state (fn [state]
                      (let [state (if (get-in state [:structure-preview :apply-after-on-dismiss?])
                                    (cond-> state focus-moved? editor/dismiss-structure-preview)
@@ -1417,7 +1431,7 @@
                                    (:nudge state) editor/finish-nudge)
                            area? (previewed-area-drag? (:gesture state))]
                        (cond-> state
-                         area? finish-area-drag
+                         area? (finish-area-drag rendered)
                          (and (:gesture state) (not area?)) editor/cancel
                          (get-in state [:reaction-edit :destination-choice]) (editor/finish-reaction-destination nil)
                          (:space state) (dissoc :space :space-panned?))))))
@@ -5315,7 +5329,7 @@
   (and (#{:box :lasso} mode)
        (or area-dragged? (> (v/distance-squared (:client modifiers) client) 9))))
 
-(defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase]
+(defn- canvas-pointer-change! [{:keys [app-state] :as session} event phase rendered]
   (let [id (.-pointerId event)
         canvas (.-currentTarget event)
         interrupted? (#{:cancel :capture-lost} phase)]
@@ -5339,7 +5353,7 @@
             ;; A browser interruption can arrive before pointerup. Keep the visible
             ;; selection and stop a buttonless move from clearing its preview.
             (and owner? (previewed-area-drag? gesture) (or interrupted? released-move?))
-            (swap! app-state #(-> % finish-area-drag editor/pointer-leave))
+            (swap! app-state #(-> % (finish-area-drag rendered) editor/pointer-leave))
 
             interrupted?
             (when owner? (swap! app-state #(-> % editor/cancel-gesture editor/pointer-leave)))
@@ -5354,9 +5368,10 @@
                           (swap! app-state editor/pointer-move position mods samples)
                           (when owner? (track-edge-pan! session canvas id)))
                   :up (when owner?
-                        (swap! app-state #(cond-> (editor/pointer-up % position mods)
-                                           (= 0 (.-button event))
-                                           (remember-area-drag (area-drag? gesture client))))))))))))))
+                        (swap! app-state
+                               #(cond-> (keep-visible-box-selection (editor/pointer-up % position mods) % rendered)
+                                  (= 0 (.-button event))
+                                  (remember-area-drag (area-drag? gesture client))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
@@ -5956,7 +5971,7 @@
                            :on-blur #(when-not (and (some-> (.-relatedTarget %) .-nodeType)
                                                       (.contains (.-currentTarget %) (.-relatedTarget %)))
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
-                                       (leave-editor! app-state (some? (.-relatedTarget %))))
+                                       (leave-editor! app-state (some? (.-relatedTarget %)) state))
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
@@ -6024,11 +6039,11 @@
                              {:pointer-events "none"})
                     :tab-index 0
                     :on-pointer-down #(when-not (:structure-search @app-state) (canvas-pointer-down! session %))
-                    :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move))
+                    :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move state))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
-                    :on-pointer-up #(canvas-pointer-change! session % :up)
-                    :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
-                    :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost)
+                    :on-pointer-up #(canvas-pointer-change! session % :up state)
+                    :on-pointer-cancel #(canvas-pointer-change! session % :cancel state)
+                    :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost state)
                     :on-double-click #(when-not (some @app-state [:structure-search :number-edit]) (canvas-double-click! session %))
                     :on-drag-over #(hover-import-drop! session %)
                     :on-drag-leave #(leave-import-drop! session %)

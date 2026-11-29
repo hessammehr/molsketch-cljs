@@ -24268,6 +24268,7 @@ test("keep the box preview when the mouse releases and only capture loss reaches
   await page.mouse.move(...start);
   await page.mouse.down();
   await page.mouse.move(...end);
+  await preview.nth(11).waitFor({ state: "attached" });
   await page.mouse.up();
   await frame.waitFor();
   const expected = await frame.boundingBox();
@@ -24286,6 +24287,56 @@ test("keep the box preview when the mouse releases and only capture loss reaches
   await page.locator("svg.canvas[data-test-release-buttons='0']").waitFor();
   await frame.waitFor();
   assert.deepEqual(await frame.boundingBox(), expected);
+  assert.deepEqual(await lineGeometry(canvas), before);
+});
+
+test("keep visible box highlights when an empty move and release arrive in the same frame", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(275, 215);
+  await click(450, 215);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([196, 141]);
+  const end = await point([522, 276]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const preview = canvas.locator("[data-atom-highlight]");
+  const before = await lineGeometry(canvas);
+
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  const startBox = async () => {
+    await canvas.press("Escape");
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end);
+    await preview.nth(11).waitFor({ state: "attached" });
+  };
+  await startBox();
+  await page.mouse.up();
+  await frame.waitFor();
+  const expected = await frame.boundingBox();
+
+  for (const phase of ["pointerup", "pointercancel"]) {
+    await startBox();
+    await canvas.evaluate((svg, { phase, start: [clientX, clientY] }) => {
+      const event = { bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse" };
+      svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
+      if (svg.querySelectorAll("[data-atom-highlight]").length !== 12)
+        throw new Error("The empty box was rendered before release");
+      svg.dispatchEvent(new PointerEvent(phase, { ...event, button: 0, buttons: 0 }));
+    }, { phase, start });
+    await page.mouse.up();
+    await frame.waitFor();
+    assert.deepEqual(await frame.boundingBox(), expected, phase);
+  }
+
+  await startBox();
+  await page.mouse.move(...start);
+  await preview.first().waitFor({ state: "detached" });
+  await page.mouse.up();
+  await frame.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
