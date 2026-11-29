@@ -35760,6 +35760,81 @@ async function saveChainFixture(page, tools, name, format, selection = false) {
   return { name: filename, mimeType: "application/octet-stream", buffer: await readFile(await download.path()) };
 }
 
+test("check oxygen valence beside an unspecified R group without resolving it", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const footer = page.locator("footer");
+  const status = footer.getByRole("status");
+  const locate = footer.getByRole("button", { name: "Locate chemical issue", exact: true });
+  const locateGroup = footer.getByRole("button", { name: "Locate unspecified positions", exact: true });
+  const partial = "Known atom valences checked. 1 terminal position remains unspecified.";
+  const file = tools.getByLabel("File", { exact: true });
+  const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const label = atom.getByRole("textbox", { name: "Atom or label" });
+  const rGroup = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^R$/ });
+  const save = (format, name = "checked-terminal-group") => saveChainFixture(page, tools, name, format);
+  const check = async () => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: "Check structure", exact: true }).click();
+  };
+  const editLabel = async (where, text) => {
+    await page.mouse.move(...await point(where));
+    await canvas.press("t");
+    await label.fill(text);
+    await atom.getByRole("button", { name: "Apply", exact: true }).click();
+    await atom.waitFor({ state: "detached" });
+  };
+
+  await tool("Double bond");
+  await drag([236, 306], [272, 306]);
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([272, 306], [308, 306]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  await tool("Select");
+  await editLabel([308, 306], "R");
+  await editLabel([272, 306], "O");
+  await rGroup.waitFor();
+  await click(520, 420);
+  const preflight = await save("cdx", "overbonded-with-r-group");
+  await check();
+  await status.getByText(/^O has valence 3/).waitFor();
+  await locate.click();
+  await canvas.locator("[data-text-highlight]").waitFor();
+  assert.equal(await locateGroup.count(), 0);
+  await screenshot(page, "oxygen-issue-with-terminal-r-group.png");
+  await click(950, 590);
+  assert.deepEqual((await save("cdx")).buffer, preflight.buffer);
+
+  const doubleStroke = canvas.locator("[data-bond]").first().locator("line").first();
+  const mid = await doubleStroke.evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Bond");
+  await page.mouse.click(...mid);
+  await tool("Select");
+  await check();
+  await status.getByText(partial, { exact: true }).waitFor();
+  await locateGroup.click();
+  await canvas.locator("[data-text-highlight]").waitFor();
+  await click(950, 590);
+  await file.click();
+  await tool("Save SMILES");
+  await status.getByText(/Resolve generic substituents before chemical export/).waitFor();
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const copy = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await rGroup.waitFor();
+    await countBonds(2);
+    await check();
+    await status.getByText(partial, { exact: true }).waitFor();
+  }
+});
+
 test("check whole molecules and move between chemical issues without changing the drawing", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const footer = page.locator("footer");

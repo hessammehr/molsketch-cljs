@@ -214,6 +214,7 @@
     (throw (ex-info (case mode
                      :geometry "Select a molecule outside the R-group to clean up its geometry"
                      :properties "Resolve the R-group before calculating molecular properties"
+                     :check "This molecule has a named R-group definition or attachment point."
                      "Use CDX or CDXML to retain named R-groups and their attachment points")
                     {:kind :named-r-group})))
   (let [symbols (when (#{:geometry :search} mode)
@@ -233,6 +234,7 @@
       (throw (ex-info (case mode
                        :geometry "Resolve the atom lists before geometry cleanup"
                        :properties "Resolve the atom lists before calculating molecular properties"
+                       :check "Resolve the atom list to check this part of the structure."
                        (if (some (comp atoms/generic-atom-list? val) queries)
                          "Use CDX, CDXML or editable SVG to retain generic groups in atom lists."
                          "Use MOL, SDF, CDX or CDXML to export query atom lists"))
@@ -277,6 +279,7 @@
       (throw (ex-info (str (cond
                              (= mode :geometry) "Resolve these labels before geometry cleanup: "
                              (= mode :properties) "Resolve these labels before calculating molecular properties: "
+                             (= mode :check) "No chemical graph is defined for "
                              (every? #(get-in document [:nodes (first %) :generic-nickname]) unexpanded)
                              "Resolve generic substituents before chemical export: "
                              :else "Expand these labels before chemical export: ")
@@ -293,10 +296,12 @@
   (let [[expanded members] (abbreviations/expand-with-members graph id)]
     [(vary-meta expanded update ::display-atom (fnil into {}) (map #(vector % id) members)) members]))
 
+(defn- expanded-chemical-graph [document]
+  (reduce (fn [graph id] (first (expand-chemical-site graph id)))
+          document (abbreviations/expandable-ids document (m/all-items document))))
+
 (defn checked-graph [document mode]
-  (let [expanded (reduce (fn [graph id] (first (expand-chemical-site graph id)))
-                         document (abbreviations/expandable-ids document (m/all-items document)))]
-    (check-expanded-graph expanded mode)))
+  (check-expanded-graph (expanded-chemical-graph document) mode))
 
 (defn require-chemical-graph [document]
   (checked-graph document :chemical))
@@ -1386,23 +1391,49 @@
         components (m/components document)]
     (if (seq selection) (filterv #(some seeds %) components) components)))
 
+(defn- check-placeholder? [graph [id {:keys [element-list] :as node}]]
+  (when (and (or (abbreviations/r-group? node)
+                 (and (seq (:elements element-list)) (not (:exclude? element-list))
+                      (empty? (:generic-names element-list))))
+             (every? #(zero? (or (node %) 0)) [:charge :radical :hydrogen-count])
+             (not-any? node [:isotope :valence :mass-difference :mol-parity :mol-alias :attachment-point
+                             :stereo-group :tetrahedral-order :ring-bond-count :substitution-count
+                             :hydrogen-query :unsaturation]))
+    (let [[bond & others] (m/incident-bonds graph id)
+          peer (get-in graph [:nodes (first (disj (:nodes bond) id))])]
+      (and peer (empty? others) (m/plain-single-bond? bond) (nil? (:topology bond))
+           (atoms/element-set (:elem peer :C)) (atoms/simple-label? peer)))))
+
 (defn- check-component [toolkit document ids]
   (let [items (m/molecular-items document ids)
-        molecule (m/selected-document document items)
-        graph (volatile! nil)]
-    (try
-      (vreset! graph (require-chemical-graph molecule))
-      (use-graph-molecule toolkit @graph #(check-ordered-stereo @graph %))
-      nil
-      (catch :default error
-        (let [{:keys [kind atoms atom]} (ex-data error)
-              owners (::display-atom (meta @graph))
-              sites (into #{} (comp (map #(get owners % %)) (filter ids) (map #(vector :nodes %)))
-                          (cond-> (vec atoms) atom (conj atom)))]
-          {:kind kind
-           :message (.-message error)
-           :items (if (seq sites) sites items)
-           :skipped? (nil? @graph)})))))
+        display-sites (volatile! nil)]
+    (letfn [(sites [atoms]
+              (into #{} (comp (map #(get @display-sites % %)) (filter ids) (map #(vector :nodes %))) atoms))
+            (finding [error skipped?]
+              (let [{:keys [kind atoms atom]} (ex-data error)
+                    affected (sites (cond-> (vec atoms) atom (conj atom)))]
+                {:kind kind :message (.-message error) :items (if (seq affected) affected items) :skipped? skipped?}))]
+      (try
+        (let [expanded (expanded-chemical-graph (m/selected-document document items))
+              _ (vreset! display-sites (::display-atom (meta expanded)))
+              placeholders (into [] (comp (filter (partial check-placeholder? expanded)) (map key)) (:nodes expanded))
+              ;; Retain the real single bond so its valence contribution still
+              ;; counts. This probe never becomes part of the editable drawing.
+              probe (reduce (fn [graph id]
+                              (update-in graph [:nodes id] #(assoc (select-keys % [:pos]) :elem :*)))
+                            expanded placeholders)
+              graph (check-expanded-graph probe :check)]
+          (try
+            (if (seq placeholders)
+              (do (use-graph-molecule toolkit (dissoc graph :mol-source) (constantly nil))
+                  (let [n (count placeholders)]
+                    {:kind :unspecified-attachment :partial? true :items (sites placeholders)
+                     :message (str "Known atom valences checked. " n
+                                   (if (= n 1) " terminal position remains unspecified."
+                                       " terminal positions remain unspecified."))}))
+              (use-graph-molecule toolkit graph #(check-ordered-stereo graph %)))
+            (catch :default error (finding error false))))
+        (catch :default error (finding error true))))))
 
 (defn check-structures
   "Check each complete molecule touched by the selection, or all molecules with no selection."
@@ -1412,7 +1443,7 @@
         (.then (fn [toolkit]
                  (let [findings (into [] (keep #(check-component toolkit document %)) components)]
                    {:count (count components)
-                    :findings (into (filterv (complement :skipped?) findings) (filter :skipped?) findings)}))))))
+                    :findings (vec (sort-by #(cond (:skipped? %) 2 (:partial? %) 1 :else 0) findings))}))))))
 
 (defn- properties-graph [document selection]
   (let [components (property-components document selection)

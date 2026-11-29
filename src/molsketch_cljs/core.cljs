@@ -5749,10 +5749,11 @@
         (fit-items! session @app-state context)
         (some-> @svg-element .focus)))))
 
-(defn- locate-chemistry-control [session]
-  [:button.editor-locate-chemistry {:type "button" :aria-label "Locate chemical issue" :title "Locate chemical issue"
-                                   :on-click #(locate-chemistry-issue! session)}
-   (tool-icons/icon :search)])
+(defn- locate-chemistry-control [session partial?]
+  (let [label (if partial? "Locate unspecified positions" "Locate chemical issue")]
+    [:button.editor-locate-chemistry {:type "button" :aria-label label :title label
+                                     :on-click #(locate-chemistry-issue! session)}
+     (tool-icons/icon :search)]))
 
 (defn- step-chemistry-control [{:keys [app-state] :as session} label icon index amount disabled?]
   [:button {:type "button" :aria-label label :title label :disabled disabled?
@@ -5768,7 +5769,7 @@
         (next findings)
         (conj [step-chemistry-control session "Previous chemical issue" :previous index -1 (zero? index)])
         (seq findings)
-        (conj [locate-chemistry-control session])
+        (conj [locate-chemistry-control session (:partial? (chemistry-finding chemistry-issue))])
         (next findings)
         (conj [step-chemistry-control session "Next chemical issue" :next index 1 (= index (dec (count findings)))])
         true (conj [fit-drawing-control session])))))

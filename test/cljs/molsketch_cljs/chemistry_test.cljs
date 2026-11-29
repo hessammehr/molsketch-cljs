@@ -49,6 +49,39 @@
                    (done)))
           (.catch (fn [error] (is false (.-message error)) (done)))))))
 
+(deftest structure-checks-keep-the-bond-to-an-unspecified-terminal-site
+  (async done
+    (let [valid (-> (assoc m/blank :nodes {12 {:pos [-14.4 0] :elem :C}
+                                           27 {:pos [0 0] :elem :O}
+                                           51 (assoc abbreviations/r-group :pos [14.4 0] :elem :C)})
+                    (m/connect 12 27)
+                    (m/connect 27 51))
+          [condensed root] (abbreviations/condense valid #{[:nodes 27] [:nodes 51]} "OR" 27)
+          r-query (assoc-in valid [:nodes 51] {:pos [14.4 0] :elem :*
+                                               :element-list {:elements [:F :Cl]}})
+          oxidized (fn [drawing]
+                     (assoc-in drawing [:bonds (ffirst (sort-by key (:bonds drawing))) :order] 2))
+          strict-query (assoc-in r-query [:nodes 51 :hydrogen-query] 1)
+          check #(chemistry/check-structures % #{[:nodes 12]})
+          finding #(first (:findings %))]
+      (-> (js/Promise.all
+           (into-array (map check [valid (oxidized valid) condensed r-query (oxidized r-query) strict-query])))
+          (.then (fn [[ordinary overbonded hidden query overbonded-query constrained]]
+                   (doseq [[result id] [[ordinary 51] [hidden root] [query 51]]]
+                     (is (= {:kind :unspecified-attachment :partial? true :items #{[:nodes id]}}
+                            (select-keys (finding result) [:kind :partial? :items]))))
+                   (doseq [result [overbonded overbonded-query]]
+                     (is (= :invalid-valence (:kind (finding result))))
+                     (is (= #{[:nodes 27]} (:items (finding result))))
+                     (is (re-find #"O has valence 3" (:message (finding result)))))
+                   (is (:skipped? (finding constrained)))
+                   (is (thrown-with-msg? js/Error #"Resolve generic substituents"
+                                         (chemistry/export-smiles valid)))
+                   (is (thrown-with-msg? js/Error #"export query atom lists"
+                                         (chemistry/export-smiles r-query)))
+                   (done)))
+          (.catch (fn [error] (is false (.-message error)) (done)))))))
+
 (deftest smiles-errors-reference-drawing-atoms
   (async done
     (let [invalid (-> (assoc m/blank :nodes {12 {:pos [-14.4 0] :elem :C}
