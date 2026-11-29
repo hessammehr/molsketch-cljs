@@ -11769,6 +11769,122 @@ test("edit bonds and shafts without covering neighbouring reactions", async t =>
   }
 });
 
+test("grab a linked arrow through the clear space in selected vector artwork", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const shafts = canvas.locator('path[fill="none"][stroke-width]:not([data-svg-artwork] *)');
+  const [x, y] = await midpoint(0);
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80pt" height="66pt" viewBox="0 0 80 66">' +
+      '<path d="M2 3H78M2 63H78" fill="none" stroke="#367D80" stroke-width="1.25"/></svg>';
+    data.items.add(new File([svg], "open-frame.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX: x, clientY: y });
+  await transfer.dispose();
+  const frame = canvas.locator("[data-svg-artwork]");
+  await frame.waitFor();
+  await tool("Select");
+  const top = await frame.locator("svg path").evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.25).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...top);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await countBonds(17);
+
+  const framePosition = () => frame.getAttribute("transform");
+  const artwork = await framePosition();
+  const bonds = await lineGeometry(canvas);
+  const routeInk = async () => ({
+    arrows: await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    captions: await Promise.all(["Pd/C", "Heat"].map(text => caption(text).evaluate(node => node.closest("text").outerHTML))),
+  });
+  const before = await routeInk();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 4, y + 18, { steps: 6 });
+  await page.waitForFunction(({ artwork, initial }) =>
+    document.querySelector("svg.canvas [data-svg-artwork]").getAttribute("transform") !== artwork ||
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") !== initial,
+  { artwork, initial: before.arrows[0] });
+  assert.equal(await framePosition(), artwork);
+  assert.notEqual(await shafts.first().getAttribute("d"), before.arrows[0]);
+  await screenshot(page, "reaction-shaft-through-selected-vector.png");
+  await page.mouse.up();
+  await canvas.locator('[data-arrow-handle=":bend"]').waitFor();
+  const fitted = await routeInk();
+  assert.notEqual(fitted.arrows[0], before.arrows[0]);
+  assert.notEqual(fitted.captions[0], before.captions[0]);
+  assert.equal(fitted.arrows[1], before.arrows[1]);
+  assert.equal(fitted.captions[1], before.captions[1]);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const status = page.getByRole("status");
+  const undo = async () => {
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+  };
+  await undo();
+  assert.deepEqual(await routeInk(), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await routeInk(), fitted);
+  assert.equal(await framePosition(), artwork);
+
+  await page.mouse.click(...top);
+  const { x: left, y: upper, width, height } = await svgScreenBox(caption("Pd/C"));
+  const condition = [left + width / 2, upper + height / 2];
+  await page.mouse.move(...condition);
+  await page.mouse.down();
+  await page.mouse.move(condition[0] + 15, condition[1] - 14, { steps: 5 });
+  await page.waitForFunction(previous => {
+    const run = [...document.querySelectorAll("svg.canvas tspan")].find(node => node.textContent === "Pd/C");
+    return run && run.closest("text").outerHTML !== previous;
+  }, fitted.captions[0]);
+  assert.equal(await framePosition(), artwork);
+  assert.deepEqual((await routeInk()).arrows, fitted.arrows);
+  await canvas.press("Escape");
+  await page.waitForFunction(previous => {
+    const run = [...document.querySelectorAll("svg.canvas tspan")].find(node => node.textContent === "Pd/C");
+    return run && run.closest("text").outerHTML === previous;
+  }, fitted.captions[0]);
+  await page.mouse.up();
+
+  await page.mouse.move(...top);
+  await page.mouse.down();
+  await page.mouse.move(top[0] + 18, top[1] - 20, { steps: 5 });
+  await page.waitForFunction(original =>
+    document.querySelector("svg.canvas [data-svg-artwork]").getAttribute("transform") !== original, artwork);
+  assert.deepEqual(await routeInk(), fitted);
+  await canvas.press("Escape");
+  await page.waitForFunction(original =>
+    document.querySelector("svg.canvas [data-svg-artwork]").getAttribute("transform") === original, artwork);
+  await page.mouse.up();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = format => saveChainFixture(page, tools, "reaction-through-selected-vector", format);
+  const smiles = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    if (format === "svg") {
+      await frame.waitFor();
+      assert.equal(await frame.locator("svg path").getAttribute("fill"), "none");
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    const captions = new Map([...xml.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent.trim()]));
+    assert.deepEqual(steps.map(step => captions.get(step.getAttribute("ReactionStepObjectsAboveArrow"))), ["Pd/C", "Heat"]);
+  }
+});
+
 test("pick a reaction shaft through a multiline caption and lasso its written lines", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const y = 345;

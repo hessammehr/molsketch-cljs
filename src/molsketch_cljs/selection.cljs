@@ -366,6 +366,13 @@
   (let [[distance id] (object-ink-hit document point 1e-8 include?)]
     (when (and id (zero? distance) (drawing/object-above? document id item)) [:objects id])))
 
+(defn selected-object-ink-at [document point selection]
+  (let [[distance id] (nearest-object document point 1e-8 nil
+                        (fn [document point limit [id :as entry]]
+                          (when (selection [:objects id])
+                            (object-ink-distance document point limit entry))))]
+    (when (zero? distance) [:objects id])))
+
 (defn object-hits [document point radius & [include?]]
   (sort-by first (for [[id object :as entry] (front-objects document)
                        :when (or (nil? include?) (include? object))

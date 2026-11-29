@@ -2484,10 +2484,7 @@
                (seq items) (not (or (:shift modifiers) (:pan modifiers) (contains? items pressed))))
       (let [radius (pointer-radius (:view state))]
         (or (when (some #(= :objects (first %)) items)
-              (some (fn [[distance id]]
-                      (let [item [:objects id]]
-                        (when (and (zero? distance) (contains? items item)) item)))
-                    (selection/object-hits document point radius #(not (:bracket-members %)))))
+              (selection/selected-object-ink-at document point items))
             (when-let [id (atom-at document point radius :pick)]
               (when (and (items [:nodes id])
                          ;; A selected label's extra reach must not pull a shaft drag away.
