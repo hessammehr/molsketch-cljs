@@ -4,7 +4,7 @@ A browser-based, keyboard-driven chemical drawing workspace in ClojureScript.
 
 [Try the published app](https://hessammehr.github.io/molsketch-cljs/) (the published version may lag local development).
 
-![Molsketch editor showing 20-hydroxyecdysone and kanamycin A with pastel ring fills, lactic acid esterification, and curved arrows for acetate resonance.](screenshot.png)
+![Molsketch editor showing pastel ring fills on 20-hydroxyecdysone and kanamycin A, Fischer esterification, circular aromatic bonds in azulene, and curved electron-flow arrows for acetate resonance.](screenshot.png)
 
 ## First drawing
 
