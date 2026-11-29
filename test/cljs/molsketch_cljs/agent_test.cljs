@@ -28,6 +28,16 @@
 (defn plan [document selection commands]
   {:version 1 :base (agent/revision document selection) :commands commands})
 
+(deftest inspection-reports-each-warning-message-once
+  (let [drawing (cdxml/read (str "<CDXML><page id='1'><fragment id='2'>"
+                                 "<n id='3' p='15 15' NeedsClean='yes'/>"
+                                 "<n id='4' p='29 15' NeedsClean='yes'/>"
+                                 "<b id='5' B='3' E='4'/></fragment></page></CDXML>"))
+        warnings (:warnings drawing)
+        reported (:warnings (agent/inspect drawing #{}))]
+    (is (= [["NeedsClean"] ["NeedsClean"]] (mapv :attributes warnings)))
+    (is (= [(-> warnings first :message)] reported))))
+
 (deftest command-selections-invert-and-edit-only-matching-atoms-in-a-group
   (async done
     (let [molecule (m/all-items ethanol)

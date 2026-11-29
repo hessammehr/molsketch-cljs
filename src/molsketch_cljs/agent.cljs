@@ -102,7 +102,7 @@
                                            (drawing/aromatic-circles document system))})
                          (mapcat :systems (m/current-aromatic document)))
          :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
-         :warnings (mapv :message (:warnings document))}]
+         :warnings (into [] (comp (keep :message) (distinct)) (:warnings document))}]
     (cond-> snapshot
       (seq records) (assoc :sdf-records (mapv (fn [{:keys [nodes name properties]}]
                                               {:atoms (vec (sort nodes)) :title (or name "")

@@ -965,6 +965,24 @@
       (is (= [1] (chemdraw/prop native 0x811)))
       (is (= [523 770 0] (mapv #(cdx/read-coordinate (chemdraw/prop native %)) [0x812 0x813 0x814]))))))
 
+(deftest edited-native-document-bounds-include-new-artwork
+  (let [source (str "<CDXML BoundingBox='10 15 95 95'><page id='1' BoundingBox='0 0 523 770' WidthPages='1' HeightPages='1'>"
+                    "<t id='2' p='40 50'><s>Old label</s></t></page></CDXML>")
+        original (cdxml/read source)
+        edited (assoc-in original [:objects 7] {:kind :text :pos [130 170] :rotation 18 :text "New label"})
+        tree (parsed (cdxml/write-for-transfer edited))
+        box (fn [node] (mapv js/Number (str/split (get-in node [:attrs "BoundingBox"]) #"\s+")))
+        [left top right bottom] (box tree)
+        [_ _ ink-right ink-bottom] (drawing/bounds edited)
+        native (cdx/read (chemdraw/write-binary edited))]
+    (is (= source (cdxml/write-for-transfer original)))
+    (is (= [10 15] [left top]))
+    (is (<= ink-right right (+ ink-right (/ 1 65536))))
+    (is (<= ink-bottom bottom (+ ink-bottom (/ 1 65536))))
+    (is (= [0 0 523 770] (box (first (cdxml/children tree "page")))))
+    (is (= [left top right bottom]
+           (into [] cat (map (comp cdx/read-point vec) (partition 8 (chemdraw/prop native 0x204))))))))
+
 (deftest typed-properties-and-invalid-input
   (doseq [[name input expected] [["p" "-1.25 2e1" "-1.25 20"]
                                ["Head3D" "1 2 3" "1 2 3"]

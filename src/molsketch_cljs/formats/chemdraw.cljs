@@ -2414,6 +2414,25 @@
                                                 analysis/default-prefixes) %))
               (update-in (conj (page-path tree) :children) into created)))))))
 
+(defn- extend-content-bounds [tree baseline document]
+  (let [saved (prop tree 0x204)]
+    (if (and baseline (= 16 (count saved)))
+      (let [declared (into [] cat (map (comp cdx/read-point vec) (partition 8 saved)))
+            ;; Keep sides occupied by retained source content. Ignore pre-existing
+            ;; differences between the native cache and Molsketch's measured ink.
+            extend (fn [outside? round cached previous current]
+                     (if (and (outside? current cached) (outside? current previous))
+                       (/ (round (* current 65536)) 65536) cached))
+            [left top right bottom :as bounds]
+            (mapv extend [< < > >] [js/Math.floor js/Math.floor js/Math.ceil js/Math.ceil]
+                  declared (drawing/bounds baseline) (drawing/bounds document))]
+        (cond
+          (= declared bounds) tree
+          (every? cdx/point-in-range? [[left top] [right bottom]])
+          (assoc-in tree [:properties 0x204] (into (cdx/point [left top]) (cdx/point [right bottom])))
+          :else (update tree :properties dissoc 0x204)))
+      tree)))
+
 (defn write [document & [projected-arrows binary?]]
   (when (some #(pos? (:hydrogen-query % 0))
               (concat (vals (:nodes document)) (abbreviations/chemical-nodes document)))
@@ -2430,7 +2449,7 @@
                         (= baseline (dissoc document :cdx-source)))
                  (cond-> (stereo/normalize-tree tree)
                    reoriented-reaction-maps? (reactions/write-map-order document))
-                 (write-edited document projected-arrows binary?))]
+                 (extend-content-bounds (write-edited document projected-arrows binary?) baseline document))]
     (-> output
         (write-analysis-captions document)
         (reactions/without-inferred-steps (into (or ignored-reaction-steps #{}) ignored-mechanism-steps)))))

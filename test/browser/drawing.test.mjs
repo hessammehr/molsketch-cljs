@@ -3187,6 +3187,67 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
   await screenshot(page, "composed-palette-reopened.png");
 });
 
+test("extend native content bounds after drawing beside a ChemDraw import", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const save = (format, name = "expanded-native-content") => saveChainFixture(page, tools, name, format);
+  const source = Buffer.from(
+    '<CDXML BoundingBox="35 32 63 55"><page id="1" BoundingBox="0 0 523 770" WidthPages="1" HeightPages="1">' +
+    '<fragment id="2"><n id="3" p="40 45" NeedsClean="yes"/><n id="4" p="54.3984375 45" NeedsClean="yes"/>' +
+    '<b id="5" B="3" E="4"/></fragment></page></CDXML>');
+  const reopen = async payload => {
+    await file.click();
+    await tools.locator('input[type=file]').setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+  };
+  await reopen({ name: "native-content-bounds.cdxml", mimeType: "application/octet-stream", buffer: source });
+  await countBonds(1);
+  assert.deepEqual((await save("cdxml", "untouched-native-content")).buffer, source);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const reported = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  assert.deepEqual(reported.warnings, ["Some CDXML properties are retained in the source but are not yet editable."]);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+
+  await tool("Ring");
+  await click(894, 525);
+  await countBonds(7);
+  await tool("Select");
+  const boundsAndSource = payload => {
+    const xml = new DOMParser().parseFromString(payload.buffer.toString("utf8"), "application/xml");
+    const box = xml.documentElement.getAttribute("BoundingBox").split(/\s+/).map(Number);
+    const page = xml.getElementsByTagName("page")[0];
+    assert.equal(page.getAttribute("BoundingBox"), "0 0 523 770");
+    assert.equal(page.getAttribute("WidthPages"), "1");
+    assert.equal(page.getAttribute("HeightPages"), "1");
+    const atoms = [...xml.getElementsByTagName("n")];
+    assert.equal(atoms.length, 8);
+    assert.ok(atoms.slice(0, 2).every(atom => atom.getAttribute("NeedsClean") === "yes"));
+    const positions = atoms.map(atom => atom.getAttribute("p").split(/\s+/).map(Number));
+    assert.deepEqual(box.slice(0, 2), [35, 32]);
+    assert.ok(positions.every(([x, y]) => x <= box[2] && y <= box[3]));
+    assert.ok(box[2] > 63 && box[3] > 55);
+    return box;
+  };
+  const edited = await save("cdxml");
+  const editedBox = boundsAndSource(edited);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(1);
+  assert.deepEqual((await save("cdxml", "undone-native-content")).buffer, source);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(7);
+  const cdx = await save("cdx");
+  await reopen(cdx);
+  await countBonds(7);
+  const converted = await save("cdxml", "cdx-converted-content");
+  const xml = new DOMParser().parseFromString(converted.buffer.toString("utf8"), "application/xml");
+  assert.deepEqual(xml.documentElement.getAttribute("BoundingBox").split(/\s+/).map(Number), editedBox);
+  await reopen(edited);
+  await countBonds(7);
+  assert.deepEqual(boundsAndSource(await save("cdxml", "reopened-native-content")), editedBox);
+});
+
 test("preserve local ChemDraw caption and atom typography when dropping a second drawing", async t => {
   const { page, canvas, tools, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
