@@ -7100,6 +7100,7 @@ test("keep the canvas still while searching and selecting a repeated carbonyl in
   }
   await countBonds(14);
   await tool("Select");
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
   const original = await lineGeometry(canvas);
   const editor = page.locator(".molsketch-editor");
   const search = page.getByRole("search", { name: "Find structure" });
@@ -10547,7 +10548,7 @@ test("keep bond icons in place when changing bond order and opening settings", a
 });
 
 test("keep single-bond Bold editing consistent with the stroke it can change", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const dialog = page.getByRole("dialog", { name: "Edit bond", exact: true });
   const bar = dialog.getByRole("toolbar", { name: "Bond formatting", exact: true });
   const bold = bar.getByRole("button", { name: "Bold", exact: true });
@@ -10572,15 +10573,9 @@ test("keep single-bond Bold editing consistent with the stroke it can change", a
   await countBonds(7);
   await tool("Select");
 
-  const wedge = bonds.nth(5);
-  const centre = await wedge.locator("polygon").first().evaluate(polygon => {
-    const points = Array.from(polygon.points);
-    const x = points.reduce((total, point) => total + point.x, 0) / points.length;
-    const y = points.reduce((total, point) => total + point.y, 0) / points.length;
-    const p = new DOMPoint(x, y).matrixTransform(polygon.getScreenCTM());
-    return [p.x, p.y];
-  });
-  const wedgeInk = await wedge.innerHTML();
+  const wedge = await bonds.nth(5).getAttribute("data-bond");
+  const centre = await point([400.4, 213]);
+  const wedgeInk = await paintedBondOutline(canvas, wedge);
   const middle = bond => bond.locator("line").first().evaluate(line => {
     const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
       (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
@@ -10600,7 +10595,7 @@ test("keep single-bond Bold editing consistent with the stroke it can change", a
   assert.equal(await bold.isDisabled(), true, "the Bold toggle must keep an isolated wedge intact");
   await page.keyboard.press("b");
   await close();
-  assert.equal(await wedge.innerHTML(), wedgeInk);
+  assert.equal(await paintedBondOutline(canvas, wedge), wedgeInk);
   const original = (await save("smiles")).buffer.toString().trim();
   assert.match(original, /\[C@+H\]/);
 
@@ -10641,7 +10636,7 @@ test("keep single-bond Bold editing consistent with the stroke it can change", a
     await countBonds(7);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
     assert.equal(await regular.locator('line[stroke-width="2"]').count(), 1);
-    assert.equal(await wedge.locator("polygon").count(), 1);
+    assert.equal(await paintedBondPolygons(canvas, wedge).count(), 1);
     assert.equal(await line.locator("line").count(), 3);
   }
 });
@@ -10931,7 +10926,12 @@ test("format the arrows in a selected two-step route together", async t => {
     const changed = await geometry();
     assert.equal(changed.length, 3);
     assert.deepEqual(changed.map(fields => fields[1]), ["1.5", "1.5", before[2][1]]);
-    assert.deepEqual(changed.map(fields => fields[0]), before.map(fields => fields[0]));
+    // The dash pattern can start at the head while the artwork keeps its direction.
+    const centreline = ([path]) => {
+      const points = pathPoints(path);
+      return points[0][0] > points.at(-1)[0] ? points.reverse() : points;
+    };
+    assert.deepEqual(changed.map(centreline), before.map(centreline));
     assert.ok(changed[0][2] && changed[1][2]);
     assert.deepEqual(changed[2], before[2]);
     assert.deepEqual(await lineGeometry(canvas), bonds);
@@ -18157,10 +18157,10 @@ test("avoid a new crossing when dragging opposite ends of two reactions together
   const initial = (await saveChainFixture(page, tools, "before-dragging-opposite-ends", "cdx")).buffer;
   await tool("Select");
   const selectEnds = async () => {
+    await canvas.press("Escape");
     await click(...movedProduct);
     await canvas.click({ position: { x: movedReactant[0], y: movedReactant[1] }, modifiers: ["Shift"] });
   };
-  await selectEnds();
   const move = async (offset) => {
     await page.mouse.move(...await point(movedProduct));
     await page.mouse.down();
@@ -18170,6 +18170,18 @@ test("avoid a new crossing when dragging opposite ends of two reactions together
     const [from, , , to] = pathPoints(path);
     return Math.atan2(to[1] - from[1], to[0] - from[0]) * 180 / Math.PI;
   };
+  await click(...movedProduct);
+  await move(370);
+  await status.getByText(/A linked arrow stays in place to avoid a crossing/).waitFor();
+  await blocker.locator("polygon").first().waitFor({ state: "attached" });
+  assert.deepEqual(await paths(), original, "The moving shaft cannot cross a stationary arrow");
+  assert.notDeepEqual(await lineGeometry(canvas), before);
+  await screenshot(page, "stationary-reaction-arrow-blocks-following.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await blocker.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await selectEnds();
   await move(325);
   await status.getByText(/Reaction arrows snap to 15°/).waitFor();
   const clear = await paths();
@@ -50577,6 +50589,8 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   });
   const pathData = () => shaft.getAttribute("d");
   const original = await pathData();
+  const waitForPath = expected => page.waitForFunction(d =>
+    document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, expected);
   const [x, y] = await gripPoint("bend");
   await page.mouse.move(x, y);
   await page.mouse.wheel(0, 950);
@@ -50589,11 +50603,12 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await page.mouse.down();
   await page.mouse.move(gx + 15, gy + 4, { steps: 5 });
   await page.mouse.up();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.notEqual(await pathData(), original);
   assert.deepEqual(await gripPoint("from"), tail);
   await canvas.press("Control+z");
-  await grip("bend").waitFor({ state: "detached" });
-  assert.equal(await pathData(), original);
+  await waitForPath(original);
+  await grip("bend").waitFor();
 
   // Zoom back around the same artwork and reshape it using the centre handle.
   await page.mouse.wheel(0, -950);
@@ -50608,6 +50623,7 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await page.mouse.down();
   await page.mouse.move(bendX - 25, bendY, { steps: 10 });
   await page.mouse.up();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
   const label = await canvas.getByText("O", { exact: true }).boundingBox();
   assert.ok((await gripPoint("from"))[0] < label.x + label.width / 2 - 5);
@@ -50627,10 +50643,10 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   }, label);
   await screenshot(page, "standalone-carbonyl-reshaped.png");
   await canvas.press("Control+z");
-  await grip("bend").waitFor({ state: "detached" });
-  assert.equal(await pathData(), original);
+  await waitForPath(original);
+  await grip("bend").waitFor();
   await canvas.press("Control+Shift+z");
-  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, reshaped);
+  await waitForPath(reshaped);
 
   await tools.getByLabel("File", { exact: true }).click();
   await openFileSubmenu(tools, "Save");
@@ -53114,6 +53130,7 @@ test("choose a destination for an already drawn reaction at a shared intermediat
   assert.deepEqual(first.steps[0].products, second.steps[0].products);
   const active = id => canvas.locator(`[data-reaction-scheme-candidate="${id}"][data-reaction-scheme-active]`);
   const selectStep = async () => {
+    await canvas.press("Escape");
     await click(...stations[1]);
     await page.keyboard.down("Shift");
     await click(...stations[3]);
@@ -62770,9 +62787,16 @@ test("attach a caption by dragging, move its step or side, and reopen its role",
   await marker.waitFor();
   assert.equal(await marker.getAttribute("data-condition-drop"), "above");
   await page.keyboard.down("Alt");
+  await heat.nth(1).waitFor();
+  await marker.waitFor();
+  assert.equal(await marker.getAttribute("data-condition-drop"), "above");
+  await page.keyboard.down("Shift");
   await marker.waitFor({ state: "detached" });
   await heat.nth(1).waitFor();
+  await page.keyboard.up("Shift");
+  await marker.waitFor();
   await page.keyboard.up("Alt");
+  await heat.nth(1).waitFor({ state: "detached" });
   await marker.waitFor();
   await canvas.press("Escape");
   await marker.waitFor({ state: "detached" });

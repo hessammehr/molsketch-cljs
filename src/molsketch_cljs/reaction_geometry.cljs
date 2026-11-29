@@ -2012,7 +2012,8 @@
     (reduce (fn [result {:keys [arrow artwork angle-snap? crossing?]}]
               (cond-> result
                 angle-snap? (assoc :angle-snap? true)
-                crossing? (assoc :arrow-crossing? true)
+                (or crossing? (and (nil? arrow) (some #(= :arrow (get-in document [:objects % :kind])) artwork)))
+                (assoc :arrow-crossing? true)
                 (nil? arrow) (assoc :blocked? true)
                 (seq artwork) (-> (assoc :covered-arrow? true)
                                   (update :arrow-artwork (fnil into #{}) artwork))))
