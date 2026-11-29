@@ -21077,9 +21077,13 @@ test("preview palette colours on a selected route before applying an edit", asyn
   await red.focus();
   await colourCount("#E54438", 20);
   assert.deepEqual(await saveNative(red), originalNative);
+  await colourCount("#E54438", 20);
+  assert.ok(await red.evaluate(node => document.activeElement === node));
   await input.focus();
   await colourCount("#E54438", 0);
   await input.fill(custom);
+  await colourCount(custom, 20);
+  assert.deepEqual(await saveNative(input), originalNative);
   await colourCount(custom, 20);
   await input.fill("invalid");
   await colourCount(custom, 0);

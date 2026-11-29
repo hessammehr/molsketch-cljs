@@ -1137,7 +1137,7 @@
                    (get-in edited [:reaction-edit :error])))
           (message! session "Finish the open edit before saving."))))))
 
-(defn- save-edit-key! [{:keys [app-state] :as session} ^js event]
+(defn- save-key! [{:keys [app-state] :as session} ^js event]
   (when (and (not (.-defaultPrevented event))
              (or (.-metaKey event) (.-ctrlKey event))
              (not (or (.-altKey event) (.-shiftKey event)))
@@ -1145,12 +1145,17 @@
     (let [state @app-state
           comparison? (get-in state [:structure-preview :apply-after-on-dismiss?])
           item (if comparison? :structure-preview (editor/item-edit-key state))
-          apply-edit (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item))]
-      (when (or apply-edit (:reaction-edit state))
+          apply-edit (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item))
+          open-edit? (or apply-edit (:reaction-edit state))
+          toolbox-menu? (some-> (.-target event) (.closest "nav.toolbox details.toolbox-menu[open]"))]
+      ;; Toolbar menus keep drawing shortcuts from reaching the canvas.
+      (when (or open-edit? toolbox-menu?)
         (.preventDefault event)
         (.stopPropagation event)
         (when-not (or (.-repeat event) (.. event -nativeEvent -isComposing))
-          (save-open-edit! session item apply-edit))))))
+          (if open-edit?
+            (save-open-edit! session item apply-edit)
+            (save! session :native)))))))
 
 (defn key-down! [{:keys [app-state] :as session} event]
   (update-gesture-modifiers! session event)
@@ -5876,7 +5881,7 @@
                            :data-short-pane (when short-pane? true)
                            :data-reaction-edit (when (and reaction (not destination-choice)) true)
                            :data-structure-search (when (:structure-search state) true)
-                           :on-key-down-capture #(save-edit-key! session %)
+                           :on-key-down-capture #(save-key! session %)
                            :on-key-down #(key-down! session %)
                            :on-key-up #(key-up! session %)
                            :on-paste #(paste! session %)
