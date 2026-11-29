@@ -425,13 +425,27 @@
 
 (deftest aromatic-hydrogen-overrides-survive-both-mol-versions
   (async done
-    (let [ring (:document (construction/ring m/blank {:at [0 0] :size 5}))
-          id (first (sort (keys (:nodes ring))))
-          ring (-> ring (assoc-in [:nodes id :elem] :N) (assoc-in [:nodes id :hydrogen-count] 1)
-                   (update :bonds #(into {} (map (fn [[id bond]] [id (assoc bond :order 1.5)]) %))))]
-      (-> (js/Promise.all (clj->js (for [writer [molfile/write-v2000 molfile/write-v3000]]
-                                   (chemistry/with-molecule (writer ring) chemistry/smiles-of))))
-          (.then (fn [smiles] (is (= "c1cc[nH]c1" (aget smiles 0) (aget smiles 1))) (done)))
+    (let [aromatic-ring (fn [size hydrogen-count]
+                          (let [ring (:document (construction/ring m/blank {:at [0 0] :size size}))
+                                id (apply min (keys (:nodes ring)))]
+                            [(-> ring
+                                 (update-in [:nodes id] assoc :elem :N :hydrogen-count hydrogen-count)
+                                 (update :bonds update-vals #(assoc % :order 1.5))) id]))
+          [pyrrole nitrogen] (aromatic-ring 5 1)
+          [pyridine ring-nitrogen] (aromatic-ring 6 0)
+          methylated (construction/extend-bond pyrrole nitrogen [0 -30] {:order 1} false)
+          pyridinium (construction/extend-bond pyridine ring-nitrogen [0 -30] {:order 1} false)
+          furan (update-in pyrrole [:nodes nitrogen] assoc :elem :O :hydrogen-count 0)
+          pyrrolide (update-in pyrrole [:nodes nitrogen] assoc :charge -1 :hydrogen-count 0)
+          examples [[pyrrole "c1cc[nH]c1"] [methylated "Cn1cccc1"]
+                    [pyridine "c1ccncc1"] [pyridinium "C[n+]1ccccc1"]
+                    [furan "c1ccoc1"] [pyrrolide "c1cc[n-]c1"]]]
+      (-> (js/Promise.all
+           (clj->js (for [[document expected] examples
+                          writer [molfile/write-v2000 molfile/write-v3000]]
+                      (.then (chemistry/with-molecule (writer document) chemistry/smiles-of)
+                             #(is (= expected %))))))
+          (.then (fn [_] (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest multivalent-charges-use-explicit-superscript-digits

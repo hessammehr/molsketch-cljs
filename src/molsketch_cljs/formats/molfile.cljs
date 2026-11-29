@@ -373,10 +373,21 @@
     (str "M  " code (pad (count entries) 3)
          (apply str (for [[id node] entries] (str (pad (mapping id) 4) (pad (value node) 4)))))))
 
+(defn- aromatic-drawn-valence [document id node order]
+  (let [aromatic-count (count (filter #(= 1.5 (:order %)) (m/incident-bonds document id)))
+        minimum (- order (* 0.5 aromatic-count))]
+    ;; CTfile readers can assign an integral valence to the aromatic bonds
+    ;; before adding the written hydrogen count.
+    (or (when (pos? aromatic-count)
+          (last (filter #(<= (max minimum (- order 1.5)) % order)
+                        (m/allowed-valences (dissoc node :valence)))))
+        (js/Math.round order))))
+
 (defn export-valence [document id]
-  (let [{:keys [hydrogen-count valence]} (get-in document [:nodes id])]
+  (let [{:keys [hydrogen-count valence] :as node} (get-in document [:nodes id])]
     (if (some? hydrogen-count)
-      (+ (m/bond-order document id) hydrogen-count) valence)))
+      (+ (aromatic-drawn-valence document id node (m/bond-order document id)) hydrogen-count)
+      valence)))
 
 (defn- check-atom-query-export [document]
   (when (some #(and (atoms/generic-atom-list? %) (not (atoms/ctfile-generic-atom (:element-list %))))

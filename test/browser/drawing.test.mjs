@@ -9816,6 +9816,76 @@ test("ring placement on an alcohol and a methyl sprout on pyridine assign the fo
   }
 });
 
+test("substitute and restore the written hydrogen on aromatic pyrrole", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const fileMenu = tools.getByLabel("File", { exact: true });
+  const points = [[100, 75], [114.4, 85.5], [108.9, 102.4], [91.1, 102.4], [85.6, 85.5]];
+  const nodes = points.map(([x, y], index) => `<n id="${index + 10}" p="${x} ${y}"` +
+    (index === 0 ? ' Element="7" NumHydrogens="1"' : "") + "/>").join("");
+  const bonds = points.map((_, index) =>
+    `<b id="${index + 20}" B="${index + 10}" E="${(index + 1) % 5 + 10}" Order="1.5"/>`).join("");
+  const source = { name: "aromatic-pyrrole.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(`<CDXML><page id="1"><fragment id="2">${nodes}${bonds}</fragment></page></CDXML>`) };
+  const open = async file => {
+    await fileMenu.click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+  };
+  const save = (format, name = "aromatic-pyrrole") => saveChainFixture(page, tools, name, format);
+  const smiles = async () => (await save("smiles")).buffer.toString().trim();
+  const label = canvas.locator("text").filter({ hasText: /^(HN|NH)$/ });
+  const eraseBranch = async () => {
+    const line = canvas.locator("[data-bond]:not(:has(line[stroke-dasharray])) line");
+    const midpoint = await line.evaluate(element => {
+      const x = (element.x1.baseVal.value + element.x2.baseVal.value) / 2;
+      const y = (element.y1.baseVal.value + element.y2.baseVal.value) / 2;
+      const point = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await tool("Eraser");
+    await page.mouse.click(...midpoint);
+    await countBonds(5);
+    await label.waitFor();
+    assert.equal(await smiles(), "c1cc[nH]c1");
+  };
+
+  await open(source);
+  await countBonds(5);
+  await label.waitFor();
+  assert.equal(await smiles(), "c1cc[nH]c1");
+  await tool("Bond");
+  await page.mouse.click(...await svgGlyphPoint(label, false));
+  await countBonds(6);
+  await label.waitFor({ state: "detached" });
+  assert.equal(await smiles(), "Cn1cccc1");
+  await screenshot(page, "aromatic-pyrrole-n-methyl.png");
+  const methylated = [];
+  for (const format of ["mol", "sdf", "cdxml", "cdx", "svg"]) {
+    methylated.push(await save(format, "n-methylpyrrole"));
+  }
+
+  await eraseBranch();
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.equal(await smiles(), "Cn1cccc1");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(5);
+  await label.waitFor();
+  await screenshot(page, "aromatic-pyrrole-restored.png");
+  const restored = await save("cdxml", "restored-pyrrole");
+
+  for (const file of methylated) {
+    await open(file);
+    await countBonds(6);
+    assert.equal(await smiles(), "Cn1cccc1", file.name);
+    await eraseBranch();
+  }
+  await open(restored);
+  await countBonds(5);
+  await label.waitFor();
+  assert.equal(await smiles(), "c1cc[nH]c1");
+});
+
 test("text opens at the drawing and selection follows the connected molecule", async t => {
   const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

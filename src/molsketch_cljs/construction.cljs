@@ -191,9 +191,11 @@
       document)))
 
 (defn- covalent-order [document id]
-  (let [{:keys [elem hydrogen-count]} (get-in document [:nodes id])
+  (let [{:keys [elem charge hydrogen-count] :or {charge 0}} (get-in document [:nodes id])
         order (m/bond-order document id)
-        donor? (or (= elem :O) (and (= elem :N) (pos? (or hydrogen-count 0))))]
+        donor? (or (= elem :O)
+                   (and (= elem :N) (zero? charge)
+                        (or (pos? (or hydrogen-count 0)) (> order 3))))]
     ;; Two aromatic bonds at a lone-pair donor contribute two to its valence.
     (if (and donor? (= 2 (count (filter #(= 1.5 (:order %)) (m/incident-bonds document id)))))
       (dec order)
@@ -223,11 +225,18 @@
     (cond-> changed charge (set-inferred-charge id charge))))
 
 (defn restore-hydrogens [before document id increase]
-  (let [{:keys [hydrogen-count radical] :as node} (get-in before [:nodes id])]
-    (if (and (neg? increase) (int? increase) (some? hydrogen-count) (not (pos? (or radical 0)))
-             (atoms/simple-label? node)
-             (some #{(+ (m/bond-order before id) hydrogen-count)} (m/allowed-valences node)))
-      (m/edit-atom document id (atoms/update-node node {:hydrogen-count (- hydrogen-count increase)}))
+  (let [{:keys [elem hydrogen-count radical] :as node} (get-in before [:nodes id])]
+    (if (and (neg? increase) (int? increase) (or (some? hydrogen-count) (= elem :N))
+             (not (pos? (or radical 0))) (atoms/simple-label? node))
+      (let [order (covalent-order before id)
+            hydrogen-count (or hydrogen-count
+                               ;; MOL files may specify only the total valence of a substituted aromatic N.
+                               (when (and (= elem :N) (= -1 increase) (= 3 order) (= 4 (m/bond-order before id))
+                                          (= [1.5 1.5] (mapv :order (m/incident-bonds document id))))
+                                 0))]
+        (if (and (some? hydrogen-count) (some #{(+ order hydrogen-count)} (m/allowed-valences node)))
+          (m/edit-atom document id (atoms/update-node node {:hydrogen-count (- hydrogen-count increase)}))
+          document))
       document)))
 
 (defn delete-items
