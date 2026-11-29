@@ -2305,6 +2305,36 @@
     (is (= [[1]] (get-in reopened [:steps 0 :reactants])))
     (is (= [[3]] (get-in reopened [:steps 1 :reactants])))))
 
+(deftest suggests-an-open-participant-only-on-request
+  (let [document suggestion-document
+        step (assoc (edit/blank-step 8) :id 21 :reactants [[2]]
+                    :above [{:object 10}] :below [{:atoms [6]}])
+        propose (fn [document step]
+                  (let [draft {:base document :steps [step] :active 0}]
+                    (edit/suggest-roles draft {:include-open-steps? true})))
+        current #(edit/current-step (propose %1 %2))
+        accepted (assoc step :products [[3]])
+        ambiguous (assoc-in document [:nodes 13] {:pos [190 92] :elem :F})]
+    (is (= step (edit/current-step (edit/suggest-roles {:base document :steps [step] :active 0}))))
+    (is (= accepted (current document step)))
+    (is (= accepted (current (assoc-in document [:nodes 2 :pos] [64 35]) step)))
+    (is (= step (current ambiguous step)))
+    (is (re-find #"No clear assignments" (:suggestion (propose ambiguous step))))
+    (is (= [[1] [2]] (:reactants (current document (assoc accepted :reactants [])))))
+    (is (= [9] (:pluses (current document (assoc accepted :reactants [])))))
+    (is (= accepted (current document accepted)))
+    (doseq [claimed [(assoc step :reactants [[3]])
+                     (assoc step :below [{:atoms [3]}])]]
+      (is (= claimed (current document claimed))))
+    (let [second (assoc (edit/blank-step 7) :id 22 :reactants [[3]])
+          draft {:base document :steps [step second] :active 1}
+          suggested (edit/suggest-roles draft {:include-open-steps? true})]
+      (is (= [accepted (assoc second :products [[4]])] (:steps suggested)))
+      (is (= 1 (:active suggested))))
+    (let [retro (assoc-in document [:objects 8 :arrow-type] :retrosynthetic)
+          known (assoc step :reactants [] :products [[2]])]
+      (is (= (assoc known :reactants [[3]]) (current retro known))))))
+
 (deftest leaves-ambiguous-and-unrelated-artwork-unassigned
   (let [ambiguous (-> suggestion-document
                       (assoc-in [:nodes 13] {:pos [64 96] :elem :F})

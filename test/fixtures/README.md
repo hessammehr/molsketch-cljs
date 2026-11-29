@@ -86,6 +86,8 @@ The arrows-in-wide-gaps control places both shafts farther from their participan
 
 The linked-fused-ring-route fixture starts with a directly linked arrow and an Alt-drawn free arrow. The editor adds the free arrow to the route and assigns its caption below the shaft. The render records the filled fused intermediate and the independently reversed, reshaped mechanism arrow.
 
+The suggested-open-step fixture completes a one-sided arrow through the scheme editor after drawing the missing product. Both shafts and the EtOH condition retain their original positions. The artwork before and after the role assignment matches byte for byte in a headless SVG comparison.
+
 The reversed-single-step control turns the mapped arrow of a three-step fork. Both ChemDraw 18 re-saves regroup the scheme. On reopening, Molsketch restores the three authored steps and preserves both captions and all 23 bonds.
 
 The duplicated-mol-data files come from copying and pasting two annotated molecules in ChemDraw 18. The pasted artwork is offset by 10 pt in each direction and retains the original persistent tag names. Both sets of three captions recover their own atom and bond members.

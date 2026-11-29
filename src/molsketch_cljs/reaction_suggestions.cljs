@@ -262,6 +262,28 @@
         (assoc reading :conditions (geometry/new-arrow-conditions document @context (get-in document [:objects id]) roles id)))
       (read-arrow step shafts entries unit))))
 
+(defn- proposed-roles [owners conditions index step reading]
+  (let [missing (filterv #(empty? (get step %)) m/reaction-molecule-roles)
+        assigned-atoms (set (m/step-atoms step))
+        sides (for [role missing
+                    :let [{:keys [molecules pluses]} (get reading role)
+                          atoms (mapv :atoms molecules)]
+                    :when (and (seq atoms) (every? #(= index (owners [role %])) atoms)
+                               (not-any? assigned-atoms (mapcat identity atoms)))]
+                [role (if (= role (:tail-role reading)) (vec (reverse atoms)) atoms) pluses])]
+    (when (and (seq missing) (= (count missing) (count sides)))
+      (let [roles (reduce (fn [result [role atoms pluses]]
+                            (-> result (assoc role atoms) (update :pluses into pluses)))
+                          {:pluses (vec (:pluses step))} sides)
+            roles (update roles :pluses #(into [] (distinct) %))]
+        ;; On an open step, suggest only the missing end and its separators.
+        (if (m/step-participants? step)
+          roles
+          (reduce (fn [result {:keys [role value]}] (update result role conj value))
+                  (assoc roles :above [] :below [])
+                  (sort-by (juxt :along (fn [{:keys [value]}] (or (:atoms value) [(:object value)])))
+                           (conditions index))))))))
+
 (defn propose [document scope steps]
   (let [scope (m/expand-selection document scope)
         unit (:bond-length (drawing/style document {}))
@@ -272,20 +294,7 @@
         readings (mapv (partial read-step document shafts curves entries unit context) steps)
         owners (participant-owners readings unit)
         conditions (condition-owners readings unit (into #{} (map second) (keys owners)))]
-    (mapv (fn [index reading]
-            (let [sides (for [role m/reaction-molecule-roles
-                              :let [{:keys [molecules pluses]} (get reading role)
-                                    atoms (mapv :atoms molecules)]
-                              :when (and (seq atoms) (every? #(= index (owners [role %])) atoms))]
-                          [role (if (= role (:tail-role reading)) (vec (reverse atoms)) atoms) pluses])]
-              (when (= 2 (count sides))
-                (reduce (fn [result {:keys [role value]}] (update result role conj value))
-                        (reduce (fn [result [role atoms pluses]]
-                                  (-> result (assoc role atoms) (update :pluses into pluses)))
-                                {:pluses [] :above [] :below []} sides)
-                        (sort-by (juxt :along (fn [{:keys [value]}] (or (:atoms value) [(:object value)])))
-                                 (conditions index))))))
-          (range) readings)))
+    (mapv (partial proposed-roles owners conditions) (range) steps readings)))
 
 (defn sequence-order [steps]
   (let [needs (mapv #(reactions/molecule-sets % :reactants) steps)

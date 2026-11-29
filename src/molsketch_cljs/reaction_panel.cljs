@@ -266,9 +266,12 @@
           (if (= role :atom-map)
             [tool-button :suggest-maps "Suggest atom maps" "Suggest atom maps (M)"
              (act #(change! edit/suggest-maps)) {:disabled (not (edit/mappable? step)) :aria-keyshortcuts "M"}]
-            (when (some edit/unassigned? steps)
+            (when (some edit/roles-incomplete? steps)
               [tool-button :suggest-roles "Suggest roles" "Suggest roles (G)"
-               (act #(change! edit/suggest-roles)) {:aria-keyshortcuts "G"}]))
+               (fn [_]
+                 (change! edit/suggest-roles {:include-open-steps? true})
+                 (focus!))
+               {:aria-keyshortcuts "G"}]))
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
            (act #(review! :step))
            (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]

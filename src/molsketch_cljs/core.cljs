@@ -955,7 +955,7 @@
             (swap! app-state editor/change-reaction reaction-edit/start-fragment-edit
                    (if (= "g" lower) :group :split))) true)
       (= lower "g") (do (when-not (.-repeat event)
-                         (swap! app-state editor/change-reaction reaction-edit/suggest-roles)) true)
+                         (swap! app-state editor/change-reaction reaction-edit/suggest-roles {:include-open-steps? true})) true)
       (and (= lower "t") (not (or (.-altKey event) (.-shiftKey event))))
       (let [at (editor/pointer-position state)]
         (if-let [id (editor/reaction-caption-at state at)]

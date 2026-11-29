@@ -75,28 +75,32 @@
 (defn unassigned? [step]
   (and (= 1 (count (:arrows step))) (not (m/step-participants? step))))
 
-(defn suggest-roles [{:keys [steps scope active] :as draft}]
-  (let [unassigned (filter unassigned? steps)]
-    (if (empty? unassigned)
+(defn roles-incomplete? [step]
+  (and (= 1 (count (:arrows step))) (some #(empty? (get step %)) m/reaction-molecule-roles)))
+
+(defn suggest-roles [{:keys [steps scope active] :as draft} & [{:keys [include-open-steps?]}]]
+  (let [eligible? (if include-open-steps? roles-incomplete? unassigned?)
+        open-steps (filter eligible? steps)]
+    (if (empty? open-steps)
       draft
       (let [document (preview-artwork draft)
             proposals (suggestions/propose document (or scope (m/all-items document)) steps)
-            accepted (mapv (fn [step proposal] (when (unassigned? step) proposal)) steps proposals)
+            accepted (mapv (fn [step proposal] (when (eligible? step) proposal)) steps proposals)
             n (count (filter some? accepted))
             updated (mapv (fn [step roles] (if roles (reactions/assign-step-roles step roles) step)) steps accepted)
-            complete? (= n (count unassigned))
+            complete? (= n (count open-steps))
             order? (and complete? (every? #(or (:id %) (unassigned? %)) steps))
             ordered (if order? (suggestions/sequence-order updated) updated)
             active (cond
                      (not order?) active
-                     (= n (count steps)) 0
+                     (and (= n (count steps)) (not-any? :id steps)) 0
                      :else (get (indexes-by-arrow ordered) (first (:arrows (get steps active))) active))]
         (-> draft
             (assoc :steps ordered :active active :suggestion
                    (cond
                      (zero? n) "No clear assignments. Pick molecules or select a smaller part of the drawing."
                      complete? "Review suggested roles. Enter applies the scheme."
-                     :else (str n " of " (count unassigned) " new steps filled. Pick roles for the remaining steps.")))
+                     :else (str n " of " (count open-steps) " incomplete steps filled. Pick roles for the remaining steps.")))
             (dissoc :error :map-start))))))
 
 (defn add-step [{:keys [base steps] :as draft} arrow]

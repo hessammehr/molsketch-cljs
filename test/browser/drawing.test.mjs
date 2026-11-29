@@ -51428,6 +51428,101 @@ test("draw a reaction directly from either molecule before drawing the shared in
   }
 });
 
+test("suggest the missing end of a linked reaction step without changing its drawing", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const product = canvas.locator('[data-reaction-role="products"]');
+  const suggestion = scheme.getByRole("button", { name: "Suggest roles", exact: true });
+  const shafts = canvas.locator('[data-canvas-layer] g[shape-rendering] path[fill="none"][stroke-width]');
+  const shaftPaths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const save = (format, name = "suggested-open-step") => saveChainFixture(page, tools, name, format);
+
+  await tool("Benzene");
+  await click(170, 295);
+  await tool("Ring");
+  await click(500, 295);
+  await tool("Arrow");
+  await drag([170, 295], [500, 295]);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await drag([500, 295], [786, 295]);
+  await status.getByText(/Reactant linked/).waitFor();
+  await tool("Text");
+  await click(649, 295);
+  const entry = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await entry.fill("EtOH");
+  await entry.press("Enter");
+  const condition = canvas.getByText("EtOH", { exact: true });
+  await condition.waitFor();
+  await tool("5-ring");
+  await click(932, 295);
+  await countBonds(17);
+  await tool("Select");
+  const bondGeometry = await lineGeometry(canvas);
+  const arrows = await shaftPaths();
+  assert.equal(arrows.length, 2);
+  const notePosition = await condition.getAttribute("y");
+  const before = await save("cdx", "before-suggested-open-step");
+
+  async function openStep() {
+    await page.mouse.move(...await shaftMidpoint(shafts.last()));
+    await canvas.press("r");
+    await scheme.getByLabel("Reaction step", { exact: true }).waitFor();
+    assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).inputValue(), "1");
+    assert.equal(await product.count(), 0, "Opening a one-sided step should retain its authored roles");
+    await suggestion.waitFor();
+  }
+
+  await openStep();
+  await canvas.press("g");
+  await scheme.getByText("Review suggested roles. Enter applies the scheme.", { exact: true }).waitFor();
+  await product.waitFor();
+  await screenshot(page, "suggested-open-step-preview.png");
+  await canvas.press("ControlOrMeta+z");
+  await product.waitFor({ state: "detached" });
+  await suggestion.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await product.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await suggestion.press("Enter");
+  await product.waitFor();
+  assert.equal(await canvas.evaluate(element => document.activeElement === element), true);
+  await canvas.press("Escape");
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx", "cancelled-open-step")).buffer, before.buffer);
+
+  await openStep();
+  await suggestion.click();
+  await product.waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await status.getByText("Reaction scheme saved", { exact: true }).waitFor();
+  await click(1130, 490);
+  assert.deepEqual(await lineGeometry(canvas), bondGeometry);
+  assert.deepEqual(await shaftPaths(), arrows);
+  assert.equal(await condition.getAttribute("y"), notePosition);
+  const applied = await save("cdx");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx", "undone-open-step")).buffer, before.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, applied.buffer);
+
+  for (const file of [await save("svg"), applied, await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const [first, second, extra] = xml.getElementsByTagName("step");
+    assert.equal(extra, undefined);
+    assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+    const id = second.getAttribute("ReactionStepObjectsAboveArrow");
+    assert.equal([...xml.getElementsByTagName("t")].find(note => note.getAttribute("id") === id)?.textContent, "EtOH");
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  }
+});
+
 test("move a draft arrow past a frame while keeping its free tip ready to link", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
