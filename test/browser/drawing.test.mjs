@@ -61360,20 +61360,33 @@ test("place and drag plus signs on the two sides of a curved reaction route", as
   const before = await identity();
   assert.deepEqual(before, ["C1CCCC1.C1CCCCC1", "C1CCCCC1>>c1ccccc1", "c1ccccc1>>C1CCCC1"].sort());
 
-  await tool("Arrow");
+  await arrowStyle(tools, "Curved arrow");
+  const bendSlider = page.getByRole("slider", { name: "New arrow bend" });
+  await bendSlider.fill("-25");
   const plus = page.getByRole("button", { name: "Plus sign", exact: true });
   await plus.click();
   const left = await point([175, 343]);
   const incoming = canvas.locator('[data-plus-link="reactants"]');
+  const highlighted = canvas.locator("[data-highlight-arrow]");
+  const neighbours = '[data-separator-participant]';
   await page.mouse.move(...left);
   await incoming.waitFor();
+  await highlighted.waitFor();
+  assert.equal(await highlighted.locator('path[fill="none"]').count(), 1);
+  assert.equal(await shafts.nth(0).getAttribute("stroke"), "#367d80");
+  assert.equal(await shafts.nth(1).getAttribute("stroke"), "#000000");
+  assert.deepEqual(await incoming.locator(neighbours).evaluateAll(items =>
+    items.map(item => item.getAttribute("data-separator-participant")).sort()), ["existing", "new"]);
+  await screenshot(page, "curved-arrow-plus-placement-preview.png");
   await page.keyboard.down("Shift");
   await incoming.waitFor({ state: "detached" });
+  await highlighted.waitFor({ state: "detached" });
   await page.keyboard.up("Shift");
   await incoming.waitFor();
   await page.mouse.click(...left);
   const status = page.getByRole("status");
   await status.getByText("Reactant and plus sign linked", { exact: true }).waitFor();
+  assert.equal(await bendSlider.inputValue(), "-25");
   const withReactant = await identity();
   assert.equal(withReactant.length, 3);
   assert.ok(withReactant.some(line =>
@@ -61388,8 +61401,14 @@ test("place and drag plus signs on the two sides of a curved reaction route", as
   await page.mouse.down();
   await page.mouse.move(...await point(right), { steps: 7 });
   await outgoing.waitFor();
+  await highlighted.waitFor();
+  assert.equal(await shafts.nth(0).getAttribute("stroke"), "#000000");
+  assert.equal(await shafts.nth(1).getAttribute("stroke"), "#367d80");
+  assert.equal(await outgoing.locator(neighbours).count(), 2);
+  await screenshot(page, "curved-arrow-plus-drag-preview.png");
   await canvas.press("Escape");
   await outgoing.waitFor({ state: "detached" });
+  await highlighted.waitFor({ state: "detached" });
   await page.mouse.up();
   assert.deepEqual(await identity(), withReactant);
   await drag([870, 510], right);

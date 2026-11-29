@@ -1703,14 +1703,16 @@
       :reagent (str "Drop to preview a reagent " (name (:role info)) " the arrow")
       (if preview? "Drop to preview placement here" "Drop to insert here · Hold Shift to preview placement"))))
 
-(defn separator-highlights [document {:keys [arrow box]} zoom]
-  (when arrow
-    (let [padding (/ 5 zoom)
-          boxes (cond-> [(picking/object-box document arrow)] box (conj box))]
-      (for [[i [l t r b]] (map-indexed vector boxes)]
-        ^{:key i} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
-                          :height (+ (- b t) (* 2 padding)) :rx padding
-                          :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))))
+(defn- separator-highlights [{:keys [gap box]} zoom]
+  (let [padding (/ 5 zoom)
+        dash (str (/ 4 zoom) " " (/ 3 zoom))]
+    (for [[i [l t r b :as neighbour]] (map-indexed vector gap) :when neighbour
+          :let [new? (= box neighbour)]]
+      ^{:key i}
+      [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
+              :height (+ (- b t) (* 2 padding)) :rx padding
+              :data-separator-participant (if new? "new" "existing")
+              :stroke-dasharray dash :stroke-opacity (if new? 1 0.6)}])))
 
 (defn- selection-region [tag geometry colour]
   (let [attrs (assoc geometry :vector-effect "non-scaling-stroke" :stroke-linejoin "round")]
@@ -1916,10 +1918,10 @@
    (when-let [{:keys [mark link error]} (:plus-preview state)]
      [:g {:opacity 0.65 :data-plus-preview true :data-plus-link (some-> link :role name)}
       (drawing/plus-artwork mark (cond-> (drawing/style document mark) error (assoc :color "#A86B00")))
-      (separator-highlights document link zoom)])
+      (separator-highlights link zoom)])
    (when-let [link (get-in state [:gesture :plus-drop])]
      [:g {:opacity 0.65 :data-plus-drop (name (:role link))}
-      (separator-highlights document link zoom)])
+      (separator-highlights link zoom)])
    (when-let [points (if-let [face (get-in state [:structure-preview :ring-fill-edit :face])]
                       (ring-fills/points document face)
                       (:points fill-target))]
@@ -5007,12 +5009,11 @@
       #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]]
     (:arrow :plus)
     [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
+     [toolbar-button session "Plus sign" nil (= :plus (:tool state))
+      #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
+      {:icon :formal-plus}]
      (when-not (editor/curved-arrow-tool? state)
-       [:<>
-        [toolbar-button session "Plus sign" nil (= :plus (:tool state))
-         #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
-         {:icon :formal-plus}]
-        [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))]])
+       [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))])
      (when (editor/reversible-arrow state)
        [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
      [fishhook-controls session state]
@@ -6077,7 +6078,9 @@
                                       :preview-bond (:bond existing-bond-preview)
                                       :highlight-arrow (or (get-in (or (:gesture state) (:template-preview state))
                                                                    [:condition-drop :arrow])
-                                                           (get-in state [:caption-condition :arrow]))}]
+                                                           (get-in state [:caption-condition :arrow])
+                                                           (get-in state [:plus-preview :link :arrow])
+                                                           (get-in state [:gesture :plus-drop :arrow]))}]
           (when-let [id (get-in state [:transform-edit :pivot-atom])]
             (let [[x y] (get-in document [:nodes id :pos])]
               [:circle {:cx x :cy y :r (/ 5 zoom) :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)
