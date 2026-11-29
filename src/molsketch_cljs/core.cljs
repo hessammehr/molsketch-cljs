@@ -2054,7 +2054,7 @@
 (def ^:private label-faces [["" "Keep current"] ["0" "Regular"] ["1" "Bold"] ["2" "Italic"] ["3" "Bold italic"]])
 (def ^:private radical-choices
   [["0" "None"] ["2" "Doublet (1 electron)"] ["1" "Singlet (2 electrons)"] ["3" "Triplet (2 electrons)"]])
-(def ^:private label-positions [["auto" "Automatic"] ["left" "Left aligned"] ["right" "Right aligned"]
+(def ^:private label-positions [["auto" "Automatic"] ["left" "Left aligned"] ["center" "Centred on atom"] ["right" "Right aligned"]
                                ["above" "Above atom"] ["below" "Below atom"]])
 
 (def ^:private minimum-inline-font-size 14)

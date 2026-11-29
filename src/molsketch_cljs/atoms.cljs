@@ -248,6 +248,8 @@
     (merge fields {:label text :charge (str (:charge parsed 0)) :isotope (str (:isotope parsed ""))
                    :radical (str (:radical parsed 0)) :hydrogens (str (:hydrogen-count parsed ""))})))
 
+(def label-alignments #{:left :center :right :above :below})
+
 (defn properties [{:keys [label charge isotope radical hydrogens visibility alignment show-hydrogens
                           atom-number show-atom-number ring-bond-count unsaturation substitution-count hydrogen-query]}]
   (let [parsed (parse-label label)
@@ -265,7 +267,7 @@
                             :hydrogen-query (when-not (str/blank? hydrogen-query) (integer hydrogen-query 0 4 "Query hydrogen count"))
                             :label-alignment (when-not (= alignment "auto") (keyword alignment)))]
     (when-not (and (#{:auto :show} (:label-visibility props))
-                   (contains? #{nil :left :right :above :below} (:label-alignment props)))
+                   (or (nil? (:label-alignment props)) (label-alignments (:label-alignment props))))
       (throw (ex-info "Unknown label placement" {})))
     (when (and (:ring-bond-count props) (not (atom-query/ring-bond-counts (:ring-bond-count props))))
       (throw (ex-info "Unknown ring-bond count" {})))

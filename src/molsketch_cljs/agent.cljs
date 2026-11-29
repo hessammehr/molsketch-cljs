@@ -229,7 +229,7 @@
                 (string? (:label value)) (as-> p (merge (zipmap (conj atoms/chemical-keys :label) (repeat nil))
                                                        (atoms/parse-label (:label value)) (dissoc p :label)))
                 (:label-visibility value) (update :label-visibility #(choice % #{:auto :show} "carbon visibility"))
-                (:label-alignment value) (update :label-alignment #(choice % #{:left :right :above :below} "label alignment"))
+                (:label-alignment value) (update :label-alignment #(choice % atoms/label-alignments "label alignment"))
                 (:style value) (update :style style))]
     (when-let [element (:elem props)]
       (if (:element-list props)

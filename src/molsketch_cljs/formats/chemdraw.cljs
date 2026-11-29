@@ -842,7 +842,9 @@
                                   (when (seq runs) {:label-runs runs :label (apply str (map :text runs))
                                                    :label-anchor (get {-1 :end 1 :middle} justification :start)
                                                    :label-reverse? (= 3 alignment)
-                                                   :label-alignment (get {5 :below 4 :above} alignment)
+                                                   :label-alignment (cond
+                                                                      (and (= alignment 2) (= justification 1)) :center
+                                                                      :else (get {5 :below 4 :above} alignment))
                                                    :label-pos label-pos})
                                   (when line-height {:style (assoc (:style common) :line-height line-height)})
                                   (when label-box {:label-box label-box}))))

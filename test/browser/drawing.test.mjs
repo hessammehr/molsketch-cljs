@@ -38089,6 +38089,89 @@ test("type and expand condensed amide, ester and sulfonamide labels", async t =>
   }
 });
 
+test("centre a bonded atom label and keep its placement when editing after reopen", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const centre = [440, 355];
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag([355, 355], centre);
+  await drag(centre, [525, 355]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  const save = (format, name = "centred-atom") => saveChainFixture(page, tools, name, format);
+  const readLabel = async () => {
+    const file = await save("cdxml");
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    const atom = Array.from(xml.getElementsByTagName("n")).find(node => node.getElementsByTagName("t").length);
+    assert.ok(atom);
+    const text = atom.getElementsByTagName("t")[0];
+    assert.equal(text.getAttribute("LabelAlignment"), "Center");
+    assert.equal(text.getAttribute("LabelJustification"), "Center");
+    const [x] = atom.getAttribute("p").split(" ").map(Number);
+    const [left, , right] = text.getAttribute("BoundingBox").split(" ").map(Number);
+    near((left + right) / 2, x, 0.002);
+    assert.ok((await lineGeometry(canvas)).every(line => bondLength(line) > 20));
+    return [x, text.textContent];
+  };
+  const editor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const input = editor.getByRole("textbox", { name: "Atom or label", exact: true });
+  await page.mouse.move(...await point(centre));
+  await canvas.press("t");
+  await input.fill("NH");
+  await editor.getByRole("button", { name: "Atom properties", exact: true }).click();
+  await editor.getByRole("combobox", { name: "Label position", exact: true }).selectOption("center");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  const initial = await readLabel();
+  assert.deepEqual(initial, [156, "NH"]);
+  const files = [];
+  for (const format of ["svg", "cdx", "cdxml"]) files.push(await save(format));
+  for (const file of files) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    assert.deepEqual(await readLabel(), initial);
+    const label = canvas.locator("text").filter({ hasText: /^NH$/ });
+    await page.mouse.move(...await svgGlyphPoint(label));
+    await canvas.press("t");
+    await editor.getByRole("button", { name: "Atom properties", exact: true }).click();
+    assert.equal(await editor.getByRole("combobox", { name: "Label position", exact: true }).inputValue(), "center");
+    await input.fill("18O");
+    await input.press("Enter");
+    await editor.waitFor({ state: "detached" });
+    assert.deepEqual(await readLabel(), [initial[0], "18O"]);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C[18O]C");
+    await canvas.press("ControlOrMeta+z");
+    assert.deepEqual(await readLabel(), initial);
+  }
+
+  const native = await readFile(new URL("../fixtures/native/protecting-groups-expanded.cdxml", import.meta.url));
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator('input[type="file"]').setInputFiles({
+    name: "native-expanded-protecting-groups.cdxml", mimeType: "chemical/x-cdxml", buffer: native,
+  });
+  await countBonds(62);
+  const silicon = canvas.locator("text").filter({ hasText: /^Si$/ });
+  await page.mouse.move(...await svgGlyphPoint(silicon));
+  await canvas.press("t");
+  await editor.getByRole("button", { name: "Atom properties", exact: true }).click();
+  assert.equal(await editor.getByRole("combobox", { name: "Label position", exact: true }).inputValue(), "center");
+  await input.fill("29Si");
+  await input.press("Enter");
+  await editor.waitFor({ state: "detached" });
+  await canvas.locator("text").filter({ hasText: /^29Si$/ }).waitFor();
+  const edited = await save("cdxml", "centred-silicon-isotope");
+  const xml = new DOMParser().parseFromString(edited.buffer.toString(), "application/xml");
+  const isotope = Array.from(xml.getElementsByTagName("n")).find(node => node.getAttribute("Element") === "14");
+  assert.equal(isotope.getAttribute("Isotope"), "29");
+  assert.equal(isotope.getElementsByTagName("t")[0].getAttribute("LabelAlignment"), "Center");
+  const siliconBonds = document => Array.from(document.getElementsByTagName("b"), bond =>
+    ["B", "E"].map(key => bond.getAttribute(key))).filter(ends => ends.includes(isotope.getAttribute("id")));
+  const original = new DOMParser().parseFromString(native.toString(), "application/xml");
+  assert.equal(siliconBonds(original).length, 4);
+  assert.deepEqual(siliconBonds(xml), siliconBonds(original));
+});
+
 test("type and expand an asymmetric counted linker between two existing bonds", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const middle = [486, 360];
