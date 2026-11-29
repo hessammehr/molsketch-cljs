@@ -218,7 +218,7 @@
                  grouping? (if group-ready? "Click to pick more, or apply the scheme"
                                "Pick two or more fragments for one participant · Esc cancels the picks")
                  fragment-edit "Click a grouped participant in this role · Esc cancels"
-                 (= role :new-step) "Click an arrow to add a step"
+                 (= role :new-step) "Click an arrow to edit or add a step"
                  map-start (if (some #(some #{map-start} %) (:reactants step))
                              "Click the corresponding product atom · Esc clears the pick"
                              "Click the corresponding reactant atom · Esc clears the pick")
@@ -266,9 +266,9 @@
           (if (= role :atom-map)
             [tool-button :suggest-maps "Suggest atom maps" "Suggest atom maps (M)"
              (act #(change! edit/suggest-maps)) {:disabled (not (edit/mappable? step)) :aria-keyshortcuts "M"}]
-            [tool-button :suggest-roles "Suggest roles" "Suggest roles (G)"
-             (act #(change! edit/suggest-roles))
-             {:disabled (not-any? edit/unassigned? steps) :aria-keyshortcuts "G"}])
+            (when (some edit/unassigned? steps)
+              [tool-button :suggest-roles "Suggest roles" "Suggest roles (G)"
+               (act #(change! edit/suggest-roles)) {:aria-keyshortcuts "G"}]))
           [tool-button :bond-changes "Bond changes" "Review bonds with both ends mapped"
            (act #(review! :step))
            (assoc (pressed (boolean bond-review)) :disabled (not (or bond-review (edit/reviewable? step))))]

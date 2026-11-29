@@ -729,7 +729,7 @@
         draft (dissoc draft :error :suggestion :attachment-warning)]
     (case role
       :new-step
-      (if arrow? (add-step draft id) (assoc draft :error "Click an arrow to add a step"))
+      (if arrow? (add-step draft id) (assoc draft :error "Click a reaction arrow"))
       (:reactants :products :above :below)
       (let [participant? (#{:reactants :products} role)
             existing? (and object (some #(= id (:object %)) (get (current-step draft) role)))]
