@@ -1727,6 +1727,9 @@
   (when (some #(= :hatched (:fill-effect %)) (vals (:objects document)))
     ["ChemDraw 18 can save hatched curves as outlines. Use SVG to retain the hatch appearance."]))
 
+(def page-origin-notice
+  "Shifted this export onto the ChemDraw page at its original scale. Editable SVG retains the canvas coordinates.")
+
 (defn export-warnings [document & [circles?]]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
@@ -1739,6 +1742,7 @@
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (curve-warnings document)
                          (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
+      (:rebased-page? tree) (conj page-origin-notice)
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
             (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
       (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
@@ -2593,14 +2597,53 @@
                  (assoc 0x811 [1] 0x812 (cdx/coordinate width) 0x813 (cdx/coordinate height))
                  (set-page-bounds extent)))))
 
+(defn- single-page-path [tree]
+  (when-not (next (filter #(= 0x8001 (:tag %)) (:children tree)))
+    (page-path tree)))
+
+(defn- translate-drawing [document offset]
+  (cond-> (m/transform-selection document (m/all-items document) #(v/translate % offset) false)
+    (seq (:cdx-imports document))
+    (update :cdx-imports #(mapv (fn [record] (update record :offset (fnil v/translate [0 0]) offset)) %))))
+
+(defn- rebase-native-page [document]
+  (let [{:keys [tree baseline]} (:cdx-source document)]
+    (when (and (retain-page-layout? document) (not= baseline (dissoc document :cdx-source)))
+      (when-let [path (single-page-path tree)]
+        (let [page (get-in tree path)
+              space (number-prop page 0x811 0)]
+          (when-let [extent (when (#{0 1} space) (page-dimensions page))]
+            (let [[left top] (drawing/bounds (drawing/with-artwork-placeholders document))
+                  [old-left old-top] (when (or (neg? left) (neg? top))
+                                       (drawing/bounds (drawing/with-artwork-placeholders baseline)))
+                  sheet (mapv / extent (page-counts page))
+                  offset (mapv (fn [edge before span]
+                                 (if (and (neg? edge) (< edge before))
+                                   (if (zero? space) (* span (js/Math.ceil (/ (- edge) span)))
+                                       (js/Math.ceil (- page-margin edge)))
+                                   0))
+                               [left top] [old-left old-top] sheet)]
+              (when (some pos? offset)
+                (let [grown (mapv + extent offset)
+                      page (if (zero? space) (extend-page-grid page extent grown)
+                               (extend-poster page grown [nil nil]))
+                      tree (-> (assoc-in tree path page)
+                               (update-in (conj path :children)
+                                          #(mapv (fn [child] (source/translate-tree child offset true)) %))
+                               (update :properties
+                                       #(cond-> % (get % 0x204) (update 0x204 (fn [box] (source/translate 0x204 box offset true)))))
+                               (dissoc :xml-original))]
+                  (-> (translate-drawing document offset)
+                      (assoc-in [:cdx-source :tree] tree)
+                      (update-in [:cdx-source :baseline] translate-drawing offset)))))))))))
+
 (defn- fit-transfer-page [tree document]
-  (let [path (page-path tree)
+  (let [path (single-page-path tree)
         native? (retain-page-layout? document)
         {:keys [baseline] original :tree} (:cdx-source document)]
     (if (or (nil? path)
             (and native? (or (identical? tree original)
-                             (= baseline (dissoc document :cdx-source))))
-            (next (filter #(= 0x8001 (:tag %)) (:children tree))))
+                             (= baseline (dissoc document :cdx-source)))))
       tree
       (let [page (get-in tree path)
             available (page-dimensions page)
@@ -2626,7 +2669,8 @@
 (defn write-for-transfer
   "Encode editable chemistry with the native drawing program's display conventions."
   [document & [binary? circles?]]
-  (let [document (-> document drawing/with-literal-query-labels decorations/project-electrons)
+  (let [rebased (rebase-native-page document)
+        document (-> (or rebased document) drawing/with-literal-query-labels decorations/project-electrons)
         curves (transferable-arrow-curves document)
         tree (-> (write document (set (keys curves)) binary?)
                  (decorations/write-triplets document)
@@ -2640,7 +2684,8 @@
         tree (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree])))
                tree
                (reactions/write-route-witnesses tree document))
-        tree (if circles? (circular-artwork/project tree document (color-table tree)) tree)
+        tree (cond-> (if circles? (circular-artwork/project tree document (color-table tree)) tree)
+               rebased (assoc :rebased-page? true))
         ids (near-chemistry-ovals document)]
     (if (empty? ids) tree
       (let [resources {:colors (color-table tree)}]

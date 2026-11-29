@@ -384,6 +384,7 @@
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
                          (chemdraw/mol-annotation-warnings document) (labels/warnings document) (chemdraw/curve-warnings document)
                          (source-tree/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
+      (:rebased-page? tree) (conj chemdraw/page-origin-notice)
       (some changed-run-metadata? objects)
       (conj "Reformatting this text omits unsupported inline CDXML metadata. The original remains in the saved drawing.")
       (or (seq unknown) (seq unknown-objects))

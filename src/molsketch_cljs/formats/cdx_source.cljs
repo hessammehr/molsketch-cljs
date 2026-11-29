@@ -256,9 +256,14 @@
                         data [[2 fonts] [8 colors]])) data (range n))
       data)))
 
-(defn translate [tag data offset]
-  (let [point #(cdx/point (mapv + (cdx/read-point %) offset))
-        point3 #(vec (concat (mapcat cdx/coordinate (mapv + (mapv cdx/read-coordinate (mapv vec (take 2 (partition 4 %)))) offset))
+(defn translate [tag data offset & [check-range?]]
+  (let [shift (fn [position]
+                (let [shifted (mapv + position offset)]
+                  (when (and check-range? (not (cdx/point-in-range? shifted)))
+                    (throw (ex-info "The translated drawing exceeds ChemDraw's coordinate range. Use editable SVG." {})))
+                  shifted))
+        point #(cdx/point (shift (cdx/read-point %)))
+        point3 #(vec (concat (mapcat cdx/coordinate (shift (mapv cdx/read-coordinate (mapv vec (take 2 (partition 4 %))))))
                              (drop 8 %)))]
     (cond (= tag 0x200) (point data)
           (#{0x201 0x207 0x208 0x20d 0x20e 0x20f} tag) (point3 data)
@@ -277,13 +282,19 @@
 (defn- page-positioned? [properties]
   (= 3 (cdx/integer (get properties 0xd06 [0]) false)))
 
-(defn translate-tree [tree offset]
-  ;; Moving a tagged atom leaves any page-positioned label at its saved site.
-  (if (and (= 0x8011 (:tag tree)) (page-positioned? (:properties tree)))
-    tree
-    (-> tree
-        (update :properties #(into {} (map (fn [[tag data]] [tag (translate tag data offset)]) %)))
-        (update :children #(mapv (fn [child] (translate-tree child offset)) %)))))
+(defn translate-tree
+  ([tree offset] (translate-tree tree offset false))
+  ([tree offset whole-page?]
+   (let [page-label? (and (= 0x8011 (:tag tree)) (page-positioned? (:properties tree)))]
+     ;; A page-positioned label stays put when moving just its parent atom.
+     (if (and page-label? (not whole-page?))
+       tree
+       (-> tree
+           (update :properties #(reduce-kv (fn [properties tag data]
+                                             (let [position-tag (if (and page-label? (= tag 0xd08) (= 8 (count data))) 0x200 tag)]
+                                               (assoc properties tag (translate position-tag data offset whole-page?))))
+                                           {} (or % {})))
+           (update :children #(mapv (fn [child] (translate-tree child offset whole-page?)) %)))))))
 
 (defn remap-tree
   "Remap source IDs/resources and every supported absolute position. Opaque data

@@ -3330,6 +3330,82 @@ test("extend an imported ChemDraw page grid when drawing a new row", async t => 
   }
 });
 
+test("export visible ChemDraw artwork drawn above and left of an imported page", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, {
+    viewport: { width: 1000, height: 720 },
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = {
+    name: "mixed-bridge.cdxml", mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/native/mixed-bridge.cdxml", import.meta.url)),
+  };
+  const open = async payload => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+  };
+  const save = format => saveChainFixture(page, tools, "rebased-native-page", format);
+  const printed = payload => {
+    const xml = new DOMParser().parseFromString(payload.buffer.toString(), "application/xml");
+    const sheet = xml.getElementsByTagName("page")[0];
+    return { sheet, atoms: [...sheet.getElementsByTagName("n")].map(atom => atom.getAttribute("p").split(/\s+/).map(Number)) };
+  };
+  await open(source);
+  await countBonds(16);
+  const initial = await save("cdxml");
+  const original = printed(initial).atoms;
+  const [zoom] = await canvasMatrix(canvas);
+  await page.mouse.move(490, 360);
+  await page.mouse.wheel(0, 1000 * Math.log(zoom / 0.9));
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
+  const [a, b, c, d, e, f] = await canvasMatrix(canvas);
+  await tool("Benzene");
+  await page.mouse.click(a * -55 + c * -70 + e, b * -55 + d * -70 + f);
+  await countBonds(22);
+  await tool("Select");
+  await page.mouse.move(700, 315);
+  const canvasLines = await lineGeometry(canvas);
+  await screenshot(page, "native-origin-canvas.png");
+  const cdxml = await save("cdxml");
+  const verifySheet = payload => {
+    const { sheet, atoms } = printed(payload);
+    const pageEdges = sheet.getAttribute("BoundingBox").split(/\s+/).map(Number);
+    [0, 0, 1046, 1540].forEach((value, i) => near(pageEdges[i], value, 0.000025));
+    assert.equal(sheet.getAttribute("HeightPages"), "2");
+    assert.equal(sheet.getAttribute("WidthPages"), "2");
+    assert.equal(atoms.length, 21);
+    for (const [i, [x, y]] of original.entries()) {
+      near(atoms[i][0], x + 523, 0.000025);
+      near(atoms[i][1], y + 770, 0.000025);
+    }
+    assert.ok(atoms.slice(15).every(([x, y]) => x > 0 && x < 523 && y > 0 && y < 770));
+  };
+  verifySheet(cdxml);
+  await status.getByText(/Shifted this export onto the ChemDraw page/).waitFor();
+  const cdx = await save("cdx");
+  await status.getByText(/Shifted this export onto the ChemDraw page/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), canvasLines);
+  const svg = await save("svg");
+  const chemistry = (await save("smiles")).buffer;
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(16);
+  assert.deepEqual((await save("cdxml")).buffer, initial.buffer);
+  await open(svg);
+  await countBonds(22);
+  assert.deepEqual(await lineGeometry(canvas), canvasLines);
+  const native = await Promise.all(["cdx", "cdxml"].map(async format => ({
+    name: `upper-left-extension.${format}`, mimeType: "application/octet-stream",
+    buffer: await readFile(new URL(`../fixtures/native/upper-left-extension.${format}`, import.meta.url)),
+  })));
+  for (const payload of [cdxml, cdx, ...native]) {
+    await open(payload);
+    await countBonds(22);
+    verifySheet(await save("cdxml"));
+    assert.deepEqual((await save("smiles")).buffer, chemistry);
+  }
+});
+
 test("preserve local ChemDraw caption and atom typography when dropping a second drawing", async t => {
   const { page, canvas, tools, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

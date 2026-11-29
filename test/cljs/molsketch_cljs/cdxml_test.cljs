@@ -1020,6 +1020,48 @@
     (is (= ["Poster" "540" (str height) "20"] (mapv page ["DrawingSpace" "Width" "Height" "PageOverlap"])))
     (is (= (str "0 0 540 " height) (page "BoundingBox")))))
 
+(deftest extending-before-a-native-page-translates-its-source-artwork-and-tags
+  (let [source (fs/readFileSync "test/fixtures/transfer/typed-object-tags.cdxml" "utf8")
+        document (cdxml/read source)
+        edited (assoc-in document [:objects 30] {:kind :text :pos [-40 -65] :text "New material"})
+        exported (cdxml/write-for-transfer edited)
+        root (parsed exported)
+        page (first (cdxml/children root "page"))
+        node (find-element root "n" 3)
+        [page-tag relative-tag] (take 2 (cdxml/children node "objecttag"))
+        restored (cdxml/read exported)
+        binary (chemdraw/read (cdx/read (chemdraw/write-binary edited)))]
+    (is (= source (cdxml/write-for-transfer document)))
+    (is (= ["0 0 1224 1584" "2" "2"] (mapv (:attrs page) ["BoundingBox" "WidthPages" "HeightPages"])))
+    (is (= "697 882" (get-in page-tag [:attrs "PositioningOffset"])
+           (get-in (first (cdxml/children page-tag "t")) [:attrs "p"])))
+    (is (= "3 8" (get-in relative-tag [:attrs "PositioningOffset"])))
+    (doseq [result [restored binary]]
+      (is (= [572 727] (get-in result [:objects 30 :pos])))
+      (is (= (update-vals (:bonds edited) m/ends) (update-vals (:bonds result) m/ends)))
+      (is (= [612 792] (v/displacement (get-in edited [:nodes 3 :pos]) (get-in result [:nodes 3 :pos])))))
+    (is (some #{chemdraw/page-origin-notice} (cdxml/export-warnings edited)))
+    (is (some #{chemdraw/page-origin-notice} (chemdraw/export-warnings edited)))
+    (is (= [-40 -65] (get-in edited [:objects 30 :pos])))
+    (let [both-edges (assoc-in edited [:objects 31] {:kind :text :pos [650 850] :text "New last page"})
+          page (first (cdxml/children (parsed (cdxml/write-for-transfer both-edges)) "page"))]
+      (is (= ["0 0 1836 2376" "3" "3"] (mapv (:attrs page) ["BoundingBox" "WidthPages" "HeightPages"]))))))
+
+(deftest extending-before-a-poster-keeps-its-scale-and-overlap
+  (let [source (str "<CDXML><page id='1' BoundingBox='0 0 540 680' DrawingSpace='Poster'"
+                    " Width='540' Height='680' PageOverlap='20'>"
+                    "<t id='2' p='200 150'><s>Existing text</s></t></page></CDXML>")
+        document (cdxml/read source)
+        edited (assoc-in document [:objects 3] {:kind :text :pos [-90 80] :text "New material"})
+        left (first (drawing/bounds edited))
+        delta (js/Math.ceil (- 36 left))
+        source (cdxml/write-for-transfer edited)
+        restored (cdxml/read source)
+        page (:attrs (first (cdxml/children (parsed source) "page")))]
+    (is (= ["Poster" (str (+ 540 delta)) "680" "20"] (mapv page ["DrawingSpace" "Width" "Height" "PageOverlap"])))
+    (is (= [(+ 200 delta) 150] (get-in restored [:objects 2 :pos])))
+    (is (= [(- delta 90) 80] (get-in restored [:objects 3 :pos])))))
+
 (deftest typed-properties-and-invalid-input
   (doseq [[name input expected] [["p" "-1.25 2e1" "-1.25 20"]
                                ["Head3D" "1 2 3" "1 2 3"]
