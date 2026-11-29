@@ -350,13 +350,13 @@
                 :when (seq runs)]
             {:box (into a b)})))
 
-(defn- choose-path [paths build document length flip? allow-overlap?]
+(defn- choose-path [paths build length flip? allow-overlap?]
   (let [paths (map (fn [path]
                      (assoc path :placement
                             (delay (let [result (build path)
                                          marks (bridge-ink result)]
                                      {:result result :marks marks
-                                      :artwork (drawing/foreground-artwork-contact document marks)}))))
+                                      :artwork (drawing/foreground-artwork-contact (:document result) marks)}))))
                    paths)
         pitch-error (fn [{:keys [points]}] (abs (- (v/distance (first points) (second points)) length)))
         preferred (fn [paths]
@@ -380,8 +380,9 @@
         result))))
 
 (defn bridge
-  "Fit one to six new atoms between two existing atoms, with both ends fixed."
-  [document {:keys [ends length elements side flip? allow-overlap?] :or {length 1}}]
+  "Fit one to six new atoms between fixed ends. An optional layout function
+   prepares each placement before its ink is checked."
+  [document {:keys [ends length elements side flip? allow-overlap?] :or {length 1}} & [fit]]
   (when-not (and (js/Number.isInteger length) (<= 1 length max-atoms))
     (throw (ex-info "A bridge needs between 1 and 6 new atoms" {})))
   (when-not (and (= 2 (count ends)) (= 2 (count (distinct ends))) (every? (:nodes document) ends))
@@ -402,12 +403,13 @@
     (when (< (v/distance from to) 1e-6)
       (throw (ex-info "The two atoms occupy the same position" {})))
     (let [link? (not ((m/component document a) b))
+          fit (or fit identity)
           obstructions (obstacles document ends from to (:bond-length style))
           sides (if side [side] [:left :right])
           candidates (if link?
                        (link-paths document ends from to elements style obstructions sides)
                        (fitted-paths from to elements style obstructions sides))]
-      (or (choose-path candidates #(build-path document ends elements % link?) document
+      (or (choose-path candidates #(fit (build-path document ends elements % link?))
                        (:bond-length style) flip? allow-overlap?)
           (throw (ex-info (if link?
                            "No clear path. Try the other side, a different length or moving one molecule."

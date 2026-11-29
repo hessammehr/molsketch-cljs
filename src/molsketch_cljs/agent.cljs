@@ -9,7 +9,6 @@
             [molsketch-cljs.atom-mapping :as atom-mapping]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.brackets :as brackets]
-            [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.arrange :as arrange]
@@ -527,7 +526,7 @@
                                       :length (:length command 1) :allow-overlap? allow-overlap}
                                elements (assoc :elements (mapv #(choice % atoms/atomic-numbers "bridge element") elements))
                                side (assoc :side (choice side #{:left :right} "bridge side")))
-                     {result :document selection :selection atoms :atoms bonds :bonds} (bridges/bridge document options)]
+                     {result :document selection :selection atoms :atoms bonds :bonds} (editor/build-bridge document options)]
                  (-> context (assoc :document result :selection selection)
                      (bind-ids (:atoms command) :nodes atoms) (bind-ids (:bonds command) :bonds bonds)))
       "chain" (let [_ (require! (not= (contains? command :at) (contains? command :atom)) "Supply a chain start point or atom, exclusively")

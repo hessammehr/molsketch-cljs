@@ -55660,6 +55660,104 @@ test("preview the reaction layout when bridging onto a shared intermediate", asy
   }
 });
 
+test("fit a bridge after its linked condition moves to clear the new bonds", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = session;
+  const { shafts, midpoint } = await drawCaptionedRoute(session);
+  const dialog = page.getByRole("dialog", { name: "Add reaction condition" });
+  const entry = dialog.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const text = "Stir slowly until the mixture cools to room temperature";
+  await tool("Text");
+  await page.mouse.click(...await midpoint(1));
+  await entry.fill(text);
+  await entry.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  const caption = canvas.getByText(text, { exact: true });
+  const before = await svgScreenBox(caption);
+
+  await tool("Ring");
+  await click(720, 170);
+  await countBonds(23);
+  const original = await lineGeometry(canvas);
+  const route = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const previousRoute = await route();
+  await screenshot(page, "before-bridge-condition.png");
+  if (process.env.MOLSKETCH_BROWSER_ARTIFACTS)
+    await saveChainFixture(page, tools, "before-bridge-condition", "cdxml");
+  await tool("Build bridge");
+  const options = page.getByRole("group", { name: "Bridge options" });
+  await options.getByLabel("New atoms").selectOption("3");
+  const from = await point([596, 300]);
+  const to = await point([684, 170]);
+  const preview = canvas.locator('[data-bridge-preview="true"]');
+  assert.ok(from[1] > before.y + before.height && to[1] < before.y);
+  assert.ok(to[0] > before.x && from[0] < before.x + before.width);
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(...to, { steps: 5 });
+  await preview.waitFor();
+  await countBonds(27);
+  const fitted = await svgScreenBox(caption);
+  const fittedRoute = await route();
+  const fittedBonds = await lineGeometry(canvas);
+  assert.ok(fitted.y + fitted.height < to[1], "the condition leaves the bridge clear");
+  assert.deepEqual(fittedBonds.slice(0, original.length), original);
+  assert.equal(fittedRoute[0], previousRoute[0]);
+  assert.notEqual(fittedRoute[1], previousRoute[1]);
+  await screenshot(page, "bridge-clears-linked-condition-preview.png");
+  await page.mouse.up();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await svgScreenBox(caption), fitted);
+  assert.deepEqual(await lineGeometry(canvas), fittedBonds);
+  assert.deepEqual(await route(), fittedRoute);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(23);
+  assert.deepEqual(await svgScreenBox(caption), before);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.deepEqual(await route(), previousRoute);
+
+  // The agent should fit the same artwork when it bridges the same two atoms.
+  const ends = await canvas.locator("[data-canvas-layer]").evaluate((layer, points) =>
+    points.map(([x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM().inverse());
+      return [p.x, p.y];
+    }), [from, to]);
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = JSON.parse(await commands.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+  const ids = ends.map(([x, y]) => snapshot.nodes.find(({ pos }) => Math.hypot(x - pos[0], y - pos[1]) < 0.01).id);
+  const plan = { version: 1, base: snapshot.revision, commands: [{ op: "bridge", ends: ids, length: 3 }] };
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify(plan));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await countBonds(27);
+  assert.deepEqual(await svgScreenBox(caption), fitted);
+  assert.deepEqual(await lineGeometry(canvas), fittedBonds);
+  assert.deepEqual(await route(), fittedRoute);
+
+  const save = format => saveChainFixture(page, tools, "bridge-clears-linked-condition", format);
+  const smiles = "c1ccccc1>>C1CCC(CCCC2CCCCC2)CC1\nC1CCC(CCCC2CCCCC2)CC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+  const native = {
+    name: "bridge-clears-linked-condition-ChemDraw.cdx", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/bridge-clears-linked-condition.cdx", import.meta.url)),
+  };
+  for (const payload of [await save("svg"), await save("cdx"), await save("cdxml"), native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await page.getByRole("status").getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(27);
+    await caption.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), smiles);
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const steps = [...xml.getElementsByTagName("step")];
+    const captions = new Map([...xml.getElementsByTagName("t")].map(node => [node.getAttribute("id"), node.textContent.trim()]));
+    assert.equal(steps.length, 2);
+    assert.deepEqual(steps[1].getAttribute("ReactionStepObjectsAboveArrow").split(" ").map(id => captions.get(id)), ["Heat", text]);
+  }
+});
+
 test("pivot the terminal bond just drawn with Chain on a reaction intermediate", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, drag, countBonds } = session;

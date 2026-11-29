@@ -356,4 +356,6 @@ The reviewed naphthalene fixture is ChemDraw 18’s CDXML re-save of the recover
 
 The cleaned bridged alcohol starts as a pointer-drawn ring with an oxygen bridge and a wedged hydroxyl. The expected render records geometry cleanup after a deliberate distortion. ChemDraw 18 re-saved the CDXML and supplied the independent SVG. Separate generated cages cover rim substitution, substituted bridge atoms and geminal groups.
 
+The bridge clearance fixture is a ChemDraw 18 CDX re-save of a two-step drawing constructed in the browser. The bridge passes through the original condition position. The edited artwork has a shorter outgoing arrow and places the long condition above the new ring. Molsketch restores the condition links on reopening the native re-save.
+
 Add each newly fixed rendering bug to this corpus. Extend the independent targets across more structures, fonts, scales and destination applications as those workflows are verified. The private full-reference checks remain optional local tests.

@@ -2195,6 +2195,13 @@
                         :or {bridge-length 1 bridge-element :C}}]
   (mapv #(get bridge-overrides % bridge-element) (range bridge-length)))
 
+(defn build-bridge [base options & [colour]]
+  ;; Compare each path against the artwork in its fitted layout. A linked condition
+  ;; can clear a candidate as the bridge becomes part of its reaction participant.
+  (bridges/bridge base options
+    (fn [{:keys [document] :as result}]
+      (merge result (prepare-edit base (colour-new-items {:drawing-colour colour} base document))))))
+
 (defn bridge-result [state base from to modifiers previous]
   (when (and from to (not= from to))
     (let [length (:bridge-length state 1)
@@ -2204,8 +2211,7 @@
                    :flip? (not= (boolean (:bridge-flip? state)) (boolean (:shift modifiers)))}]
       (if (and (identical? base (:base previous)) (= options (:options previous))
                (= (:drawing-colour state) (:drawing-colour previous))) previous
-        (assoc (try (let [result (bridges/bridge base options)]
-                      (merge result (prepare-edit base (colour-new-items state base (:document result)))))
+        (assoc (try (build-bridge base options (:drawing-colour state))
                     (catch :default error
                       (if-let [collision (:bridge-collision (ex-data error))]
                         {:error (str (.-message error) " · Hold Alt to allow overlap") :bridge-collision collision}
