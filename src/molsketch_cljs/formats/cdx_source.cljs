@@ -215,6 +215,12 @@
                  (into [] (mapcat #(cdx/bytes (* 257 (js/parseInt % 16)) 2)) (re-seq #".." (subs color 1)))))
           colors)))
 
+(defn- xml-color-rows [tree]
+  (let [rows (for [table (get-in tree [:xml :children]) :when (= "colortable" (:name table))
+                   row (:children table) :when (= "color" (:name row))]
+               row)]
+    (into (:copied-xml-colors tree {}) (map-indexed #(vector (+ 2 %1) %2) rows))))
+
 (defn merge-resources [target source]
   (let [fonts (text/read-fonts (get-in target [:properties 0x100]))
         [fonts font-ids] (reduce (fn [[fonts ids] [id font]]
@@ -229,9 +235,15 @@
         ;; Palette entries start at index 2. Keep the reserved indices intact,
         ;; even when the same black or white appears explicitly in both tables.
         indices (into {} (reverse (map-indexed #(vector %2 (+ %1 2)) colors)))
-        color-ids (into {0 0 1 1} (map-indexed #(vector (+ %1 2) (indices %2))) source-colors)]
+        color-ids (into {0 0 1 1} (map-indexed #(vector (+ %1 2) (indices %2))) source-colors)
+        first-added (+ 2 (count target-colors))
+        xml-colors (into {} (for [[id row] (reverse (sort-by key (xml-color-rows source)))
+                                  :let [new-id (color-ids id)]
+                                  :when (and new-id (<= first-added new-id))]
+                              [new-id row]))]
     {:tree (cond-> (assoc-in target [:properties 0x100] (text/write-fonts fonts))
-             (not= target-colors colors) (with-palette-entries colors))
+             (not= target-colors colors) (with-palette-entries colors)
+             (seq xml-colors) (update :copied-xml-colors merge xml-colors))
      :fonts font-ids :colors color-ids}))
 
 (defn remap-text [data fonts colors]

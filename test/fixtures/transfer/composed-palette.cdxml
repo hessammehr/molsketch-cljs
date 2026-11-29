@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BondLength="20" LineWidth="0.8"><fonttable><font charset="iso-8859-1" id="3" name="Helvetica"></font></fonttable><colortable><color b="1" g="1" r="1"></color><color b="0" g="0" r="0"></color><color b="0.5274586099031052" g="0.3579156176089113" r="0.18837262531471732"></color><color b="0.527473878925" g="0.357976663696" r="0.188433671402"></color></colortable>
+
+
+    <page id="10"><fragment id="11">
+      <n id="1" p="40 40"></n><n id="2" p="60 40"></n><n Element="8" id="3" p="80 40"></n>
+      <b B="1" E="2" color="3" id="4"></b><b B="2" E="3" color="4" id="5"></b>
+    </fragment><t id="6" p="40 65">
+      <s color="4" face="0" font="3" size="10">Receiving </s><s color="3" face="1" font="3" size="10">label</s>
+    </t><fragment id="21">
+      <n BondLength="20" LineWidth="0.8000030517578125" id="13" p="104.77587890625 86.0634765625"></n><n BondLength="20" LineWidth="0.8000030517578125" id="14" p="124.77587890625 86.0634765625"></n><n BondLength="20" Element="8" LineWidth="0.8000030517578125" id="15" p="144.77587890625 86.0634765625"></n>
+      <b B="13" BondLength="20" E="14" LineWidth="0.8000030517578125" color="3" id="16"></b><b B="14" BondLength="20" E="15" LineWidth="0.8000030517578125" color="5" id="17"></b>
+    </fragment><t id="18" p="104.77587890625 111.0634765625">
+
+    <s color="5" face="0" font="3" size="10">Dropped </s><s color="3" face="1" font="3" size="10">label</s></t></page></CDXML>

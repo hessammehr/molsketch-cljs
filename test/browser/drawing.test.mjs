@@ -3130,10 +3130,12 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
   const receivingRGB = [12345, 23456, 34567];
   const droppedRGB = [12349, 23460, 34568];
   const [white, black] = [[65535, 65535, 65535], [0, 0, 0]];
-  const colour = ([r, g, b]) => `<color r="${r / 65535}" g="${g / 65535}" b="${b / 65535}"/>`;
+  const fractions = values => values.map(value => String(value / 65535));
+  const droppedFractions = droppedRGB.map(value => (value / 65535 + 1e-8).toFixed(12));
+  const colour = ([r, g, b]) => `<color r="${r}" g="${g}" b="${b}"/>`;
   const source = (rgb, label) => `<CDXML BondLength="20" LineWidth="0.8">
     <fonttable><font id="3" name="Helvetica" charset="iso-8859-1"/></fonttable>
-    <colortable>${[white, black, rgb].map(colour).join("")}</colortable>
+    <colortable>${[fractions(white), fractions(black), rgb].map(colour).join("")}</colortable>
     <page id="10"><fragment id="11">
       <n id="1" p="40 40"/><n id="2" p="60 40"/><n id="3" p="80 40" Element="8"/>
       <b id="4" B="1" E="2" color="3"/><b id="5" B="2" E="3" color="4"/>
@@ -3145,14 +3147,14 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
     await tools.locator("input[type=file]").setInputFiles(file);
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
   }
-  await open({ name: "receiving.cdxml", mimeType: "application/xml", buffer: Buffer.from(source(receivingRGB, "Receiving")) });
+  await open({ name: "receiving.cdxml", mimeType: "application/xml", buffer: Buffer.from(source(fractions(receivingRGB), "Receiving")) });
   await countBonds(2);
   const [clientX, clientY] = await point([950, 620]);
   await canvas.evaluate((element, { xml, clientX, clientY }) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([xml], "dropped.cdxml", { type: "application/xml" }));
     element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
-  }, { xml: source(droppedRGB, "Dropped"), clientX, clientY });
+  }, { xml: source(droppedFractions, "Dropped"), clientX, clientY });
   const verifyArtwork = async () => {
     await countBonds(4);
     assert.deepEqual(await canvas.locator("[data-bond] line").evaluateAll(lines =>
@@ -3175,11 +3177,14 @@ test("keep ChemDraw swatches and black artwork when dropping one drawing into an
   for (const file of files) {
     await open(file);
     await verifyArtwork();
-    const saved = file.name.endsWith(".cdxml") ? file : await save("cdxml");
+    const saved = file.name.endsWith(".cdxml") ? file
+      : await saveChainFixture(page, tools, `composed-palette-from-${file.name.split(".").at(-1)}`, "cdxml");
     const doc = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
-    const entries = [...doc.getElementsByTagName("color")].map(entry =>
-      ["r", "g", "b"].map(channel => Math.round(65535 * Number(entry.getAttribute(channel)))));
+    const rows = [...doc.getElementsByTagName("color")].map(entry =>
+      ["r", "g", "b"].map(channel => entry.getAttribute(channel)));
+    const entries = rows.map(row => row.map(value => Math.round(65535 * Number(value))));
     assert.deepEqual(entries, [white, black, receivingRGB, droppedRGB]);
+    assert.deepEqual(rows[3], file.name.endsWith(".cdx") ? fractions(droppedRGB) : droppedFractions);
     const caption = [...doc.getElementsByTagName("t")].find(text => text.getElementsByTagName("s")[0]?.textContent.trim() === "Dropped");
     assert.ok(caption);
     assert.deepEqual([...caption.getElementsByTagName("s")].map(run => run.getAttribute("color")), ["5", "3"]);

@@ -697,6 +697,28 @@
                                  [4 5 (ids [:bonds 4]) (ids [:bonds 5])])))
         (is (= [5 3 2] (mapv #(cdx/integer (subvec runs % (+ % 2)) false) [10 20 30])))))))
 
+(deftest inserted-colour-rows-keep-the-original-cdxml-fractions
+  (let [rgb {"r" "0.123456789" "g" "0.4500" "b" "0.87654321"}
+        fragment (cdxml/read
+                  (str "<CDXML><colortable><color r='1' g='1' b='1'/><color r='0' g='0' b='0'/>"
+                       "<color r='0.123456789' g='0.4500' b='0.87654321'><!-- original swatch --></color>"
+                       "</colortable><page id='20'><fragment id='15'><n id='1' p='30 40'/>"
+                       "<n id='2' p='50 40'/><b id='3' B='1' E='2' color='4'/></fragment></page></CDXML>"))
+        [first-copy] (m/append-document m/blank fragment [20 0])
+        [two-copies] (m/append-document first-copy fragment [70 0])
+        [nested] (m/append-document m/blank two-copies [0 65])
+        get-table (fn [tree] (first (cdxml/children (:xml tree) "colortable")))]
+    (doseq [document [first-copy two-copies nested]]
+      (let [xml (cdxml/write document)
+            reopened (get-in (cdxml/read xml) [:cdx-source :tree])
+            table (vec (cdxml/children (get-table reopened) "color"))
+            binary (cdx/read (chemdraw/write-binary document))]
+        (is (= 3 (count table)))
+        (is (= rgb (:attrs (last table))))
+        (is (str/includes? xml "<!-- original swatch -->"))
+        (is (= (chemdraw/prop reopened 0x300) (chemdraw/prop binary 0x300)))
+        (is (every? #(= 4 (chemdraw/number-prop % 0x301 -1)) (tagged reopened 0x8005)))))))
+
 (deftest implicit-foreground-and-background-survive-colour-edits-and-insertion
   (let [artwork "<page id='20'><fragment id='15'><n id='1' p='30 40'/><n id='2' p='52 40'/>
                  <n id='3' p='74 40'/><b id='4' B='1' E='2' color='2'/><b id='5' B='2' E='3' color='3'/>

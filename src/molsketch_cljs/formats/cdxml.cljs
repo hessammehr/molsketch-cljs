@@ -222,12 +222,15 @@
            #(when (= "font" (:name %)) (schema/number (get-in % [:attrs "id"])))))
 
 (defn color-element [tree original]
-  (let [data (get-in tree [:properties 0x300])]
+  (let [data (get-in tree [:properties 0x300])
+        original-count (count (children original "color"))
+        colors (map-indexed #(vector (+ 2 %1) %2) (partition 6 (subvec data 2)))]
     (element "colortable" (:attrs original {})
              (concat (:children original)
-                     (for [color (drop (count (children original "color")) (partition 6 (subvec data 2)))]
-                       (element "color" (into {} (map (fn [name component] [name (str (/ (cdx/integer (vec component) false) 65535))])
-                                                      ["r" "g" "b"] (partition 2 color))) []))))))
+                     (for [[id color] (drop original-count colors)]
+                       (or (get-in tree [:copied-xml-colors id])
+                           (element "color" (into {} (map (fn [name component] [name (str (/ (cdx/integer (vec component) false) 65535))])
+                                                          ["r" "g" "b"] (partition 2 color))) [])))))))
 
 (defn style-attrs [prefix data]
   {(str prefix "Font") (str (cdx/integer (subvec data 0 2) false))
