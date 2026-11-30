@@ -4447,11 +4447,11 @@
   (when-let [template (get-in state [:template-preset :name])]
     (str "Use " template)))
 
-(defn ring-drawer [{:keys [app-state] :as session} state compact?]
+(defn ring-drawer [{:keys [app-state] :as session} state {:keys [templates? benzene?]}]
   (let [chosen (:ring-picker-size state 6)
         alternating? (boolean (:ring-picker-alternating? state))
         template (:ring-picker-template state)
-        columns (if compact? 6 5)
+        columns (if templates? 6 5)
         definition (some #(when (= template (:id %)) %) templates/common-heterocycles)]
     [:div.toolbox-split {:role "group" :aria-label "Ring tool"}
      (if definition
@@ -4463,15 +4463,20 @@
         {:options? true :description "Ring" :title (str chosen "-membered ring" (when alternating? " · Alternating double bonds"))}])
      [toolbox-menu nil "tool-variants"
       [:div.toolbox-popover.ring-picker
-       [:div.ring-sizes {:role "group" :aria-label (if compact? "Ring sizes and templates" "Ring sizes")
+       [:div.ring-sizes {:role "group" :aria-label (if templates? "Ring sizes and templates" "Ring sizes")
                          :style {:grid-template-columns (str "repeat(" columns ", minmax(0, 1fr))")}
                          :on-key-down (partial icon-drawer-keys! columns)}
+        (when benzene?
+          [menu-action session [tool-icons/icon :benzene]
+           #(swap! app-state (fn [state] (choose-ring-size (assoc state :ring-picker-alternating? true) 6)))
+           {:aria-label "Benzene" :title "Benzene · 6-membered ring with alternating bonds"
+            :pressed (and (nil? definition) (= chosen 6) alternating?)}])
         (for [size (range 3 13)
               :let [label (str size "-membered ring")]]
           ^{:key size}
           [menu-action session [tool-icons/ring-icon size alternating?] #(swap! app-state choose-ring-size size)
            {:aria-label label :title label :pressed (and (nil? definition) (= size chosen))}])
-        (when compact?
+        (when templates?
           [:<>
            [menu-action session (tool-icons/icon :templates) #(template-panel/open! app-state)
             {:aria-label "Templates…" :title "Templates (Shift+T)" :dialog? true}]
@@ -4492,7 +4497,7 @@
         [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
         #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]
        [ring-template-options session template]]
-      {:aria-label "Ring options" :title (if compact? "Ring sizes and templates (↓)" "Ring options (↓)")
+      {:aria-label "Ring options" :title (if templates? "Ring sizes and templates (↓)" "Ring options (↓)")
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
 (def arrow-presets
@@ -4719,7 +4724,8 @@
        [:button (assoc browse :class "template-library-toggle") [tool-icons/icon :expand]]]
       [:button browse [tool-icons/icon :templates]])))
 
-(defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
+(defn tools-menu [{:keys [app-state] :as session} state document
+                  {:keys [compact? narrow-toolbar? condensed?]}]
   (let [selection (:selection state)
         items? (some seq ((juxt :nodes :bonds :objects) document))
         aromatic-disabled? (if (seq selection)
@@ -4740,6 +4746,9 @@
          {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]]
        [:div.toolbox-rule]
        [:h3 "Selection"]
+       (when condensed?
+         [menu-action session "Lasso" #(swap! app-state select-tool :lasso)
+          {:title "Lasso (U)" :pressed (= :lasso (:tool state))}])
        [menu-action session "Select similar…" #(swap! app-state editor/begin-similar-selection)
         {:title "Select atoms of the same element or bonds of the same type"
          :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
@@ -4942,6 +4951,7 @@
 
 (defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar? & [docked-controls]]
   (let [pane-width (first (or pane-size size))
+        condensed? (< pane-width 277)
         templates-in-ring? (< pane-width 340)]
     [:nav.toolbox {:aria-label "Drawing tools"
                  :on-key-down toolbox-key-down!
@@ -4951,31 +4961,35 @@
                  :style {"--toolbox-room" (str (max 0 (- (second size) 10)) "px")}
                  ;; Side menus need room for all the File entries.
                  :class (str (when (< (second size) (if (seq selection) 440 330)) "toolbox-inline-file")
-                             (when narrow-toolbar? " toolbox-narrow"))}
+                             (when narrow-toolbar? " toolbox-narrow")
+                             (when condensed? " toolbox-condensed"))}
    [:div.toolbox-row
     [file-menu session state document]
     [:div.toolbox-group {:role "group" :aria-label "Selection"}
      [tool-button session :select "Select" "V"]
-     [tool-button session :lasso "Lasso" "U"]
+     (when-not condensed? [tool-button session :lasso "Lasso" "U"])
      [toolbar-button session [tool-icons/icon :eraser] nil (= :erase (:tool state)) editor/arm-eraser
       {:description "Eraser"}]]
     [:div.toolbox-group {:role "group" :aria-label "Bonds and chains"}
      [bond-drawer session state narrow-toolbar?]
-     [bond-tool session state [tool-icons/icon :double] {:order 2 :display :solid}
-      {:description "Double bond" :title "Double bond (2)"}]
-     [bond-tool session state [tool-icons/icon :wedge] {:order 1 :display :wedge}
-      {:description "Wedge bond" :title "Wedge bond (W)"}]
+     (when-not condensed?
+       [:<>
+        [bond-tool session state [tool-icons/icon :double] {:order 2 :display :solid}
+         {:description "Double bond" :title "Double bond (2)"}]
+        [bond-tool session state [tool-icons/icon :wedge] {:order 1 :display :wedge}
+         {:description "Wedge bond" :title "Wedge bond (W)"}]])
      (when-not narrow-toolbar? [chain-tool session state])]
     [:div.toolbox-group {:role "group" :aria-label "Atoms"}
      (when-not narrow-toolbar? [element-tool session state :N "Nitrogen (N)"])
      [element-picker session state]
      [annotation-tool session state]
-     (when narrow-toolbar? [clean-geometry-button session state document])]]
+     (when (and narrow-toolbar? (not condensed?)) [clean-geometry-button session state document])]]
    (or docked-controls
       [:div.toolbox-row
       [:div.toolbox-group {:role "group" :aria-label "Rings"}
-       [ring-drawer session state templates-in-ring?]
-       [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
+       [ring-drawer session state {:templates? templates-in-ring? :benzene? condensed?}]
+       (when-not condensed?
+         [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}])
        [ring-fill-tool session state]
        (when-not templates-in-ring? [template-tool session state])]
       [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
@@ -4986,8 +5000,10 @@
             pane-height (second pane-size)]
         [:div.toolbox-group.toolbox-more
          ^{:key "colour"} [drawing-colour-menu session state document]
-         (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
-         ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
+         (when (or condensed? (not narrow-toolbar?))
+           ^{:key "clean"} [clean-geometry-button session state document])
+         ^{:key "tools"} [tools-menu session state document {:compact? compact? :narrow-toolbar? narrow-toolbar?
+                                                            :condensed? condensed?}]
          ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
                                                      (max 0 (- pane-height 8)))]])])]))
 

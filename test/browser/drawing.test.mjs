@@ -421,6 +421,65 @@ test("fit a narrow molecule beside the toolbar in a shallow pane at the original
   await screenshot(page, "fit-ecdysteroid-beside-toolbar.png");
 });
 
+test("draw and transfer a reaction using the two-row toolbar at 220 pixels", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, {
+    viewport: { width: 220, height: 180 },
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  await tools.and(page.locator(".toolbox-condensed")).waitFor();
+  assert.equal((await tools.boundingBox()).height, 67);
+  assert.equal(await canvas.evaluate(svg => svg.clientHeight), 89);
+  const bond = tools.getByRole("button", { name: "Bond", exact: true });
+  await bond.press("ArrowDown");
+  await tool("Double");
+  await bond.and(page.getByTitle(/^Double bond/)).waitFor();
+  await bond.press("ArrowDown");
+  await tool("Wedge");
+  await bond.and(page.getByTitle(/^Wedge bond/)).waitFor();
+
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tool("Benzene");
+  await click(46, 43);
+  await countBonds(6);
+  await tool("Select");
+  await tools.getByRole("button", { name: "Ring", exact: true }).click();
+  await click(174, 43);
+  await countBonds(12);
+  assert.equal(await canvas.locator("[data-bond] line").count(), 18);
+  assert.ok(await tools.getByRole("button", { name: "Clean geometry", exact: true }).isEnabled());
+
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Lasso");
+  const corners = await Promise.all([[6, 7], [84, 7], [84, 82], [6, 82], [6, 7]].map(point));
+  await page.mouse.move(...corners[0]);
+  await page.mouse.down();
+  for (const corner of corners.slice(1)) await page.mouse.move(...corner, { steps: 3 });
+  await page.mouse.up();
+  await selectionAction(page, "Atom label").waitFor();
+  const selected = await saveChainFixture(page, tools, "condensed-lasso", "svg", true);
+  assert.equal((selected.buffer.toString().match(/data-bond=/g) ?? []).length, 6);
+
+  await tool("Arrow");
+  await drag([46, 43], [174, 43]);
+  await page.getByRole("status").getByText("Reaction step linked", { exact: true }).waitFor();
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  await tool("Text");
+  await page.mouse.click(...await shaftMidpoint(shaft));
+  const condition = page.getByRole("dialog", { name: "Add reaction condition", exact: true });
+  await condition.getByRole("textbox").fill("H2O");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+  await screenshot(page, "reaction-with-condensed-drawing-tools.png");
+  const saved = await saveChainFixture(page, tools, "condensed-reaction", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("step").length, 1);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(12);
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+});
+
 test("keep neighbouring ring interiors selectable in compact panes", async t => {
   for (const [width, height] of [[320, 280], [280, 184]]) {
     const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width, height } });

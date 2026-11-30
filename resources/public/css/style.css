@@ -185,6 +185,9 @@
 @container (max-width: 299px) {
   :where(.molsketch-editor) .toolbox-narrow .toolbox-row:first-child :is(.toolbox-group > button, .toolbox-split > button) { width: 23px; min-width: 23px; }
 }
+:where(.molsketch-editor) .toolbox-condensed { padding-inline: 0; }
+:where(.molsketch-editor) .toolbox-condensed .toolbox-row :is(.toolbox-group > button, .toolbox-split > button) { width: 23px; min-width: 23px; }
+:where(.molsketch-editor) .toolbox-condensed .toolbox-row .tool-variants > summary { min-width: 14px; }
 :where(.molsketch-editor) .tool-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
 :where(.molsketch-editor) .tool-controls .toolbox-choice { display: flex; align-items: center; gap: 5px; padding: 0; }
 :where(.molsketch-editor) .tool-controls .toolbox-choice select { width: auto; }

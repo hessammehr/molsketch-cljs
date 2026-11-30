@@ -2,6 +2,8 @@
 
 The top toolbar uses icons at every width. Hover for the tool name and its shortcut, when available. In a narrow pane the **Tools** ellipsis also contains edit commands and shortcut search. Press **?** from the canvas to search by action or key combination. Press **?** in an atom or bond menu or while editing reaction steps to see shortcuts for that task. **Esc** returns focus to where you opened the guide, keeping your item or atom pick active.
 
+Below 277 px, find double and wedge strokes under **Bond options**, benzene under **Ring options**, and **Lasso** in the **Tools** ellipsis. The main Bond and Ring buttons reuse the last choice from their drawers.
+
 Right-click an item or press **Shift+F10** over it to open its context menu. On touch screens, touch and hold. **→** opens a submenu. **←**, **Esc**, or **Back** returns to the same item’s menu.
 
 ## Ring fills and atom numbers
