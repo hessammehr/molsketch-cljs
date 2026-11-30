@@ -27905,6 +27905,87 @@ test("pick a stationary ring in a shallow pane with the alignment controls docke
   }
 });
 
+test("preview a stationary alignment reference by touch before applying it", async t => {
+  const { page, canvas, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 480, height: 430 }, hasTouch: true, isMobile: true,
+  });
+  const first = [100, 112], fixed = [330, 225];
+  await tool("Benzene");
+  await click(...first);
+  await tool("5-ring");
+  await click(...fixed);
+  await countBonds(11);
+  await tool("Arrow");
+  await drag(first, fixed);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Select");
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  const editor = page.locator('.molsketch-editor[data-pane-size="[280 184]"]');
+  await editor.waitFor();
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).tap();
+  const ranges = [[0, 6], [6, 11]];
+  const centre = ([l, t, r, b]) => [(l + r) / 2, (t + b) / 2];
+  const tapRing = async i => page.touchscreen.tap(...centre((await paintedRingBoxes(canvas, ranges, true))[i]));
+  const bar = page.getByRole("toolbar", { name: "Align to artwork", exact: true });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const reference = canvas.locator("[data-alignment-target]");
+  const guide = canvas.locator("[data-alignment-guide]");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
+  const geometry = async () => ({ bonds: await lineGeometry(canvas), arrow: await shaft.getAttribute("d") });
+  const original = await geometry();
+
+  async function open() {
+    await chooseArrangement(page, "Align to artwork…", "tap");
+    await editor.and(page.locator("[data-docked-alignment]")).waitFor();
+    await bar.waitFor();
+    assert.ok(await apply.isDisabled());
+  }
+
+  await tapRing(0);
+  await open();
+  await tapRing(1);
+  await reference.waitFor();
+  await status.getByText("Apply or tap another reference", { exact: true }).waitFor();
+  assert.equal(await reference.getAttribute("stroke"), "#A86B00");
+  assert.notDeepEqual(await geometry(), original);
+  await canvas.tap({ position: { x: 7, y: 7 } });
+  await reference.waitFor({ state: "detached" });
+  await bar.getByRole("button", { name: "Left edges", exact: true }).tap();
+  await bar.getByRole("button", { name: "Left edges", exact: true, pressed: true }).waitFor();
+  assert.ok(await apply.isDisabled());
+  assert.deepEqual(await geometry(), original);
+
+  await tapRing(1);
+  await reference.waitFor();
+  await bar.getByRole("button", { name: "Vertical centres", exact: true }).tap();
+  await page.waitForFunction(() => {
+    const line = document.querySelector("[data-alignment-guide]");
+    return line && line.y1.baseVal.value === line.y2.baseVal.value;
+  });
+  const aligned = await geometry();
+  const [left, right] = await paintedRingBoxes(canvas, ranges);
+  near(centre(left)[1], centre(right)[1], 0.001);
+  assert.deepEqual(aligned.bonds.slice(-5), original.bonds.slice(-5));
+  assert.notEqual(aligned.arrow, original.arrow);
+  await screenshot(page, "touch-alignment-preview.png");
+  await bar.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), original);
+
+  await open();
+  await bar.getByRole("button", { name: "Vertical centres", exact: true }).tap();
+  await tapRing(1);
+  await guide.waitFor({ state: "attached" });
+  await apply.tap();
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), aligned);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+});
+
 test("align a caption to a stationary ring from its centre or edge", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

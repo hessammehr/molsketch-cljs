@@ -1538,13 +1538,13 @@
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
-               :stroke (when (or text-size stroke-style? arrow-stroke?) "#A86B00")
+               :stroke "#A86B00"
                :data-caption-size-reference (when text-size true)
                :data-bond-style-reference (when stroke-style? true)
                :data-arrow-style-reference (when arrow-stroke? true)}])
      (when-let [[from to] reference-bond]
        (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
-                              :stroke (when lengths "#A86B00")
+                              :stroke "#A86B00"
                               :data-orientation-reference (when-not lengths true)
                               :data-bond-length-reference (when lengths true)}))
      (when (and a b)
@@ -6786,7 +6786,7 @@
                 [:g {:data-atom-alignment-source atom}
                  [item-highlight (or aligned-drawing document) [:nodes atom] zoom false]]
                 (when-let [reference (:reference-atom aligned)]
-                  [:g {:data-atom-alignment-reference reference}
+                   [:g {:data-atom-alignment-reference reference :stroke "#A86B00"}
                    [item-highlight document [:nodes reference] zoom false]])])]
             branch (when (:side branch) [branch-overlay document branch zoom])
             destination-choice [reaction-panel/destination-overlay document destination-choice zoom]
@@ -6982,34 +6982,28 @@
                (cond
                  (arrange/layout-error aligned) "Choose another alignment or allow the overlap · Esc cancels"
                  (:align-selection? alignment) "Enter applies · Esc cancels"
+                 (and aligned (:touch-reference? alignment) (not= :axis (:target alignment)))
+                 "Apply or tap another reference"
                  (= :stroke-style (:mode alignment))
-                 (cond
-                   (and aligned (:touch-sample? alignment)) "Apply or tap another bond"
-                   aligned "Click or press Enter to match strokes · Esc cancels"
-                   :else "Point at or tap another bond to preview its stroke settings")
+                 (if aligned "Click or press Enter to match strokes · Esc cancels"
+                     "Point at or tap another bond to preview its stroke settings")
                  (= :arrow-stroke (:mode alignment))
-                 (cond
-                   (and aligned (:touch-sample? alignment)) "Apply or tap another arrow"
-                   aligned "Click or press Enter to match strokes · Esc cancels"
-                   :else "Point at or tap an arrow to preview its stroke settings")
+                 (if aligned "Click or press Enter to match strokes · Esc cancels"
+                     "Point at or tap an arrow to preview its stroke settings")
                  (= :text-size (:mode alignment))
-                 (cond
-                   (and aligned (:touch-sample? alignment)) "Apply or tap another reference · Cancel restores sizes"
-                   aligned "Click or press Enter to match the size · Esc cancels"
-                   :else "Point at or tap a caption or atom label to preview its size")
+                 (if aligned "Click or press Enter to match the size · Esc cancels"
+                     "Point at or tap a caption or atom label to preview its size")
                  (= :length (:mode alignment))
-                 (cond
-                   (and aligned (:touch-sample? alignment)) "Apply or tap another bond"
-                   aligned "Click or press Enter to scale the molecule · Esc cancels"
-                   :else "Point at or tap a bond in another molecule to preview the scale")
+                 (if aligned "Click or press Enter to scale the molecule · Esc cancels"
+                     "Point at or tap a bond in another molecule to preview the scale")
                  (:atom alignment)
                  (if aligned "Click or press Enter to align the atoms · Esc cancels"
-                     (if (= :y (:mode alignment)) "Point at a stationary atom to align to its row"
-                         "Point at a stationary atom to align to its column"))
+                     (if (= :y (:mode alignment)) "Point at or tap a stationary atom to align to its row"
+                         "Point at or tap a stationary atom to align to its column"))
                  (arrange/bond-axis-modes (:mode alignment)) "Apply or press Enter to orient the molecule"
                  aligned "Click or press Enter to align · Esc cancels"
-                 (:bond alignment) "Point at a stationary bond to preview matching its angle"
-                 :else "Point at a molecule, ring interior or drawing object to preview alignment"))
+                 (:bond alignment) "Point at or tap a stationary bond to preview matching its angle"
+                 :else "Point at a molecule, ring interior or drawing object, or tap to preview"))
              (:reaction-spacing-message branch)
              (when branch
                (cond

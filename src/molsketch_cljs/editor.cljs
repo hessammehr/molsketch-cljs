@@ -3303,10 +3303,11 @@
       (:transform-edit state) (cancel (track-pointer state point modifiers))
       (:alignment state)
       (let [state (preview-alignment (track-pointer state point modifiers) point)
-            {:keys [target mode]} (:alignment state)]
+            target (get-in state [:alignment :target])]
         (cond
-          (and (:touch? modifiers) (#{:text-size :length :stroke-style :arrow-stroke} mode))
-          (assoc-in state [:alignment :touch-sample?] true)
+          (and (:touch? modifiers) (not (#{:axis :selection} target)))
+          (update state :alignment #(cond-> (assoc % :touch-reference? true)
+                                     (nil? target) (dissoc :last-reference)))
           (and target (not (#{:axis :selection} target)))
           (place-alignment state)
           :else (cancel state)))
@@ -4814,7 +4815,7 @@
       (get-in state [:reaction-edit :destination-choice :hovered])
       (update-in [:reaction-edit :destination-choice] dissoc :hovered)
       (and (:alignment state)
-           (not (get-in state [:alignment :touch-sample?]))
+           (not (get-in state [:alignment :touch-reference?]))
            (not (#{:axis :selection} (get-in state [:alignment :target]))))
       (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
