@@ -5277,23 +5277,24 @@
 
 (defn- floating-tools-style [{:keys [view size]} bounds width height & [beside? obstacles gap]]
   (let [[canvas-width canvas-height] size
+        gap (or gap 6)
         {:keys [x y zoom]} view
         to-screen #(mapv (fn [value origin] (* zoom (- value origin))) % [x y x y])
         [left top right bottom :as target] (to-screen bounds)
-        width (min width (- canvas-width 12))
+        width (min width (- canvas-width (* 2 gap)))
         below (+ bottom 12)
         above (- top height 12)
-        edge (- canvas-width width 6)
+        edge (- canvas-width width gap)
         side (when beside?
-               (some #(when (<= 6 % edge) %) [(+ right 12) (- left width 12)]))
+               (some #(when (<= gap % edge) %) [(+ right 12) (- left width 12)]))
         y (cond side (/ (- (+ top bottom) height) 2)
                 (<= (+ below height) canvas-height) below
                 :else above)
-        style {:left (or side (max 6 (min (- (/ (+ left right) 2) (/ width 2)) edge)))
-               :top (max 6 (min y (- canvas-height height 6)))}]
+        style {:left (or side (max gap (min (- (/ (+ left right) 2) (/ width 2)) edge)))
+               :top (max gap (min y (- canvas-height height gap)))}]
     (if (seq obstacles)
       (clear-inline-controls size (assoc style :max-height height) [width height] target
-                             (mapv to-screen obstacles) {:minimum-height height :top-positioned? true :gap (or gap 6)})
+                             (mapv to-screen obstacles) {:minimum-height height :top-positioned? true :gap gap})
       style)))
 
 (defn bridge-controls [{:keys [app-state svg-element]} state docked?]
@@ -5698,7 +5699,13 @@
                                (max (if ring-commands 106 88)
                                     (+ row-chrome (* slot-width (js/Math.ceil (/ compact-controls 2))))))
             slots-per-row (max 1 (js/Math.floor (/ (- compact-width row-chrome) slot-width)))
-            compact-height (+ 10 (* 29 (max 1 (js/Math.ceil (/ compact-controls slots-per-row)))))
+            compact-rows (max 1 (js/Math.ceil (/ compact-controls slots-per-row)))
+            regular-compact-height (+ 10 (* 29 compact-rows))
+            ;; Leave at least 24 px per action and trim padding when two
+            ;; regular rows would exceed the drawing area's height.
+            shallow? (and compact-pane? (< canvas-height (+ regular-compact-height 12)))
+            compact-gap (if shallow? 2 6)
+            compact-height (if shallow? (+ 2 (* 26 compact-rows)) regular-compact-height)
             width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
             estimated-height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
             layout [document selected symbol canvas-width width]
@@ -5720,7 +5727,7 @@
                           (let [centre (v/box-center (v/points-box (ring-fills/points document ring)))
                                 r (/ 4 zoom)]
                             (v/offset-box [(- r) (- r) r r] centre)))
-            position (floating-tools-style state bounds width height compact-pane? obstacles)
+            position (floating-tools-style state bounds width height compact-pane? obstacles compact-gap)
             ;; When the whole face cannot be spared, leave its centre reachable.
             position (if-let [side (when (and compact-pane? (nil? (:max-width position)))
                                      (side-of-face canvas-width width (some->> face-centre (screen-ink-box (:view state)))))]
@@ -5738,10 +5745,10 @@
             narrow? (some? (:max-width narrow-position))
             icon-width (+ row-chrome (* slot-width (- compact-controls (if (seq inspection-atoms) 1 0))))
             ;; A single row can fit above a crowded drawing when two rows can only overlap it.
-            icon-height (if face-centre 36 38)
+            icon-height (cond shallow? 28 face-centre 36 :else 38)
             icon-candidate (when (and (not narrow?) (nil? (:max-width position))
                                       (<= icon-width (- canvas-width 12)))
-                             (floating-tools-style state bounds icon-width icon-height true obstacles (if face-centre 2 6)))
+                             (floating-tools-style state bounds icon-width icon-height true obstacles (if face-centre 2 compact-gap)))
             ;; If both layouts touch the drawing, a single row leaves more of
             ;; a shallow pane visible. Keep the dedicated ring and arrow layouts.
             short-row? (and short? (next selected) (not face-centre)
@@ -5750,7 +5757,7 @@
                             icon-candidate)
             ;; When the ink cannot all be cleared, keep the adjacent ring faces
             ;; and the visible parts of the frame handles available to the pointer.
-            face-height 64
+            face-height (if shallow? compact-height 64)
             face-position (when (and compact-pane? face-centre (nil? (:max-width position)) (nil? icon-position))
                             (let [r (/ 4 zoom)
                                   centre-box [(- r) (- r) r r]
@@ -5774,9 +5781,10 @@
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (str "inline-text-tools canvas-options selection-toolbar"
                       (when compact? " compact-selection-toolbar")
+                      (when shallow? " shallow-selection-toolbar")
                       (when stacked? " stacked-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
-         [layout width compact?]
+         [layout width compact? shallow?]
          (when-not compact?
            (fn [actual-height]
              (when (and (> actual-height estimated-height)

@@ -456,6 +456,11 @@
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > button,
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > .caption-controls > button,
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > details > summary { min-width: 22px; width: 22px; min-height: 24px; }
+:where(.molsketch-editor) .shallow-selection-toolbar { padding: 1px; }
+:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > button,
+:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > :is(.caption-controls, .selection-split-controls) > button,
+:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > details > summary,
+:where(.molsketch-editor) .shallow-selection-toolbar .selection-split-controls > details > summary { min-height: 24px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .selection-action-label { font-size: 12px; font-weight: 550; }
 :where(.molsketch-editor) .compact-selection-toolbar .selection-action-label { display: none; }

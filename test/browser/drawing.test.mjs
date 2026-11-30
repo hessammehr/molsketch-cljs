@@ -356,7 +356,7 @@ test("keep every action on a mixed selection reachable without scrolling the too
   await tool("Select all");
   const geometry = await lineGeometry(canvas);
   const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  for (const [width, height] of [[900, 650], [390, 290], [320, 240], [280, 184]]) {
+  for (const [width, height] of [[900, 650], [390, 290], [320, 240], [280, 184], [220, 180]]) {
     await page.setViewportSize({ width, height });
     await page.locator(`.molsketch-editor[data-pane-size="[${width} ${height}]"]`).waitFor();
     const arrangement = toolbar.getByRole("button", { name: /^(Arrange selection|Selection options)$/ });
@@ -364,6 +364,8 @@ test("keep every action on a mixed selection reachable without scrolling the too
     await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
     const layout = await toolbar.evaluate(async bar => {
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const pane = bar.parentElement.querySelector("svg.canvas").getBoundingClientRect();
+      const bounds = bar.getBoundingClientRect();
       const selectors = [".caption-controls > button", ".caption-controls > details > summary",
         ".selection-split-controls > button", ".selection-split-controls > details > summary"];
       const controls = Array.from(bar.querySelectorAll(selectors.join(", ")));
@@ -372,14 +374,19 @@ test("keep every action on a mixed selection reachable without scrolling the too
         const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         return !control.contains(hit);
       }).map(control => control.getAttribute("aria-label") ?? control.title);
-      return { hidden, overflow: bar.scrollHeight - bar.clientHeight, count: controls.length };
+      return { hidden, overflow: bar.scrollHeight - bar.clientHeight, count: controls.length,
+        fitsCanvas: bounds.top >= pane.top && bounds.bottom <= pane.bottom };
     });
     assert.ok(layout.count >= 10);
     assert.equal(layout.overflow, 0, `All controls fit at ${width} × ${height}`);
     assert.deepEqual(layout.hidden, []);
+    assert.ok(layout.fitsCanvas, `The toolbar stays inside the canvas at ${width} × ${height}`);
     if (height === 184) {
       assert.ok((await toolbar.boundingBox()).height < 40, "Leave room to see the fitted drawing");
       assert.ok(await fittedArtworkIsClear(canvas), "The fitted specimen clears the compact row");
+    }
+    if (height === 180) {
+      assert.ok(await fittedArtworkIsClear(canvas), "The specimen fits beside two rows of controls");
     }
     await screenshot(page, `mixed-selection-${width}x${height}.png`);
   }
