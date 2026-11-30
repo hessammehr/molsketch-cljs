@@ -1,12 +1,15 @@
 (ns molsketch-cljs.formats.ket
   (:require [clojure.set :as set]
             [clojure.string :as str]
+            [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.atom-query :as atom-query]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.molfile :as molfile]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
@@ -201,16 +204,62 @@
           document))
       document)))
 
+(def ^:private arrow-modes
+  {"open-angle" {:head-type :open}
+   "filled-triangle" {:head-type :solid}
+   "filled-bow" {:head-type :solid}
+   "dashed-open-angle" {:head-type :open :line-type :dash}
+   "failed" {:arrow-type :no-go :no-go :cross}
+   "retrosynthetic" {:arrow-type :retrosynthetic :head-type :open}
+   "both-ends-filled-triangle" {:arrow-type :both}
+   "equilibrium-filled-triangle" {:arrow-type :equilibrium :head :full :tail :full}
+   "equilibrium-filled-half-bow" {:arrow-type :equilibrium}
+   "equilibrium-open-angle" {:arrow-type :equilibrium :head-type :open}
+   "elliptical-arc-arrow-filled-bow" {:head-type :solid}
+   "elliptical-arc-arrow-filled-triangle" {:head-type :solid}
+   "elliptical-arc-arrow-open-angle" {:head-type :open}
+   "elliptical-arc-arrow-open-half-angle" {:arrow-type :fishhook :head-type :open}})
+
+(defn- endpoints [scale positions kind]
+  (require! (and (vector? positions) (= 2 (count positions))) (str "Expected two " kind " endpoints"))
+  (let [[from to :as points] (mapv #(point scale %) positions)]
+    (require! (not= from to) (str "Coincident " kind " endpoints"))
+    points))
+
+(defn- elliptical-arc [from to height]
+  ;; KET elliptical arrows follow half an ellipse, with a signed rise from the chord.
+  (let [center (curves/interpolate from to 0.5)
+        across (arrows/normal (v/normalize (v/displacement from to) (abs height)))]
+    {:center center :major to :minor (v/translate center across)
+     :angle (if (pos? height) -180 180)}))
+
+(defn- reaction-arrow [scale {:keys [mode pos] :as data}]
+  (let [appearance (arrow-modes mode)
+        elliptical? (and appearance (str/starts-with? mode "elliptical-arc-arrow-"))]
+    (check-fields data (cond-> #{:mode :pos} elliptical? (conj :height)) "arrow data")
+    (require! appearance (str "Unsupported arrow style " mode))
+    (let [[from to] (endpoints scale pos "arrow")
+          height (if elliptical? (get data :height 1) 0)]
+      (require! (js/Number.isFinite height) "Invalid elliptical arrow height")
+      (cond-> (merge {:kind :arrow :from from :to to} appearance)
+        (not (zero? height)) (assoc :arc (elliptical-arc from to (* scale height)))
+        (= :fishhook (:arrow-type appearance)) (assoc :head (if (neg? height) :half-right :half-left))))))
+
+(defn- simple-object [scale {:keys [mode pos] :as data}]
+  (check-fields data #{:mode :pos} "shape data")
+  (let [shape ({"rectangle" :rectangle "ellipse" :oval} mode)]
+    (require! (or shape (= mode "line")) (str "Unsupported shape " mode))
+    (let [[from to] (endpoints scale pos "shape")
+          outline (when shape (shapes/from-corners shape from to))]
+      (require! (or (nil? shape) outline) (str "Degenerate " mode))
+      (or outline {:kind :arrow :arrow-type :none :from from :to to}))))
+
 (defn drawing-object [scale {:keys [type data location prop] :as object}]
   (case type
-    "arrow" (let [{:keys [mode pos]} data]
-              (check-fields object #{:type :data :selected} "arrow")
-              (check-fields data #{:mode :pos} "arrow data")
-              (require! (and (#{"open-angle" "filled-triangle"} mode) (= 2 (count pos)))
-                        "Unsupported arrow style")
-              (let [[from to] (map #(point scale %) pos)]
-                (require! (not= from to) "Coincident arrow endpoints")
-                {:kind :arrow :from from :to to :head-type (if (= mode "open-angle") :open :solid)}))
+    "arrow" (do (check-fields object #{:type :data :selected} "arrow")
+                (reaction-arrow scale data))
+    "simpleObject" (do (check-fields object #{:type :data :selected} "shape")
+                       (simple-object scale data))
     "plus" (do (check-fields object #{:type :location :prop :selected} "reaction plus")
                (require! (empty? prop) "Unsupported reaction plus properties")
                (m/plus-mark m/blank (point scale location)))

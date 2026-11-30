@@ -788,6 +788,7 @@ The standalone Chromium toolbar measures 43 CSS pixels at widths of 1280 and 960
 
 ## Formats and fidelity
 
+- [x] Open editable Ketcher outlines, lines, and additional reaction and elliptical arrow styles. Move a rectangle independently of its molecule and reopen the edited drawing as Molsketch, SVG, CDX and CDXML. Check the geometry and molecular identities in Chromium and WebKit and keep an expected SVG render. All 17 Ketcher drawings from the local migration snapshots retain their original Molsketch renders and editable objects.
 - [x] Transfer Molsketch's bold single bonds as editable wide strokes and retain their Bold setting for reopening. Both ChemDraw 18 re-saves keep the fused-ring junctions unspecified, the two reaction steps editable and all ten strokes 2 pt wide. ChemDraw's SVG is byte-identical to the same artwork with native Bold. A separate control preserves one explicitly assigned centre and an unspecified neighbour. Standalone, React and Node use the same exports and respect a changed native width. The reference copy retains all seven original native Bold records on export. [CDX bond display](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/properties/Bond_Display.htm)
 - [x] Self-contained SVG selection/document export with tight bounds and explicit typography.
 - [x] Native SVG clipboard with feature detection and an explicit fallback.

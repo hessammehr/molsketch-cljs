@@ -39544,7 +39544,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
 async function saveChainFixture(page, tools, name, format, selection = false) {
   await tools.getByLabel("File", { exact: true }).click();
   await openFileSubmenu(tools, selection ? "Save selection" : "Save");
-  const label = format === "drawio" ? "draw.io" : format.toUpperCase();
+  const label = { drawio: "draw.io", molsketch: "editable drawing" }[format] ?? format.toUpperCase();
   const button = tools.getByRole("button", { name: `Save ${selection ? "selection as " : ""}${label}`, exact: true });
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   const filename = `${name}.${format}`;
@@ -77722,6 +77722,97 @@ test("open and drop a Ketcher scheme with clear editable reaction captions", asy
     buffer: Buffer.from(JSON.stringify({ root: { nodes: [{ type: "image" }] } })) });
   await status.getByText(/KET: Unsupported drawing object/).waitFor();
   await countBonds(7);
+});
+
+test("edit Ketcher shapes and keep their reaction arrows through export", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const open = async payload => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tool("Open…");
+    await tools.locator('[type="file"]').setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(4);
+  };
+  const name = "ketcher-artwork";
+  const shapes = canvas.locator("[data-shape]");
+  const shapeBounds = () => shapes.evaluateAll(items => items
+    .map(item => {
+      const { x, y, width, height } = item.getBBox();
+      return { x, y, width, height };
+    })
+    .sort((a, b) => a.x - b.x));
+  const shaftSelector = 'g[shape-rendering] path[fill="none"][stroke-width]:not([data-shape]):not([d$=" Z"])';
+  const shafts = canvas.locator(shaftSelector);
+  const paths = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const shaftPoints = () => shafts.evaluateAll(paths => paths.map(path =>
+    [0, 0.5, 1].map(fraction => {
+      const { x, y } = path.getPointAtLength(path.getTotalLength() * fraction);
+      return [x, y];
+    })));
+  const file = await readFile(new URL("../fixtures/transfer/ketcher-artwork.ket", import.meta.url));
+  await open({ name: `${name}.ket`, mimeType: "application/json", buffer: file });
+  await shapes.nth(1).waitFor({ state: "attached" });
+  const original = await shapeBounds();
+  const arrows = await paths();
+  const arrowPoints = await shaftPoints();
+  assert.equal(original.length, 2);
+  assert.equal(arrows.length, 4, "one line, two equilibrium shafts and one curved fishhook");
+  const chemistry = await lineGeometry(canvas);
+  await screenshot(page, "ketcher-artwork.png");
+
+  await tool("Select");
+  const edge = await shapes.first().evaluate(path => {
+    const { x, y, height } = path.getBBox();
+    const position = new DOMPoint(x, y + height * 0.5).matrixTransform(path.getScreenCTM());
+    return [position.x, position.y];
+  });
+  const end = [edge[0] - 20, edge[1] + 25];
+  await page.mouse.move(...edge);
+  await page.mouse.down();
+  await page.mouse.move(...end, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(([x, y]) => {
+    const { left, top, height } = document.querySelector("svg.canvas [data-shape]").getBoundingClientRect();
+    return Math.abs(left - x) < 1.5 && Math.abs(top + height * 0.5 - y) < 1.5;
+  }, end);
+  const moved = await shapeBounds();
+  assert.ok(moved[0].x < original[0].x && moved[0].y > original[0].y);
+  assert.deepEqual(moved[1], original[1]);
+  assert.deepEqual(await paths(), arrows);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await shapeBounds(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await shapeBounds(), moved);
+
+  const save = format => saveChainFixture(page, tools, name, format);
+  const identity = (await save("smiles")).buffer.toString();
+  assert.equal(identity.trim(), "C=CO.CC=O");
+  for (const format of ["molsketch", "svg", "cdxml", "cdx"]) {
+    await open(await save(format));
+    assert.equal((await save("smiles")).buffer.toString(), identity);
+    assert.equal(await shafts.count(), arrows.length);
+    const reopened = await shapeBounds();
+    assert.equal(reopened.length, 2);
+    const [x, y] = (await lineGeometry(canvas))[0];
+    const dx = x - chemistry[0][0], dy = y - chemistry[0][1];
+    for (const [i, { x, y, width, height }] of reopened.entries()) {
+      near(x - dx, moved[i].x, 0.03);
+      near(y - dy, moved[i].y, 0.03);
+      near(width, moved[i].width, 0.03);
+      near(height, moved[i].height, 0.03);
+    }
+    for (const [i, segment] of (await shaftPoints()).entries()) {
+      for (const [j, [x, y]] of segment.entries()) {
+        near(x - dx, arrowPoints[i][j][0], 0.03);
+        near(y - dy, arrowPoints[i][j][1], 0.03);
+      }
+    }
+    if (format === "molsketch" || format === "svg") assert.deepEqual(await paths(), arrows);
+  }
 });
 
 test("link a drawn curved arrow and its condition from the arrow menu", async t => {

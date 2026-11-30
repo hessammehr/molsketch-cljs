@@ -1,5 +1,7 @@
 (ns molsketch-cljs.ket-test
   (:require [cljs.test :refer [deftest is]]
+            [molsketch-cljs.arrows :as arrows]
+            [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx :as cdx]
             [molsketch-cljs.formats.cdxml :as cdxml]
@@ -96,6 +98,49 @@
     (is (= 10 (:font-size (style workup)) (:font-size (style fallback))))
     (is (= document (svg/read (svg/write document))))))
 
+(deftest ket-imports-editable-shapes-and-arrow-styles
+  (let [objects [{:type "simpleObject" :data {:mode "rectangle" :pos [[-1 1] [2 -2]]}}
+                 {:type "simpleObject" :data {:mode "ellipse" :pos [[4 3] [2 -1]]}}
+                 {:type "simpleObject" :data {:mode "line" :pos [[1 -3] [4 -2]]}}]
+        modes {"filled-bow" [:normal :full :none :solid :solid]
+               "dashed-open-angle" [:normal :full :none :open :dash]
+               "failed" [:no-go :full :none :solid :solid]
+               "retrosynthetic" [:retrosynthetic :full :none :open :solid]
+               "both-ends-filled-triangle" [:both :full :full :solid :solid]
+               "equilibrium-filled-triangle" [:equilibrium :full :full :solid :solid]
+               "equilibrium-filled-half-bow" [:equilibrium :half-left :half-left :solid :solid]
+               "equilibrium-open-angle" [:equilibrium :half-left :half-left :open :solid]}
+        arrow #(hash-map :type "arrow" :data {:mode % :pos [[0 0] [4 0]]})
+        document (ket/read (source (into objects (map arrow (keys modes))) molecule))
+        length (get-in document [:style :bond-length])
+        [rect oval line & typed] (map val (sort-by key (:objects document)))]
+    (is (= [:rectangle :oval] (mapv :shape [rect oval])))
+    (is (= [[(* 0.5 length) (* 0.5 length)] [(* 3 length) (- length)]] (mapv :center [rect oval])))
+    (is (= [:none [length (* 3 length)] [(* 4 length) (* 2 length)]]
+           ((juxt :arrow-type :from :to) line)))
+    (doseq [[[mode expected] object] (map vector modes typed)]
+      (is (= expected [(:arrow-type object :normal) (arrows/head-shape object) (arrows/tail-shape object)
+                       (:head-type object :solid) (:line-type object :solid)]) mode))
+    (is (= :cross (:no-go (first (filter #(= :no-go (:arrow-type %)) typed)))))
+    (is (= document (svg/read (svg/write document))))))
+
+(deftest ket-preserves-the-side-and-rise-of-elliptical-arrows
+  (let [arrow (fn [height]
+                (-> (source [{:type "arrow" :data {:mode "elliptical-arc-arrow-open-half-angle"
+                                                   :pos [[1 2] [5 -1]] :height height}}] molecule)
+                    ket/read :objects vals first))
+        length (get-in m/blank [:style :bond-length])]
+    (doseq [[height shape] [[1.4 :half-left] [-0.75 :half-right]]]
+      (let [{:keys [from to] :as object} (arrow height)
+            center (v/translate from (v/scale (v/displacement from to) 0.5))
+            midpoint (curves/point (arrows/path object) 0.5)
+            across (arrows/normal (v/normalize (v/displacement from to) 1))]
+        (is (= :open (:head-type object)))
+        (is (= shape (arrows/head-shape object)))
+        (is (< (abs (+ (* height length) (v/inner-product (v/displacement center midpoint) across))) 1e-8))))
+    (is (nil? (:arc (arrow 0))))
+    (is (thrown-with-msg? js/Error #"Invalid elliptical arrow height" (arrow "1")))))
+
 (deftest ket-queries-survive-compatible-editable-formats
   (let [document (ket/read (fs/readFileSync "test/fixtures/transfer/ketcher-query.ket" "utf8"))
         atom-queries (fn [document]
@@ -143,6 +188,12 @@
 
 (deftest ket-rejects-unrepresented-data
   (is (thrown-with-msg? js/Error #"Unsupported drawing object" (ket/read (source [{:type "image"}] molecule))))
+  (is (thrown-with-msg? js/Error #"Unsupported shape polyline"
+        (ket/read (source [{:type "simpleObject" :data {:mode "polyline" :pos [[0 0] [1 1] [2 0]]}}] molecule))))
+  (is (thrown-with-msg? js/Error #"Degenerate rectangle"
+        (ket/read (source [{:type "simpleObject" :data {:mode "rectangle" :pos [[0 0] [0 1]]}}] molecule))))
+  (is (thrown-with-msg? js/Error #"Unsupported arrow style multitail"
+        (ket/read (source [{:type "arrow" :data {:mode "multitail" :pos [[0 0] [1 0]]}}] molecule))))
   (is (thrown-with-msg? js/Error #"Unsupported atom fields" (ket/read (source [] (assoc-in molecule [:atoms 0 :alias] "R")))))
   (is (thrown-with-msg? js/Error #"Unsupported exact ring-bond count 4"
         (ket/read (source [] (assoc-in molecule [:atoms 0 :ringBondCount] 4)))))
