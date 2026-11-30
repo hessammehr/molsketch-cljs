@@ -135,11 +135,18 @@ test("use the packaged React editor in a host application", async t => {
     t.after(() => page.close());
     await page.goto(`http://127.0.0.1:${server.address().port}/blank`);
     const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+    const tools = page.getByRole("navigation", { name: "Drawing tools" });
     const footer = page.locator("main footer");
-    const start = footer.getByRole("button", { name: "Draw a bond" });
+    const start = tools.getByRole("button", { name: "Bond", exact: true });
     await start.waitFor();
-    assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
-    await footer.getByRole("button", { name: "Insert structure", exact: true }).click();
+    const height = () => canvas.evaluate(svg => svg.clientHeight);
+    const blankHeight = await height();
+    assert.ok(blankHeight >= 90);
+    const statusControls = () => footer.locator("button, summary, input, select").evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute("aria-label")));
+    assert.deepEqual(await statusControls(), ["Fit drawing in canvas"]);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.getByRole("button", { name: "Insert structure…", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Insert a structure" });
     const insideHost = await dialog.evaluate(form => {
       const box = form.getBoundingClientRect();
@@ -153,8 +160,8 @@ test("use the packaged React editor in a host application", async t => {
     await canvas.click({ position: { x: 75, y: 50 } });
     await canvas.locator("[data-bond]").waitFor();
     await page.waitForFunction(() => window.drawingChanges === 1);
-    await start.waitFor({ state: "detached" });
-    assert.equal(await canvas.evaluate(svg => svg.clientHeight), 93);
+    assert.deepEqual(await statusControls(), ["Fit drawing in canvas"]);
+    assert.equal(await height(), blankHeight);
   });
   await t.test("save the visible geometry cleanup from the host button", async t => {
     const page = await browser.newPage();

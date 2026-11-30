@@ -3961,6 +3961,8 @@
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
       [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
+      [menu-action session "Insert structure…" #(begin-structure-input! session)
+       {:title "⌘/Ctrl-K" :dialog? true}]
       [:input {:type "file" :hidden true
                :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.pdf,.drawio,.ket,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
                :on-change (fn [event]
@@ -4234,6 +4236,9 @@
                                                              (-> current (update :ring-picker-alternating? not)
                                                                  (choose-ring-size chosen))))}
         "Alternating double bonds"]
+       [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
+        [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
+        #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]
        [ring-template-options session template]]
       {:aria-label "Ring options" :title "Ring options (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
@@ -4267,7 +4272,7 @@
 (defn icon-drawer-keys! [columns event]
   (let [step ({"ArrowUp" (- columns) "ArrowDown" columns "Home" :first "End" :last
                "ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
-    (when step
+    (when (and step (= "BUTTON" (.. event -target -tagName)))
       (.preventDefault event)
       (.stopPropagation event)
       (let [choices (.querySelectorAll (.-currentTarget event) "button")
@@ -4337,11 +4342,24 @@
       {:options? true :description "Arrow" :title (str "Arrow · " label)}]
      [toolbox-menu nil "tool-variants"
       [icon-drawer "Arrow presets" "arrow-picker"
-       (for [[name type shape head shortcut :as preset] arrow-presets]
-         ^{:key name}
-         [menu-action session (arrow-previews name)
-          #(swap! app-state editor/arm-arrow type shape head)
-          {:aria-label name :title (if shortcut (str name " (" shortcut ")") name) :pressed (active? preset)}])
+       [:<>
+        (for [[name type shape head shortcut :as preset] arrow-presets]
+          ^{:key name}
+          [menu-action session (arrow-previews name)
+           #(swap! app-state editor/arm-arrow type shape head)
+           {:aria-label name :title (if shortcut (str name " (" shortcut ")") name)
+            :pressed (and (not= :plus (:tool state)) (active? preset))}])
+        [menu-action session (tool-icons/icon :formal-plus)
+         #(swap! app-state (fn [state] (assoc (select-tool state :plus) :selection #{} :hover nil)))
+         {:aria-label "Plus sign" :title "Plus sign" :pressed (= :plus (:tool state))}]
+        (when (:curve-shape state)
+          (let [bend (editor/curve-bend state)]
+            [:label.curve-bend
+             [:span "New arrow bend"]
+             [:input {:type "range" :min -60 :max 60 :step 1 :value bend
+                      :aria-valuetext (str bend "%")
+                      :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
+             [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]))]
        3]
       {:aria-label "Arrow styles" :title "Arrow styles (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
@@ -4485,8 +4503,6 @@
             [menu-action session label #(swap! app-state editor/reuse-template)])])
        (when (or narrow-toolbar? (and (template-use-label state) (compact-template-tool? state)))
          [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}])
-       [menu-action session "Insert structure…" #(begin-structure-input! session)
-        {:title "⌘/Ctrl-K" :dialog? true}]
        [:div.toolbox-rule]
        [:h3 "Reactions"]
        [menu-action session "Reaction steps…" #(begin-reaction! session) {:title "R"}]
@@ -4495,16 +4511,16 @@
          [menu-action session "Link selected reaction" #(swap! app-state editor/link-reaction) {:title "Shift-R"}])]
       [:div.toolbox-section
        [:h3 "Appearance"]
-       [menu-action session "Fit drawing" #(fit! session) {:title "⌘/Ctrl+0"}]
        [menu-action session "Fit selection" #(fit! session true)
         {:title "Shift+F" :disabled (empty? (:selection state))}]
        [:div.toolbox-pair
         [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
-       [menu-action session "Clean geometry" #(clean! session) {:title "L" :disabled (not (clean-available? state document))}]
        [menu-action session "Preview geometry cleanup…" #(clean! session true) {:disabled (not (clean-available? state document))}]
        [menu-action session "Check structure" #(check-structure! session)
         {:disabled (or (:chemistry-check state) (not (molecules-available? state document)))}]
+       (when (get-in state [:chemistry-issue :closed?])
+         [menu-action session "Show chemical findings" #(swap! app-state update :chemistry-issue dissoc :closed?)])
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
@@ -4623,7 +4639,7 @@
             :on-click #(do (clean! session) (some-> @svg-element .focus))}
    (tool-icons/icon :clean-geometry)])
 
-(defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar?]
+(defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar? & [docked-controls]]
   [:nav.toolbox {:aria-label "Drawing tools"
                  :on-key-down toolbox-key-down!
                  ;; React 18 and 19 treat the inert attribute differently.
@@ -4652,25 +4668,26 @@
      [element-picker session state]
      [annotation-tool session state]
      (when narrow-toolbar? [clean-geometry-button session state document])]]
-   [:div.toolbox-row
-    [:div.toolbox-group {:role "group" :aria-label "Rings"}
-     [ring-drawer session state narrow-toolbar?]
-     [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
-     [ring-fill-tool session state]
-     (when-not narrow-toolbar? [template-tool session state])]
-    [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
-     [arrow-tool session state]
-     [shape-tool session state]
-     [text-tool session state]]
-    (let [compact? (<= (first (or pane-size size)) 400)
-          pane-height (second pane-size)]
-      [:div.toolbox-group.toolbox-more
-       (when-not compact? ^{:key "edit"} [edit-menu session state document])
-       ^{:key "colour"} [selection-colour-menu session state document]
-       (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
-       ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
-       ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
-                                                   (max 0 (- pane-height 8)))]])]])
+   (or docked-controls
+      [:div.toolbox-row
+      [:div.toolbox-group {:role "group" :aria-label "Rings"}
+       [ring-drawer session state narrow-toolbar?]
+       [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
+       [ring-fill-tool session state]
+       (when-not narrow-toolbar? [template-tool session state])]
+      [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
+       [arrow-tool session state]
+       [shape-tool session state]
+       [text-tool session state]]
+      (let [compact? (<= (first (or pane-size size)) 400)
+            pane-height (second pane-size)]
+        [:div.toolbox-group.toolbox-more
+         (when-not compact? ^{:key "edit"} [edit-menu session state document])
+         ^{:key "colour"} [selection-colour-menu session state document]
+         (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
+         ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
+         ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
+                                                     (max 0 (- pane-height 8)))]])])])
 
 (defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
   [:section.reaction-panel.reaction-row {:aria-label "Define R-group"}
@@ -5017,11 +5034,15 @@
         index (:bridge-index state)
         active-element (if (some? index) (get elements index)
                            (when (apply = elements) (first elements)))
+        document (if (and start end) (or (:document result) (editor/document state)) (editor/document state))
+        atoms (cond (and start end) (into [start end] (:atoms result))
+                    start [start]
+                    :else (keys (:nodes document)))
+        bounds (drawing/bounds document atoms (when-not start (keys (:objects document))))
         style (when-not docked?
-                (if (and start end)
-                  (let [document (or (:document result) (editor/document state))]
-                    (floating-tools-style state (drawing/bounds document (into [start end] (:atoms result)) [])
-                                          (if (> length 1) 312 225) 42 false (inline-control-boxes document nil)))
+                (if bounds
+                  (floating-tools-style state bounds (if (> length 1) 312 225)
+                                        42 false (inline-control-boxes document nil))
                   {:left 6 :top 6}))
         change! (fn [property value]
                   (swap! app-state editor/bridge-option property value)
@@ -5073,91 +5094,65 @@
            {:description "Circled formal charge"
             :title (if circled? "Use plain formal charges" "Use circled formal charges")}]]]))))
 
-(defn active-tool-controls [{:keys [app-state svg-element] :as session} state]
-  (case (:tool state)
-    :template
-    (let [{:keys [snap? branch relocate matched? reverse-fusion? share-atom?] :as template} (:template state)
-          importing? (editor/import-placement? state)
-          join-controls? (and snap? (not (:condition-drop (or (:gesture state) (:template-preview state)))))]
-      (when (or importing? join-controls?)
-        [:div.tool-controls
-         (when importing?
-           [toolbar-button session "Match style" "Shift-M" matched? editor/toggle-import-style
-            {:compact "Style" :description "Match drawing style"
-             :title (if matched? "Restore source style (Shift-M)" "Match drawing style (Shift-M)")}])
-         (when join-controls?
-           (if branch
-             [toolbar-button session (if relocate "Cancel move" "Done copying") "Esc" false editor/disarm-template]
-             [:<>
-              [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
-              (when (editor/template-fusion-available? template)
-                [toolbar-button session [tool-icons/icon :reverse-fusion] "X" reverse-fusion?
-                 editor/reverse-template-fusion {:description "Reverse fusion"}])
-              (when (editor/template-share-available? template)
-                [toolbar-button session "Share atom" nil share-atom?
-                 editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]))
-    (:select :lasso)
-    (when-not (some state [:gesture :arrow-edit :atom-edit :bond-edit :text-edit :caption-format :math-edit])
-      (if-let [{:keys [symbol]} (editor/selected-symbol state)]
-        [:div.tool-controls
-         [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
-          {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}]]
-        (let [document (editor/document state)
-            selection (:selection state)
-            arrow? (seq (reaction-edit/selected-arrows document selection))
-            condition? (and (= 1 (count selection)) (editor/condition-target document (first selection)))
-            extend? (extension/linked-selection? document selection)]
-        (when (or arrow? extend?)
-          [:div.tool-controls.reaction-controls
-           (when (and arrow? (editor/reversible-arrow state))
-             [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
-           [fishhook-controls session state]
-           [equilibrium-balance session state]
-           [follow-molecules session state]
-           [connect-participant-control session state]
-           (when condition?
-             [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
-                       :on-click #(swap! app-state editor/begin-selected-condition)}
-              (adaptive-label "Add condition…" (tool-icons/icon :above-arrow))])
-           (when (and arrow? (reaction-edit/selected-scheme document selection))
-             [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
-              {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
-           (when arrow?
-             [reaction-steps-control session false])
-           (when extend?
-             [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])]))))
-    :ring
-    [:div.tool-controls {:role "group" :aria-label "Ring drawing options"}
-     [menu-choice "On an atom" (name (:ring-atom-mode state :auto))
-      [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
-      #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]]
-    (:arrow :plus)
-    (let [document (editor/document state)
-          curved? (editor/curved-arrow-tool? state)
-          [arrow & others :as arrows] (when curved? (reaction-edit/selected-arrows document (:selection state)))
-          linked? (some #(reactions/linked-step document %) arrows)
-          link? (and arrow (empty? others) (not linked?) (reaction-edit/linkable-arrow? document arrow))]
-      [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
-       [toolbar-button session "Plus sign" nil (= :plus (:tool state))
-        #(assoc (dissoc % :pending-arrow) :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
-        {:icon :formal-plus}]
-       (when (or (not curved?) linked? link?)
-         [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects document))) link?])
-       (when (editor/reversible-arrow state)
-         [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
-       [fishhook-controls session state]
-       [equilibrium-balance session state]
-       [follow-molecules session state]
-       [connect-participant-control session state]
-       (when curved?
-         (let [bend (editor/curve-bend state)]
-           [:label.curve-bend
-            [:span "New arrow bend"]
-            [:input {:type "range" :min -60 :max 60 :step 1 :value bend
-                     :aria-valuetext (str bend "%")
-                     :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
-            [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]))])
-    nil))
+(defn- placement-controls [{:keys [app-state] :as session} state]
+  (let [{:keys [snap? branch relocate matched? reverse-fusion? share-atom?] :as template} (:template state)
+        importing? (editor/import-placement? state)
+        join? (and snap? (not (:condition-drop (or (:gesture state) (:template-preview state)))))]
+    (when (or importing? join?)
+      [:div.inline-text-tools.canvas-options {:role "toolbar" :aria-label "Placement options"
+                                               :on-key-down inline-toolbar-navigation!}
+       [:div.tool-controls
+        (when importing?
+          [toolbar-button session "Match style" "Shift-M" matched? editor/toggle-import-style
+           {:description "Match drawing style"
+            :title (if matched? "Restore source style (Shift-M)" "Match drawing style (Shift-M)")}])
+        (when join?
+          (if branch
+            [toolbar-button session (if relocate "Cancel move" "Done copying") "Esc" false editor/disarm-template]
+            [:<>
+             [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
+             (when (editor/template-fusion-available? template)
+               [toolbar-button session [tool-icons/icon :reverse-fusion] "X" reverse-fusion?
+                editor/reverse-template-fusion {:description "Reverse fusion"}])
+             (when (editor/template-share-available? template)
+               [toolbar-button session "Share atom" nil share-atom?
+                editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]])))
+
+(defn- selection-actions [{:keys [app-state] :as session} state document]
+  (let [selection (:selection state)
+        {:keys [symbol pos]} (editor/selected-symbol state)
+        [arrow & others :as arrows] (reaction-edit/selected-arrows document selection)
+        extend? (extension/linked-selection? document selection)
+        condition? (and (= 1 (count selection)) (editor/condition-target document (first selection)))
+        link? (and arrow (empty? others) (not (reactions/linked-step document arrow))
+                   (reaction-edit/linkable-arrow? document arrow))]
+    (when (or symbol (seq arrows) extend?)
+      (let [bounds (if (and symbol pos) (into pos pos) (arrange/bounds document selection))]
+        [:div.inline-text-tools.canvas-options {:role "toolbar" :aria-label "Selection actions"
+                                                :on-key-down inline-toolbar-navigation!
+                                                :style (floating-tools-style state bounds (if symbol 40 248) 40)}
+         (if symbol
+           [:div.tool-controls
+            [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
+             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}]]
+           [:div.tool-controls.reaction-controls
+            (when (editor/reversible-arrow state)
+              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
+            [fishhook-controls session state]
+            [equilibrium-balance session state]
+            [follow-molecules session state]
+            [connect-participant-control session state]
+            (when condition?
+              [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
+                        :on-click #(swap! app-state editor/begin-selected-condition)}
+               (tool-icons/icon :above-arrow)])
+            (when (and arrow (reaction-edit/selected-scheme document selection))
+              [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
+               {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
+            (when (or link? (some #(reactions/linked-step document %) arrows))
+              [reaction-steps-control session false link?])
+            (when extend?
+              [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])])]))))
 
 (defn- hydrogen-replacement-note [replacements]
   (let [replaced (reduce + (vals replacements))]
@@ -5478,17 +5473,13 @@
     (let [canvas (.-currentTarget event)
           id (.-pointerId event)
           modifiers (modifiers session event)
-          state @app-state
-          footer (some-> (.closest canvas ".molsketch-editor") (.querySelector ":scope > footer"))
-          footer-height (when (and footer (pos? (.-offsetHeight footer))) (.-height (js/getComputedStyle footer)))]
+          state @app-state]
       (.focus canvas)
       (cond
         (touch-event? event)
         (when-let [position (events/svg-point canvas event)]
           (.setPointerCapture canvas id)
-          (let [pressed (swap! app-state (fn [state]
-                                          (let [next (touch/press state id position modifiers)]
-                                            (cond-> next (:touch next) (assoc-in [:touch :footer-height] footer-height)))))]
+          (let [pressed (swap! app-state touch/press id position modifiers)]
             (when (and (not (:touch state)) (= :pending (get-in pressed [:touch :mode])))
               (schedule-touch-menu! session canvas id position))))
         (or (:touch state) (:gesture state)) nil
@@ -5497,7 +5488,7 @@
                                      (fn [state]
                                        (let [next (editor/pointer-down state position modifiers)]
                                          (cond-> next
-                                           (:gesture next) (update :gesture assoc :pointer-id id :footer-height footer-height)))))]
+                                           (:gesture next) (assoc-in [:gesture :pointer-id] id)))))]
                   (when (or (:gesture pressed) (not (:structure-preview state)))
                     (.setPointerCapture canvas id))))))))
 
@@ -5978,12 +5969,6 @@
    (when (and error (not atom-labels)) [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
-(defn- drawing-start-actions [session state]
-  [:div.drawing-start-actions
-   [bond-tool session state "Draw a bond" {:order 1 :display :solid} {:title "Draw a single bond (B)"}]
-   [:button {:type "button" :title "Insert a structure from text (⌘/Ctrl-K)"
-             :on-click #(begin-structure-input! session)} "Insert structure"]])
-
 (defn- fit-drawing-control [{:keys [svg-element] :as session}]
   [:button.editor-fit-drawing {:type "button" :aria-label "Fit drawing in canvas"
                                :title "Fit drawing (⌘/Ctrl+0)" :aria-keyshortcuts "Meta+0 Control+0"
@@ -6023,41 +6008,25 @@
                            (locate-chemistry-issue! session))}
    (tool-icons/icon icon)])
 
-(defn- footer-actions [session {:keys [chemistry-issue] :as state} document]
-  (when (and (or (seq (:nodes document)) (seq (:objects document)))
-             (not (or (editor/editing? state) (:touch state))))
-    (let [{:keys [findings index]} chemistry-issue]
-      (cond-> []
-        (next findings)
-        (conj [step-chemistry-control session "Previous chemical issue" :previous index -1 (zero? index)])
-        (seq findings)
-        (conj [locate-chemistry-control session (:partial? (chemistry-finding chemistry-issue))])
-        (next findings)
-        (conj [step-chemistry-control session "Next chemical issue" :next index 1 (= index (dec (count findings)))])
-        true (conj [fit-drawing-control session])))))
+(defn- chemistry-findings [{:keys [app-state svg-element] :as session}
+                           {:keys [findings index] :as issue}]
+  [:section.inline-text-tools.chemistry-findings {:aria-label "Chemical findings"}
+   [:div.caption-controls
+    (when (next findings)
+      [step-chemistry-control session "Previous chemical issue" :previous index -1 (zero? index)])
+    [locate-chemistry-control session (:partial? (chemistry-finding issue))]
+    (when (next findings)
+      [step-chemistry-control session "Next chemical issue" :next index 1 (= index (dec (count findings)))])
+    [:button {:type "button" :aria-label "Close chemical findings" :title "Close chemical findings"
+              :on-click #(do (swap! app-state assoc-in [:chemistry-issue :closed?] true)
+                             (some-> @svg-element .focus))}
+     (tool-icons/icon :cancel)]]
+   [:p (chemistry-issue-message issue)]])
 
-(defn- editor-footer [{:keys [captured-height short? room direct-controls? start?]} controls message review actions]
-  ;; Keep the canvas edge in place while controls and live hints change.
-  [:footer {:class (when short? "short-editor-footer") :data-captured (when captured-height true)
-            :style (cond-> {}
-                     captured-height (assoc :height captured-height)
-                     (seq actions) (assoc "--footer-actions-padding" (str (+ 8 (* 28 (count actions))) "px"))
-                     short? (assoc "--toolbox-room" (str (max 0 (- room 8)) "px")))}
-   [:div.editor-footer-content {:data-drawing-start (when start? true)}
-    (if (and short? (not (or direct-controls? start?)))
-      (when controls
-        [toolbox-menu [tool-icons/icon :tool-options] "footer-tool-options"
-         [:div.toolbox-popover controls]
-         {:aria-label "Tool options" :title "Tool options"}])
-      controls)
-    [:span {:role "status" :title (when (or short? start?) message)} message]
-    (if short?
-      (when (or (not start?) message)
-        [toolbox-menu [tool-icons/icon :status-details] "footer-status-details"
-         [:div.toolbox-popover [:p message] review]
-         {:aria-label "Status details" :title "Show the full status message"}])
-      review)]
-   (when (seq actions) (into [:div.editor-footer-actions] actions))])
+(defn- editor-footer [session message]
+  [:footer.editor-status
+   [:span {:role "status" :title message} message]
+   [fit-drawing-control session]])
 
 (defn- message-with-analysis [document message]
   (if-let [note (analysis/status document)]
@@ -6098,7 +6067,7 @@
         narrow-toolbar? (< pane-width 320)
         short-pane? (and pane-height (< pane-height (if narrow-toolbar? 300 208)))
         bridge? (= :bridge (:tool state))
-        docked-bridge? (and bridge? short-pane?)
+        docked-bridge? (and bridge? short-pane? narrow-toolbar?)
         alignment (:alignment state)
         docked-alignment? (and alignment short-pane?)
         compact-inline? (or docked-alignment?
@@ -6161,7 +6130,7 @@
         [structure-preview-controls session structure-preview]]
        (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
        (and reaction (not destination-choice))
-       [reaction-panel/panel reaction (editor/map-gesture state)
+       [reaction-panel/panel reaction
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
          :finish! (partial finish-reaction! session) :fit! (partial fit-reaction! session)
          :undo! #(history! session editor/undo) :redo! #(history! session editor/redo)
@@ -6173,7 +6142,8 @@
         :help! #(open-shortcuts! session)
         :guide [shortcuts-menu session (max 0 (- (or pane-height (second (:size state))) 8)) :reaction-draft]
          :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
-       :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?])
+       :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?
+              (when docked-bridge? [bridge-controls session state true])])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
      (when spacing [spacing-editor session spacing compact-inline?])
      (when exact-transform? [transform-editor session (:transform-edit state) compact-inline?])
@@ -6458,6 +6428,16 @@
       (when-let [edit (:math-edit state)]
         [math-editor/panel session edit (math-input-layout state edit compact-inline?) #(save! session :native)])
       (when (and bridge? (not docked-bridge?)) [bridge-controls session state false])
+      (when (and (= :template (:tool state)) (not-any? state [:gesture :touch :template-panel :structure-input]))
+        [placement-controls session state])
+      (when-not (or reaction destination-choice inspector? alignment branch placement structure-preview
+                    (some state [:alternative-edit :gesture :touch :item-menu :structure-search])
+                    (editor/editing? state))
+        [:<>
+         (when (#{:select :lasso :arrow :plus} (:tool state))
+           [selection-actions session state document])
+         (when-let [issue (:chemistry-issue state)]
+           (when-not (:closed? issue) [chemistry-findings session issue]))])
       [charge-notation-control session state]
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]
@@ -6496,14 +6476,9 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     (when (or (not reaction) destination-choice)
-       [editor-footer {:captured-height (or (get-in state [:gesture :footer-height]) (get-in state [:touch :footer-height]))
-                       :short? short-pane? :room (second (:size state)) :direct-controls? docked-bridge? :start? start?}
-        (cond
-          start? [drawing-start-actions session state]
-          (not (or inspector? alignment branch placement destination-choice (:structure-preview state) (:alternative-edit state)))
-          (if docked-bridge? [bridge-controls session state true] (active-tool-controls session state)))
+     [editor-footer session
         (or (when destination-choice (reaction-panel/destination-status destination-choice (:error reaction)))
+             (when reaction (reaction-panel/feedback reaction (editor/map-gesture state)))
              (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))
              (:error alignment)
@@ -6591,13 +6566,5 @@
                (if (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
                  "Drag to move selection · Enter edits ring fill"
                  "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
-             (if start?
-               (when (>= pane-width 400) "Paste SMILES or drop a file")
-               (tool-hint state)))
-        (when (and (seq (m/native-aromatic-warnings document)) (not (editor/editing? state)))
-          [:button.review-aromatic {:type "button"
-                                    :on-click (fn [event]
-                                                (some-> (.-currentTarget event) (.closest "details") command-menu/close!)
-                                                (review-aromatic! session))}
-           "Review aromatic bonds…"])
-        (footer-actions session state document)])]))
+             (when start? "Paste SMILES or drop a file")
+             (tool-hint state))]]))
