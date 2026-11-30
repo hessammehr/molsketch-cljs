@@ -1057,8 +1057,9 @@
                                  (throw (ex-info "CDX colors must use six-digit hexadecimal values" {:color color})))))
                        original-colors (concat [(get-in document [:style :color])]
                                                   (map #(get-in % [:style :color]) all-entities) (map :color runs)
-                                                  (map (comp :color :circle-style)
-                                                       (mapcat :systems (m/current-aromatic document)))
+                                                  (for [{:keys [circle-style face-styles]} (mapcat :systems (m/current-aromatic document))
+                                                        ink (cons circle-style (vals face-styles))]
+                                                    (:color ink))
                                                   (map (comp str/lower-case val)
                                                        (mapcat :ring-fills (cons document hidden)))))]
     {:fonts fonts :colors colors :tree (cond-> tree

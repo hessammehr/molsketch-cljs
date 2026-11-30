@@ -40,7 +40,7 @@ EMF carries a standalone SVG Gaussian blur as a transparent image patch, includi
 
 Editable SVG retains colour matrices and per-channel colour or opacity adjustments, including translucent artwork saved by VectorCraft. EMF keeps simple sRGB colour adjustments as vectors when they can be applied directly to the source paints. Other single-stage colour transfers use transparent image patches. Save SVG to retain the filter settings and source curves. VectorCraft 0.24.1 preserves the appearance of the tested scaled panel but rasterizes its filtered portion when it saves the combined SVG. [SVG colour matrices](https://www.w3.org/TR/filter-effects-1/#feColorMatrixElement) · [SVG component transfer](https://www.w3.org/TR/filter-effects-1/#feComponentTransferElement)
 
-Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.
+Delocalised ring artwork is retained in molsketch, SVG and EMF. CDX and CDXML carry editable circles for regular pyrrole rings at the reference scale, compatible larger six-membered circles, and supported circles imported from ChemDraw. Other aromatic rings appear as editable bond lines in ChemDraw. Molsketch restores their circles on reopen. SMILES retains the molecular identity.
 
 ChemDraw object tags with string, integer or decimal values retain their values and tracking flags through CDX and CDXML. Copying artwork places the tags with the copy. Page-positioned tags keep their page coordinates when their atom moves, and relative tags follow their atom. [ChemDraw object tags](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/ObjectTag.htm)
 
@@ -112,7 +112,7 @@ MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy
 
 In File, enable **Add stereobonds for ChemDraw** to make these assignments editable in CDX and CDXML. The option draws wedges or hashes on the exported copy. The canvas and SVG keep their original appearance.
 
-Use **Tools → Keep circles in ChemDraw saves** to carry circular aromatic artwork into CDX and CDXML. The save groups the circles and replacement strokes with their molecule and retains the underlying bond orders. Molsketch restores its editable circles when the group stays intact. Ordinary saves and **Copy → ChemDraw** use directly editable bond lines for newly drawn rings. The agent CLI accepts `--chemdraw-circles` on CDX and CDXML writes.
+Use **Tools → Keep circles in ChemDraw saves** to carry circular aromatic artwork into CDX and CDXML. The save groups the circles and replacement strokes with their molecule and retains the underlying bond orders. Molsketch restores its editable circles when the group stays intact. Ordinary saves and **Copy → ChemDraw** use editable bond lines when the ring’s circle geometry falls outside the compatible range. The agent CLI accepts `--chemdraw-circles` on CDX and CDXML writes.
 
 SDF export keeps the ions or fragments of each imported record together with its title and data fields. Joining two records by a bond combines their fields. The first record supplies the title and any conflicting values, and the export reports the merge.
 

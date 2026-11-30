@@ -58,21 +58,20 @@
     {:path (curves/ellipse major major {:center [cx cy] :major major :minor [cx (+ cy r)] :angle 360})
      :color (str/lower-case stroke) :width stroke-width :flags 0}))
 
-(defn- system-artwork [document artwork native-bonds {:keys [bonds] :as system}]
+(defn- system-artwork [artwork native-bonds {:keys [bonds circles]}]
   (let [native (map native-bonds (sort bonds))]
     (when (and (seq native) (every? some? native) (every? aromatic/fallback-bond? native)
                (every? #(#{1 2} (property % 0x600 1)) native))
       (let [doubles (filter #(= 2 (property % 0x600 1)) native)
-            strokes (mapv #(ghost-bond-stroke (artwork (:id %))) doubles)
-            circles (drawing/aromatic-circles document system)]
+            strokes (mapv #(ghost-bond-stroke (artwork (:id %))) doubles)]
         (when (and (seq doubles) (every? some? strokes) (seq circles))
           {:hidden (set (map :id doubles)) :bonds bonds
            :curves (into strokes (map circle-stroke) circles)})))))
 
-(defn- fragment-artwork [document artwork systems fragment]
+(defn- fragment-artwork [artwork systems fragment]
   (let [bonds (into {} (keep #(when (= 0x8005 (:tag %)) [(:id %) %])) (:children fragment))]
     (when (and (seq bonds) (not-any? hidden? (vals bonds)))
-      (let [parts (keep (partial system-artwork document artwork bonds) systems)
+      (let [parts (keep (partial system-artwork artwork bonds) systems)
             state (when (seq parts) (fragment-state fragment))]
         (when (and state (<= 2 (count (:positions state))) (every? some? (:positions state))
                    (not= (first (:positions state)) (second (:positions state))))
@@ -86,7 +85,7 @@
           fragments (filter #(= 0x8003 (:tag %)) (source/objects tree))
           artwork (drawing/bond-artwork document)
           placements (into {} (keep (fn [fragment]
-                                      (when-let [parts (fragment-artwork document artwork systems fragment)]
+                                      (when-let [parts (fragment-artwork artwork systems fragment)]
                                         [(:id fragment) parts]))) fragments)]
       (if (empty? placements) tree
         (let [used (into #{} (mapcat :bonds) (vals placements))

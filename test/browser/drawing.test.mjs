@@ -35646,6 +35646,84 @@ test("close a fused aromatic bay with one ring placement", async t => {
   }
 });
 
+test("export compatible drawn benzene and fused circles as editable native chemistry", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const circles = canvas.locator("circle[data-delocalized], [data-delocalized] circle");
+  const benzene = [262, 279];
+  const lower = [630, 320];
+  const height = Math.sqrt(3) * 18;
+  const upper = [lower[0], lower[1] - 2 * height];
+  const aim = async position => page.mouse.move(...await point(position));
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const parse = output => new DOMParser().parseFromString(output.buffer.toString(), "application/xml");
+  const nativeCircles = output => [...parse(output).getElementsByTagName("graphic")].filter(g => g.getAttribute("OvalType") === "Circle");
+
+  await tool("Benzene");
+  await click(...benzene);
+  await click(...lower);
+  await countBonds(12);
+  await click(lower[0], lower[1] - height);
+  await countBonds(17);
+  await tool("Select");
+  for (const at of [benzene, lower]) {
+    await aim(at);
+    await canvas.press("m");
+    await status.getByText("Delocalised depiction enabled", { exact: true }).waitFor();
+  }
+  await circles.nth(2).waitFor({ state: "attached" });
+  assert.equal(await circles.count(), 3);
+  assert.equal(nativeCircles(await save("default-circle-bond-lines", "cdxml")).length, 0);
+
+  const style = [[benzene, 8.20, "#E54438"], [lower, 8.15, "#21773F"], [upper, 8.20, "#E54438"]];
+  for (const [at, radius, colour] of style) {
+    await aim(at);
+    await canvas.press("Shift+Enter");
+    const edit = page.getByRole("dialog", { name: "Edit delocalisation circle", exact: true });
+    await edit.getByRole("spinbutton", { name: "Radius (pt)" }).fill(String(radius));
+    await edit.getByRole("button", { name: "Circle stroke colour" }).click();
+    await edit.getByRole("button", { name: colour, exact: true }).click();
+    await edit.getByRole("button", { name: "Apply", exact: true }).click();
+    await edit.waitFor({ state: "detached" });
+  }
+  await canvas.press("ControlOrMeta+z");
+  const partial = await save("partly-compatible-circle-bond-lines", "cdxml");
+  assert.equal(nativeCircles(partial).length, 1, "A fused molecule should use a single depiction for both faces");
+  await canvas.press("ControlOrMeta+Shift+z");
+
+  const ink = () => circles.evaluateAll(marks => marks.map(circle => [
+    circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value,
+    Number(circle.getAttribute("stroke-width")), circle.getAttribute("stroke").toUpperCase(),
+  ]).sort(([ax, ay], [bx, by]) => ax - bx || ay - by));
+  await page.waitForFunction(() => [...document.querySelectorAll("svg.canvas circle[data-delocalized], svg.canvas [data-delocalized] circle")]
+    .filter(mark => mark.r.baseVal.value > 8.1).length === 3);
+  const expected = await ink();
+  assert.deepEqual(expected.map(mark => mark[4]), ["#E54438", "#E54438", "#21773F"]);
+  const xml = await save("drawn-native-large-circles", "cdxml");
+  assert.equal(nativeCircles(xml).length, 3);
+  const fragments = [...parse(xml).getElementsByTagName("fragment")];
+  assert.deepEqual(fragments.map(item => [...item.getElementsByTagName("b")]
+    .filter(b => b.getAttribute("Order") === "1.5").length).sort((a, b) => a - b), [6, 11]);
+  await screenshot(page, "drawn-native-large-circles.png");
+
+  const identity = "c1ccc2ccccc2c1.c1ccccc1";
+  for (const output of [xml, await save("drawn-native-large-circles", "cdx"), await save("drawn-native-large-circles", "svg")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await circles.nth(2).waitFor({ state: "attached" });
+    const actual = await ink();
+    assert.equal(actual.length, expected.length);
+    actual.forEach((mark, i) => {
+      mark.slice(0, 4).forEach((value, j) => near(value, expected[i][j], 0.001));
+      assert.equal(mark[4], expected[i][4]);
+    });
+    assert.equal((await save("drawn-native-large-circles", "smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("grow customised aromatic circles from benzene to pyrene", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

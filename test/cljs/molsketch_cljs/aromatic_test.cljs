@@ -348,6 +348,39 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest drawn-fused-circles-stay-native-through-chemdraw
+  (async done
+    (let [path "test/fixtures/native/drawn-native-ink"
+          documents [(chemdraw/read (cdx/read (fs/readFileSync (str path ".cdx"))))
+                     (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))]]
+      (doseq [document documents
+              :let [tree (get-in document [:cdx-source :tree])
+                    fragments (filter #(= 0x8003 (:tag %)) (source/objects tree))
+                    systems (mapcat :systems (m/current-aromatic document))
+                    marks (sort-by (juxt :cx :cy) (for [system systems, circle (drawing/aromatic-circles document system)]
+                                                   (second (:shape circle))))]]
+        (is (= [6 11] (sort (for [fragment fragments]
+                              (count (filter #(and (= 0x8005 (:tag %))
+                                                   (= 128 (chemdraw/number-prop % 0x600 1)))
+                                             (:children fragment)))))))
+        (is (= 3 (count (native-circles tree)) (count marks)
+               (count (get-in document [:cdx-source :aromatic-graphics]))))
+        (is (= {1 9, 2 8} (frequencies (map :order (vals (:bonds document))))))
+        (is (= 1 (count (filter :fused? systems))))
+        (doseq [[mark radius] (map vector marks [8.20 8.20 8.15])]
+          (is (< (abs (- radius (:r mark))) 0.001))
+          (is (< (abs (- (:line-width m/reference-style) (:stroke-width mark))) 0.003)))
+        (let [[red other-red green] (map (comp str/lower-case :stroke) marks)]
+          (is (= red other-red))
+          (is (not= red green))
+          (is (re-matches #"#(20|21)77(3e|3f)" green)))
+        (is (= 3 (count (native-circles (chemdraw/write document))))))
+      (-> (js/Promise.all (to-array (map chemistry/write-smiles documents)))
+          (.then (fn [smiles]
+                   (is (= ["c1ccc2ccccc2c1.c1ccccc1" "c1ccc2ccccc2c1.c1ccccc1"] (vec smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest native-resaves-retain-the-ink-and-orders-of-edited-circles
   (let [base "test/fixtures/native/native-aromatic-ink"
         xml (cdxml/read (fs/readFileSync (str base ".cdxml") "utf8"))
