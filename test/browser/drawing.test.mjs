@@ -24997,8 +24997,27 @@ test("commit the highlighted box when the final events arrive before the next re
   }
 
   await startBox();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await canvas.evaluate((svg, [clientX, clientY]) => new Promise(resolve => {
+    const event = { bubbles: true, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse", clientX, clientY };
+    // Deliver release after React changed the DOM, before the browser can paint it.
+    const observer = new MutationObserver(() => {
+      if (svg.querySelector("[data-atom-highlight]")) return;
+      observer.disconnect();
+      svg.dispatchEvent(new PointerEvent("pointerup", { ...event, button: 0, buttons: 0 }));
+      resolve();
+    });
+    observer.observe(svg, { childList: true, subtree: true });
+    svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
+  }), start);
+  await page.mouse.up();
+  await frame.waitFor();
+  assert.deepEqual(await frame.boundingBox(), expected, "an unpainted empty box cannot discard the visible selection");
+
+  await startBox();
   await page.mouse.move(...start);
   await preview.first().waitFor({ state: "detached" });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.mouse.up();
   await frame.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);

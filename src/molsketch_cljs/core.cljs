@@ -1405,14 +1405,25 @@
 (defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
   (and area-dragged? (some? selection-preview)))
 
-(defn- use-visible-area-selection [{:keys [gesture] :as state} shown]
-  ;; Native move, modifier and release events can arrive between renders.
-  ;; Allow a pending move to include more items. Keep the drawn
-  ;; selection when a pending move would drop items still highlighted.
-  (let [visible (:selection-preview shown)]
+(defn- record-area-preview! [rendered {:keys [start selection-preview]}]
+  ;; A React commit can replace the highlights before the browser paints.
+  ;; Retain the last frame's highlights until the next frame can show the update.
+  (let [{:keys [frame-pending?]} (vswap! rendered assoc :latest {:start start :selection-preview selection-preview})]
+    (when-not frame-pending?
+      (vswap! rendered assoc :frame-pending? true)
+      (js/requestAnimationFrame
+       (fn []
+         (vswap! rendered (fn [{:keys [latest]}] {:latest latest :shown latest})))))))
+
+(defn- use-visible-area-selection [{:keys [gesture] :as state} {:keys [shown latest]}]
+  ;; A fast drag can release before its first frame. In that case the
+  ;; committed preview is the closest available snapshot.
+  (let [start (:start gesture)
+        preview (if (identical? start (:start shown)) shown latest)
+        visible (:selection-preview preview)]
     (cond-> state
       (and (previewed-area-drag? gesture)
-           (identical? (:start gesture) (:start shown)) (not-every? (:selection-preview gesture) visible))
+           (identical? start (:start preview)) (not-every? (:selection-preview gesture) visible))
       (assoc-in [:gesture :selection-preview] visible))))
 
 (defn- finish-area-drag [state rendered]
@@ -6088,9 +6099,8 @@
              branch-placement (when (get-in state [:template :branch]) (or (:gesture state) preview))
              relocating? (boolean (get-in state [:template :relocate]))]
          [:g {:data-canvas-layer true
-              ;; Keep the committed preview available to native window events.
               :ref (when (previewed-area-drag? (:gesture state))
-                     #(vreset! rendered-area (when % (select-keys (:gesture state) [:start :selection-preview]))))
+                     #(when % (record-area-preview! rendered-area (:gesture state))))
               :data-condensation-preview (when (:preview condensation) true)
               :data-branch-copy-preview (when (and (:attachment branch-placement) (not relocating?)) true)
               :data-branch-move-preview (when (and (:attachment branch-placement) relocating?) true)
