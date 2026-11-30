@@ -10,10 +10,10 @@
             [molsketch-cljs.tool-icons :as icons]))
 
 (def role-controls
-  [[:reactants "Reactants" "#367d80" "Click a reactant molecule" :reactants]
-   [:products "Products" "#21773F" "Click a product molecule" :products]
-   [:above "Above arrow" "#536876" "Click a caption or molecule above the arrow" :above-arrow]
-   [:below "Below arrow" "#536876" "Click a caption or molecule below the arrow" :below-arrow]
+  [[:reactants "Reactants" "#367d80" "Click a reactant or box several molecules" :reactants]
+   [:products "Products" "#21773F" "Click a product molecule or box several" :products]
+   [:above "Above arrow" "#536876" "Click or box captions and molecules to assign above" :above-arrow]
+   [:below "Below arrow" "#536876" "Click or box captions and molecules to assign below" :below-arrow]
    [:pluses "Plus signs" "#536876" "Click a plus sign" :formal-plus]
    [:arrows "Arrows" "#355CAB" "Click an arrow to add or remove it from this step" :reaction-arrow]
    [:atom-map "Atom maps" "#784F86" "Click or drag a pair · M suggests maps" :atom-map]])
@@ -194,7 +194,7 @@
          (case slot :reactants "reactant" :products "product" :arrows "arrow" :pluses "plus sign" "condition"))
     nil))
 
-(defn panel [{:keys [steps active role error map-start map-hover caption-hover scheme layout? layout-error layout-offset suggestion
+(defn panel [{:keys [steps active role error map-start map-hover caption-hover box-picks scheme layout? layout-error layout-offset suggestion
                      attachment-warning bond-review role-preview copy-feedback fragment-edit merge-schemes choose-scheme?] :as draft}
              gesture {:keys [change! finish! fit! picker-key! review! focus! caption! guide] :as controls}]
   (let [step (edit/current-step draft)
@@ -227,6 +227,8 @@
                  layout? "Arrangement preview · Apply scheme to keep it"
                  :else (nth (first (filter #(= role (first %)) role-controls)) 3 nil))
         pointer-hint (cond
+                       box-picks (if (seq box-picks) (str (count box-picks) " to assign · Release to add")
+                                     "Box complete molecules or captions")
                        (and (= role :atom-map) (:map-dragged? gesture)) (map-drag-hint gesture)
                        layout-error nil
                        caption-hover "Click to edit condition · T"
@@ -323,7 +325,7 @@
 
 (def ^:private change-colours {:formed "#21773F" :broken "#784F86" :order-changed "#367d80"})
 
-(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover fragment-edit merge-schemes] :as draft} zoom gesture]
+(defn overlay [document {:keys [role map-start map-hover role-preview caption-hover box-picks fragment-edit merge-schemes] :as draft} zoom gesture]
   (let [step (edit/current-step draft)
         pad (/ 5 zoom)
         point #(get-in document [:nodes % :pos])
@@ -358,7 +360,8 @@
        [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad)) :height (+ (- b t) (* 2 pad))
                :rx (/ 4 zoom) :stroke role-colour :fill role-colour :fill-opacity 0.13
                :data-reaction-group-pick true}])
-     (when-let [{:keys [action slot entry]} role-preview]
+     (for [{:keys [action slot entry]} (if role-preview [role-preview] box-picks)]
+       ^{:key [slot entry]}
        (let [caution? (#{:remove :blocked :unpick-fragment} action)
              colour (if caution? "#A86B00"
                         (some (fn [[role _ colour]] (when (= slot role) colour)) role-controls))

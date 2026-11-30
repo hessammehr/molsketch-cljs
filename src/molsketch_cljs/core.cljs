@@ -1410,8 +1410,8 @@
 (defn- remember-area-drag [state dragged?]
   (update state :recent-area-drags (fn [[_ previous]] [previous dragged?])))
 
-(defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
-  (and area-dragged? (some? selection-preview)))
+(defn- previewed-area-drag? [{:keys [mode area-dragged? selection-preview role-picks]}]
+  (and area-dragged? (some? (if (= :reaction-box mode) role-picks selection-preview))))
 
 (defn- same-area-preview? [drag preview]
   (and (identical? (:start drag) (:start preview))
@@ -1445,10 +1445,10 @@
       (assoc-in [:gesture :selection-preview] visible))))
 
 (defn- finish-area-drag [state rendered]
-  (-> state
-      (use-visible-area-selection rendered)
-      editor/finish-area-selection
-      (remember-area-drag true)))
+  (let [state (if (= :reaction-box (get-in state [:gesture :mode]))
+                (editor/finish-role-box state)
+                (editor/finish-area-selection (use-visible-area-selection state rendered)))]
+    (remember-area-drag state true)))
 
 (defn interrupt-gesture [state rendered]
   (if (previewed-area-drag? (:gesture state))
@@ -1752,6 +1752,10 @@
      [tag (assoc attrs :fill "none" :stroke "white" :stroke-width 3 :stroke-opacity 0.85)]
      [tag (assoc attrs :stroke colour :stroke-width 1 :stroke-dasharray "4 4"
                       :fill colour :fill-opacity 0.06)]]))
+
+(defn- rectangle-region [{[x1 y1] :start [x2 y2] :last} colour]
+  (selection-region :rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))}
+                    colour))
 
 (defn- selected-group-outlines [document roots]
   [:<>
@@ -2105,9 +2109,7 @@
                   :else (str (if (= key :from) "Drag to move the tail" "Drag to move the head")
                              (when (reaction-edit/linkable-end? document id key) " · ⌘/Ctrl links a reaction step"))))]])
    (when (= :box (get-in state [:gesture :mode]))
-     (let [[x1 y1] (get-in state [:gesture :start]) [x2 y2] (get-in state [:gesture :last])]
-       (selection-region :rect {:x (min x1 x2) :y (min y1 y2) :width (abs (- x2 x1)) :height (abs (- y2 y1))}
-                         region-colour)))
+     (rectangle-region (:gesture state) region-colour))
    (when (= :lasso (get-in state [:gesture :mode]))
      (selection-region :polygon {:points (drawing/points (get-in state [:gesture :points])) :fill-rule "evenodd"}
                        region-colour))]))
@@ -5498,7 +5500,7 @@
                     (.setPointerCapture canvas id))))))))
 
 (defn- area-drag? [{:keys [mode area-dragged? modifiers]} client]
-  (and (#{:box :lasso} mode)
+  (and (#{:box :lasso :reaction-box} mode)
        (or area-dragged? (> (v/distance-squared (:client modifiers) client) 9))))
 
 (defn- canvas-pointer-change! [{:keys [app-state rendered-area] :as session} event phase]
@@ -6194,7 +6196,7 @@
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
-                                 (#{:box :lasso} (get-in state [:gesture :mode])) "lasso"
+                                 (#{:box :lasso :reaction-box} (get-in state [:gesture :mode])) "lasso"
                                  (:caption-hover reaction) "reaction-condition-pick"
                                  (= :blocked (get-in reaction [:role-preview :action])) "reaction-blocked-pick"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
@@ -6323,7 +6325,9 @@
                    [item-highlight document [:nodes reference] zoom false]])])]
             branch (when (:side branch) [branch-overlay document branch zoom])
             destination-choice [reaction-panel/destination-overlay document destination-choice zoom]
-            reaction [reaction-panel/overlay document reaction zoom (editor/map-gesture state)]
+            reaction [:<>
+                      (when (:box-picks reaction) (rectangle-region (:gesture state) "#367d80"))
+                      [reaction-panel/overlay document reaction zoom (editor/map-gesture state)]]
             (:structure-search state)
             (let [{:keys [index hover-index result]} (:structure-search state)
                   items (:items (get (:matches result) (or hover-index index)))]

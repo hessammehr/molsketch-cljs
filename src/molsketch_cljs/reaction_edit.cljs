@@ -828,6 +828,31 @@
 (defn role-preview [draft item]
   (if (:fragment-edit draft) (fragment-preview draft item) (assignment-role-preview draft item)))
 
+(defn enclosed-role-picks
+  "Find whole participants and captions to assign from left to right."
+  [{:keys [role] :as draft} enclosed]
+  (let [document (or (:layout-preview draft) (preview-artwork draft))
+        step (current-step draft)
+        conditions? (#{:above :below} role)
+        atoms-of (if conditions? :atoms identity)
+        selected (into #{} (mapcat atoms-of) (get step role))
+        opposite (into {} (for [entry (get step (opposite-role role))
+                                :let [atoms (set (atoms-of entry))]
+                                atom atoms]
+                            [atom atoms]))
+        atoms (into #{} (keep (fn [[kind id]] (when (= :nodes kind) id))) enclosed)
+        participants (into #{} (map #(or (some opposite %) %))
+                           (filter #(every? atoms %) (m/components document)))
+        molecules (for [ids participants :when (and (every? atoms ids) (not-any? selected ids))]
+                    [:nodes (apply min ids)])
+        captions (when conditions?
+                   (let [assigned (into #{} (keep :object) (get step role))]
+                     (for [[kind id :as item] enclosed
+                           :when (and (= :objects kind) (not (assigned id))
+                                      (reactions/condition-object? (get-in document [:objects id])))]
+                       item)))]
+    (sort-by (fn [[kind id]] [(get-in document [kind id :pos]) id]) (concat molecules captions))))
+
 (defn active-bond-review [{:keys [bond-review active]}]
   (get-in bond-review [:results active]))
 

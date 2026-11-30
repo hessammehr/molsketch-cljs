@@ -3121,6 +3121,12 @@
   (when (and (= :reaction-map (:mode gesture)) (active-map-gesture? reaction-edit gesture))
     gesture))
 
+(defn- active-role-box? [draft gesture]
+  (and (= :reaction-box (:mode gesture))
+       (= (:role draft) (:role gesture)) (= (:active draft) (:step-index gesture))
+       (identical? (reaction-edit/current-step draft) (:step gesture))
+       (not (:fragment-edit draft))))
+
 (defn- update-reaction-draft [state {:keys [layout-items layout-preview] :as draft}]
   (let [old (:reaction-edit state)
         next (assoc state :reaction-edit draft)
@@ -3130,7 +3136,8 @@
                (or (nil? (:framed-view old)) (= (:view state) (:framed-view old)))
                (frame-layout next :reaction-edit (arrange/bounds layout-preview layout-items))
                :else next)]
-    (if (and (map-gesture state) (not (map-gesture next)))
+    (if (or (and (map-gesture state) (not (map-gesture next)))
+            (and (active-role-box? old (:gesture state)) (not (active-role-box? draft (:gesture next)))))
       (dissoc next :gesture)
       next)))
 
@@ -3155,7 +3162,12 @@
 
 (defn reaction-pick-preview [{:keys [gesture text-edit reaction-edit] :as state}]
   (let [role (:role reaction-edit)]
-    (when-not (or gesture text-edit (:destination-choice reaction-edit))
+    (cond
+      (active-role-box? reaction-edit gesture)
+      (when (:area-dragged? gesture)
+        {:box-picks (mapv #(reaction-edit/role-preview reaction-edit %) (:role-picks gesture))})
+
+      (not (or gesture text-edit (:destination-choice reaction-edit)))
       (when-let [point (pointer-position state)]
         (let [[kind id :as item] (reaction-role-target state role point)
               caption (direct-condition-edit reaction-edit item)]
@@ -3189,11 +3201,31 @@
             caption (direct-condition-edit reaction-edit item)]
         (cond
           caption (edit-reaction-caption (track-pointer state point modifiers) caption point)
+          (and (nil? item) step (reaction-edit/member-roles (:role reaction-edit))
+               (not (:fragment-edit reaction-edit)))
+          (-> state (track-pointer point modifiers)
+              (assoc :gesture {:mode :reaction-box :start point :last point :view view :modifiers modifiers
+                               :role (:role reaction-edit) :step step :step-index (:active reaction-edit)}))
           (and (= :atom-map (:role reaction-edit)) (= :nodes kind) (reaction-edit/atom-side step id))
           (-> state (track-pointer point modifiers)
               (assoc :gesture {:mode :reaction-map :start point :last point :view view
                                :map-atom id :map-step step :map-index (:active reaction-edit)}))
           :else (change-reaction state reaction-edit/pick item))))))
+
+(defn- preview-role-box [{:keys [reaction-edit] :as state} start point]
+  (if (active-role-box? reaction-edit (:gesture state))
+    (assoc-in state [:gesture :role-picks]
+              (when (get-in state [:gesture :area-dragged?])
+                (reaction-edit/enclosed-role-picks reaction-edit (selection/rectangle (document state) start point))))
+    state))
+
+(defn finish-role-box [{:keys [gesture reaction-edit] :as state}]
+  (let [next (dissoc state :gesture)]
+    (if (active-role-box? reaction-edit gesture)
+      (if (:area-dragged? gesture)
+        (change-reaction next #(reduce reaction-edit/pick % (:role-picks gesture)))
+        (change-reaction next reaction-edit/pick nil))
+      next)))
 
 (defn- preview-map-drag [state {:keys [map-atom map-dragged? start] :as gesture} point]
   (let [draft (:reaction-edit state)]
@@ -4626,7 +4658,7 @@
                       point aim)
           state (cond-> state
                   (not drag-pan) (assoc-in [:gesture :last] point)
-                  (and (#{:box :lasso} mode) (not drag-pan) (not area-dragged?)
+                  (and (#{:box :lasso :reaction-box} mode) (not drag-pan) (not area-dragged?)
                        (let [zoom (get-in state [:view :zoom])]
                          (some #(> (* zoom (v/distance start %)) 3) points)))
                   (assoc-in [:gesture :area-dragged?] true)
@@ -4634,6 +4666,7 @@
       (case (if drag-pan :drag-pan mode)
         :drag-pan (pan-during-drag state drag-pan)
         :reaction-map (preview-map-drag state gesture aim)
+        :reaction-box (preview-role-box state start point)
         :move (if (and (:branch-side gesture) (not (:alt modifiers)))
                 (preview-branch-drag state gesture point modifiers)
                 (preview-translation state gesture delta modifiers))
@@ -4776,7 +4809,7 @@
   (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan bridge-start bridge-result]} gesture
         attachment-drag? (#{:ring :template} mode)]
     (when (and (if touch (= :drawing (:mode touch)) (some? pointer-id)) (not drag-pan)
-               (or (#{:move :chain :ring :template :bridge :arrow :shape :box :lasso :reaction-map} mode)
+               (or (#{:move :chain :ring :template :bridge :arrow :shape :box :lasso :reaction-map :reaction-box} mode)
                    (and (= :arrow-handle mode) (#{:from :to} (second handle)))
                    (and (= :transform mode) (#{:scale :resize-shape} (:operation grip)))
                    (and (= :bond mode) (nil? (:painted-bonds gesture))))
@@ -4786,7 +4819,7 @@
                          (and (pos? extent) (<= (- edge-pan-band) point (+ extent edge-pan-band))))
                        (map vector pointer-offset size)))
       ;; Leave room to trace the visible canvas without moving the artwork under a selection.
-      (let [margin (if (#{:box :lasso} mode) 6 edge-pan-band)
+      (let [margin (if (#{:box :lasso :reaction-box} mode) 6 edge-pan-band)
             pressure (mapv #(edge-pressure %1 %2 margin) pointer-offset size)]
         (when (not= [0 0] pressure)
           (let [direction (cond
@@ -4851,7 +4884,7 @@
     (if (and (= :arrow mode) (pending-arrow state))
       (cancel-pending-arrow state)
       (let [state (case mode
-                    :pan (dissoc state :gesture)
+                    (:pan :reaction-box) (dissoc state :gesture)
                     :template (disarm-template state)
                     :bridge (cancel-bridge state)
                     :ring-fill (assoc (cancel state) :tool :select :message "Ring fill tool closed")
@@ -4990,7 +5023,7 @@
         state (if drag-pan (update (pointer-move state point modifiers) :gesture dissoc :drag-pan) state)
         ;; Once a box has been previewed, release commits its last drawn extent.
         ;; Very quick drags with no intermediate move still use the release point.
-        point (if (or drag-pan (and (= :box mode) area-dragged?)) last point)
+        point (if (or drag-pan (and (#{:box :reaction-box} mode) area-dragged?)) last point)
         state (pointer-move state point modifiers)
         doc (document state)
         moved? (> (v/distance start point) click-radius)]
@@ -5004,6 +5037,7 @@
                           (change-reaction state reaction-edit/apply-map map-preview)
                           (change-reaction state reaction-edit/pick [:nodes map-atom]))
                         state))
+      :reaction-box (finish-role-box state)
       :move (let [{:keys [join-preview condition-drop plus-drop selection-preview click-selection clearance-error placement
                           on-pivot? reaction-spacing-message]} (:gesture state)
                   {:keys [target error selection kind]} join-preview

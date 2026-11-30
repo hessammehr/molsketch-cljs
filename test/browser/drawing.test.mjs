@@ -58858,6 +58858,130 @@ test("draw both reaction arrows in the gaps of a three-molecule route", async t 
   await screenshot(page, "arrows-in-gaps-reopened.png");
 });
 
+test("box multiple reaction participants and conditions in one assignment", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const role = name => canvas.locator(`[data-reaction-role="${name}"]`);
+  const preview = canvas.locator("[data-reaction-role-preview]");
+  const rectangle = canvas.locator('[data-selection-region="rect"]');
+  const save = format => saveChainFixture(page, tools, "boxed-reaction-roles", format);
+  async function box(from, to) {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to));
+    await rectangle.waitFor();
+  }
+  async function assigned(name, n) {
+    await page.waitForFunction(({ name, n }) => document.querySelectorAll(`[data-reaction-role="${name}"]`).length === n,
+      { name, n });
+  }
+  for (const [brush, x] of [["Benzene", 120], ["5-ring", 245], ["Ring", 370], ["5-ring", 480],
+                             ["Ring", 730], ["Benzene", 1010]]) {
+    await tool(brush);
+    await click(x, 360);
+  }
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tool("Pyridine");
+  await click(667, 249);
+  await countBonds(40);
+  const bonds = await lineGeometry(canvas);
+  await tool("Text");
+  await click(566, 249);
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.fill("H₂O");
+  await caption.press("Enter");
+  await caption.waitFor({ state: "detached" });
+
+  await tool("Arrow");
+  await page.keyboard.down("Alt");
+  await drag([540, 360], [663, 360]);
+  await drag([793, 360], [945, 360]);
+  await page.keyboard.up("Alt");
+  await tool("Select");
+  await click(1140, 540);
+  await canvas.press("r");
+  await scheme.getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
+  await click(600, 360);
+  await click(120, 360);
+  await role("reactants").waitFor();
+
+  await box([63, 308], [480, 416]);
+  await scheme.getByText("2 to assign · Release to add", { exact: true }).waitFor();
+  assert.equal(await preview.count(), 2);
+  assert.equal(await role("reactants").count(), 1);
+  await screenshot(page, "boxed-reaction-reactants-preview.png");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await rectangle.waitFor({ state: "detached" });
+  assert.equal(await role("reactants").count(), 1);
+  await box([63, 308], [480, 416]);
+  await page.mouse.up();
+  await assigned("reactants", 3);
+  await canvas.press("ControlOrMeta+z");
+  await assigned("reactants", 1);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await assigned("reactants", 3);
+
+  await canvas.press("2");
+  await click(730, 360);
+  await role("products").waitFor();
+  await canvas.press("4");
+  await box([522, 198], [718, 290]);
+  await scheme.getByText("2 to assign · Release to add", { exact: true }).waitFor();
+  await page.mouse.up();
+  await assigned("below", 2);
+  await canvas.press("3");
+  await box([718, 290], [522, 198]);
+  assert.equal(await canvas.locator('[data-reaction-role-preview="move"]').count(), 2);
+  await page.mouse.up();
+  await assigned("above", 2);
+  await role("below").waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+z");
+  await assigned("below", 2);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await assigned("above", 2);
+  await box([522, 198], [718, 290]);
+  await scheme.getByText("Box complete molecules or captions", { exact: true }).waitFor();
+  assert.equal(await preview.count(), 0);
+  await page.mouse.up();
+  await assigned("above", 2);
+
+  await scheme.getByRole("button", { name: "Add step", exact: true }).click();
+  await click(870, 360);
+  await click(730, 360);
+  await role("reactants").waitFor();
+  await canvas.press("2");
+  await click(1010, 360);
+  await role("products").waitFor();
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const identity = (await save("smiles")).buffer.toString().trim();
+  const [first, second] = identity.split("\n");
+  const [reactants, agents, product] = first.split(">");
+  assert.deepEqual(reactants.split(".").sort(), ["C1CCCC1", "C1CCCCC1", "c1ccccc1"].sort());
+  assert.equal(agents, "c1ccncc1");
+  assert.equal(product, "C1CCCCC1");
+  assert.equal(second, "C1CCCCC1>>c1ccccc1");
+  const files = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `boxed-reaction-roles-resaved.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    files.push({ name, buffer, mimeType: "application/octet-stream" });
+  }
+  for (const source of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(40);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+    await canvas.getByText(/^H[2₂]O$/).waitFor();
+  }
+  await screenshot(page, "boxed-reaction-roles-reopened.png");
+});
+
 test("pick and preview reaction roles from unfilled ring faces", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const left = [170, 350], middle = [500, 350], right = [900, 350], reagent = [330, 220];

@@ -4403,6 +4403,26 @@
                  (done)))
         (.catch (fn [error] (is false (str error)) (done))))))
 
+(deftest box-assignment-keeps-grouped-reagents-together
+  (let [document (-> m/blank
+                     (assoc :nodes {1 {:pos [10 60]} 2 {:pos [120 60]}
+                                    3 {:pos [30 25] :elem :Na} 4 {:pos [60 25] :elem :Cl}
+                                    5 {:pos [80 25]} 6 {:pos [95 25]}}
+                            :objects {10 {:kind :arrow :from [25 60] :to [100 60]}
+                                      11 {:kind :text :pos [20 25] :text "Heat"}}
+                            :schemes {20 [{:id 21 :arrows [10] :reactants [[1]] :products [[2]]
+                                           :above [{:object 11}] :below [{:atoms [3 4]}]}]})
+                     (m/connect 5 6))
+        draft (edit/choose-role (edit/start document #{[:objects 10]}) :above)
+        partial #{[:objects 10] [:objects 11] [:nodes 3] [:nodes 5]}
+        complete (conj partial [:nodes 4] [:nodes 6])
+        picks (edit/enclosed-role-picks draft complete)
+        assigned (edit/current-step (reduce edit/pick draft picks))]
+    (is (empty? (edit/enclosed-role-picks draft partial)))
+    (is (= [[:nodes 3] [:nodes 5]] picks))
+    (is (= [{:object 11} {:atoms [3 4]} {:atoms [5 6]}] (:above assigned)))
+    (is (empty? (:below assigned)))))
+
 (deftest manual-scheme-roles-and-atom-maps-are-one-edit
   (let [document (assoc m/blank
                         :nodes {1 {:pos [10 40]} 2 {:pos [100 40]} 3 {:pos [200 40]} 4 {:pos [172 20] :elem :O}}

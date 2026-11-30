@@ -714,10 +714,14 @@
                                                  #(when-not (ignored (:id %)) %)))
           unassigned (delay (marked-unassigned-atoms tree document))
           following (following-arrows tree index)
-          {restored-routes :schemes :keys [restored-arrows retired-steps restored-reagent-atoms restored-condition-sides?]}
+          {restored-routes :schemes :keys [restored-arrows retired-steps reagent-records restored-condition-sides?]}
           (routes/restore document retained (route-witnesses tree index) unassigned free-steps following)
           separated (restore-separators tree document index (or restored-routes retained))
           {restored :schemes :keys [maps-moved?]} (restore-participants tree document index separated unassigned)
+          ;; Judge missing reagents against the roles after removing inferred participants.
+          {restored :schemes :keys [restored-reagent-atoms]} (if (seq reagent-records)
+                                                             (routes/restore-reagents restored reagent-records)
+                                                             {:schemes restored})
           restored (restore-following following document restored)
           {restored :schemes merged-routes? :merged?} (restore-routes tree index restored)
           {restored :schemes :keys [restored-captions free-captions]} (restore-conditions tree document index restored)

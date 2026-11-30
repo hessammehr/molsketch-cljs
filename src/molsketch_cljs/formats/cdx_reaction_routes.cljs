@@ -268,8 +268,9 @@
                       (let [slot (min rank (count entries))]
                         (into (conj (subvec entries 0 slot) entry) (subvec entries slot))))))
 
-(defn- restore-reagents [models keyed records]
+(defn restore-reagents [models records]
   (let [steps (mapcat val models)
+        keyed (group-by :arrows steps)
         assigned (into #{} (mapcat :atoms) (mapcat #(mapcat % m/reaction-condition-roles) steps))
         repairs (into {}
                       (keep (fn [{saved :step}]
@@ -285,10 +286,10 @@
                                                   [role rank entry])]
                                     (when (seq entries) [(:id native) entries]))))))
                       records)]
-    (when (seq repairs)
-      (let [repair-step (fn [step] (reduce insert-condition step (repairs (:id step))))]
-        {:repair-step repair-step
-         :restored-reagent-atoms (into #{} (mapcat (fn [[_ _ entry]] (:atoms entry))) (mapcat val repairs))}))))
+    (if (seq repairs)
+      {:schemes (update-vals models #(mapv (fn [step] (reduce insert-condition step (repairs (:id step)))) %))
+       :restored-reagent-atoms (into #{} (mapcat (fn [[_ _ entry]] (:atoms entry))) (mapcat val repairs))}
+      {:schemes models})))
 
 (defn- collapsed-route-participants [document keyed recorded]
   (let [collapsed (keep (fn [{:keys [scheme step]}]
@@ -518,9 +519,9 @@
             apply-repair (fn [step] (get repairs (:id step) step))
             models (if (seq repairs) (update-vals models #(mapv apply-repair %)) models)
             keyed (if (seq repairs) (update-vals keyed #(mapv apply-repair %)) keyed)
-            {:keys [repair-step restored-reagent-atoms]} (when (and intact? (not damaged?))
-                                                          (restore-reagents models keyed recorded))]
-        (cond
+            reagent-records (when (and intact? (not damaged?))
+                              (filterv #(some :atoms (mapcat (:step %) m/reaction-condition-roles)) recorded))]
+        (cond-> (cond
           (and intact? (or damaged? (not= saved-routes native-routes))
                (or (not damaged?) restore-all? (seq collapsed) annotation-loss?))
           (let [occupied (into (or substituted #{}) (map :id) native)
@@ -538,18 +539,17 @@
                                            (let [arrows (:arrows step)
                                                  [match & others] (keyed arrows)]
                                              (if (and match (not restore-all?) (not (contains? collapsed arrows)))
-                                               (if repair-step (repair-step match) match)
+                                               match
                                                (assoc (merge (when (empty? others) match) step)
                                                       :id (if (and match (empty? others)) (:id match) (vswap! fresh inc))))))
                                          (sort-by :rank entries))]))]
             {:schemes (merge remaining routes)
              :restored-arrows (into #{} (mapcat (comp :arrows :step)) recovered)
              :restored-condition-sides? (boolean (seq condition-rows))
-             :restored-reagent-atoms restored-reagent-atoms
              :retired-steps (set/difference occupied (into #{} (map :id) (mapcat val routes)))})
 
-          (or repair-step (seq repairs) (seq shaft-repairs))
-          {:schemes (if repair-step (update-vals models #(mapv repair-step %)) models)
+          (or (seq repairs) (seq shaft-repairs))
+          {:schemes models
            :restored-arrows (into #{} (mapcat :arrows) (concat (vals role-repairs) (vals shaft-repairs)))
-           :restored-condition-sides? (boolean (seq condition-rows))
-           :restored-reagent-atoms restored-reagent-atoms})))))
+           :restored-condition-sides? (boolean (seq condition-rows))})
+          (seq reagent-records) (assoc :reagent-records reagent-records))))))
