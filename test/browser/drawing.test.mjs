@@ -24810,6 +24810,26 @@ test("box and lasso a clipped bond without enclosing its atom centres", async t 
     await canvas.press("Escape");
     await selected.waitFor({ state: "detached" });
   }
+
+  const [[ringLeft, ringTop, ringRight, ringBottom]] = await paintedRingBoxes(canvas, [[6, 12]], true);
+  await tool("Select");
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  await page.mouse.move(ringLeft - 12, ringTop - 12);
+  await page.mouse.down();
+  await page.mouse.move(clipped.x + clipped.width + 2, clipped.y + 5);
+  await selected.waitFor({ state: "attached" });
+  await canvas.evaluate((svg, [clientX, clientY]) => {
+    const event = { bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse" };
+    svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
+    svg.dispatchEvent(new PointerEvent("pointerup", { ...event, button: 0, buttons: 0 }));
+  }, [ringRight + 12, ringBottom + 12]);
+  await page.mouse.up();
+  const wholeRing = new DOMParser().parseFromString((await save("cdxml", true)).buffer.toString(), "application/xml");
+  assert.equal(wholeRing.getElementsByTagName("b").length, 6, "the final box includes the entire ring");
+  await canvas.press("Escape");
+
   await select("Select");
   await canvas.press("Enter");
   const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
@@ -25131,19 +25151,33 @@ test("keep the highlighted box selection when the browser interrupts the pointer
   await frame.waitFor();
   const expected = await frame.boundingBox();
 
-  for (const interruption of ["pointermove", "pointercancel", "lostpointercapture", "blur", "window blur"]) {
+  for (const interruption of ["pointermove", "pointercancel", "lostpointercapture", "blur", "window blur",
+    "outside pointermove", "outside pointercancel", "detached lostpointercapture"]) {
     await startBox();
     await canvas.evaluate((svg, { interruption, start: [clientX, clientY] }) => {
       if (interruption === "window blur") window.dispatchEvent(new FocusEvent("blur"));
       else if (interruption === "blur") svg.blur();
-      else svg.dispatchEvent(new PointerEvent(interruption, {
-        bubbles: true, clientX, clientY, pointerId: Number(svg.dataset.testPointer),
-        pointerType: "mouse", button: -1, buttons: 0,
-      }));
+      else {
+        const [scope, type] = interruption.includes(" ") ? interruption.split(" ") : ["canvas", interruption];
+        const target = scope === "outside" ? document.body : scope === "detached" ? document : svg;
+        const send = (pointerId, buttons) => target.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, clientX, clientY, pointerId, pointerType: "mouse", button: -1, buttons,
+        }));
+        const owner = Number(svg.dataset.testPointer);
+        send(owner + 1, 0);
+        if (type === "pointermove" && scope === "outside") send(owner, 1);
+        if (!svg.querySelector("[data-selection-region=rect]")) throw new Error("The box lost its pointer owner");
+        send(owner, 0);
+      }
     }, { interruption, start });
-    await page.mouse.up();
-    await frame.waitFor();
-    assert.deepEqual(await frame.boundingBox(), expected, interruption);
+    try {
+      await frame.waitFor({ timeout: 2000 });
+      assert.deepEqual(await frame.boundingBox(), expected, interruption);
+    } catch (error) {
+      throw new Error(`Selection did not settle after ${interruption}`, { cause: error });
+    } finally {
+      await page.mouse.up();
+    }
     assert.deepEqual(await lineGeometry(canvas), before);
   }
 
@@ -25152,6 +25186,19 @@ test("keep the highlighted box selection when the browser interrupts the pointer
   await preview.first().waitFor({ state: "detached" });
   await page.mouse.up();
   await page.keyboard.up("Alt");
+  await frame.waitFor({ state: "detached" });
+
+  await startBox();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await canvas.evaluate((svg, [clientX, clientY]) => {
+    svg.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Alt", altKey: true }));
+    svg.dispatchEvent(new PointerEvent("pointerup", {
+      bubbles: true, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse",
+      button: 0, buttons: 0, altKey: true, clientX, clientY,
+    }));
+  }, end);
+  await page.mouse.up();
+  await canvas.locator("[data-selection-region=rect]").waitFor({ state: "detached" });
   await frame.waitFor({ state: "detached" });
 
   await startBox();
@@ -25860,7 +25907,7 @@ test("lasso chemistry through a formula's clear space and move the formula by it
   const start = [left - 18, mid];
   await trace([start, [start[0], top - 18], [right + 18, top - 18],
     [right + 18, bottom + 18], [start[0], bottom + 18], start]);
-  await highlights.first().waitFor();
+  await highlights.nth(5).waitFor();
   assert.equal(await highlights.count(), 6);
   assert.equal(await canvas.locator("[data-artwork-highlight]").count(), 0);
   await page.mouse.up();

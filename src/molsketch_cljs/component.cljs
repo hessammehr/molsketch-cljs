@@ -177,20 +177,23 @@
                             editor/pointer-leave
                             (dissoc :item-menu :space :space-panned?)))))
         release (partial core/finish-area-release! session)
+        pointer-events ["pointerup" "pointermove" "pointercancel" "lostpointercapture"]
         keyboard #(when (identical? (.-target %) (.-body js/document))
                     (case (.-type %)
                       "keydown" (core/key-down! session %)
                       "keyup" (core/key-up! session %)
                       "paste" (core/paste! session %)))]
     (.addEventListener js/window "blur" blur)
-    (.addEventListener js/window "pointerup" release true)
+    (doseq [event pointer-events]
+      (.addEventListener js/window event release true))
     ;; Preserve standalone shortcuts when browser focus returns to the page body.
     (when standalone?
       (doseq [event ["keydown" "keyup" "paste"]]
         (.addEventListener js/window event keyboard)))
     (fn []
       (.removeEventListener js/window "blur" blur)
-      (.removeEventListener js/window "pointerup" release true)
+      (doseq [event pointer-events]
+        (.removeEventListener js/window event release true))
       (when standalone?
         (doseq [event ["keydown" "keyup" "paste"]]
           (.removeEventListener js/window event keyboard))))))

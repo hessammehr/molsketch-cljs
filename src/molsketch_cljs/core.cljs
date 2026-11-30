@@ -1410,10 +1410,11 @@
 (defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
   (and area-dragged? (some? selection-preview)))
 
-(defn- record-area-preview! [rendered {:keys [start selection-preview]}]
+(defn- record-area-preview! [rendered gesture]
   ;; A React commit can replace the highlights before the browser paints.
   ;; Retain the last frame's highlights until the next frame can show the update.
-  (let [{:keys [frame-pending?]} (vswap! rendered assoc :latest {:start start :selection-preview selection-preview})]
+  (let [preview (select-keys gesture [:start :selection-preview :selection-operation])
+        {:keys [frame-pending?]} (vswap! rendered assoc :latest preview)]
     (when-not frame-pending?
       (vswap! rendered assoc :frame-pending? true)
       (js/requestAnimationFrame
@@ -1423,16 +1424,18 @@
 (defn- use-visible-area-selection [{:keys [gesture] :as state} {:keys [shown latest]}]
   ;; A committed empty update can clear the DOM before it clears the screen.
   ;; For other changes, use the most recent committed highlights as usual.
-  (let [start (:start gesture)
-        preview (if (and (identical? start (:start shown))
-                         (identical? start (:start latest))
+  (let [{:keys [base start selection-operation selection-preview]} gesture
+        matches? #(and (identical? start (:start %)) (= selection-operation (:selection-operation %)))
+        preview (if (and (matches? shown)
+                         (matches? latest)
                          (empty? (:selection-preview latest))
-                         (empty? (:selection-preview gesture)))
+                         (empty? selection-preview))
                   shown latest)
         visible (:selection-preview preview)]
     (cond-> state
       (and (previewed-area-drag? gesture)
-           (identical? start (:start preview)) (not-every? (:selection-preview gesture) visible))
+           (matches? preview)
+           (not-every? #(editor/in-selection? base selection-preview %) visible))
       (assoc-in [:gesture :selection-preview] visible))))
 
 (defn- finish-area-drag [state rendered]
@@ -1804,7 +1807,7 @@
         branch-preview? (:add-branches? menu)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
-        region-colour (if (get-in state [:gesture :subtract-selection?]) "#B53D36" "#367d80")
+        region-colour (if (= :subtract (get-in state [:gesture :selection-operation])) "#B53D36" "#367d80")
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
         placing-template? (and (= :template (:tool state)) (not (some (:template state) [:branch :import-source])))
         editing-bonds (or (get-in state [:bond-edit :ids]) (some-> (get-in state [:bond-edit :id]) vector))
@@ -5273,19 +5276,27 @@
 (defn- canvas-point [state canvas event]
   (some->> (events/svg-point canvas event) (editor/view-point (:view state))))
 
+(defn- mouse-primary-released? [^js event]
+  (and (= "mouse" (.-pointerType event)) (zero? (bit-and 1 (.-buttons event)))))
+
 (defn finish-area-release! [{:keys [app-state svg-element rendered-area] :as session} ^js event]
-  (let [{:keys [touch gesture] :as state} @app-state]
-    (when (and (not touch) (previewed-area-drag? gesture)
-               (= (:pointer-id gesture) (.-pointerId event)) (= 0 (.-button event)))
-      ;; Commit the preview even if the window release misses the captured SVG
-      ;; or reports a point outside the traced region.
-      (let [canvas @svg-element
-            target (.-target event)
-            position (when (and canvas (some-> target .-nodeType) (.contains canvas target))
-                       (canvas-point state canvas event))]
-        (swap! app-state #(cond-> (finish-area-drag % @rendered-area)
-                            position (editor/track-pointer position (modifiers session event))
-                            (nil? position) editor/pointer-leave))))))
+  (let [type (.-type event)
+        released? (case type
+                    "pointerup" (or (= 0 (.-button event)) (mouse-primary-released? event))
+                    "pointermove" (mouse-primary-released? event)
+                    ("pointercancel" "lostpointercapture") true
+                    false)]
+    (when released?
+      (let [{:keys [touch gesture] :as state} @app-state]
+        (when (and (not touch) (previewed-area-drag? gesture) (= (:pointer-id gesture) (.-pointerId event)))
+          ;; An interrupted drag can report its end to another element or the document.
+          (let [canvas @svg-element
+                target (.-target event)
+                position (when (and (= type "pointerup") canvas (some-> target .-nodeType) (.contains canvas target))
+                           (canvas-point state canvas event))]
+            (swap! app-state #(cond-> (finish-area-drag % @rendered-area)
+                                position (editor/track-pointer position (modifiers session event))
+                                (nil? position) editor/pointer-leave))))))))
 
 (def ^:private edge-pan-interval 33)
 
@@ -5396,8 +5407,7 @@
               (swap! app-state touch/release id position mods)))))
       (let [{:keys [touch gesture] :as state} @app-state
             owner? (and gesture (= id (:pointer-id gesture)))
-            released-move? (and (= :move phase) (= "mouse" (.-pointerType event))
-                                (zero? (bit-and 1 (.-buttons event))))]
+            released-move? (and (= :move phase) (mouse-primary-released? event))]
         (when (and (not touch) (or (nil? gesture) owner?))
           (cond
             (or interrupted? (and (previewed-area-drag? gesture) released-move?))

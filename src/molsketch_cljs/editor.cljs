@@ -2442,7 +2442,7 @@
                       (= (m/component document id) (m/selection-nodes document selection)))))
     id))
 
-(defn- in-selection? [document selection [kind id :as item]]
+(defn in-selection? [document selection [kind id :as item]]
   (or (contains? selection item)
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
@@ -4348,10 +4348,11 @@
               :scale (str "Scale " (js/Math.round (* value 100)) "%")))))))
 
 (defn- preview-region-selection [state {:keys [base before-selection]} enclosed {:keys [shift alt]}]
-  (let [preview (if alt
+  (let [operation (cond alt :subtract shift :add :else :replace)
+        preview (if alt
                   (selection/subtract-items base before-selection enclosed)
                   (into (if shift before-selection #{}) (m/expand-selection base enclosed)))]
-    (update state :gesture assoc :selection-preview preview :subtract-selection? alt
+    (update state :gesture assoc :selection-preview preview :selection-operation operation
             :drag-hint (when alt "Release to deselect · Esc cancels"))))
 
 (defn finish-area-selection [state]
