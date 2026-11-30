@@ -56,7 +56,7 @@ Groups and linked reaction steps persist in molsketch and editable SVG. CDX and 
 
 Select an atom, bond, or molecule and open **Info → Molecular properties…**. Choose **Add live caption** to place the formula, exact mass and molecular weight in nearby clear space. The dropdown lets you place a single field. Whole-molecule captions recalculate as you add or erase branches and include the surviving fragments after a split. Analysis attached to specific atoms or bonds keeps its original scope. Imported analysis fields outside the three supported fields and partially specified bases retain their saved values. Move or copy the complete analysed structure to carry its caption. Page-fixed captions keep their position when the molecule moves. Drag a caption itself to adjust its placement. Editing the caption text directly preserves your wording in Molsketch. CDX and CDXML retain the native analysis links for recalculation in ChemDraw. [Chemical property records](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/ChemicalProperty.htm)
 
-**Open** accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. Use **Edit → Paste and place…** (⌘/Ctrl-Shift-V), **Shift-drop**, or **Preview placement** in **Insert…** to position artwork before committing with a click or **Enter**. Hold **Shift** over an atom or bond to preview joining a single molecule. Use **[ / ]** to rotate and **Esc** to cancel.
+**File → Open drawing…** replaces the current drawing. It accepts CDX/CDXML, .molsketch, MOL/SDF, RXN, SMILES, and SVG. Paste chemical text or CDXML, or drop files, to insert drawings at the pointer. Reaction records open in separate rows. Use **File → Paste and place…** (⌘/Ctrl-Shift-V), **Shift-drop**, or **Preview placement** in **Insert…** to position artwork before committing with a click or **Enter**. Hold **Shift** over an atom or bond to preview joining a single molecule. Use **[ / ]** to rotate and **Esc** to cancel.
 
 Paste again without moving the pointer to place a copy in clear space near the previous one. With the pointer outside the canvas, Paste looks for clear space near the centre of the view. Each paste takes one Undo step.
 
@@ -76,7 +76,7 @@ Plain MOL and SDF text data groups appear as captions. Edit them with **Text** o
 
 ## Embedded graphics and formulas
 
-Use **File → Import…** to preview placing files into the current drawing. Click the canvas to place at the pointer, or press **Enter** to place the visible preview. On touch, **Place** accepts the preview at its current position. Use **Cancel** or **Esc** to discard it.
+Use **File → Import into drawing…** to preview placing files into the current drawing. Click the canvas to place at the pointer, or press **Enter** to place the visible preview. On touch, **Place** accepts the preview at its current position. Use **Cancel** or **Esc** to discard it.
 
 PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. A drag carrying SVG markup or an SVG data URL also places vector artwork. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
 
@@ -88,7 +88,7 @@ Choose **Math formula** from the **Text** chevron or press **Alt-T**, click the 
 
 Molsketch SVGs reopen with editable chemistry. Plain SVGs open as movable, resizable artwork. Import resolves supported presentation styles from embedded stylesheets, including element, class and ID selectors with descendant and child relationships. Conditional rules and external stylesheets are omitted and reported. SVG and PDF retain embedded images, vector paths and text. SVG downloads and clipboard artwork encode WebP as PNG for compatibility. The editable drawing keeps the original image. EMF carries vector artwork, clipping, text, formula outlines and embedded bitmaps into WordCraft. Partly clipped labels in supported faces use open Liberation glyph outlines, and EMF reports when an outline is unavailable. Animated images use a still frame. Open SVG in Inkscape to preserve gradient fades. CDX and CDXML show dashed frames in place of embedded artwork and report the substitution.
 
-Press **Esc** to cancel a pending **Open**. If you resume editing while a file loads, your edit takes precedence.
+Press **Esc** to cancel a pending **Open drawing…**. If you resume editing while a file loads, your edit takes precedence.
 
 Choose **Rectangle** or **Oval** in the **Shapes and brackets** drawer and drag in the drawing colour. The toolbar button remembers the chosen shape. Hold **Shift** for a square or circle and **Option/Alt** to start from the centre. Press **Esc** to cancel a drag. With **Select**, drag the outline to move it or click it to show resize and rotation handles. Drag a side handle to change just the width or height. Drag a corner to resize along both axes. The opposite side or corner stays fixed. Hold **Shift** to keep proportions or **Option/Alt** to resize from the centre. Filled shapes can also be picked from their interior. CDX and CDXML exports use editable curves for free ovals near molecules so ChemDraw keeps the bond orders. Molsketch restores their shape on reopen.
 
@@ -122,9 +122,9 @@ MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy
 
 **Copy SMILES** also reads configurations stored as bond ordering in CDX or CDXML. The canvas and SVG keep the imported strokes, while MOL and SDF add explicit stereobonds in the exported file. ChemDraw 18 can clear these assignments after editing and re-saving a native file. [ChemDraw tetrahedral geometry](https://chemapps.stolaf.edu/iupac/cdx/sdk/properties/Atom_Geometry.htm)
 
-In File, enable **Add stereobonds for ChemDraw** to make these assignments editable in CDX and CDXML. The option draws wedges or hashes on the exported copy. The canvas and SVG keep their original appearance.
+In **File → ChemDraw save options**, enable **Add stereobonds for ChemDraw** to make these assignments editable in CDX and CDXML. The option draws wedges or hashes on the exported copy. The canvas and SVG keep their original appearance.
 
-Use **Tools → Keep circles in ChemDraw saves** to carry circular aromatic artwork into CDX and CDXML. The save groups the circles and replacement strokes with their molecule and retains the underlying bond orders. Molsketch restores editable circles and their original colours when the group stays intact through ChemDraw’s palette conversion. Edited artwork reopens as individual curves and bonds. Ordinary saves and **Copy → ChemDraw** use editable bond lines when the ring’s circle geometry falls outside the compatible range. The agent CLI accepts `--chemdraw-circles` on CDX and CDXML writes.
+In **File → ChemDraw save options**, enable **Keep circles in ChemDraw saves** to carry circular aromatic artwork into CDX and CDXML. The save groups the circles and replacement strokes with their molecule and retains the underlying bond orders. Molsketch restores editable circles and their original colours when the group stays intact through ChemDraw’s palette conversion. Edited artwork reopens as individual curves and bonds. Ordinary saves and **Copy → ChemDraw** use editable bond lines when the ring’s circle geometry falls outside the compatible range. The agent CLI accepts `--chemdraw-circles` on CDX and CDXML writes.
 
 SDF export keeps the ions or fragments of each imported record together with its title and data fields. Joining two records by a bond combines their fields. The first record supplies the title and any conflicting values, and the export reports the merge.
 
@@ -146,7 +146,7 @@ The canvas and SVG export use the same renderer. New drawings use the supplied r
 
 Open **Drawing style…** (**Shift-M**) to preview and apply the drawing's stroke widths, label margin, hash spacing, multiple-bond spacing and default length for new bonds. Enter spacing as `2.5 pt` or `18%`. Clear a field to restore the reference value. Bond-level settings take precedence.
 
-Select several bonds and press **Enter** to edit their dimensions together. For a molecule or an area selection, use **Edit → Edit selected bonds…**. Edit the fields you want to match, or choose **Use drawing defaults** to clear their dimension overrides.
+Select several bonds and press **Enter** to edit their dimensions together. For a molecule or an area selection, click the bond count in the floating selection toolbar. Edit the fields you want to match, or choose **Use drawing defaults** to clear their dimension overrides.
 
 CDX, CDXML, MOL and SDF retain supported abbreviation labels, the full molecular graph and its occupied attachments. MOL and SDF recognise ordinary V2000 and V3000 SUP groups. Keep the molsketch drawing or editable SVG to reuse vacant attachment positions. SMILES exports the expanded chemistry. Labels without a chemical graph, such as R1, produce an explicit error during chemical export. Changing an imported nickname to an element replaces its old hidden graph. Explicit hydrogen counts are encoded in both MOL versions. Hydrogen display settings remain drawing properties in CDX/CDXML.
 

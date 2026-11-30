@@ -3956,9 +3956,12 @@
         (let [bounds (.getBoundingClientRect actions)
               edge (.-left bounds)
               panel-edge (.-right (.getBoundingClientRect panel))
-              arrival (+ y (* (- edge x) (/ (- y py) (- x px))))]
+              slope (/ (- y py) (- x px))
+              near-y (+ y (* (- edge x) slope))
+              far-y (+ y (* (- (.-right bounds) x) slope))]
           (and (>= edge (- panel-edge 2)) (< x edge)
-               (<= (- (.-top bounds) 6) arrival (+ (.-bottom bounds) 6))))))))
+               (<= (min near-y far-y) (+ (.-bottom bounds) 6))
+               (>= (max near-y far-y) (- (.-top bounds) 6))))))))
 
 (defn- hover-file-submenu! [hover event]
   (when (= "mouse" (.-pointerType event))
@@ -3999,7 +4002,7 @@
                                (.stopPropagation event)
                                (let [menu (.-parentElement (.-currentTarget event))]
                                  (open-file-submenu! menu)
-                                 (some-> (.querySelector menu "button") .focus))))}
+                                 (some-> (.querySelector menu ".file-submenu-actions :is(button, input):not(:disabled)") .focus))))}
     label]
    [:div.file-submenu-actions content]])
 
@@ -4078,17 +4081,37 @@
          [menu-action session label #(save format)
           {:aria-label action :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}]))]))
 
-(defn file-menu [{:keys [app-state svg-element] :as session}]
+(defn- chemdraw-save-options [{:keys [app-state]} state document]
+  (let [stereo? (some :tetrahedral-order (vals (:nodes document)))
+        circles? (some (complement :hidden?) (mapcat :systems (m/current-aromatic document)))]
+    (when (or stereo? circles?)
+      [file-submenu "ChemDraw save options"
+       [:<>
+        (when stereo?
+          [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes when saving CDX or CDXML"}
+           [:input {:type "checkbox" :checked (boolean (:chemdraw-stereobonds? state))
+                    :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
+           "Add stereobonds for ChemDraw"])
+        (when circles?
+          [:label.toolbox-check {:title "Save CDX and CDXML with grouped aromatic circle artwork"}
+           [:input {:type "checkbox" :checked (boolean (:chemdraw-circles? state))
+                    :on-change #(swap! app-state assoc :chemdraw-circles? (.. % -target -checked))}]
+           "Keep circles in ChemDraw saves"])]])))
+
+(defn file-menu [{:keys [svg-element] :as session} state document]
   (r/with-let [hover (volatile! nil)]
     [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover.file-popover
       {:on-pointer-move #(hover-file-submenu! hover %)
        :on-pointer-leave #(clear-file-hover! hover)}
       [menu-action session "New drawing" #(new-drawing! session)]
-      [:button {:type "button" :on-click #(choose-drawing-files! % false)} "Open…"]
-      [:button {:type "button" :on-click #(choose-drawing-files! % true)} "Import…"]
+      [:button {:type "button" :title "Replace the current drawing" :aria-description "Replace the current drawing"
+                :on-click #(choose-drawing-files! % false)} "Open drawing…"]
+      [:button {:type "button" :title "Add files to the current drawing" :aria-description "Add files to the current drawing"
+                :on-click #(choose-drawing-files! % true)} "Import into drawing…"]
       [menu-action session "Insert structure…" #(begin-structure-input! session)
        {:title "⌘/Ctrl-K" :dialog? true}]
+      [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]
       [:input {:type "file" :hidden true
                :accept (str ".cdx,.cdxml,.molsketch,.edn,.svg,.pdf,.drawio,.ket,.mol,.sdf,.rxn,.smi,.smiles," raster-artwork/accept)
                :on-change (fn [event]
@@ -4107,9 +4130,14 @@
                                   (load-file! session (first files))))))}]
       [:div.toolbox-rule]
       [copy-submenu session false]
-      (when (seq (:selection @app-state)) [copy-submenu session true])
+      (when (seq (:selection state))
+        [:<>
+         [copy-submenu session true]
+         [menu-action session "Cut selection" #(cut! session)
+          {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]])
       [save-submenu session false]
-      (when (seq (:selection @app-state)) [save-submenu session true])]
+      (when (seq (:selection state)) [save-submenu session true])
+      [chemdraw-save-options session state document]]
      {:aria-label "File" :title "File"
       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
      {:on-pointer-down-capture #(clear-file-hover! hover)
@@ -4206,30 +4234,13 @@
                [:div.arrange-command-group {:role "group" :aria-label "Molecule"}
                 (selection-menu-actions session (molecule-commands session document (m/expand-selection document selection) inspection-atoms))])])]))]))
 
-(defn- edit-actions [{:keys [app-state] :as session} state document]
-  (let [selected? (seq (:selection state))]
-    [:<>
-      [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
-      [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
-      (when-not selected?
-        [menu-action session "Place atom…" #(edit-item! session) {:dialog? true :title "Enter"}])
-      [menu-action session "Find structure…" #(search-panel/open! app-state)
-       {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
-      [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
-      [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]]))
-
-(defn- open-edit-menu! [event]
+(defn- open-tools-menu! [event]
   (when (= "ArrowDown" (.-key event))
     (.preventDefault event)
     (let [menu (.-parentElement (.-currentTarget event))]
       (set! (.-open menu) true)
       (some-> (.querySelector menu ".toolbox-popover :is(summary:not([aria-disabled='true']), button:not(:disabled))")
               .focus))))
-
-(defn edit-menu [session state document]
-  [toolbox-menu [tool-icons/icon :edit] "edit-menu"
-   [:div.toolbox-popover.edit-commands [edit-actions session state document]]
-   {:aria-label "Edit" :title "Edit" :on-key-down open-edit-menu!}])
 
 (def brush-options
   [["Single" {:order 1 :display :solid} "1"]
@@ -4614,14 +4625,17 @@
         aromatic-scope (if (seq selection) "for selected molecules" "for the whole drawing")]
     [toolbox-menu [tool-icons/icon :more] "tools-menu"
      [:div.toolbox-popover.toolbox-columns
-      (when compact?
-        [:div.toolbox-section.compact-edit-actions
-         [:h3 "Edit"]
-         [:div.edit-commands [edit-actions session state document]]])
       [:div.toolbox-section
        (when compact?
          [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
           {:title "?" :dialog? true}])
+       [:h3 "History"]
+       [:div.toolbox-pair
+        [menu-action session "Undo" #(history! session editor/undo)
+         {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
+        [menu-action session "Redo" #(history! session editor/redo)
+         {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]]
+       [:div.toolbox-rule]
        [:h3 "Selection"]
        [menu-action session "Select similar…" #(swap! app-state editor/begin-similar-selection)
         {:title "Select atoms of the same element or bonds of the same type"
@@ -4631,8 +4645,12 @@
          {:title "⌘/Ctrl-A" :disabled (not items?)}]
         [menu-action session "Invert selection" #(swap! app-state editor/invert-selection)
          {:title "⌘/Ctrl-Shift-I" :disabled (not items?)}]]
+       [menu-action session "Find structure…" #(search-panel/open! app-state)
+        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
        [:div.toolbox-rule]
        [:h3 "Draw"]
+       (when (empty? selection)
+         [menu-action session "Place atom…" #(edit-item! session) {:dialog? true :title "Enter"}])
        (when narrow-toolbar?
          [:<>
           [menu-action session "Chain" #(swap! app-state editor/arm-chain) {:title "Carbon chain (J)"}]
@@ -4668,16 +4686,6 @@
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
-       (when (some :tetrahedral-order (vals (:nodes document)))
-         [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes when saving CDX or CDXML"}
-          [:input {:type "checkbox" :checked (boolean (:chemdraw-stereobonds? state))
-                   :on-change #(swap! app-state assoc :chemdraw-stereobonds? (.. % -target -checked))}]
-          "Add stereobonds for ChemDraw"])
-       (when (some (complement :hidden?) (mapcat :systems (m/current-aromatic document)))
-         [:label.toolbox-check {:title "Save CDX and CDXML with grouped aromatic circle artwork"}
-          [:input {:type "checkbox" :checked (boolean (:chemdraw-circles? state))
-                   :on-change #(swap! app-state assoc :chemdraw-circles? (.. % -target -checked))}]
-          "Keep circles in ChemDraw saves"])
        [menu-action session "Show aromatic circles" #(depict-aromatic! session :circle)
         {:title (str "Show aromatic circles " aromatic-scope) :disabled aromatic-disabled?}]
        [menu-action session "Show aromatic bond lines" #(depict-aromatic! session :bonds)
@@ -4686,8 +4694,7 @@
          [menu-action session "Review aromatic bonds…" #(review-aromatic! session) {}])
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
-     {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")
-      :on-key-down (when compact? open-edit-menu!)}]))
+     {:aria-label "Tools" :title "Tools" :on-key-down open-tools-menu!}]))
 
 (defn- similar-reference-label [document [kind :as reference]]
   (case kind
@@ -4845,10 +4852,10 @@
                  ;; Use the measured canvas instead of the surrounding web page.
                  :style {"--toolbox-room" (str (max 0 (- (second size) 10)) "px")}
                  ;; Side menus need room for all the File entries.
-                 :class (str (when (< (second size) (if (seq selection) 270 204)) "toolbox-inline-file")
+                 :class (str (when (< (second size) (if (seq selection) 440 330)) "toolbox-inline-file")
                              (when narrow-toolbar? " toolbox-narrow"))}
    [:div.toolbox-row
-    [file-menu session]
+    [file-menu session state document]
     [:div.toolbox-group {:role "group" :aria-label "Selection"}
      [tool-button session :select "Select" "V"]
      [tool-button session :lasso "Lasso" "U"]
@@ -4880,7 +4887,6 @@
       (let [compact? (<= (first (or pane-size size)) 400)
             pane-height (second pane-size)]
         [:div.toolbox-group.toolbox-more
-         (when-not compact? ^{:key "edit"} [edit-menu session state document])
          ^{:key "colour"} [drawing-colour-menu session state document]
          (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
          ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]

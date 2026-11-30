@@ -3280,7 +3280,7 @@ test("place PDF pages as vector artwork beside editable chemistry", async t => {
     .some(entry => entry.name.includes("/pdf/"))), false);
   const preview = async () => {
     await file.click();
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
     await chooser.setFiles(pdf);
     await status.getByText(/Click or press Enter to place.*PDF pages imported as artwork/).waitFor({ timeout: 12000 });
     await waitForPages(3);
@@ -3965,7 +3965,7 @@ test("a mixed file import keeps the readable files together and reports the skip
   const file = tools.getByLabel("File", { exact: true });
   const previewImport = async () => {
     await file.click();
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
     await chooser.setFiles([bad, chart]);
     await status.getByText(/Click or press Enter to place.*Skipped broken\.png/).waitFor();
     await page.waitForFunction(() => document.querySelectorAll("svg.canvas [data-svg-artwork]").length === 2);
@@ -4091,7 +4091,7 @@ test("keep import controls beside the preview and place at the displayed positio
         await file[input]();
         const [chooser] = await Promise.all([
           page.waitForEvent("filechooser"),
-          tools.getByRole("button", { name: "Import…", exact: true })[input](),
+          tools.getByRole("button", { name: "Import into drawing…", exact: true })[input](),
         ]);
         await chooser.setFiles({ name: "chart.svg", mimeType: "image/svg+xml",
           buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="22"><rect x="2" y="2" width="44" height="18" fill="#367d80"/></svg>'),
@@ -4154,7 +4154,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   await countBonds(6);
   const bonds = await lineGeometry(canvas);
   await file.click();
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
   assert.equal(chooser.isMultiple(), true);
   await chooser.setFiles(png);
   await images.first().waitFor();
@@ -4162,7 +4162,7 @@ test("embed images from Import, drop and paste and retain them in SVG", async t 
   await images.first().waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), bonds);
   await file.click();
-  const [again] = await Promise.all([page.waitForEvent("filechooser"), tool("Import…")]);
+  const [again] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
   await again.setFiles(png);
   await images.first().waitFor();
   await click(550, 245);
@@ -4640,7 +4640,7 @@ test("a terminal atom pivots and an internal atom moves the molecule", async t =
   await page.getByText("Bond length locked", { exact: false }).waitFor();
   await screenshot(page, "bond-length-locked.png");
   await page.mouse.up();
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await page.waitForFunction(y => document.querySelector("svg.canvas [data-bond] line").y2.baseVal.value === y, first[3]);
   assert.deepEqual(await lineGeometry(canvas), [first]);
@@ -6694,7 +6694,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await relative.nth(1).waitFor({ state: "detached" });
   await mixture.waitFor();
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await relative.nth(1).waitFor();
   await click(700, 320);
@@ -7729,7 +7729,7 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
   await search.waitFor({ state: "detached" });
   assert.equal(await transform(), origin);
 
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Find structure…");
   await search.getByText("1 of 2 matches", { exact: true }).waitFor();
   await input.fill("C1");
@@ -15793,7 +15793,7 @@ test("Undo cancels the latest pending paste and keeps the existing drawing", asy
   await countBonds(0);
   await pauseFileReads(page);
   await paste("paused-menu-paste.cdxml", 2);
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Undo");
   await status.getByText("Import cancelled", { exact: true }).waitFor();
   await finish("paused-menu-paste.cdxml");
@@ -16106,7 +16106,7 @@ test("undo and redo an Open or New drawing with the view of each drawing", async
   await tool("New drawing");
   await countBonds(0);
   const blankView = await camera();
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tool("Undo");
   await status.getByText("Undone", { exact: true }).waitFor();
   await countBonds(2);
@@ -20671,6 +20671,7 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   const saveSelection = tools.getByLabel("Save selection", { exact: true });
   const vector = tools.getByRole("button", { name: "Vector artwork", exact: true });
   const svg = tools.getByRole("button", { name: "Save SVG", exact: true });
+  const cut = tools.getByRole("button", { name: "Cut selection", exact: true });
   const focused = locator => locator.evaluate(node => document.activeElement === node);
   const formats = ["Editable drawing", "SVG", "EMF", "PDF…", "draw.io", "CDX", "CDXML", "MOL", "SDF", "RXN", "SMILES"];
   const actions = tools.locator(".file-submenu[open] .file-submenu-actions");
@@ -20681,6 +20682,7 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await countBonds(2);
   assert.equal(await copySelection.count(), 0);
   assert.equal(await saveSelection.count(), 0);
+  assert.equal(await cut.count(), 0);
   await tool("Select");
   const firstBond = await canvas.locator("[data-bond] line").first().evaluate(line => {
     const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
@@ -20689,8 +20691,11 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   });
   await page.mouse.click(...firstBond);
   await file.press("ArrowDown");
+  await copySelection.waitFor();
   const panel = tools.locator(".file-popover");
-  assert.deepEqual(await panel.locator(":scope > button").allTextContents(), ["New drawing", "Open…", "Import…"]);
+  assert.deepEqual(await panel.locator(":scope > button").allTextContents(),
+    ["New drawing", "Open drawing…", "Import into drawing…", "Insert structure…", "Paste and place…", "Cut selection"]);
+  assert.equal(await tools.getByLabel("Edit", { exact: true }).count(), 0);
   assert.equal(await focused(panel.getByRole("button", { name: "New drawing", exact: true })), true);
   await vector.waitFor({ state: "hidden" });
   await svg.waitFor({ state: "hidden" });
@@ -20720,7 +20725,9 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   await file.press("Escape");
   await panel.waitFor({ state: "hidden" });
 
-  await page.context().grantPermissions(["clipboard-read"]);
+  const clipboardPermissions = browser.browserType().name() === "webkit"
+    ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(clipboardPermissions);
   for (const [branch, bonds] of [[copySelection, 1], [copy, 2]]) {
     await file.click();
     await branch.hover();
@@ -20753,6 +20760,16 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   const [smiles] = await Promise.all([page.waitForEvent("download"),
     tools.getByRole("button", { name: "Save SMILES", exact: true }).click()]);
   assert.deepEqual((await readFile(await smiles.path(), "utf8")).trim().split(/[.\r\n]+/), ["CC", "CC"]);
+
+  const before = await lineGeometry(canvas);
+  await file.click();
+  await cut.click();
+  await page.getByRole("status").getByText(/^Selection cut/).waitFor();
+  await countBonds(1);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await countBonds(2);
+  assert.deepEqual(await lineGeometry(canvas), before);
 });
 
 test("take a diagonal pointer path to copy and save a selected reaction route", async t => {
@@ -20771,16 +20788,16 @@ test("take a diagonal pointer path to copy and save a selected reaction route", 
   const selected = tools.getByLabel("Save selection", { exact: true });
   const svg = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
   const open = summary => summary.evaluate(node => node.parentElement.open);
-  const centre = async locator => {
+  const pointInside = async (locator, across = 0.5) => {
     const { x, y, width, height } = await locator.boundingBox();
-    return [x + width / 2, y + height / 2];
+    return [x + width * across, y + height / 2];
   };
-  const diagonalPath = async (branch, sibling, action) => {
+  const diagonalPath = async (branch, sibling, action, across) => {
     await file.click();
     await branch.hover();
     await action.waitFor();
-    const start = await centre(branch);
-    const finish = await centre(action);
+    const start = await pointInside(branch);
+    const finish = await pointInside(action, across);
     const row = await sibling.boundingBox();
     const fraction = (row.y + row.height / 2 - start[1]) / (finish[1] - start[1]);
     const crossing = start.map((value, i) => value + fraction * (finish[i] - value));
@@ -20816,11 +20833,16 @@ test("take a diagonal pointer path to copy and save a selected reaction route", 
 
   const copy = tools.getByLabel("Copy selection", { exact: true });
   const chemDraw = tools.getByRole("button", { name: "ChemDraw", exact: true });
-  const copyPath = await diagonalPath(copy, tools.getByLabel("Copy", { exact: true }), chemDraw);
+  const copyPath = await diagonalPath(copy, tools.getByLabel("Copy", { exact: true }), chemDraw, 0.8);
+  const copyPanel = await tools.locator(".file-submenu[open] .file-submenu-actions").boundingBox();
+  const edgeFraction = (copyPanel.x - copyPath.start[0]) / (copyPath.finish[0] - copyPath.start[0]);
+  const edgeY = copyPath.start[1] + edgeFraction * (copyPath.finish[1] - copyPath.start[1]);
+  assert.ok(edgeY > copyPanel.y + copyPanel.height, "The path reaches the short submenu from below");
   const permissions = process.env.MOLSKETCH_BROWSER_ENGINE === "webkit"
     ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
   await page.context().grantPermissions(permissions);
   await page.mouse.move(...copyPath.finish, { steps: 12 });
+  assert.equal(await open(copy), true, "Aiming diagonally keeps the selection scope through to the format");
   assert.equal(await chemDraw.evaluate(button => button.matches(":hover")), true);
   await page.mouse.click(...copyPath.finish);
   await page.getByRole("status").getByText(/^CDXML copied\./).waitFor();
@@ -25280,7 +25302,7 @@ test("Option duplicates a filled fused molecule before or during the drag", asyn
   const copied = await lineGeometry(canvas);
   assert.deepEqual(await colours(), ["#E1ECF3", "#E1ECF3", "#F4E4E8", "#F4E4E8"]);
 
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await countBonds(11);
   assert.deepEqual(await lineGeometry(canvas), original);
@@ -25645,7 +25667,6 @@ test("a double bond keeps a straight backbone connected by default", async t => 
   await check();
 
   await page.mouse.dblclick(...centre);
-  await tools.getByLabel("Edit", { exact: true }).click();
   const originalSide = await stroke(1).getAttribute("y1");
   await chooseArrangement(page, "Flip vertically");
   await waitForSideChange(originalSide);
@@ -31747,7 +31768,7 @@ test("paste and place a copied ring onto a drawn seam", async t => {
       return Promise.all([read(), ready]).then(([items]) => items);
     };
   });
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tool("Paste and place…");
   await page.mouse.move(...seam);
   await page.evaluate(() => window.finishClipboardRead());
@@ -31822,7 +31843,7 @@ test("place readable clipboard artwork when another representation cannot be rea
     }, formats);
   }
   async function request() {
-    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("Paste and place…");
   }
   await tool("Benzene");
@@ -31928,7 +31949,7 @@ test("place each clipboard item once and keep native chemistry ahead of its own 
   await tool("Select");
   const stationary = await lineGeometry(canvas);
   await page.mouse.move(...await point([850, 360]));
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
   await tool("Paste and place…");
   await placed.locator("[data-bond]").first().waitFor({ state: "attached" });
   assert.equal(await placed.locator("[data-bond]").count(), 11);
@@ -31996,7 +32017,7 @@ test("paste placement falls back to a normal clipboard event when direct reading
     systemPaste ? { permissions: ["clipboard-read", "clipboard-write"] } : {});
   const status = page.getByRole("status");
   const request = async () => {
-    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByLabel("File", { exact: true }).click();
     await tool("Paste and place…");
     await status.getByText("Press ⌘/Ctrl-V to preview placement · Esc cancels").waitFor();
   };
@@ -32030,6 +32051,29 @@ test("paste placement falls back to a normal clipboard event when direct reading
   await countBonds(2);
   assert.equal((await saveChainFixture(page, tools, "previewed-clipboard-fallback", "smiles"))
     .buffer.toString().trim(), "CCO");
+});
+
+test("place clipboard chemistry from File by touch in a short pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, isMobile: true, hasTouch: true,
+  });
+  await page.evaluate(() => {
+    navigator.clipboard.read = async () => [{
+      types: ["text/plain"],
+      getType: async () => new Blob(["CCO"], { type: "text/plain" }),
+    }];
+  });
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.getByRole("button", { name: "Paste and place…", exact: true }).tap();
+  const preview = canvas.locator("[data-template-free-preview]");
+  await preview.getByText(/^(OH|HO)$/, { exact: true }).waitFor();
+  await page.getByRole("toolbar", { name: "Placement options", exact: true })
+    .getByRole("button", { name: "Place import", exact: true }).tap();
+  await preview.waitFor({ state: "detached" });
+  await countBonds(2);
+  await tools.getByLabel("Tools", { exact: true }).tap();
+  await tools.getByRole("button", { name: "Undo", exact: true }).tap();
+  await countBonds(0);
 });
 
 test("shift-drop opens a join preview at the pointed atom or bond", async t => {
@@ -34973,13 +35017,17 @@ test("optionally draw stored stereobonds for ChemDraw in an export copy", async 
   const plain = xml(await download("Save CDXML"));
   assert.equal(marked(plain).length, 0);
 
-  const more = tools.getByLabel("Tools", { exact: true });
-  await more.click();
+  await file.click();
+  const settings = tools.getByLabel("ChemDraw save options", { exact: true });
+  await settings.press("ArrowRight");
+  assert.ok(await option.evaluate(input => input === document.activeElement));
   assert.equal(await option.isChecked(), false);
-  await option.click();
+  await option.press("Space");
   await tools.locator('input[type="checkbox"]:checked').waitFor();
   await screenshot(page, "chemdraw-stereobonds-option.png");
-  await file.click();
+  await option.press("Escape");
+  await option.waitFor({ state: "hidden" });
+  assert.ok(await settings.evaluate(summary => summary === document.activeElement));
   const cdxml = await download("Save CDXML", "ordered-chemdraw.cdxml");
   const prepared = xml(cdxml);
   assert.equal(marked(prepared).length, 3);
@@ -35416,7 +35464,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   await ghost.waitFor({ state: "detached" });
   await countBonds(8);
   for (const [action, count] of [["Undo", 6], ["Redo", 8]]) {
-    await tools.getByLabel("Edit", { exact: true }).click();
+    await tools.getByLabel("Tools", { exact: true }).click();
     await tools.getByRole("button", { name: action, exact: true }).click();
     await countBonds(count);
   }
@@ -36115,7 +36163,7 @@ test("link aromatic rings or share a spiro atom from the same tool", async t => 
   await panel.getByRole("button", { name: "Apply commands" }).click();
   await countBonds(31);
   await panel.getByRole("button", { name: "Close drawing commands" }).click();
-  await tools.getByLabel("Edit", { exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await countBonds(24);
 });
@@ -39078,7 +39126,8 @@ test("repair the partially aromatic fusion and retain each circle's ink", async 
   const nativeSave = await readFile(new URL("../fixtures/native/repaired-fusion-ink.cdx", import.meta.url));
   const exports = [await save("cdx"), await save("cdxml"), await save("svg"),
     { name: "repaired-fusion-native.cdx", mimeType: "application/octet-stream", buffer: nativeSave }];
-  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
+  await openFileSubmenu(tools, "ChemDraw save options");
   await tools.getByRole("checkbox", { name: "Keep circles in ChemDraw saves", exact: true }).click();
   await click(1080, 690);
   const saveGrouped = format => saveChainFixture(page, tools, "repaired-fusion-grouped", format);
@@ -42012,7 +42061,8 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
     reopened.forEach((circle, i) => circle.forEach((value, j) => near(value, original[i][j], 0.02)));
     assert.deepEqual((await save("smiles")).buffer, chemistry);
   }
-  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByLabel("File", { exact: true }).click();
+  await openFileSubmenu(tools, "ChemDraw save options");
   const circular = tools.getByRole("checkbox", { name: "Keep circles in ChemDraw saves", exact: true });
   assert.equal(await circular.isChecked(), false);
   await circular.click();
@@ -79247,7 +79297,7 @@ test("open and drop a Ketcher scheme with clear editable reaction captions", asy
   const open = async payload => {
     await file.click();
     const chooser = page.waitForEvent("filechooser");
-    await tool("Open…");
+    await tool("Open drawing…");
     await (await chooser).setFiles(payload);
     await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
     await countBonds(6);
@@ -79320,7 +79370,7 @@ test("edit Ketcher shapes and keep their reaction arrows through export", async 
   const status = page.getByRole("status");
   const open = async payload => {
     await tools.getByLabel("File", { exact: true }).click();
-    await tool("Open…");
+    await tool("Open drawing…");
     await tools.locator('[type="file"]').setInputFiles(payload);
     await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
     await countBonds(4);

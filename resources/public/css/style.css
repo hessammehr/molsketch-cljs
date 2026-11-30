@@ -24,7 +24,6 @@
 :where(.molsketch-editor) .toolbox-menu > summary::-webkit-details-marker { display: none; }
 :where(.molsketch-editor) .toolbox-menu > summary::after { content: '\25be'; font-size: 10px; }
 :where(.molsketch-editor) .toolbox-popover { position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; display: grid; gap: 2px; width: 238px; max-height: min(68dvh, 530px, var(--toolbox-room, 530px)); overflow-y: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
-:where(.molsketch-editor) .edit-menu .toolbox-popover { left: auto; right: 0; }
 :where(.molsketch-editor) .tools-menu { position: static; }
 :where(.molsketch-editor) .tools-menu .toolbox-popover { left: 8px; right: auto; width: min(436px, calc(100% - 16px)); }
 :where(.molsketch-editor) .shortcuts-menu > summary::after { content: none; }
@@ -56,15 +55,14 @@
 :where(.molsketch-editor) .file-submenu > summary::after { content: ''; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 :where(.molsketch-editor) .file-submenu[open] > summary { position: sticky; top: 0; z-index: 1; background: #e6ede8; }
 :where(.molsketch-editor) .file-submenu[open] > summary::after { transform: rotate(135deg); }
-:where(.molsketch-editor) .edit-commands { display: grid; gap: 2px; }
 :where(.molsketch-editor) .arrange-command-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .arrange-command-group + .arrange-command-group { margin-top: 3px; padding-top: 3px; border-top: 1px solid #dce2de; }
 :where(.molsketch-editor) .arrange-commands button { min-height: 28px; padding: 4px 7px; }
 :where(.molsketch-editor) .arrange-commands button:focus-visible { outline-offset: -2px; background: #edf3ef; }
 :where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; margin: 3px 0 4px 10px; padding-inline-start: 6px; border-inline-start: 1px solid #cdd6d2; }
-:where(.molsketch-editor) .file-submenu-actions button { scroll-margin-top: 32px; }
+:where(.molsketch-editor) .file-submenu-actions :is(button, input) { scroll-margin-top: 32px; }
 @container (width > 575px) {
-  :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-popover { width: 172px; overflow: visible; }
+  :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-popover { width: 176px; overflow: visible; }
   :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu[open] > summary { position: static; }
   :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu[open] > summary::after { transform: rotate(45deg); }
   :where(.molsketch-editor) .toolbox:not(.toolbox-inline-file) .file-submenu-actions { position: absolute; top: 0; left: calc(100% - 1px); width: 172px; max-height: min(68dvh, 530px, var(--toolbox-room, 530px)); margin: 0; overflow-y: auto; overscroll-behavior: contain; padding: 7px; border: 1px solid #cdd6d2; border-radius: 7px; background: #fff; box-shadow: 0 7px 23px #26383b23; }
@@ -125,7 +123,7 @@
   :where(.molsketch-editor) .tool-variants > summary { min-width: 19px; }
   :where(.molsketch-editor) :is(.toolbox, .toolbox-group) { gap: 0; }
   :where(.molsketch-editor) .toolbox-group { padding-left: 1px; }
-  :where(.molsketch-editor) :is(.file-menu, .edit-menu, .tools-menu) > summary { gap: 3px; padding-inline: 3px; min-width: 28px; }
+  :where(.molsketch-editor) :is(.file-menu, .tools-menu) > summary { gap: 3px; padding-inline: 3px; min-width: 28px; }
   :where(.molsketch-editor) .drawing-colour-menu > summary { gap: 3px; padding-inline: 2px; }
 }
 @container (575px < width <= 825px) {
@@ -140,8 +138,8 @@
   :where(.molsketch-editor) .toolbox { padding-inline: 4px; }
   :where(.molsketch-editor) .toolbox-more { margin-inline-start: 0; }
   :where(.molsketch-editor) :is(.toolbox-menu, .toolbox-split) { position: static; }
-  :where(.molsketch-editor) :is(.file-menu, .edit-menu, .tools-menu) > summary::after { content: none; }
-  :where(.molsketch-editor) :is(.toolbox-menu, .tools-menu, .edit-menu) .toolbox-popover { left: 4px; right: 4px; width: auto; }
+  :where(.molsketch-editor) :is(.file-menu, .tools-menu) > summary::after { content: none; }
+  :where(.molsketch-editor) :is(.toolbox-menu, .tools-menu) .toolbox-popover { left: 4px; right: 4px; width: auto; }
   :where(.molsketch-editor) .toolbox-menu .colour-popover { width: min(224px, calc(100% - 8px)); right: auto; }
   :where(.molsketch-editor) .toolbox-menu .icon-drawer { left: 50%; right: auto; width: 146px; translate: -50% 0; }
   :where(.molsketch-editor) .toolbox-menu .icon-drawer.arrow-picker { width: min(218px, calc(100% - 8px)); }
@@ -167,16 +165,15 @@
 @container (max-width: 359px) {
   :where(.molsketch-editor) .file-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 1px; }
   :where(.molsketch-editor) .toolbox-row .tool-variants > summary { min-width: 16px; padding-inline: 2px; }
-  :where(.molsketch-editor) :is(.edit-menu, .shortcuts-menu > summary) { display: none; }
+  :where(.molsketch-editor) .shortcuts-menu > summary { display: none; }
   :where(.molsketch-editor) .shortcuts-menu { position: absolute; inset: 0; pointer-events: none; }
   :where(.molsketch-editor) .shortcuts-list { pointer-events: auto; }
-  :where(.molsketch-editor) .compact-edit-actions { grid-row: span 2; }
 }
 @container (max-width: 329px) {
   :where(.molsketch-editor) .toolbox-row:first-child .tool-variants > summary { min-width: 14px; }
 }
 @container (max-width: 383px) {
-  :where(.molsketch-editor) .toolbox :is(.edit-menu, .tools-menu) > summary { justify-content: center; width: 24px; min-width: 24px; padding-inline: 1px; }
+  :where(.molsketch-editor) .toolbox .tools-menu > summary { justify-content: center; width: 24px; min-width: 24px; padding-inline: 1px; }
 }
 :where(.molsketch-editor) .shortcuts-menu .shortcuts-overlay { top: 4px; max-height: var(--shortcut-guide-height); padding: 8px; gap: 6px; }
 :where(.molsketch-editor) .toolbox-narrow { padding: 3px 2px; }
