@@ -111,8 +111,8 @@
 (defn artwork-scopes [document [kind id]]
   (let [object (when (= kind :objects) (get-in document [:objects id]))
         arrow? (= :arrow (:kind object))]
-    (if-let [{:keys [steps active]} (when arrow? (linked-step document id))]
-      {:route steps :step [(steps active)]}
+    (if-let [{:keys [scheme steps active]} (when arrow? (linked-step document id))]
+      {:scheme scheme :route steps :active active :step [(steps active)]}
       (let [atoms (case kind :nodes [id] :bonds (get-in document [:bonds id :nodes]) nil)
             anchors (mechanism-atoms document object)
             includes-mechanism? (when anchors #(set/subset? anchors (claimed-atoms document %)))
@@ -122,12 +122,12 @@
                        (seq atoms) (fn [step]
                                      (some #(every? (set %) atoms) (step-molecules step))))]
         (when matches?
-          (let [[match other] (keep (fn [steps]
-                                     (let [matched (filterv matches? steps)]
-                                       (when (or (seq matched) (and includes-mechanism? (includes-mechanism? steps)))
-                                         (cond-> {:route steps}
-                                           (= 1 (count matched)) (assoc :step matched)))))
-                                   (vals (:schemes document)))]
+          (let [[match other] (keep (fn [[scheme steps]]
+                                     (let [[active & others] (keep-indexed (fn [index step] (when (matches? step) index)) steps)]
+                                       (when (or (some? active) (and includes-mechanism? (includes-mechanism? steps)))
+                                         (cond-> {:scheme scheme :route steps}
+                                           (and (some? active) (empty? others)) (assoc :active active :step [(steps active)])))))
+                                   (:schemes document))]
             (if other {:ambiguous? true} match)))))))
 
 (defn linked-items [document arrow scope]

@@ -59738,6 +59738,78 @@ test("keep both reaction arrangement previews in view in a narrow pane", async t
   }
 });
 
+test("open the owning reaction step from a caption, arrow or ring", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, click, point, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const panel = page.getByRole("region", { name: "Reaction scheme editor" });
+  const active = panel.getByRole("combobox", { name: "Reaction step", exact: true });
+  const save = format => saveChainFixture(page, tools, "edit-reaction-from-artwork", format);
+  const original = (await save("cdx")).buffer;
+  const before = await lineGeometry(canvas);
+  const check = async index => {
+    await active.locator(`option[value="${index}"]:checked`).waitFor({ state: "attached", timeout: 2000 });
+    assert.equal(await active.inputValue(), String(index));
+    assert.equal(await active.locator("option").count(), 2);
+  };
+  const cancel = async () => {
+    await canvas.press("Escape");
+    await panel.waitFor({ state: "detached" });
+  };
+
+  await click(400, 470);
+  await caption("Heat").hover();
+  await canvas.press("r");
+  await check(1);
+  await cancel();
+  await page.mouse.click(...await midpoint(1), { button: "right" });
+  await page.getByRole("menuitem", { name: "Edit reaction step…", exact: true }).click();
+  await check(1);
+  await cancel();
+  await page.mouse.move(...await point([920, 300]));
+  await canvas.press("r");
+  await check(1);
+  await cancel();
+  await page.mouse.click(...await point([560, 300]), { button: "right" });
+  await page.getByRole("menuitem", { name: "Edit reaction route…", exact: true }).click();
+  await check(0);
+  await canvas.press("ArrowRight");
+  await check(1);
+  await cancel();
+  assert.deepEqual((await save("cdx")).buffer, original);
+
+  await caption("Heat").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit reaction step…", exact: true }).click();
+  await check(1);
+  await screenshot(page, "edit-reaction-from-caption.png");
+  await caption("Heat").click();
+  const entry = page.getByRole("textbox", { name: "Caption", exact: true });
+  await entry.fill("Heat, 40 °C");
+  await entry.press("ControlOrMeta+Enter");
+  await panel.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await caption("Heat, 40 °C").waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+z");
+  await caption("Heat").waitFor();
+  assert.deepEqual((await save("cdx")).buffer, original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await caption("Heat, 40 °C").waitFor();
+
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await caption("Heat, 40 °C").hover();
+    await canvas.press("r");
+    await check(1);
+    await cancel();
+    await caption("Pd/C").waitFor();
+  }
+  await screenshot(page, "edit-reaction-from-artwork.png");
+});
+
 test("click a condition to edit it while mapping a different reaction step", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, countBonds } = session;

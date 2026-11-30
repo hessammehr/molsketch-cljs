@@ -219,11 +219,16 @@
 
 (defn- reaction-selection-actions [{:keys [app-state] :as session} document target]
   (let [{:keys [step route]} (reactions/artwork-scopes document target)
+        open! (fn []
+                (choose! session nil #(swap! app-state (fn [state] (or (editor/begin-linked-reaction state target) state))) false))
         pick! (fn [scope]
                 (choose! session nil
                          #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state target scope false) state)))
                          false))]
     [:<>
+     (when route
+       [:button {:type "button" :role "menuitem" :on-click open!}
+        (if step "Edit reaction step…" "Edit reaction route…")])
      (when step
        [:button {:type "button" :role "menuitem"
                  :title (when (= :objects (first target)) "Space over the artwork")

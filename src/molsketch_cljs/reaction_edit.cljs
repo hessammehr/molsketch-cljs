@@ -112,10 +112,10 @@
         (-> draft (update :steps conj (or (get linked-steps linked-index) (blank-step arrow)))
             (choose-step (count steps)))))))
 
-(defn start [document selection]
+(defn start [document selection & [linked-context]]
   (let [selection (m/expand-selection document selection)
         arrows (step-arrows document selection)
-        linked (some #(reactions/linked-step document %) arrows)
+        linked (or linked-context (some #(reactions/linked-step document %) arrows))
         scope (when (seq arrows) (suggestion-scope document selection))
         draft (merge {:base document :scope scope :steps [] :active 0 :role :reactants} linked)
         draft (reduce add-step draft (remove (indexes-by-arrow (:steps draft)) arrows))]

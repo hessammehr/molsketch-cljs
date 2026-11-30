@@ -121,7 +121,7 @@
      ["Select a route over its arrow, molecule, condition or attached mechanism" "Shift + Space"]
      ["Format selected arrows" "Enter over a selected arrow / Edit menu"]
      ["Move a molecule without snapping its reaction arrow to 15°" "⌘/Ctrl + drag"]
-     ["Edit reaction steps at an arrow" "R"]
+     ["Edit a reaction from its arrow, molecule or condition" "R"]
      ["Link reactions from the layout" "Shift + R"]
      ["Extend reaction toward a product or precursor" "Alt + R"]
      ["Preview layout for a selected reaction" "Shift + L"]]]

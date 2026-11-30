@@ -67,11 +67,11 @@
     (is (= #{20} (set (keys (:schemes copied-route)))))
     (let [single-route (update document :schemes dissoc 30)
           route (get-in document [:schemes 20])]
-      (is (= {:route route :step [(first route)]}
+      (is (= {:scheme 20 :route route :active 0 :step [(first route)]}
              (reactions/artwork-scopes single-route [:objects 12])))
       (is (= (reactions/linked-items single-route 10 :step)
              (reactions/linked-items single-route 12 :step)))
-      (is (= {:route route} (reactions/artwork-scopes document [:objects 13])))
+      (is (= {:scheme 20 :route route} (reactions/artwork-scopes document [:objects 13])))
       (is (= (reactions/linked-items document 10 :route) (reactions/linked-items document 13 :route)))
       (is (nil? (reactions/linked-items document 13 :step)))
       (is (= {:ambiguous? true} (reactions/artwork-scopes document [:objects 12])))
@@ -81,19 +81,24 @@
 (deftest select-a-reaction-from-its-participants-and-conditions
   (let [first-step {:id 21 :reactants [[1 2]] :products [[3]] :arrows [10]
                     :above [{:object 12} {:object 13}] :manual-map [[2 9]]}
-        next-step {:id 22 :reactants [[3]] :products [[4]] :arrows [11]
+        next-step {:id 22 :reactants [[3]] :products [[4]] :arrows [11] :pluses [14]
                    :below [{:object 13} {:atoms [5 6]}]}
         route [first-step next-step]
         document (assoc m/blank :schemes {20 route}
                         :bonds {7 {:nodes #{1 2}} 8 {:nodes #{5 6}}}
                         :objects {10 {:kind :arrow} 11 {:kind :arrow}
-                                  12 {:kind :text} 13 {:kind :text}})
+                                  12 {:kind :text} 13 {:kind :text} 14 {:kind :plus}})
         scopes #(reactions/artwork-scopes document %)]
     (doseq [item [[:objects 10] [:bonds 7] [:nodes 1] [:objects 12]]]
-      (is (= {:route route :step [first-step]} (scopes item))))
-    (doseq [item [[:objects 11] [:nodes 4] [:bonds 8]]]
-      (is (= {:route route :step [next-step]} (scopes item))))
-    (is (= {:route route} (scopes [:nodes 3]) (scopes [:objects 13])))
+      (is (= {:scheme 20 :route route :active 0 :step [first-step]} (scopes item))))
+    (doseq [item [[:objects 11] [:nodes 4] [:bonds 8] [:objects 14]]]
+      (is (= {:scheme 20 :route route :active 1 :step [next-step]} (scopes item)))
+      (let [state (editor/create document)
+            opened (editor/begin-linked-reaction state item)]
+        (is (identical? (:history state) (:history opened)))
+        (is (= {:scheme 20 :steps route :active 1 :role :reactants}
+               (select-keys (:reaction-edit opened) [:scheme :steps :active :role])))))
+    (is (= {:scheme 20 :route route} (scopes [:nodes 3]) (scopes [:objects 13])))
     (is (nil? (scopes [:nodes 9])))
     (is (nil? (reactions/linked-items document 12 :route)))
     (let [two-routes (assoc-in document [:schemes 25]
@@ -101,9 +106,12 @@
           state (assoc (editor/create two-routes) :selection #{[:objects 10]})]
       (doseq [item [[:nodes 3] [:objects 12]]]
         (is (= {:ambiguous? true} (reactions/artwork-scopes two-routes item)))
-        (let [result (editor/select-reaction-artwork state item :route false)]
+        (let [result (editor/select-reaction-artwork state item :route false)
+              opened (editor/begin-linked-reaction state item)]
           (is (= (:selection state) (:selection result)))
-          (is (str/includes? (:message result) "several routes")))))))
+          (is (str/includes? (:message result) "several routes"))
+          (is (nil? (:reaction-edit opened)))
+          (is (str/includes? (:message opened) "several routes")))))))
 
 (deftest formatting-selected-arrows-checks-the-combined-ink-before-applying
   (let [document (assoc m/blank

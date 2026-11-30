@@ -603,6 +603,10 @@
       #{hover}
       selection)))
 
+(defn- show-reaction [state draft]
+  (assoc state :reaction-edit (assoc draft :return-tool (:tool state))
+         :tool :select :hover nil :message nil))
+
 (defn- open-reaction [state infer? & [selected-step]]
   (let [{[kind id :as hover] :hover :as state} (cancel state)
         document (document state)
@@ -615,11 +619,24 @@
         draft (reaction-edit/attach-inferred proposed)
         active (when (and (= :objects kind) (nil? selected-step))
                  (get (reaction-edit/indexes-by-arrow (:steps draft)) id))]
-    (assoc state :reaction-edit (cond-> (assoc draft :return-tool (:tool state))
-                                  (some? active) (assoc :active active))
-           :tool :select :hover nil :message nil)))
+    (show-reaction state (cond-> draft (some? active) (assoc :active active)))))
 
-(defn begin-reaction [state & [infer?]] (open-reaction state infer?))
+(defn begin-linked-reaction [state item]
+  (let [base (document state)
+        {:keys [scheme route active ambiguous?]} (reactions/artwork-scopes base item)]
+    (cond
+      route (show-reaction (cancel state)
+                           (reaction-edit/start base #{} {:scheme scheme :steps route :active (or active 0)}))
+      ambiguous? (assoc state :message "This artwork belongs to several routes. Point at a reaction arrow to open one."))))
+
+(defn begin-reaction [state & [infer?]]
+  (let [face (get-in state [:ring-interior-hover :face])
+        selection (:selection state)
+        [kind id :as item] (or (when-let [atom (first face)] [:nodes atom]) (:hover state)
+                               (when (= 1 (count selection)) (first selection)))]
+    (or (when (and item (not infer?) (not (and (= :objects kind) (reactions/step-arrow? (document state) id))))
+          (begin-linked-reaction state item))
+        (open-reaction state infer?))))
 
 (defn begin-reaction-layout [state]
   (let [ready (cancel state)
