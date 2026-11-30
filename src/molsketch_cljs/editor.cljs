@@ -3968,6 +3968,10 @@
   (if (or alt align) point
     (v/translate origin (arrows/snap-direction (v/displacement origin point)))))
 
+(defn- linked-participant-bounds [document link picked]
+  (when (and link (not (:error link)) picked)
+    (get (reaction-geometry/participant-boxes document) picked)))
+
 (defn- preview-arrow-drag [state base start end modifiers view]
   (let [id (m/next-id base)
         {:keys [arrow-type] :as arrow} (brush-arrow state start end)
@@ -3980,11 +3984,13 @@
         zoom (:zoom view)
         {:keys [dragged? reaction-source reaction-context]} (:gesture state)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
-        link (when (and dragging? reaction-context (not free?))
-               (let [picked-product (if curved?
-                                      (curve-reaction-participant base end zoom arrow-type)
-                                      (reaction-geometry/participant base (reaction-target base end zoom)))
-                     [source product] (cond
+        linking? (and dragging? reaction-context (not free?))
+        picked-product (when linking?
+                         (if curved?
+                           (curve-reaction-participant base end zoom arrow-type)
+                           (reaction-geometry/participant base (reaction-target base end zoom))))
+        link (when linking?
+               (let [[source product] (cond
                                         curved? [reaction-source picked-product]
                                         (or reaction-source picked-product)
                                         [(or reaction-source (inferred-participant base @reaction-context start end))
@@ -4017,6 +4023,7 @@
                   :else (assoc-in (or (:document snapped) base) [:objects id] arrow))]
     (update state :gesture assoc :preview preview :dragged? (or dragged? dragging?) :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
+            :participant-bounds (linked-participant-bounds base link picked-product)
             :reaction-link link :blocked-arrow blocked)))
 
 (defn- snap-rise [rise zoom]
@@ -4104,14 +4111,12 @@
                   updated)
         linking? (and reaction-context (or open-reaction-end? (:align modifiers)) (not (:alt modifiers))
                       (> (* (:zoom view) (v/len delta)) 3))
-        new-link (when linking?
-                   (let [zoom (:zoom view)
-                         pick (if (:align modifiers)
-                                (endpoint-participant base @reaction-context updated end zoom)
-                                (reaction-geometry/participant base
-                                  (reaction-target base (if (:shift modifiers) (updated end) pointer) zoom)))]
-                     (when pick
-                       (preview-existing-link base @reaction-context id end pick zoom reaction-link))))
+        explicit-pick (when linking?
+                        (let [aim (if (or (:align modifiers) (:shift modifiers)) (updated end) pointer)]
+                          (reaction-geometry/participant base (reaction-target base aim (:zoom view)))))
+        pick (or explicit-pick (when (and linking? (:align modifiers))
+                                 (inferred-participant base @reaction-context (updated end) (updated fixed))))
+        new-link (when pick (preview-existing-link base @reaction-context id end pick (:zoom view) reaction-link))
         link-override (if open-reaction-end? " · Alt places the endpoint freely" " · Release ⌘/Ctrl to move freely")
         follow? (not (:alt modifiers))
         bend-obstacles (when-not (:align modifiers)
@@ -4134,6 +4139,7 @@
                                                             id updated follow?)))]
     (update state :gesture assoc :preview preview :curve-contacts (when contact [(curve-contact-point contact)])
             :curve-error curve-error :curve-obstacles obstacles :reaction-link linked
+            :participant-bounds (when-not curve-error (linked-participant-bounds base linked (or replacement explicit-pick)))
             :drag-hint (cond bend-obstacles (str curve-error " · ⌘/Ctrl allows overlap")
                              (and (:alt modifiers) carries-conditions?) "Conditions stay in place · Release Alt to carry them"
                              (and (:alt modifiers) reaction-end) "Free endpoint · Release Alt to reconnect"
@@ -4461,8 +4467,10 @@
                          ;; A revealed endpoint can be offset from the pointer.
                          ;; Small movements should not drop the preview.
                          (< (v/distance-squared (:offset edge-aim) (:pointer-offset state))
-                            (if (#{:bridge :reaction-map} mode) 9 1e-6)))
+                            (if (#{:bridge :reaction-map :arrow :arrow-handle} mode) 9 1e-6)))
           aim (if same-aim? (:point edge-aim) point)
+          arrow-aim (if (or (:alt modifiers) (and (= :arrow mode) (:align modifiers) (curved-arrow-tool? state)))
+                      point aim)
           state (cond-> state
                   (not drag-pan) (assoc-in [:gesture :last] point)
                   (and (#{:box :lasso} mode) (not drag-pan) (not area-dragged?)
@@ -4481,7 +4489,9 @@
                  (-> state (assoc-in [:gesture :points] trace)
                      (preview-region-selection gesture (selection/lasso base trace) modifiers)))
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
-        :arrow-handle (preview-arrow-handle state gesture point delta modifiers)
+        :arrow-handle (preview-arrow-handle state gesture arrow-aim
+                                            (if (identical? arrow-aim point) delta (movement start arrow-aim modifiers))
+                                            modifiers)
         :bond (preview-bond-drag state gesture points modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
         :ring (preview-ring-drag state gesture aim modifiers)
@@ -4498,7 +4508,9 @@
         :element (or (preview-element-stroke state gesture points) state)
         :bridge (drag-bridge state gesture aim modifiers)
         :template (preview-template-drag state gesture aim modifiers)
-        :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
+        :arrow (preview-arrow-drag state base start (if (:shift modifiers)
+                                                     (v/translate start (movement start arrow-aim modifiers))
+                                                     arrow-aim) modifiers view)
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
                            (v/scale (v/displacement start (:client modifiers)) (/ 1 (:zoom view))) delta)]
                (assoc state :view (-> view (update :x - (first delta)) (update :y - (second delta)))))
@@ -4586,9 +4598,13 @@
                  (or (nil? eligible?) (eligible? id))))
           (:nodes document))))
 
+(defn- participant-reveal-bounds [{:keys [participant-bounds edge-aim]}]
+  (or (:participant-bounds edge-aim) participant-bounds))
+
 (defn- pan-to-preview [{:keys [gesture view size] :as state} delta]
   (when-let [[left top right bottom]
-             (or (some-> (:preview-bounds gesture) deref)
+             (or (participant-reveal-bounds gesture)
+                 (some-> (:preview-bounds gesture) deref)
                  (when-let [point (get-in (document state) [:nodes (:map-target gesture) :pos])]
                    (into point point)))]
     (let [{:keys [x y zoom]} view
@@ -4602,6 +4618,7 @@
 (defn- anchored-edge-preview? [gesture]
   (or (anchored-ring-or-template? gesture)
       (and (= :bridge (:mode gesture)) (:preview-bounds gesture))
+      (participant-reveal-bounds gesture)
       (get-in gesture [:map-preview :pair])))
 
 (defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch] :as state}]
@@ -4642,7 +4659,8 @@
         state (cond-> (assoc state :view view)
                 ;; The viewport can reveal the preview without changing its attachment.
                 (and anchored? (nil? (:edge-aim gesture)))
-                (assoc-in [:gesture :edge-aim] {:offset pointer-offset :point (:last gesture)}))]
+                (assoc-in [:gesture :edge-aim] {:offset pointer-offset :point (:last gesture)
+                                               :participant-bounds (:participant-bounds gesture)}))]
     (pointer-move state (view-point view pointer-offset) pointer-modifiers)))
 
 (defn repoint [state]

@@ -17135,22 +17135,25 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   assert.equal(await layer.getAttribute("transform"), cancelled, "Panning must stop after Escape");
 
   const edge = await begin();
-  await page.waitForFunction(({ destination: [x, y], limit }) => {
-    const layer = document.querySelector("[data-canvas-layer]");
-    return new DOMPoint(x, y).matrixTransform(layer.getScreenCTM()).y < limit;
-  }, { destination, limit: edge - 42 });
-  await page.mouse.move(...await productPoint());
-  await panning.waitFor({ state: "detached" });
   const hint = page.getByText("Release to replace the product", { exact: false });
   await hint.waitFor();
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  await product.waitFor();
+  await panning.waitFor({ state: "detached" });
+  const revealed = await product.boundingBox();
+  assert.ok(revealed.y + revealed.height < edge - 3, "Panning should reveal the full product outline");
+  const lockedView = await layer.getAttribute("transform");
+  const lockedPaths = await paths();
+  await page.mouse.move((await productPoint())[0] + 1, edge - 1);
+  await hint.waitFor();
+  assert.deepEqual(await paths(), lockedPaths);
+  assert.equal(await layer.getAttribute("transform"), lockedView);
   assert.ok(await hint.evaluate(status => {
     const bounds = status.closest(".molsketch-editor").getBoundingClientRect();
     const text = document.createRange();
     text.selectNodeContents(status);
     return [...text.getClientRects()].every(line => line.top >= bounds.top && line.bottom <= bounds.bottom);
   }), "Every line of the placement hint should fit inside the editor");
-  const product = canvas.locator('[data-arrow-participant="product"]');
-  await product.waitFor();
   await page.keyboard.down("Alt");
   await product.waitFor({ state: "detached" });
   await page.keyboard.up("Alt");
@@ -17189,6 +17192,69 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
     assert.equal((await save("smiles")).buffer.toString().trim(), expected);
   }
 });
+
+async function drawArrowToOffscreenProduct(t, style) {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 850 },
+  });
+  await tool("Ring");
+  await click(87, 227);
+  await tool("Benzene");
+  await click(228, 669);
+  await countBonds(12);
+  const original = await lineGeometry(canvas);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const centers = await layer.evaluate((group, points) => points.map(([x, y]) => {
+    const projected = new DOMPoint(x, y).matrixTransform(group.getScreenCTM().inverse());
+    return [projected.x, projected.y];
+  }), await Promise.all([[87, 227], [228, 669]].map(point)));
+  const center = index => layer.evaluate((group, [x, y]) => {
+    const projected = new DOMPoint(x, y).matrixTransform(group.getScreenCTM());
+    return [projected.x, projected.y];
+  }, centers[index]);
+  const status = page.getByRole("status");
+  const panning = status.getByText("Panning at canvas edge", { exact: true });
+  const linked = status.getByText("Reaction step linked", { exact: true });
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const save = format => saveChainFixture(page, tools, `${style.split(" ")[0].toLowerCase()}-arrow-edge-link`, format);
+  const identity = "C1CCCCC1>>c1ccccc1";
+
+  await page.setViewportSize({ width: 360, height: 555 });
+  await arrowStyle(tools, style);
+  await page.mouse.move(...await center(0));
+  await page.mouse.down();
+  await page.locator("footer[data-captured]").waitFor({ state: "attached" });
+  const bounds = await canvas.boundingBox();
+  const bottom = bounds.y + bounds.height;
+  assert.ok((await center(1))[1] > bottom + 70);
+  await page.mouse.move((await center(1))[0], bottom - 2, { steps: 5 });
+  await panning.waitFor();
+  await panning.waitFor({ state: "detached" });
+  const preview = await product.boundingBox();
+  assert.ok(preview && preview.y + preview.height < bottom - 4, `${style} reveals the picked product`);
+  await page.mouse.up();
+  await linked.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.c1ccccc1");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+}
+
+test("draw a straight arrow to the product revealed by edge panning", t => drawArrowToOffscreenProduct(t, "Straight arrow"));
+test("draw a curved arrow to the product revealed by edge panning", t => drawArrowToOffscreenProduct(t, "Curved arrow"));
 
 test("fuse a ring and a template onto a reaction product below the canvas edge", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
@@ -19398,8 +19464,10 @@ test("aim a free arrow endpoint with the same angle stops as a new arrow", async
   const tail = await location("from");
   const straight = await location("to");
   const original = await canvas.locator('path[fill="none"][stroke-width]').first().getAttribute("d");
-  const end = [Math.round(straight[0]) + 30, Math.round(straight[1]) + 40];
-  const draggedLength = Math.hypot(end[0] - tail[0], end[1] - tail[1]);
+  const grab = straight.map(Math.round);
+  const end = [grab[0] + 30, grab[1] + 40];
+  const freeTip = [straight[0] + 30, straight[1] + 40];
+  const draggedLength = Math.hypot(freeTip[0] - tail[0], freeTip[1] - tail[1]);
   const waitTip = target => page.waitForFunction(([x, y]) => {
     const circle = document.querySelector('[data-arrow-handle=":to"]');
     if (!circle) return false;
@@ -19407,32 +19475,29 @@ test("aim a free arrow endpoint with the same angle stops as a new arrow", async
     return Math.hypot(tip.x - x, tip.y - y) < 0.02;
   }, target);
   const snapped = async () => {
+    const radians = Math.PI / 12;
+    await waitTip([tail[0] + draggedLength * Math.cos(radians), tail[1] + draggedLength * Math.sin(radians)]);
     const tip = await location("to");
     const [dx, dy] = tip.map((value, i) => value - tail[i]);
     near(Math.atan2(dy, dx) * 180 / Math.PI, 15, 0.01);
     near(Math.hypot(dx, dy), draggedLength, 0.02);
     assert.deepEqual(await location("from"), tail);
   };
-  await page.mouse.move(...straight);
+  await page.mouse.move(...grab);
   await page.mouse.down();
   await page.mouse.move(...end, { steps: 6 });
   await snapped();
   await page.keyboard.down("Shift");
-  await waitTip([straight[0], end[1]]);
+  await waitTip([straight[0], freeTip[1]]);
   await page.keyboard.up("Shift");
   await page.keyboard.down("Alt");
-  await waitTip(end);
+  await waitTip(freeTip);
   await page.keyboard.up("Alt");
-  await page.waitForFunction(([x, y]) => {
-    const circle = document.querySelector('[data-arrow-handle=":to"]');
-    const tip = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
-    return Math.abs(Math.atan2(tip.y - y, tip.x - x) * 180 / Math.PI - 15) < 0.01;
-  }, tail);
   await snapped();
   await canvas.press("Escape");
   await page.mouse.up();
   await waitTip(straight);
-  await page.mouse.move(...straight);
+  await page.mouse.move(...grab);
   await page.mouse.down();
   await page.mouse.move(...end, { steps: 6 });
   await page.mouse.up();
@@ -60021,6 +60086,13 @@ test("link an existing free arrow by dragging its endpoint", async t => {
   assert.match(await handle.locator("title").textContent(), /links a reaction step/);
   const product = canvas.locator('[data-arrow-participant="product"]');
   const condition = canvas.locator('[data-arrow-condition="above"]');
+  const end = await point([852, 285]);
+  const waitFreeTip = () => page.waitForFunction(([x, y]) => {
+    const circle = document.querySelector('[data-arrow-handle=":to"]');
+    if (!circle) return false;
+    const tip = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
+    return Math.hypot(tip.x - x, tip.y - y) < 2;
+  }, end);
   const start = async () => {
     const tip = await handle.evaluate(circle => {
       const at = new DOMPoint(circle.cx.baseVal.value, circle.cy.baseVal.value).matrixTransform(circle.getScreenCTM());
@@ -60028,9 +60100,10 @@ test("link an existing free arrow by dragging its endpoint", async t => {
     });
     await page.mouse.move(...tip);
     await page.mouse.down();
-    await page.mouse.move(...await point([852, 285]), { steps: 6 });
+    await page.mouse.move(...end, { steps: 6 });
   };
   await start();
+  await waitFreeTip();
   const free = await paths();
   assert.notDeepEqual(free, original);
   assert.equal(await product.count(), 0);
@@ -60042,6 +60115,7 @@ test("link an existing free arrow by dragging its endpoint", async t => {
   await screenshot(page, "link-existing-arrow-preview.png");
   await page.keyboard.up("Control");
   await product.waitFor({ state: "detached" });
+  await waitFreeTip();
   assert.deepEqual(await paths(), free);
   await page.keyboard.down("Meta");
   await product.waitFor();
