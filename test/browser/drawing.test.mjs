@@ -72,15 +72,48 @@ async function chooseSelectedReaction(page, name = "Edit reaction steps…", act
   await menu.getByRole("menuitem", { name, exact: true })[action]();
 }
 
-function balanceButton(page) {
-  return page.getByRole("toolbar", { name: "Selection actions", exact: true })
-    .getByRole("button", { name: "Balance", exact: true });
+function balanceHandle(canvas, direction) {
+  return canvas.locator(`[data-arrow-handle=":balance-${direction}"]`);
 }
 
-async function openBalance(page, action = "click") {
-  const menu = page.getByRole("menu", { name: "Balance", exact: true });
-  if (!await menu.isVisible()) await balanceButton(page)[action]();
-  return menu;
+async function svgCirclePoint(circle) {
+  return circle.evaluate(node => {
+    const p = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return [p.x, p.y];
+  });
+}
+
+async function balanceDragTarget(shaft, start, fraction) {
+  return shaft.evaluate((path, { start, fraction }) => {
+    const toScreen = point => point.matrixTransform(path.getScreenCTM());
+    const initial = toScreen(path.getPointAtLength(0));
+    const length = path.getTotalLength() * fraction;
+    const along = toScreen(path.getPointAtLength(length));
+    return [start[0] + along.x - initial.x, start[1] + along.y - initial.y];
+  }, { start, fraction });
+}
+
+async function editEquilibriumRatio(page, ratio, action = "click") {
+  await selectionAction(page, "Arrow formatting")[action]();
+  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await openArrowSettings(editor, action);
+  await editor.getByRole("spinbutton", { name: "Forward to reverse ratio", exact: true }).fill(String(ratio));
+  return editor;
+}
+
+async function applyEquilibriumRatio(page, ratio) {
+  const editor = await editEquilibriumRatio(page, ratio);
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+}
+
+async function checkEquilibriumRatio(page, ratio, action = "click") {
+  await selectionAction(page, "Arrow formatting")[action]();
+  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await openArrowSettings(editor, action);
+  assert.equal(await editor.getByRole("spinbutton", { name: "Forward to reverse ratio", exact: true }).inputValue(), String(ratio));
+  await editor.getByRole("button", { name: "Cancel", exact: true })[action]();
+  await editor.waitFor({ state: "detached" });
 }
 
 async function openCleanupPreview(tools, input = "click") {
@@ -38945,7 +38978,7 @@ test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => 
     return [p.x, p.y];
   }));
   await selectShaft();
-  await (await openBalance(page)).getByRole("menuitemradio", { name: "Forward longer", exact: true }).click();
+  await applyEquilibriumRatio(page, 3);
   await page.waitForFunction(() => {
     const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]:not([stroke="none"])');
     return a.getTotalLength() > 1.5 * b.getTotalLength();
@@ -38998,7 +39031,7 @@ test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => 
     await shafts.nth(1).waitFor({ state: "attached" });
     sameArtwork(reflected, await painted(), false, 0.03);
     await selectShaft();
-    await balanceButton(page).and(page.locator('[title$="ratio 3 to 1"]')).waitFor();
+    await checkEquilibriumRatio(page, 3);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
   await flip(side);
@@ -39028,57 +39061,54 @@ test("balance and set an exact ratio on a linked equilibrium arrow in a short to
   const geometry = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
   const selectShaft = async () => page.touchscreen.tap(...await shaftMidpoint(shafts.first()));
   await selectShaft();
-  const button = balanceButton(page);
   const original = await geometry();
   const atoms = await lineGeometry(canvas);
+  const grip = direction => balanceHandle(canvas, direction);
   const bar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  const arrangement = bar.getByRole("button", { name: "Arrange selection", exact: true });
-  const bounds = await bar.boundingBox();
-  const end = await arrangement.boundingBox();
-  assert.ok(bounds.width <= 114 && end.y + end.height <= bounds.y + bounds.height);
-  await button.press("ArrowDown");
-  const menu = page.getByRole("menu", { name: "Balance", exact: true });
-  const balanced = menu.getByRole("menuitemradio", { name: "Balanced", exact: true });
-  const forward = menu.getByRole("menuitemradio", { name: "Forward longer", exact: true });
-  await balanced.waitFor();
-  assert.ok(await balanced.evaluate(node => node === document.activeElement));
-  await page.keyboard.press("ArrowDown");
-  assert.ok(await forward.evaluate(node => node === document.activeElement));
-  assert.ok(await menu.evaluate(node =>
-    node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth));
-  await screenshot(page, "equilibrium-balance-touch.png");
-  await page.keyboard.press("Escape");
-  await menu.waitFor({ state: "hidden" });
-  assert.ok(await button.evaluate(node => node === document.activeElement));
-  assert.deepEqual(await geometry(), original);
-
-  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
-  const ratio = editor.getByRole("spinbutton", { name: "Forward to reverse ratio", exact: true });
-  async function previewRatio() {
-    await (await openBalance(page, "tap")).getByRole("menuitem", { name: "Custom ratio…", exact: true }).tap();
-    await ratio.waitFor();
-    assert.ok(await ratio.evaluate(node => node === document.activeElement));
-    await ratio.fill("2.25");
-    await page.waitForFunction(expected => Array.from(
-      document.querySelectorAll('svg.canvas g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]'),
-      path => path.getAttribute("d")).some((path, i) => path !== expected[i]), original);
+  assert.equal(await bar.getByRole("button", { name: "Balance", exact: true }).count(), 0);
+  for (const direction of ["forward", "reverse"]) {
+    assert.ok(await grip(direction).evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node;
+    }));
   }
-  await previewRatio();
+  await screenshot(page, "equilibrium-balance-touch.png");
+
+  const editor = await editEquilibriumRatio(page, 2.25, "tap");
   await editor.getByRole("button", { name: "Cancel", exact: true }).tap();
   await editor.waitFor({ state: "detached" });
   assert.deepEqual(await geometry(), original);
-  await previewRatio();
+  await editEquilibriumRatio(page, 2.25, "tap");
   await editor.getByRole("button", { name: "Apply", exact: true }).tap();
   await editor.waitFor({ state: "detached" });
-  assert.match(await button.getAttribute("title"), /2\.25 to 1/);
   const custom = await geometry();
   assert.notDeepEqual(custom, original);
-  await (await openBalance(page, "tap")).getByRole("menuitemradio", { name: "Forward longer", exact: true }).tap();
-  await button.and(page.locator('[title$="ratio 3 to 1"]')).waitFor();
-  await (await openBalance(page, "tap")).getByRole("menuitemradio", {
-    name: "Forward longer", exact: true, checked: true,
-  }).waitFor();
-  await page.keyboard.press("Escape");
+  const endpoints = () => canvas.locator('[data-arrow-handle=":from"], [data-arrow-handle=":to"]')
+    .evaluateAll(nodes => nodes.map(node => [node.cx.baseVal.value, node.cy.baseVal.value]));
+  const ends = await endpoints();
+  const start = await svgCirclePoint(grip("forward"));
+  const end = await balanceDragTarget(shafts.first(), start, 0.38);
+  const cdp = browser.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+  const touch = (type, point) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: point ? [{ x: point[0], y: point[1] }] : [],
+  });
+  if (cdp) {
+    await touch("touchStart", start);
+    await touch("touchMove", end);
+  } else {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 8 });
+  }
+  await grip("forward").and(canvas.locator("[data-active-arrow-handle]")).waitFor();
+  await page.waitForFunction(expected => Array.from(
+    document.querySelectorAll('svg.canvas g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]'),
+    path => path.getAttribute("d")).some((path, i) => path !== expected[i]), custom);
+  const preview = await geometry();
+  if (cdp) await touch("touchEnd");
+  else await page.mouse.up();
+  assert.deepEqual(await geometry(), preview);
+  assert.deepEqual(await endpoints(), ends);
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual(await geometry(), custom);
@@ -39092,7 +39122,8 @@ test("balance and set an exact ratio on a linked equilibrium arrow in a short to
   assert.ok(step.hasAttribute("ReactionStepObjectsAboveArrow"));
   await open(saved);
   await selectShaft();
-  await button.and(page.locator('[title$="ratio 2.25 to 1"]')).waitFor();
+  await grip("forward").waitFor();
+  await checkEquilibriumRatio(page, 2.25, "tap");
 });
 
 test("warn before chemical export when a native ring circle has single bond orders", async t => {
@@ -53448,21 +53479,42 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     return [p.x, p.y];
   }));
   await selectShaft();
-  const menu = await openBalance(page);
   const balanced = await lengths();
-  await menu.getByRole("menuitemradio", { name: "Balanced", exact: true, checked: true }).waitFor();
-  await menu.getByRole("menuitemradio", { name: "Reverse longer", exact: true }).click();
+  const start = await svgCirclePoint(balanceHandle(canvas, "forward"));
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...await balanceDragTarget(shafts.first(), start, 0.44), { steps: 10 });
   await page.waitForFunction(() => {
     const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
     return a.getTotalLength() < 0.4 * b.getTotalLength();
   });
+  const preview = await lengths();
+  await page.mouse.up();
+  assert.deepEqual(await lengths(), preview);
   await screenshot(page, "curved-equilibrium-balance.png");
-  await canvas.press("ControlOrMeta+z");
-  await page.waitForFunction(expected => {
+  const waitForLengths = values => page.waitForFunction(expected => {
     const paths = [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')];
     return paths.length === expected.length &&
       paths.every((path, i) => Math.abs(path.getTotalLength() - expected[i]) < 1e-4);
-  }, balanced);
+  }, values);
+  const shortened = await svgCirclePoint(balanceHandle(canvas, "forward"));
+  const beyond = start.map((value, axis) => value + (value - shortened[axis]) * 0.08);
+  await page.mouse.move(...shortened);
+  await page.mouse.down();
+  await page.mouse.move(...beyond, { steps: 10 });
+  await waitForLengths(balanced);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await waitForLengths(preview);
+  await page.mouse.move(...shortened);
+  await page.mouse.down();
+  await page.mouse.move(...beyond, { steps: 10 });
+  await page.mouse.up();
+  await waitForLengths(balanced);
+  await canvas.press("ControlOrMeta+z");
+  await waitForLengths(preview);
+  await canvas.press("ControlOrMeta+z");
+  await waitForLengths(balanced);
   assert.deepEqual(await lengths(), balanced);
   await selectShaft();
   await canvas.press("Enter");
@@ -53511,7 +53563,7 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
     (await lengths()).forEach((length, i) => near(length, edited[i], 0.03));
     await selectShaft();
     await bend.waitFor();
-    await balanceButton(page).and(page.locator('[title$="ratio 0.5 to 1"]')).waitFor();
+    await checkEquilibriumRatio(page, 0.5);
     await click(746, 390);
   }
 });
@@ -53739,7 +53791,12 @@ test("place and resize the barbs of a short balanced equilibrium arrow", async t
     const p = shaft.getPointAtLength(length / 2).matrixTransform(shaft.getScreenCTM());
     return [p.x, p.y];
   }));
-  await (await openBalance(page)).getByRole("menuitemradio", { name: "Forward longer", exact: true }).click();
+  const start = await svgCirclePoint(balanceHandle(canvas, "reverse"));
+  const [forwardX] = await svgCirclePoint(balanceHandle(canvas, "forward"));
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(start[0] + (forwardX - start[0]) * 0.38, start[1], { steps: 8 });
+  await page.mouse.up();
   await page.waitForFunction(end => {
     const shaft = document.querySelector("[data-canvas-layer] path[stroke-dasharray]");
     return end - shaft.getPointAtLength(0).x > 1.5;
@@ -56193,7 +56250,7 @@ test("bend an imported elliptical equilibrium arrow through straight without los
   }
 
   await selectShaft();
-  await (await openBalance(page)).getByRole("menuitemradio", { name: "Balanced", exact: true }).click();
+  await applyEquilibriumRatio(page, 1);
   await page.waitForFunction(() => {
     const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
     return a && b && Math.abs(a.getTotalLength() - b.getTotalLength()) < 0.02;

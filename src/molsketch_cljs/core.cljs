@@ -2128,13 +2128,26 @@
    (for [[kind id] (when (and (not frame) (not similar) (#{:select :lasso :arrow} (:tool state))) selected)
          :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
-         {:keys [key point]} (arrows/handles object)
+         {:keys [key point anchor]} (editor/arrow-handles document object zoom)
          :let [bend? (not (#{:from :to} key))
                active? (and (= id active-arrow) (= key active-grip))
                role (get (reactions/endpoint-roles object) ({:from 0 :to 1} key))
                role (when (and (= id (:id following-step)) (contains? (:roles following-step) role)) role)]]
      ^{:key (str "handle" id key)}
-     [:circle {:cx (first point) :cy (second point) :r (/ (arrows/handle-radius key) zoom)
+     (if anchor
+       (let [[x y] point
+             half (/ 5 zoom)]
+         [:g
+          (drawing/line anchor point {:stroke-width (/ 1 zoom) :opacity 0.65})
+          [:polygon {:points (drawing/points [[(- x half) y] [x (- y half)] [(+ x half) y] [x (+ y half)]])
+                     :fill (if active? "#255d5f" "white") :stroke-width (/ 1.25 zoom)}]
+          [:circle.arrow-handle {:cx x :cy y :r half :fill "transparent" :stroke "none"
+                                 :data-active-arrow-handle (when active? true)
+                                 :data-arrow-id id :data-arrow-handle (pr-str key)}
+           [:title (if (= key :balance-forward)
+                     "Drag to adjust the forward shaft length"
+                     "Drag to adjust the reverse shaft length")]]])
+       [:circle {:cx (first point) :cy (second point) :r (/ (arrows/handle-radius key) zoom)
                :fill (cond active? "#255d5f" bend? "#367d80" :else "white")
                :stroke (when (or bend? active?) "white") :class "arrow-handle"
                :data-active-arrow-handle (when active? true)
@@ -2147,7 +2160,7 @@
                   (and (reaction-edit/linkable-end? document id key) (reaction-edit/partial-reaction? document id))
                   "Drag the free end onto a molecule to link · Alt places it freely"
                   :else (str (if (= key :from) "Drag to move the tail" "Drag to move the head")
-                             (when (reaction-edit/linkable-end? document id key) " · ⌘/Ctrl links a reaction step"))))]])
+                             (when (reaction-edit/linkable-end? document id key) " · ⌘/Ctrl links a reaction step"))))]]))
    (when (= :box (get-in state [:gesture :mode]))
      (rectangle-region (:gesture state) region-colour))
    (when (= :lasso (get-in state [:gesture :mode]))
@@ -3435,16 +3448,15 @@
 (defn arrow-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
    [:select {:aria-label label :value (name value)
-             :auto-focus (and (= field :head) (not (get-in @app-state [:arrow-edit :focus-ratio?])))
+             :auto-focus (= field :head)
              :on-change #(swap! app-state editor/preview-arrow field (keyword (.-value (.-target %))))}
     (when (= value :mixed) [:option {:value "mixed" :disabled true} "Mixed"])
     (for [[choice label] options] ^{:key choice} [:option {:value (name choice)} label])]])
 
 (defn arrow-dimension [{:keys [app-state]} field label value]
-  (let [{:keys [ids initial focus-ratio?]} (:arrow-edit @app-state)]
+  (let [{:keys [ids initial]} (:arrow-edit @app-state)]
     [:label [:span label]
      [:input {:type "number" :step "any" :required (nil? ids)
-              :auto-focus (and focus-ratio? (= field :equilibrium-ratio))
               :value (if (= value :mixed) "" value) :placeholder (when (= :mixed (initial field)) "Mixed")
               :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]]))
 
@@ -5173,34 +5185,6 @@
      (arrow-obstruction-overlay (or candidate document) (:arrow-obstacles obstacles) zoom)
      (bond-obstruction-overlay document (:bonds obstacles) :data-branch-bond-obstacle)]))
 
-(def ^:private equilibrium-balances
-  [[1 "Balanced"] [3 "Forward longer"] [0.33 "Reverse longer"]])
-
-(defn- equilibrium-balance-menu [{:keys [app-state svg-element]} id ratio style]
-  (let [close! #(command-menu/close! (.closest (.-currentTarget %) "details"))
-        custom? (not-any? #(= ratio (first %)) equilibrium-balances)]
-    [command-menu/menu
-     {:class "toolbox-menu equilibrium-balance-menu" :label "Balance" :nested? true
-      :description (str "Forward to reverse ratio " (js/Number (.toPrecision ratio 4)) " to 1")
-      :trigger [:<> (arrow-appearance-icon :equilibrium {:equilibrium-ratio (max 0.33 (min 3 ratio))})
-                [:span.selection-action-label "Balance"]]
-      :panel {:class "toolbox-popover equilibrium-balance-commands" :style style
-              :on-mouse-down focus-pressed-button!}}
-     (for [[value label] equilibrium-balances]
-       ^{:key value}
-       [:button {:type "button" :role "menuitemradio" :tab-index -1 :aria-checked (= value ratio)
-                 :on-click (fn [event]
-                             (close! event)
-                             (swap! app-state editor/set-equilibrium-balance value)
-                             (some-> @svg-element .focus))}
-        label])
-     [:button {:type "button" :role "menuitem" :tab-index -1 :class (when custom? "current-balance")
-               :on-click (fn [event]
-                           (close! event)
-                           (swap! app-state #(-> (editor/begin-arrow-edit % id)
-                                                 (update :arrow-edit assoc :panel :settings :focus-ratio? true))))}
-      "Custom ratio…"]]))
-
 (defn follow-molecules [session state]
   (when-let [{:keys [following?]} (editor/selected-following-step state)]
     [toolbar-button session [tool-icons/icon :follow-molecules] nil following? editor/toggle-following-step
@@ -5212,7 +5196,7 @@
     [toolbar-button session [tool-icons/icon :flip-barb] nil false editor/flip-fishhook
      {:description "Flip fishhook barb"}]))
 
-(defn- floating-tools-style [{:keys [view size]} bounds width height & [beside? obstacles]]
+(defn- floating-tools-style [{:keys [view size]} bounds width height & [beside? obstacles gap]]
   (let [[canvas-width canvas-height] size
         {:keys [x y zoom]} view
         to-screen #(mapv (fn [value origin] (* zoom (- value origin))) % [x y x y])
@@ -5230,7 +5214,7 @@
                :top (max 6 (min y (- canvas-height height 6)))}]
     (if (seq obstacles)
       (clear-inline-controls size (assoc style :max-height height) [width height] target
-                             (mapv to-screen obstacles) {:minimum-height height :top-positioned? true})
+                             (mapv to-screen obstacles) {:minimum-height height :top-positioned? true :gap (or gap 6)})
       style)))
 
 (defn bridge-controls [{:keys [app-state svg-element]} state docked?]
@@ -5550,7 +5534,6 @@
         reverse (when (and (seq reaction-arrows) (editor/reversible-arrow state))
                   [toolbar-button session [tool-icons/icon :reverse-arrow] nil false editor/reverse-arrow
                    {:description "Reverse arrow"}])
-        equilibrium (when (seq reaction-arrows) (editor/selected-equilibrium state))
         arrow-controls (count (remove nil? [reverse fishhook follow]))
         ring (when selecting? (ring-fills/selected-face document atoms))
         ring-commands (when ring (seq (selected-ring-commands session document ring)))
@@ -5611,12 +5594,12 @@
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
                                (if typography? (if text-control 20 86) 0)
-                               (if reaction-commands 86 0) (* 29 arrow-controls) (if equilibrium 80 0)
+                               (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
-                                arrow-controls (if reaction-commands 1 0) (if equilibrium 1 0)
+                                arrow-controls (if reaction-commands 1 0)
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
@@ -5625,25 +5608,40 @@
             width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
             compact-height (if (<= (- compact-controls (if shared-inspection 1 0)) 3) 38 68)
             height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
-            grip-radius (/ (+ editor/transform-grip-half-size 2) (get-in state [:view :zoom]))
+            zoom (get-in state [:view :zoom])
+            grip-radius (/ (+ editor/transform-grip-half-size 2) zoom)
             grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
-            grips (mapv #(v/offset-box grip-box (:point %)) (:handles (editor/selection-frame state)))
+            arrow-object (get-in document [:objects arrow])
+            equilibrium-grips (when (and (not more-arrows) (= :equilibrium (:arrow-type arrow-object)))
+                                (editor/arrow-handles document arrow-object zoom))
+            equilibrium-boxes (mapv (fn [{:keys [key point]}]
+                                      (let [r (/ (arrows/handle-radius key) zoom)]
+                                        (v/offset-box [(- r) (- r) r r] point))) equilibrium-grips)
+            grips (into equilibrium-boxes (map #(v/offset-box grip-box (:point %))) (:handles (editor/selection-frame state)))
             obstacles (into (inline-control-boxes document nil) grips)
             position (floating-tools-style state bounds width height compact-pane? obstacles)
+            ;; Keep the canvas handles reachable when a shallow pane has room for controls only beside the arrow.
+            stack-width 74
+            stack-height (+ 2 (* 26 (js/Math.ceil (/ compact-controls 3))))
+            stacked-position (when (and short? (seq equilibrium-boxes) (nil? (:max-width position)))
+                               (let [candidate (floating-tools-style state bounds stack-width stack-height true equilibrium-boxes 2)]
+                                 (when (:max-width candidate) candidate)))
             ;; A narrow bar can fit between molecules or beside a grip when the labelled row cannot.
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
             compact? (or compact-pane? narrow?)
-            position (if narrow? narrow-position position)
-            height (if narrow? compact-height height)
-            width (if compact? (min compact-width width) (:max-width position width))
+            position (or stacked-position (if narrow? narrow-position position))
+            height (cond stacked-position stack-height narrow? compact-height :else height)
+            width (cond stacked-position stack-width compact? (min compact-width width) :else (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
             menu-style (selection-popover-styles state document toolbar obstacles grips)]
         [selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
-          :class (str "inline-text-tools canvas-options selection-toolbar" (when compact? " compact-selection-toolbar"))
+          :class (str "inline-text-tools canvas-options selection-toolbar"
+                      (when compact? " compact-selection-toolbar")
+                      (when stacked-position " stacked-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
          [document selected symbol canvas-width width compact?]
          [:div.caption-controls
@@ -5662,10 +5660,6 @@
                [selection-edit session label text icon action shortcut]
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
-          (when equilibrium
-            [equilibrium-balance-menu session equilibrium
-             (get-in document [:objects equilibrium :equilibrium-ratio] 1)
-             (menu-style (if compact? 200 218) 78 compact?)])
           (when reaction-commands
             [selection-appearance-menu session "Reaction" :reaction-steps
              (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact?)
@@ -5744,6 +5738,9 @@
 
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
+      (when (and (not (:gesture state))
+                 (arrows/balance-handle? (second (editor/active-arrow-handle state))))
+        "Drag inward to shorten this shaft · Drag back out to balance")
       (when (editor/selected-symbol state) "Arrow keys move · Shift for larger steps · Delete removes")
       (when-let [{:keys [symbol]} (editor/hover-symbol state)]
         (case (:tool state)
@@ -5755,6 +5752,10 @@
         "Enter formats selected bonds")
       (case (:tool state)
     :select (or (bracket-hint state)
+                (when (and (seq (:selection state))
+                           (not (editor/arrow-item? (editor/document state) (:hover state)))
+                           (= :equilibrium (get-in (editor/document state) [:objects (editor/selected-arrow state) :arrow-type])))
+                  "Drag a diamond to adjust shaft length · Drag the shaft to move")
                 (when-let [{:keys [roles following?]} (editor/selected-following-step state)]
                   (if (= 1 (count roles))
                     (if following?

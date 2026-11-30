@@ -741,6 +741,55 @@
         (.set layouts object [style geometry])
         geometry))))
 
+(defn balance-handle? [key]
+  (#{:balance-forward :balance-reverse} key))
+
+(defn- shaft-grip [object style zoom key]
+  (let [reverse? (= key :balance-reverse)
+        segment (get-in (layout object style) [:shafts (if reverse? 1 0) :path 0])
+        anchor (first segment)
+        tangent (when segment (curves/direction segment 0))
+        direction (if (and tangent (> (v/len-squared tangent) 1e-12))
+                    tangent (if reverse? (v/displacement (:to object) (:from object))
+                                (v/displacement (:from object) (:to object))))
+        side (if (:reflected-shafts? object) 1 -1)]
+    (when (and anchor (> (v/len-squared direction) 1e-12))
+      (let [outside (v/normalize (normal direction) (/ (* side 13) zoom))]
+        {:key key :anchor anchor :point (v/translate anchor outside)}))))
+
+(defn equilibrium-handles [object style zoom]
+  (when (= :equilibrium (:arrow-type object))
+    (keep #(shaft-grip object style zoom %) [:balance-forward :balance-reverse])))
+
+(defn balance-drag [object style zoom key grip]
+  (let [reverse? (= key :balance-reverse)
+        ratio (:equilibrium-ratio object 1)
+        fraction (min 1 (if reverse? (/ 1 ratio) ratio))
+        minimum (if reverse? (/ 1 655.35) 0.01)
+        as-ratio #(if reverse? (/ 1 %) %)
+        samples (sort (into #{fraction minimum 1} (map #(/ % 6) (range 1 6))))
+        track (keep (fn [amount]
+                      (let [arrow (assoc object :equilibrium-ratio (as-ratio amount))]
+                        (when-let [point (:point (shaft-grip arrow style zoom key))]
+                          [amount point]))) samples)
+        origin (or (some (fn [[amount point]] (when (= fraction amount) point)) track) grip)]
+    ;; Project along the actual shaft grip's travel, including curved or reflected shafts.
+    ;; Using the displacement keeps an off-centre grab from jumping.
+    (fn [delta]
+      (if (< (* zoom (v/len delta)) 0.5)
+        ratio
+        (let [pointer (v/translate origin delta)
+              [_ amount]
+              (reduce (fn [[best :as result] [[low a] [high b]]]
+                        (let [foot (v/closest-point-on-edge pointer [a b])
+                              distance (v/distance-squared pointer foot)
+                              span (v/distance a b)]
+                          (if (and (< distance best) (> span 1e-8))
+                            [distance (+ low (* (- high low) (/ (v/distance a foot) span)))]
+                            result)))
+                      [js/Infinity fraction] (partition 2 1 track))]
+          (if (and (= amount 1) (= fraction 1)) ratio (as-ratio amount)))))))
+
 (defn painted-paths [object style]
   (let [{:keys [shafts heads decoration]} (layout object style)]
     (concat (keep :path shafts) (map :contour heads) decoration)))

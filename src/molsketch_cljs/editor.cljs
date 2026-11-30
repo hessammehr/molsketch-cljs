@@ -1192,23 +1192,6 @@
     (when (and (empty? others) (arrow-item? doc item))
       (second item))))
 
-(defn selected-equilibrium [state]
-  (when (and (seq (:selection state)) (not (editing? state)))
-    (let [id (selected-arrow state)]
-      (when (= :equilibrium (get-in (document state) [:objects id :arrow-type]))
-        id))))
-
-(defn set-equilibrium-balance [state ratio]
-  (if-let [id (selected-equilibrium state)]
-    (let [base (document state)
-          arrow (get-in base [:objects id])]
-      (if (= ratio (:equilibrium-ratio arrow 1))
-        state
-        (commit state (reaction-geometry/update-arrow
-                       base id (arrows/shaft-settings arrow (drawing/style base arrow)
-                                                            {:equilibrium-ratio ratio}) true))))
-    state))
-
 (defn arm-arrow
   ([state type shape] (arm-arrow state type shape nil))
   ([state type shape head]
@@ -2493,6 +2476,10 @@
       :scale :percent
       nil)))
 
+(defn arrow-handles [document object zoom]
+  (into (arrows/handles object)
+        (arrows/equilibrium-handles object (drawing/style document object) zoom)))
+
 (defn handle-at [state point]
   (when (and point (#{:select :lasso :arrow} (:tool state)))
     (let [zoom (get-in state [:view :zoom])
@@ -2501,7 +2488,7 @@
           candidates (sort-by first
                        (for [[kind id] (:selection state) :when (= kind :objects)
                              :let [object (get-in doc [:objects id])] :when (= :arrow (:kind object))
-                             {:keys [key] p :point} (arrows/handles object)
+                             {:keys [key] p :point} (arrow-handles doc object zoom)
                              :let [distance (v/distance p point)]
                              :when (< distance radius)]
                          [distance [id key p]]))
@@ -2704,6 +2691,8 @@
                             (or (not curved?) reaction-source
                                 (not (and (= :normal arrow-type)
                                           (curve-contact doc point (get-in state [:view :zoom]) arrow-type)))))
+        [arrow-id handle-key handle-point] handle
+        balance? (and (= mode :arrow-handle) (arrows/balance-handle? handle-key))
         reaction-end (when (= mode :arrow-handle)
                        (reaction-geometry/reaction-end doc (first handle) (second handle)))
         link-existing? (and (= mode :arrow-handle)
@@ -2749,8 +2738,13 @@
                                   (assoc :reaction-context (delay (reaction-edit/direct-link-context doc)))
                                   (and link-existing? (reaction-edit/partial-reaction? doc (first handle)))
                                   (assoc :open-reaction-end? true)
-                                  (and (= mode :arrow-handle) (not (#{:from :to} (second handle))))
-                                  (assoc :bend-clearance (delay (reaction-geometry/bend-clearance doc (first handle))))
+                                  balance?
+                                  (assoc :balance-drag (delay (let [arrow (get-in doc [:objects arrow-id])]
+                                                               (arrows/balance-drag arrow (drawing/style doc arrow)
+                                                                                    (get-in state [:view :zoom])
+                                                                                    handle-key handle-point))))
+                                  (and (= mode :arrow-handle) (not (or balance? (#{:from :to} handle-key))))
+                                  (assoc :bend-clearance (delay (reaction-geometry/bend-clearance doc arrow-id)))
                                   reaction-end (assoc :reaction-end reaction-end)
                                   carries-conditions? (assoc :carries-conditions? true)
                                   grip (assoc :frame frame :grip grip)))
@@ -4306,6 +4300,21 @@
     (if (= endpoints (:endpoints previous)) previous
       (assoc (reaction-edit/preview-existing-link base context id tail head) :endpoints endpoints))))
 
+(defn- preview-arrow-balance [state {:keys [base handle balance-drag]} delta modifiers]
+  (let [[id] handle
+        arrow (get-in base [:objects id])
+        ratio (@balance-drag delta)]
+    (try
+      (let [preview (if (= ratio (:equilibrium-ratio arrow 1))
+                      base
+                      (reaction-geometry/update-arrow-appearance
+                       base id (assoc arrow :equilibrium-ratio ratio) {:allow-overlap? (:align modifiers)}))]
+        (update state :gesture assoc :preview preview :curve-error nil :curve-obstacles nil
+                :drag-hint (if (= ratio 1) "Balanced shafts" "Release to set the shaft lengths · Esc cancels")))
+      (catch :default error
+        (update state :gesture assoc :preview base :curve-error (.-message error)
+                :curve-obstacles (:obstacles (ex-data error)) :drag-hint (.-message error))))))
+
 (defn- preview-arrow-handle [state {:keys [base handle view reaction-end reaction-link reaction-context
                                           open-reaction-end? bend-clearance carries-conditions?]} pointer delta modifiers]
   (let [[id end grip] handle
@@ -4730,9 +4739,11 @@
                  (-> state (assoc-in [:gesture :points] trace)
                      (preview-region-selection gesture (selection/lasso base trace) modifiers)))
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
-        :arrow-handle (preview-arrow-handle state gesture arrow-aim
-                                            (if (identical? arrow-aim point) delta (movement start arrow-aim modifiers))
-                                            modifiers)
+        :arrow-handle (if (:balance-drag gesture)
+                        (preview-arrow-balance state gesture (v/displacement start point) modifiers)
+                        (preview-arrow-handle state gesture arrow-aim
+                                              (if (identical? arrow-aim point) delta (movement start arrow-aim modifiers))
+                                              modifiers))
         :bond (preview-bond-drag state gesture points modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
         :ring (preview-ring-drag state gesture aim modifiers)
