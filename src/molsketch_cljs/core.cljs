@@ -4168,12 +4168,16 @@
        (when-let [available (seq (filter eligible? options))]
          ^{:key (ffirst options)}
          [:<>
-          [:div.arrange-command-group {:role "group"}
+          [:div.arrange-command-group {:role "group" :aria-label (when (= :layer (second (first options))) "Layer order")}
            (for [[label operation argument shortcut] available]
              ^{:key label}
              [:button {:type "button" :role "menuitem" :tab-index -1
-                       :title (when shortcut (str (if (= :group operation) "Group complete molecules and selected artwork" label)
-                                                  " · " shortcut))
+                       :title (if (= :layer operation)
+                                (if (= :front argument)
+                                  "Place the selected artwork above chemistry and other artwork"
+                                  "Place the selected artwork behind chemistry and other artwork")
+                                (when shortcut (str (if (= :group operation) "Group complete molecules and selected artwork" label)
+                                                    " · " shortcut)))
                        :on-click (fn [event]
                                    (command-menu/close! (.closest (.-currentTarget event) "details"))
                                    (case operation

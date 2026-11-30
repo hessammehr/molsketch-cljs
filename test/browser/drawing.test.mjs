@@ -61,6 +61,14 @@ async function chooseArrangement(page, label, action = "click") {
   await menu.getByRole("menuitem", { name: label, exact: true })[action]();
 }
 
+async function sendArtworkBehind(page, point) {
+  const select = page.getByRole("navigation", { name: "Drawing tools" })
+    .getByRole("button", { name: "Select", exact: true });
+  if (await select.getAttribute("aria-pressed") !== "true") await select.click();
+  await page.mouse.click(...point);
+  await chooseArrangement(page, "Send to back");
+}
+
 async function openItemSection(page, label, action = "click") {
   const menu = page.locator(".item-menu");
   await menu.getByRole("menuitem", { name: label, exact: true })[action]();
@@ -1510,11 +1518,19 @@ test("pick front artwork and drag a selected rear diagram from their overlap", a
     const choices = menu.getByRole("menuitemradio", { name: "SVG artwork" });
     await choices.nth(1).waitFor();
     assert.deepEqual(await choices.evaluateAll(buttons => buttons.map(button => button.dataset.targetId)), [frontId, rearId]);
+    assert.equal(await menu.getByRole("menuitem", { name: /Bring to front|Send to back/ }).count(), 0);
     await choices.nth(1).click();
-    await menu.getByRole("menuitem", { name: "Select this item" }).click();
+    await menu.getByRole("menuitem", { name: "Select this graphic", exact: true }).click();
     await selectedAt(rearId);
   };
   await chooseRear();
+  await chooseArrangement(page, "Bring to front");
+  await page.getByRole("status").getByText("Artwork brought to front", { exact: true }).waitFor();
+  const layerIds = () => diagrams.evaluateAll(items => items.map(item => item.dataset.svgArtwork));
+  assert.deepEqual(await layerIds(), [frontId, rearId]);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await layerIds(), [rearId, frontId]);
   await click(...overlap);
   await selectedAt(frontId);
   await chooseRear();
@@ -1552,6 +1568,32 @@ test("pick front artwork and drag a selected rear diagram from their overlap", a
   await openFileSubmenu(tools, "Save");
   const [smiles] = await Promise.all([page.waitForEvent("download"), tool("Save SMILES")]);
   assert.equal((await readFile(await smiles.path(), "utf8")).trim(), "c1ccccc1>>C1CCCCC1");
+});
+
+test("send a selected graphic behind chemistry from Arrange by touch", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true, isMobile: true,
+  });
+  await tools.getByRole("button", { name: "Ring", exact: true }).tap();
+  await canvas.tap({ position: { x: 131, y: 42 } });
+  await countBonds(6);
+  await tools.getByRole("button", { name: "Select", exact: true }).tap();
+  const image = await dropTemplatePanel(page, canvas, await point([131, 42]), 36, 26, false);
+  const behind = () => image.evaluate(graphic =>
+    Boolean(graphic.compareDocumentPosition(graphic.closest("svg.canvas").querySelector("[data-bond]")) &
+      Node.DOCUMENT_POSITION_FOLLOWING));
+  const original = await lineGeometry(canvas);
+  assert.equal(await behind(), false);
+  await selectionAction(page, "Size artwork").waitFor();
+  const status = page.getByRole("status");
+  await chooseArrangement(page, "Send to back", "tap");
+  await status.getByText("Artwork sent to back", { exact: true }).waitFor();
+  assert.equal(await behind(), true);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await screenshot(page, "layer-order-touch.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await behind(), false);
 });
 
 test("send a backdrop behind a filled fused ring and reopen its layer", async t => {
@@ -1625,12 +1667,10 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   await page.waitForFunction(before =>
     document.querySelector("svg.canvas [data-svg-artwork]")?.getAttribute("transform") === before, initialPanel);
 
-  const moveLayer = async label => {
-    await page.mouse.click(...await point([499, 361]), { button: "right" });
-    const menu = page.getByRole("menu", { name: "Drawing object options" });
-    await menu.getByRole("menuitem", { name: label, exact: true }).click();
-  };
   await click(499, 361);
+  await selectionAction(page, "Size artwork").waitFor();
+  await page.mouse.click(...await point([499, 361]), { button: "right" });
+  assert.equal(await page.locator(".item-menu").count(), 0, "the selected graphic already has its toolbar");
   await chooseArrangement(page, "Send to back");
   await checkLayer(true);
   await page.mouse.click(...junction, { button: "right" });
@@ -1644,7 +1684,7 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   await checkLayer(false);
   await canvas.press("ControlOrMeta+Shift+z");
   await checkLayer(true);
-  await moveLayer("Bring to front");
+  await chooseArrangement(page, "Bring to front");
   await checkLayer(false);
   await canvas.press("ControlOrMeta+z");
   await checkLayer(true);
@@ -2944,8 +2984,10 @@ test("preserve and edit overlapping draw.io cells in SVG paint order", async t =
   await canvas.locator(`[data-bond-highlight="${initial.upperBond}"]`).waitFor();
   await page.mouse.click(...initial.under, { button: "right" });
   const menu = page.getByRole("menu", { name: "Drawing object options" });
-  await menu.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Select this graphic", exact: true }).click();
   await menu.waitFor({ state: "detached" });
+  await chooseArrangement(page, "Send to back");
+  await page.getByRole("status").getByText("Artwork sent to back", { exact: true }).waitFor();
   assert.equal((await overlap()).firstBehind, false);
   await canvas.press("ControlOrMeta+z");
   await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
@@ -8075,8 +8117,9 @@ test("highlight a foreground panel that would cover an expanded ring", async t =
   await commands.getByRole("button", { name: "Close drawing commands" }).click();
   assert.deepEqual(await lineGeometry(canvas), before);
 
-  await panel.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await tool("Select");
+  await panel.click();
+  await chooseArrangement(page, "Send to back");
   await insert();
   assert.equal(await obstruction.count(), 0);
   assert.equal(await apply.isEnabled(), true);
@@ -24267,7 +24310,7 @@ test("open molecule actions from a ring through the transparent part of foregrou
   assert.equal(await circles.count(), 0);
   await rightClick(painted);
   const graphicMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
-  await graphicMenu.getByRole("menuitem", { name: "Send to back", exact: true }).waitFor();
+  await graphicMenu.getByRole("menuitem", { name: "Select this graphic", exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
   await rightClick(bare);
@@ -25034,9 +25077,7 @@ test("paint only exposed ring interiors through a fast stroke", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   await fillCount(2);
 
-  await tool("Select");
-  await page.mouse.click(...site, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, site);
   await tool("Ring fill");
   await page.mouse.move(...site);
   await targets.waitFor();
@@ -27642,7 +27683,7 @@ test("select chemistry through a transparent PNG and move its painted artwork in
 
   await page.mouse.click(...await ink([40, 48]), { button: "right" });
   const objectMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
-  await objectMenu.getByRole("menuitem", { name: "Send to back", exact: true }).waitFor();
+  await objectMenu.getByRole("menuitem", { name: "Select this graphic", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await objectMenu.waitFor({ state: "detached" });
   const transform = await raster.getAttribute("transform");
@@ -29328,8 +29369,7 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   await page.mouse.click(...await point([1020, 460]));
   await controls.waitFor({ state: "detached" });
   assert.deepEqual(await geometry(), initial);
-  await page.mouse.click(...target, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, target);
   const panelPose = await panel.getAttribute("transform");
 
   await open();
@@ -30006,8 +30046,7 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
   await page.mouse.click(...target);
   await controls.waitFor({ state: "detached" });
   await waitForPose(initial);
-  await page.mouse.click(...target, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, target);
 
   await open();
   await canvas.press("p");
@@ -36617,9 +36656,7 @@ test("fuse rings away from a foreground panel or draw over it as a backdrop", as
   assert.deepEqual(below[0], original[0]);
   assert.ok(below.flatMap(line => [line[1], line[3]]).every(y => y >= seamY - 0.001));
   assert.equal(await panel.getAttribute("transform"), transform);
-  await tool("Select");
-  await page.mouse.click(...panelPoint, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, panelPoint);
   await tool("Ring");
   await page.mouse.click(...seam);
   await countBonds(11);
@@ -36691,9 +36728,7 @@ test("preview a free ring against foreground artwork before placing it", async t
   const deliberate = await lineGeometry(canvas);
   await canvas.press("ControlOrMeta+z");
   await countBonds(0);
-  await tool("Select");
-  await page.mouse.click(...await point([530, 245]), { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, await point([530, 245]));
   await tool("Ring");
   await page.mouse.move(...centre);
   await canvas.locator("polygon[data-ring-preview]").waitFor();
@@ -37259,8 +37294,7 @@ test("block click and keyboard sprouts when both exits are covered", async t => 
     await countBonds(7);
     assert.deepEqual(await lineGeometry(canvas), original);
   }
-  await page.mouse.click(...panelCentre, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, panelCentre);
   await tool("Bond");
   await page.mouse.move(...atom);
   await ghost.waitFor();
@@ -37479,9 +37513,7 @@ test("drag a new bond clear of unrelated atom labels and foreground artwork", as
   await screenshot(page, "bond-drag-blocked-by-artwork.png");
   await page.mouse.up();
   await countBonds(6);
-  await tool("Select");
-  await page.mouse.click(...panelCentre, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, panelCentre);
 
   await tool("Bond");
   await aim(aroundLabel);
@@ -40849,9 +40881,7 @@ test("draw bonds and chains past a covered oxygen without joining it", async t =
   await canvas.press("Escape");
   await page.mouse.up();
   await countBonds(0);
-  await tool("Select");
-  await page.mouse.click(...target, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, target);
   await start("Bond", [436, 249], [320, 249]);
   await ready.waitFor();
   await canvas.press("Escape");
@@ -41461,8 +41491,7 @@ test("preview paired branches and keep the edit together when one exit is covere
   await countBonds(7);
 
   await save("svg", "paired-branches-covered");
-  await page.mouse.click(...panelCentre, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, panelCentre);
   await openAtomMenu();
   await add.hover();
   await ghost.nth(1).waitFor();
@@ -43287,8 +43316,7 @@ test("expand a pointed abbreviation while protecting nearby artwork", async t =>
   await canvas.press("ControlOrMeta+z");
   await label.waitFor();
 
-  await page.mouse.click(...obstaclePoint, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, obstaclePoint);
   await label.hover();
   await canvas.press("e");
   await countBonds(24);
@@ -45532,9 +45560,7 @@ test("charge, radical and lone-pair brushes skip an atom covered by artwork", as
     assert.equal(await identity(), "CO");
   }
 
-  await tool("Select");
-  await page.mouse.click(...site, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, site);
   await choose(brushes[0]);
   await page.mouse.click(...site);
   const charge = canvas.locator('[data-chemical-symbol="circle-plus"]');
@@ -45950,8 +45976,7 @@ test("use the exposed bracket for charge and transition-state notation", async t
   await page.keyboard.press("Shift+Equal");
   await page.keyboard.press("Shift+g");
   assert.equal(await marks.count(), 0);
-  await page.mouse.click(...site, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, site);
   await click(990, 415);
   await choose("Increase bracket charge");
   await page.mouse.click(...site);
@@ -60284,9 +60309,7 @@ test("link a reaction arrow only to exposed participants", async t => {
   assert.equal(await identity(), "c1ccccc1>>C1CCCCC1\nC1CCCC1");
   await canvas.press("ControlOrMeta+z");
   await shafts.nth(1).waitFor({ state: "detached" });
-  await tool("Select");
-  await page.mouse.click(...site, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, site);
   await panel.waitFor();
   await start(884);
   await partners.nth(1).waitFor();
@@ -69410,8 +69433,7 @@ test("snap a condition to exposed shafts, including a major arc beyond its endpo
   await moveCaption(above);
   assert.equal(await marker.count(), 0, "An exposed drop point must not target a covered shaft");
   await cancelDrag();
-  await page.mouse.click(...middle, { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, middle);
   await moveCaption(above);
   await marker.waitFor();
   await cancelDrag();
@@ -73873,8 +73895,7 @@ test("extend a linked reaction through the clear opening in foreground artwork",
   await extension.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);
 
-  await page.mouse.click(...await point([310, 246]), { button: "right" });
-  await page.getByRole("menuitem", { name: "Send to back", exact: true }).click();
+  await sendArtworkBehind(page, await point([310, 246]));
   await start();
   await page.mouse.move(...await point([310, 113]));
   await ready.waitFor();

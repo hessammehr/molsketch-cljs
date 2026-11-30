@@ -50,6 +50,19 @@
                    (and (bonds over) (bonds under) (<= (v/distance at point) radius)))
                  (drawing/bond-crossings document))))))
 
+(defn- select-item? [{:keys [selection tool]} target targets]
+  (or (next targets) (not= #{target} selection) (not (#{:select :lasso} tool))))
+
+(defn- pointed-actions? [state document target targets]
+  (let [{:keys [kind] :as object} (get-in document target)
+        id (second target)]
+    (or (select-item? state target targets)
+        (not (m/layerable-artwork? object))
+        (and (= kind :text)
+             (or (:route (reactions/artwork-scopes document target))
+                 (reaction-geometry/linked-caption document id)
+                 (and (reactions/plus-sign? object) (seq (reactions/plus-links document id))))))))
+
 (defn open! [state targets point & [allow-overlap?]]
   (when (and (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit
@@ -64,7 +77,7 @@
               ring (when point
                      (:face (editor/ring-interior-at snapshot point pointed)))
               target (when-not ring pointed)]
-          (when (or target ring)
+          (when (or ring (and target (pointed-actions? snapshot document target targets)))
             (when-let [anchor (or point (target-position document target))]
               (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring
                                             :ring-scopes (when ring (editor/ring-selection-scopes document ring))
@@ -584,13 +597,11 @@
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes crossings section] :as menu}
              clean! branch-preview!]
-  (let [{:keys [selection tool] :as state} @app-state
+  (let [{:keys [selection] :as state} @app-state
         document (editor/document state)
         kind (if ring :ring (item-kind document target))
         [_ id] target
         multiple? (boolean (next targets))
-        select-item? (and target
-                          (or (= :bracket kind) multiple? (not (#{:select :lasso} tool)) (not= #{target} selection)))
         plus-link-count (when (and (= :objects (first target)) (reactions/plus-sign? (get-in document target)))
                           (count (reactions/plus-links document id)))
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
@@ -599,11 +610,12 @@
         context (case kind (:atom :bond :arrow :text) kind :ring :bond :bracket :text nil)]
     [:div.item-menu (menu-attrs session style (get section-labels section label) context menu)
      (when (and (not section) multiple?) [target-choices app-state document menu])
-     (when (and (not section) select-item?)
+     (when (and (not section) target (or (= :bracket kind) (select-item? state target targets)))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
-                                   :math-formula "formula" :bracket "bracket" "item"))])
+                                   :math-formula "formula" :bracket "bracket"
+                                   (:svg-artwork :raster-artwork) "graphic" "item"))])
      (case kind
        (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
                       clean! branch-preview!]
@@ -623,11 +635,4 @@
         (when-not (= :text kind) [reaction-selection-actions session document target])
         [:button {:type "button" :role "menuitem"
                   :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}
-         (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))]])
-     (when-let [items (when-not section (m/artwork-layer-items document #{target}))]
-       (for [[label direction] [["Bring to front" :front] ["Send to back" :back]]]
-         ^{:key direction}
-         [:button {:type "button" :role "menuitem"
-                   :on-click #(choose! session items
-                                       (fn [] (swap! app-state editor/arrange-selection :layer direction)) false)}
-          label]))]))
+         (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))]])]))
