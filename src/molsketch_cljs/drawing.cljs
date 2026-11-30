@@ -266,7 +266,7 @@
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         s (style document node)
-        minus (when (and (neg? (:charge node 0)) (empty? (:label-runs node)))
+        minus (when (and (neg? (:charge node 0)) (or (:formal-minus? node) (empty? (:label-runs node))))
                 (:charge (formula-groups canonical-runs)))
         canonical-runs (cond->> canonical-runs
                          minus (mapv #(if (= % minus)

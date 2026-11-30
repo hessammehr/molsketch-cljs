@@ -113,14 +113,24 @@
                                (-> run (assoc :text "−") (update :x + 0.8) (update :y - 0.6))
                                run)) native-runs)]
     (compare-label-positions authored ids authored-runs [shift-x shift-y] [0.008 0.002])
-    (doseq [document [imported binary editable-xml]]
-      (compare-label-positions document ids native-runs [shift-x shift-y] [0.008 0.002]))
+    (compare-label-positions imported ids native-runs [shift-x shift-y] [0.008 0.002])
+    (doseq [document [binary editable-xml]]
+      (compare-label-positions document ids authored-runs [shift-x shift-y] [0.008 0.002]))
     (let [id 27
           pos (v/translate (get-in imported [:nodes id :label-pos]) [2 -2])
           manual (assoc-in imported [:nodes id :label-pos] pos)]
       (is (= pos (:pos (drawing/label-layout manual id)))))
     (is (= 2 (get-in binary [:nodes 35 :radical])))
     (is (= [:electron] (mapv :symbol (drawing/atom-symbols binary 35))))))
+
+(deftest a-native-formula-edit-invalidates-the-formal-minus-marker
+  (let [drawing (assoc m/blank :nodes {1 {:pos [50 50] :elem :Br :charge -1}})
+        source (cdxml/write drawing)
+        read-back (cdxml/read source)
+        revised (cdxml/read (str/replace source ">Br-</s>" ">Cl-</s>"))]
+    (is (= ["Br" "−"] (mapv :text (:runs (drawing/label-layout read-back 1)))))
+    (is (= ["Cl" "-"] (mapv :text (:runs (drawing/label-layout revised 1)))))
+    (is (= -1 (get-in revised [:nodes 1 :charge])))))
 
 (deftest bonded-script-positions-match-the-rendered-native-artwork
   (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))

@@ -68303,6 +68303,7 @@ test("drop a salt as one reagent set and move both ions to the next step", async
     assert.deepEqual(await identity(), second);
     const placed = (await ions()).flat();
     placed.forEach((value, i) => near(value, secondPlacement.flat()[i], 0.011));
+    assert.equal(await chloride.locator("tspan").last().textContent(), "−");
   }
   await tools.getByLabel("Tools", { exact: true }).click();
   await tools.getByRole("button", { name: "Commands…" }).click();

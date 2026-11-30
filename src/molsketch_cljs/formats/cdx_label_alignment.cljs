@@ -9,10 +9,12 @@
 (def ^:private prefix-bytes (text/utf8 tag-prefix))
 (def ^:private centre-prefix "/molsketch/centred-abbreviation/")
 (def ^:private centre-bytes (text/utf8 centre-prefix))
+(def ^:private minus-prefix "/molsketch/formal-minus/1/")
+(def ^:private minus-bytes (text/utf8 minus-prefix))
 
-(defn tag-name? [name] (some #(str/starts-with? name %) [tag-prefix centre-prefix]))
+(defn tag-name? [name] (some #(str/starts-with? name %) [tag-prefix centre-prefix minus-prefix]))
 (defn- starts-with-bytes? [prefix bytes] (= prefix (vec (take (count prefix) bytes))))
-(defn tag-bytes? [bytes] (some #(starts-with-bytes? % bytes) [prefix-bytes centre-bytes]))
+(defn tag-bytes? [bytes] (some #(starts-with-bytes? % bytes) [prefix-bytes centre-bytes minus-bytes]))
 
 (defn- marker? [prefix object]
   (and (= 0x8011 (:tag object)) (starts-with-bytes? prefix (get-in object [:properties 0x8]))))
@@ -53,6 +55,20 @@
     (when (and tag (empty? others))
       (apply str (map char (drop (count prefix) (get-in tag [:properties 0x8])))))))
 
+(defn- minus-fingerprint [document id]
+  ;; The native formula carries an ASCII hyphen and an editable charge field.
+  (let [formula (apply str (map :text (drawing/atom-runs document id)))]
+    (str (hash [(get-in document [:nodes id :charge]) (str/replace formula "−" "-")]))))
+
+(defn- saved-minus? [object document id node]
+  (when-let [saved (when (neg? (:charge node 0)) (tag-value minus-bytes object))]
+    (= saved (minus-fingerprint document id))))
+
+(defn- minus-marker [document id]
+  (when (and (neg? (get-in document [:nodes id :charge] 0))
+             (some :formal-minus? (:runs (drawing/label-layout document id))))
+    (marker (str minus-prefix (minus-fingerprint document id)))))
+
 (defn- saved-stack [object document id node]
   (when-let [raw (and (not (#{:above :below} (:label-alignment node))) (tag-value prefix-bytes object))]
     (let [[_ side fingerprint offsets] (re-matches #"(above|below)/(-?[0-9]{1,10})/((?:-?[0-9]{1,9}/-?[0-9]{1,9})(?:/-?[0-9]{1,9}/-?[0-9]{1,9})*)" raw)]
@@ -89,15 +105,16 @@
 
 (defn restore [tree document]
   (reduce-kv (fn [document id node]
-               (let [object (get-in tree (:cdx-path node))]
-                 (if (saved-centre? object document id node)
-                   (assoc-in document [:nodes id]
-                             (-> (clear-cached-label node)
-                                 (assoc :label-anchor :middle :label-alignment :center)
-                                 (update :style dissoc :line-height)))
-                   (if-let [side (saved-stack object document id node)]
-                     (assoc-in document [:nodes id] (assoc (clear-cached-label node) :label-anchor :start :label-alignment side))
-                     document)))) document (:nodes document)))
+               (let [object (get-in tree (:cdx-path node))
+                     restored (if (saved-centre? object document id node)
+                                (-> (clear-cached-label node)
+                                    (assoc :label-anchor :middle :label-alignment :center)
+                                    (update :style dissoc :line-height))
+                                (if-let [side (saved-stack object document id node)]
+                                  (assoc (clear-cached-label node) :label-anchor :start :label-alignment side)
+                                  node))
+                     restored (cond-> restored (saved-minus? object document id node) (assoc :formal-minus? true))]
+                 (if (= restored node) document (assoc-in document [:nodes id] restored)))) document (:nodes document)))
 
 (defn- authored-centre? [document id]
   (when (< 1 (count (get-in document [:nodes id :abbreviation :ports])))
@@ -119,12 +136,14 @@
                         (let [id (:id object)
                               side (alignment document id)
                               neighbours (when side (bond-offsets document id))
-                              centre (centre-marker document id)]
+                              centre (centre-marker document id)
+                              minus (minus-marker document id)]
                           (cond-> (into [] (comp (remove #(and (= 0x8011 (:tag %)) (tag-bytes? (get-in % [:properties 0x8]))))
                                                 (map visit)) children)
                             (and side (seq neighbours))
                             (conj (marker (str tag-prefix (name side) "/" (formula-fingerprint document id) "/" (encode-offsets neighbours))))
-                            centre (conj centre)))
+                            centre (conj centre)
+                            minus (conj minus)))
                         (mapv visit children)))))]
     (visit tree)))
 
