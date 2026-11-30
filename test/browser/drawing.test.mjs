@@ -12666,6 +12666,46 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
   }
 });
 
+test("keep every selection action reachable on a reaction with captions", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 500, height: 300 } });
+  const name = "linked-bezier-equilibrium.cdxml";
+  const buffer = await readFile(new URL("../fixtures/transfer/" + name, import.meta.url));
+  const layer = canvas.locator("[data-canvas-layer]");
+  const bar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  for (const [width, height, trigger] of [[500, 300, "Selection options"], [1280, 850, "Molecule"]]) {
+    const opened = `${width}-${name}`;
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(expected => document.querySelector("svg.canvas").clientWidth === expected, width);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles({ name: opened, mimeType: "application/xml", buffer });
+    await page.getByRole("status").getByText(`Opened ${opened}`, { exact: false }).waitFor();
+    await countBonds(14);
+    const geometry = await lineGeometry(canvas);
+    const transform = await layer.getAttribute("transform");
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: "Select all", exact: true }).click();
+    await page.waitForFunction(node => {
+      const controls = [...node.querySelectorAll("button,summary")];
+      return controls.every(control => {
+        if (control.closest(".toolbox-popover,.colour-popover")) return true;
+        const box = control.getBoundingClientRect();
+        return control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
+    }, await bar.elementHandle());
+    const [actions, art] = await Promise.all([bar.boundingBox(), layer.boundingBox()]);
+    assert.ok(actions.y + actions.height <= art.y || art.y + art.height <= actions.y,
+      "the selection toolbar should leave the caption and both participants visible");
+    await screenshot(page, `reaction-selection-${width}.png`);
+    await bar.getByRole("button", { name: trigger, exact: true }).click();
+    await bar.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
+    const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
+    await properties.getByText("C₁₂H₂₀O₂", { exact: true }).waitFor();
+    await properties.getByRole("button", { name: "Close molecular properties" }).click();
+    assert.equal(await layer.getAttribute("transform"), transform);
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+  }
+});
+
 test("fit and edit a two-step route in a shallow pane", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 820, height: 410 } });
   const status = page.getByRole("status");

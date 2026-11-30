@@ -5518,18 +5518,24 @@
   (when node
     (let [style (.-style node)]
       (set! (.-width style) "")
-      (let [buttons (array-seq (.. node -firstElementChild -children))
+      (let [row (.-firstElementChild node)
+            buttons (array-seq (.-children row))
             right (reduce (fn [edge child] (max edge (+ (.-offsetLeft child) (.-offsetWidth child)))) 0 buttons)
-            padding (js/parseFloat (.-paddingRight (js/getComputedStyle node)))
-            spare (- (.-clientWidth node) right padding 1)]
+            computed (js/getComputedStyle node)
+            spare (- (.-clientWidth node) right (js/parseFloat (.-paddingRight computed)) 1)]
         (when (pos? spare)
-          (set! (.-width style) (str (- (.-offsetWidth node) spare) "px")))))))
+          (set! (.-width style) (str (- (.-offsetWidth node) spare) "px")))
+        (+ (.-offsetHeight row)
+           (js/parseFloat (.-paddingTop computed)) (js/parseFloat (.-paddingBottom computed))
+           (js/parseFloat (.-borderTopWidth computed)) (js/parseFloat (.-borderBottomWidth computed)))))))
 
-(defn- selection-toolbar [attrs layout controls]
+(defn- selection-toolbar [attrs layout report-height! controls]
   (r/with-let [fit (volatile! nil)]
     (when (not= layout (first @fit))
       ;; Changing the ref makes React fit the current rows before paint.
-      (vreset! fit [layout (fn [node] (fit-selection-toolbar! node))]))
+      (vreset! fit [layout (fn [node]
+                            (when-let [height (fit-selection-toolbar! node)]
+                              (when report-height! (report-height! height))))]))
     [:div (assoc attrs :ref (second @fit)) controls]))
 
 (defn- selected-reaction-commands [{:keys [app-state]} document selected arrows]
@@ -5553,7 +5559,8 @@
       (conj ["Extend reaction…" #(swap! app-state editor/begin-extension) "Alt+R"]))))
 
 (defn- selection-actions [{:keys [app-state] :as session} state document]
-  (let [selected (:selection state)
+  (let [measured-toolbar (r/with-let [height (r/atom nil)] height)
+        selected (:selection state)
         selecting? (#{:select :lasso} (:tool state))
         {:keys [symbol box]} (editor/selected-symbol state)
         selection (m/expand-selection document selected)
@@ -5646,13 +5653,16 @@
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
-            shared-inspection (when (and compact-pane? (seq inspection-atoms)) inspection-atoms)
             compact-width (cond (and (seq reaction-arrows) (> compact-controls 6)) 114
                                 ring-commands 106
                                 :else 88)
             width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
-            compact-height (if (<= (- compact-controls (if shared-inspection 1 0)) 3) 38 68)
-            height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
+            compact-count (- compact-controls (if (and compact-pane? (seq inspection-atoms)) 1 0))
+            compact-height (if (<= compact-count 3) 38 68)
+            estimated-height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
+            layout [document selected symbol canvas-width width]
+            measured-height (when (= layout (first @measured-toolbar)) (second @measured-toolbar))
+            height (max estimated-height (or measured-height 0))
             zoom (get-in state [:view :zoom])
             grip-radius (/ (+ editor/transform-grip-half-size 2) zoom)
             grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
@@ -5684,10 +5694,18 @@
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
-            compact? (or compact-pane? narrow?)
-            position (or stacked-position (if narrow? narrow-position position))
-            height (cond stacked-position stack-height narrow? compact-height :else height)
-            width (cond stacked-position stack-width compact? (min compact-width width) :else (:max-width position width))
+            ;; If the full labels need another row, prefer one row of icons to covering the drawing.
+            icon-row? (and measured-height (not compact-pane?) (not narrow?) (nil? (:max-width position)))
+            icon-width (min (- canvas-width 12)
+                            (+ 10 (* 28 (- compact-controls (if (seq inspection-atoms) 1 0)))
+                               (if ring-commands 20 0)))
+            icon-position (when icon-row? (floating-tools-style state bounds icon-width 38 true obstacles))
+            compact? (or compact-pane? narrow? icon-row?)
+            shared-inspection (when (and (or compact-pane? icon-row?) (seq inspection-atoms)) inspection-atoms)
+            position (or stacked-position icon-position (if narrow? narrow-position position))
+            height (cond stacked-position stack-height icon-row? 38 narrow? compact-height :else height)
+            width (cond stacked-position stack-width icon-row? icon-width compact? (min compact-width width)
+                        :else (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
             menu-style (selection-popover-styles state document toolbar obstacles grips face-centre)]
@@ -5697,7 +5715,12 @@
                       (when compact? " compact-selection-toolbar")
                       (when stacked-position " stacked-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
-         [document selected symbol canvas-width width compact?]
+         [layout width compact?]
+         (when-not compact?
+           (fn [actual-height]
+             (when (and (> actual-height estimated-height)
+                        (not= [layout actual-height] @measured-toolbar))
+               (reset! measured-toolbar [layout actual-height]))))
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
             ^{:key label}
