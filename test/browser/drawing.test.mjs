@@ -2307,7 +2307,8 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
   const file = tools.getByLabel("File", { exact: true });
   const save = (format, selected = false) => saveChainFixture(page, tools,
     selected ? "drawio-reaction-selection" : "drawio-reaction", format, selected);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const chromiumClipboard = browser.browserType().name() === "chromium";
+  await page.context().grantPermissions(chromiumClipboard ? ["clipboard-read", "clipboard-write"] : ["clipboard-read"]);
   const copy = async () => {
     await file.click();
     await tool("draw.io");
@@ -2405,7 +2406,12 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
     <mxCell id="5" parent="1" vertex="1" value="draw.io annotation">
       <mxGeometry as="geometry" x="40" y="0" width="120" height="24"/>
     </mxCell>
+    <mxCell id="6" parent="0" visible="0"/>
   </root>`);
+  const hidden = cells.getElementsByTagName("mxCell")[2].cloneNode(true);
+  hidden.setAttribute("id", "7");
+  hidden.setAttribute("parent", "6");
+  extras.documentElement.appendChild(extras.importNode(hidden, true));
   for (const element of Array.from(extras.documentElement.childNodes).filter(node => node.nodeType === 1)) {
     cells.appendChild(selected.ownerDocument.importNode(element, true));
   }
@@ -2417,6 +2423,7 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
   });
   await status.getByText("Opened compressed.drawio", { exact: false }).waitFor();
   await status.getByText("Skipped 1 diagram item", { exact: false }).waitFor();
+  await status.getByText("Omitted hidden or collapsed diagram items", { exact: false }).waitFor();
   await countBonds(12);
   assert.deepEqual(await lineGeometry(canvas), original);
   const importedArt = canvas.locator("[data-svg-artwork] path[fill='#366d77']");
@@ -2438,6 +2445,7 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
   const status = page.getByRole("status");
   const layer = canvas.locator("[data-canvas-layer]");
   const file = await readFile(resolve(import.meta.dirname, "../fixtures/native/drawio-visible-reaction.svg"));
+  const diagram = new DOMParser().parseFromString(file.toString(), "image/svg+xml").documentElement.getAttribute("content");
   const open = async (name, buffer) => {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
@@ -2468,10 +2476,17 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
     return [Number(text.getAttribute("font-size")), text.getAttribute("transform")];
   }).sort((a, b) => a[0] - b[0]));
 
+  await open("drawio-hidden-layer.drawio", Buffer.from(diagram));
+  await status.getByText("Omitted hidden or collapsed diagram items", { exact: false }).waitFor();
+  await checkShafts(0.001);
+  const diagramCaptions = await captions();
+
   await open("drawio-visible-reaction.svg", file);
   await status.getByText("Recovered SVG cells", { exact: false }).waitFor();
   await checkShafts(0.001);
-  const [[plain], [scaled, orientation]] = await captions();
+  const svgCaptions = await captions();
+  assert.deepEqual(svgCaptions, diagramCaptions);
+  const [[plain], [scaled, orientation]] = svgCaptions;
   near(plain, 10, 0.001);
   near(scaled, 10 * factor, 0.001);
   assert.match(orientation, /^rotate\(35 /);

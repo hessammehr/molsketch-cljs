@@ -61,12 +61,27 @@
             (when-let [cell (if (= "mxCell" (.-nodeName entry)) entry (first (children entry "mxCell")))]
               {:id (or (attribute entry "id") (attribute cell "id"))
                :parent (attribute cell "parent")
+               :visible? (not (contains? #{"0" "false"} (attribute cell "visible")))
+               :collapsed? (contains? #{"1" "true"} (attribute cell "collapsed"))
                :vertex? (= "1" (attribute cell "vertex"))
                :edge? (= "1" (attribute cell "edge"))
                :label (or (attribute entry "label") (attribute cell "value"))
                :style (attribute cell "style")
                :geometry (first (children cell "mxGeometry"))}))
           (array-seq (some-> layers .-childNodes)))))
+
+(defn- visible-cell? [cells {:keys [id parent visible?]}]
+  (and visible?
+       (loop [parent parent seen #{id}]
+         (if-let [ancestor (when parent (cells parent))]
+           (cond
+             (or (not (:visible? ancestor)) (:collapsed? ancestor)) false
+             (seen parent) true
+             :else (recur (:parent ancestor) (conj seen parent)))
+           true))))
+
+(defn- diagram-item? [{:keys [vertex? edge? style label]}]
+  (or edge? (and vertex? (or label (not (re-find #"(?:^|;)group(?:;|$)" (or style "")))))))
 
 (defn- coordinate [element key]
   (js/Number (or (attribute element key) "0")))
@@ -184,21 +199,24 @@
       (throw (ex-info "Expected a draw.io page." {})))
     (let [entries (cell-entries model)
           cells (into {} (map (juxt :id identity)) entries)
+          [shown hidden] (if visible
+                           [(filter (comp visible :id) entries)]
+                           (let [by-visibility (group-by (partial visible-cell? cells) entries)]
+                             [(by-visibility true) (by-visibility false)]))
           {:keys [images skipped]}
-          (reduce (fn [page {:keys [id vertex? edge? style label] :as cell}]
+          (reduce (fn [page {:keys [id vertex? style label] :as cell}]
                     (if-let [image (when vertex? (read-image cell (get visible id)))]
-                      (cond-> (update page :images conj (assoc (orient-image image (cell-frame cells cell) style) :id (:id cell)))
+                      (cond-> (update page :images conj (assoc (orient-image image (cell-frame cells cell) style) :id id))
                         label (update :skipped inc))
-                      (if (or edge? (and vertex? (or label (not (re-find #"(?:^|;)group(?:;|$)" (or style ""))))))
-                        (update page :skipped inc)
-                        page)))
-                  {:images [] :skipped 0} (if visible (filter (comp visible :id) entries) entries))
+                      (cond-> page (diagram-item? cell) (update :skipped inc))))
+                  {:images [] :skipped 0} shown)
           missing-positions? (and (next images) (some (comp nil? :centre) images))]
       {:document (cond
                    (empty? images) nil
                    missing-positions? (arrange-in-row (map :document images))
                    :else (place-on-page images))
-       :skipped skipped :proportional? (some :proportional? images)
+       :skipped skipped :omitted? (some diagram-item? hidden)
+       :proportional? (some :proportional? images)
        :unmirrored? (some :unmirrored? images) :missing-size? (some :missing-size? images)
        :missing-positions? missing-positions?
        :images images :image-ids (into #{} (map :id) images) :editable? (some :editable? images)
@@ -223,13 +241,14 @@
         skipped (reduce + (keep :skipped results))
         notice (str/join " · " (cond-> ["Recovered SVG cells"]
                                  (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
+                                 (some :omitted? results) (conj "Omitted hidden or collapsed diagram items")
                                  (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
                                  (some :unmirrored? results) (conj "Kept the original handedness of mirrored chemistry")
                                  (some :missing-size? results) (conj "Kept the original size of cells with unusable dimensions")
                                  (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")))]
     (if (seq documents)
       (m/with-import-notice (arrange-in-row documents) notice)
-      (throw (ex-info "This draw.io diagram has no readable embedded SVG cells." {})))))
+      (throw (ex-info "This draw.io diagram has no readable visible SVG cells." {})))))
 
 (defn read-drawing [source]
   (.then (read-pages source read-page) finish-import))

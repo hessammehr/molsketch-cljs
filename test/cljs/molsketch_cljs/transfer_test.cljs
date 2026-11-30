@@ -63,25 +63,63 @@
           (.catch #(is false (str %)))
           (.finally done)))))
 
-(deftest drawio-exported-svg-recovers-just-the-painted-reaction-cells
+(deftest drawio-reopens-only-the-visible-reaction-cells
   (async done
     (let [source (fs/readFileSync "test/fixtures/native/drawio-visible-reaction.svg" "utf8")
           diagram (fs/readFileSync "test/fixtures/native/drawio-reaction-layout.drawio" "utf8")
+          full-model (.getAttribute (.-documentElement (xml/parse source)) "content")
           mixed (-> source
                     (str/replace #"href=\"#mx-image-[^\"]+\"" "href=\"#missing\"")
                     (str/replace "</svg>" "<rect width='10' height='10' fill='red'/></svg>"))]
       (-> (js/Promise.all #js [(drawio/read-drawing diagram)
+                              (transfer/read-text full-model "hidden-layer.drawio")
+                              (transfer/read-text (js/encodeURIComponent full-model))
                               (transfer/read-text source "from-drawio.svg")
                               (transfer/read-text (svg/data-url source))
                               (transfer/read-text mixed "mixed.svg")])
-          (.then (fn [[expected file clipboard mixed]]
+          (.then (fn [[expected direct copied-model file clipboard mixed]]
                    (is (str/includes? source "hidden-reaction-cell"))
                    (is (= 34 (count (:bonds expected))))
+                   (is (= 34 (count (:bonds direct)) (count (:bonds copied-model))))
+                   (is (= expected direct copied-model))
                    (is (= expected file clipboard))
+                   (is (= "Recovered SVG cells · Omitted hidden or collapsed diagram items"
+                          (m/import-notice direct) (m/import-notice copied-model)))
                    (is (= "Recovered SVG cells" (m/import-notice file)))
                    (is (empty? (:nodes mixed)))
                    (is (str/includes? (m/import-notice mixed) "Open the .drawio file"))
                    (is (str/includes? (svg/write mixed) "fill=\"red\""))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
+(deftest drawio-hides-a-cell-and-the-contents-of-hidden-or-collapsed-groups
+  (async done
+    (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}}
+                          :bonds {3 {:nodes #{1 2} :ends [1 2] :order 1}})
+          payload (subs (svg/data-url (svg/write document)) (count svg/data-url-prefix))
+          image (fn [attrs]
+                  [:mxCell (merge {:vertex 1 :style (str "shape=image;image=data:image/svg+xml," payload ";")} attrs)
+                   [:mxGeometry {:as "geometry" :width 40 :height 24}]])
+          model (fn [visible]
+                  (xml/hiccup
+                   [:mxGraphModel
+                    [:root
+                     [:mxCell {:id "0"}]
+                     [:mxCell {:id "1" :parent "0"}]
+                     [:mxCell {:id "hidden-layer" :parent "0" :visible 0}]
+                     [:mxCell {:id "nested" :parent "hidden-layer" :vertex 1 :style "group;"}]
+                     [:mxCell {:id "folded" :parent "1" :vertex 1 :collapsed 1 :style "group;"}]
+                     [:object {:id "wrapped"} (image {:parent "1" :visible visible})]
+                     (image {:id "hidden" :parent "1" :visible "false"})
+                     (image {:id "nested-image" :parent "nested"})
+                     (image {:id "folded-image" :parent "folded"})]]))]
+      (-> (js/Promise.allSettled #js [(drawio/read-drawing (model 1)) (drawio/read-drawing (model 0))])
+          (.then (fn [[visible hidden]]
+                   (let [result (.-value visible)]
+                     (is (= (:bonds document) (:bonds result)))
+                     (is (= "Recovered SVG cells · Omitted hidden or collapsed diagram items"
+                            (m/import-notice result))))
+                   (is (= "This draw.io diagram has no readable visible SVG cells." (some-> hidden .-reason .-message)))))
           (.catch #(is false (str %)))
           (.finally done)))))
 
